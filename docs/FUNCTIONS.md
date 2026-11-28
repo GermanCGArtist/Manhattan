@@ -104,7 +104,7 @@ it out. Litematica itself is optional: without it, placements are read from Lite
 | `take(chest \| chests, "item" [, n \| "all"])` | waits; takes one stack, n, or all. Returns how many it took |
 | `take_upto(chest \| chests, "item", n [, keep_free])` | waits; takes only as many as needed so you carry n in all. With a list of chests it stops when only `keep_free` slots are empty. Returns how many it took |
 | `put(chest \| chests, "item" [, n])` | waits; puts the item in (default all of it). Returns how many |
-| `dump(chest)` | waits; puts in everything except the tools and armour you need, food, buckets and the `keep` rules. Returns how many |
+| `dump(chest \| chests)` | waits; puts in everything except the tools and armour you need, food, buckets and the `keep` rules. Returns how many. A full chest hands on to the next one in the list; the project's dump chest also to its Extra Dump Chests and Dump Chest Areas (and, when it is also the return chest, to the extra return chests) |
 | `unload([chest] [, "filter"])` | waits; walks to a chest (the given one, the saved LoadChest chest or the nearest) and empties the inventory, keeping the `keep` rules |
 | `chest("name")` | the position of a chest saved with `/queue chest set <name>` |
 | `find_item("item")` | chests that held it when last seen open: a list of `{pos, count}`, nearest first. Never walks |

@@ -522,6 +522,11 @@ public final class FleetClient {
      * then resent until the server acknowledges it. A DONE or DEFERRED report asks for the next chunk too.
      */
     public void reportChunk(String jobId, String chunkKey, String outcome, String reason) {
+        reportChunk(jobId, chunkKey, outcome, reason, true);
+    }
+
+    /** As above; {@code askNext} false hands the chunk back without asking for the next one (after a failed run). */
+    public void reportChunk(String jobId, String chunkKey, String outcome, String reason, boolean askNext) {
         if (jobId == null || chunkKey == null) return;
         long now = System.currentTimeMillis();
         String out = outcome == null ? FleetWire.OUTCOME_DEFERRED : outcome;
@@ -532,7 +537,7 @@ public final class FleetClient {
             Long e = grantEpochs.get(jobId + "|" + chunkKey);
             if (e != null) epoch = e;
         }
-        boolean wantNext = isWorkerActive() && !FleetWire.OUTCOME_FAILED.equals(out) && safetyHaltReason == null;
+        boolean wantNext = askNext && isWorkerActive() && !FleetWire.OUTCOME_FAILED.equals(out) && safetyHaltReason == null;
         JsonObject body = new JsonObject();
         body.addProperty("jobId", jobId);
         body.addProperty("chunkKey", chunkKey);

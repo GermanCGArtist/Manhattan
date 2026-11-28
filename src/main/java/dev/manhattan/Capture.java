@@ -39,6 +39,7 @@ final class Capture {
     /** The roles. The id is the first word of the line's comment, so the sheet can be read back. */
     enum Type {
         DUMP("dump", "dump", "dump_chest", Kind.POINT, "dump() puts the inventory in here"),
+        DUMP_AREA("dump_area", "dump chest area", "dump_area", Kind.AREA, "area containing overflow dump chests"),
         SUPPLY("supply", "supply / tools", "tool_chest", Kind.POINT, "restock() takes tools and food from here"),
         SUPPLY_AREA("supply_area", "supply chest area", "supply_area", Kind.AREA, "area containing tool/food supply chests"),
         RETURN("return", "return chest", "return_chest", Kind.POINT, "worn-out tools go here"),

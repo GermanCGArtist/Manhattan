@@ -317,6 +317,7 @@ public final class ProjectStore {
                     List<int[]> targetList = switch (areaRole) {
                         case "supply_area" -> project.places.supplyAreas;
                         case "return_area" -> project.places.returnAreas;
+                        case "dump_area" -> project.places.dumpAreas;
                         case "material_area" -> project.places.materialAreas;
                         case "scaffold_area" -> project.places.scaffoldAreas;
                         default -> null;
@@ -350,8 +351,13 @@ public final class ProjectStore {
                     }
                 }
                 case "dump" -> {
-                    project.places.dumpChest = pos;
-                    placesImported++;
+                    if (project.places.dumpChest == null) {
+                        project.places.dumpChest = pos;
+                        placesImported++;
+                    } else if (!sameIntArray(project.places.dumpChest, pos) && !containsIntArray(project.places.extraDumpChests, pos)) {
+                        project.places.extraDumpChests.add(pos);   // a second dump chest is overflow, not a replacement
+                        placesImported++;
+                    }
                 }
                 case "tool" -> {
                     if (project.places.toolChest == null) {
@@ -399,6 +405,7 @@ public final class ProjectStore {
         switch (role) {
             case "supply_area", "tool_area", "tools_area" -> { return "supply_area"; }
             case "return_area", "returns_area" -> { return "return_area"; }
+            case "dump_area", "dumps_area" -> { return "dump_area"; }
             case "material_area", "materials_area", "build_supply", "build_supply_area" -> { return "material_area"; }
             case "scaffold_area", "scaffolding_area" -> { return "scaffold_area"; }
             default -> { /* inspect quoted area name */ }
@@ -406,6 +413,7 @@ public final class ProjectStore {
         String lower = code.toLowerCase(Locale.ROOT);
         if (lower.contains("\"supply_area")) return "supply_area";
         if (lower.contains("\"return_area")) return "return_area";
+        if (lower.contains("\"dump_area")) return "dump_area";
         if (lower.contains("\"material_area") || lower.contains("\"build_supply")) return "material_area";
         if (lower.contains("\"scaffold_area") || lower.contains("\"scaffolding_area")) return "scaffold_area";
         return null;

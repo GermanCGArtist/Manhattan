@@ -2,6 +2,26 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## 2.16.12 – fleet jobs that stop "done" with work left, overflow dump chests (2026-11-28)
+Found on the AFK server: the metro tunnel job ended "DONE" at 19 of 45 placements, and the U1 tunnel dig left
+blocks standing everywhere while its chunks counted as done.
+- Fixed: a fleet run that ended with an error reported its chunk FAILED at once and for good. Every schematic
+  placement is one fleet chunk, so one bad run (materials short for a while, cells left wrong) lost the placement,
+  and the job ended "DONE" with most of it unbuilt. It is now handed back for another try; the server fails it
+  only after its retry limit.
+- Fixed: `clear_area` left every block that touches water or lava, and a fleet chunk whose leftovers were all such
+  blocks counted as 0 left and was reported DONE, so nobody came back. Now `clear_area` seals the fluid first: it
+  puts a junk block (cobblestone, dirt, deepslate, ...) into the water or lava beside the block, then mines it. It
+  does so when it may place blocks and carries junk, which it gets from the first blocks it mines. Blocks it still
+  cannot get at keep the chunk open ("N left next to water or lava") instead of done.
+- New: the Fleet panel shows failed chunks ("DONE, 26 failed") with the reasons, and **Retry failed chunks** puts
+  them back in the queue (needs fleet server 0.2.3; `/fleet retry <jobId>` on the console).
+- New: overflow dump chests. A project can have **Extra Dump Chests** and **Dump Chest Areas**; trips fill them in
+  order and skip a chest found full in the last 10 minutes. When the dump chest is also the return chest, the extra
+  return chests count as overflow too. `dump(chest)` in a script goes on into them, and `dump([a, b, c])` takes a
+  list. When all are full, one line says so ("all 3 dump chests are full") instead of trips that put 0 items in.
+- Capture: a second `dump` place becomes an extra dump chest instead of replacing the first; new role `dump_area`.
+
 ## 2.16.11 – fixes from the generated test suite (2026-11-28)
 Fixes found by the new generated test suite (about 2900 Deming cases, see [TEST_SUITE.md](TEST_SUITE.md)).
 - Schematic builds: the final count waits for the last placements to settle and goes up to 3 more rounds for

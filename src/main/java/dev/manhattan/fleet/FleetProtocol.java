@@ -155,6 +155,8 @@ public final class FleetProtocol {
         public int failedChunks;
         public String statusReason;
         public List<String> activeWorkers = new ArrayList<>();
+        /** Why chunks failed, most common first ("3x <reason>"); sent by fleet server 0.2.3+. */
+        public List<String> failReasons = new ArrayList<>();
     }
 
     public static final class PeerClaim {

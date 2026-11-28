@@ -486,6 +486,10 @@ final class GameBuiltins {
                         Minecraft mc = Minecraft.getInstance();
                         return mc == null || mc.level == null ? 0 : ClearProcess.countSolid(mc.level, clippedBoxes);
                     }
+                    @Override public String unfinishedReason(ChunkGrid.ColumnBox chunk, List<int[]> clippedBoxes) {
+                        Minecraft mc = Minecraft.getInstance();
+                        return mc == null || mc.level == null ? null : ClearProcess.wetReason(mc.level, clippedBoxes);
+                    }
                 }).withGeometry(cfg.chunkSizeY, cfg.chunkGap);
             }, "clear_area", l);
         });
@@ -806,10 +810,28 @@ final class GameBuiltins {
             ChestOp op = new ChestOp((String) c[1], ChestOp.Kind.PUT, it, n, false);
             return in.await(() -> new Actions.Chest(op, (BlockPos) c[0]), "put " + ChestOp.name(it), l);
         });
-        def(g, "dump", 1, 1, "dump(chest)", "put everything in except tools, armour, food, buckets and the keep rules; returns how many", (in, a, l) -> {
-            Object[] c = chest(a.get(0), "dump()", l);
-            ChestOp op = new ChestOp((String) c[1], ChestOp.Kind.DUMP, null, -1, false);
-            return in.await(() -> new Actions.Chest(op, (BlockPos) c[0]), "dump", l);
+        def(g, "dump", 1, 1, "dump(chest | chests)", "put everything in except tools, armour, food, buckets and the keep rules; returns how many. A full chest hands on to the next one in the list; the project's dump chest also to the project's extra dump chests and dump areas", (in, a, l) -> {
+            List<Object[]> many = chestList(a.get(0), "dump()", l);
+            if (many == null) {
+                Object[] c = chest(a.get(0), "dump()", l);
+                many = new ArrayList<>();
+                many.add(c);
+                for (BlockPos q : dev.manhattan.project.GameProjectRuntime.instance().dumpOverflowAfter((BlockPos) c[0]))
+                    many.add(new Object[]{q, "at " + q.toShortString()});
+                if (many.size() == 1) {   // a lone chest: as before, a full chest is an error the script sees
+                    ChestOp op = new ChestOp((String) c[1], ChestOp.Kind.DUMP, null, -1, false);
+                    return in.await(() -> new Actions.Chest(op, (BlockPos) c[0]), "dump", l);
+                }
+            }
+            double total = 0;
+            boolean[] stopped = {false};
+            for (Object[] c : many) {
+                if (stopped[0] || !ChestProcess.hasItemsToDump(player(l))) break;
+                ChestOp op = new ChestOp((String) c[1], ChestOp.Kind.DUMP, null, -1, false, true);
+                Double put = softAwait(in, op, (BlockPos) c[0], "dump", l, stopped);
+                if (put != null) total += put;
+            }
+            return total;
         });
         def(g, "chest", 1, 1, "chest(\"name\")", "the position of a chest saved with /queue chest set <name>", (in, a, l) -> {
             Object[] c = chest(str(a.get(0)), "chest()", l);

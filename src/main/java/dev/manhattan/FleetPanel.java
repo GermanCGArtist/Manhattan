@@ -216,13 +216,24 @@ final class FleetPanel {
         } else {
             for (FleetProtocol.JobSummary job : snap.jobs) {
                 ImGui.pushID(job.jobId);
+                boolean someFailed = job.failedChunks > 0;
                 int statusCol = "ACTIVE".equals(job.status) ? OK
                         : "PAUSED".equals(job.status) ? WARN
-                        : "DONE".equals(job.status) ? ACCENT : DIM;
-                UiTheme.textColored(statusCol, job.jobId + " · " + job.projectName + " [" + job.status + "]");
+                        : "DONE".equals(job.status) ? (someFailed ? WARN : ACCENT) : DIM;
+                // a job is "DONE" once every chunk is done or failed: say so when some failed
+                String status = "DONE".equals(job.status) && someFailed ? "DONE, " + job.failedChunks + " failed" : job.status;
+                UiTheme.textColored(statusCol, job.jobId + " · " + job.projectName + " [" + status + "]");
                 float frac = job.totalChunks > 0 ? (float) job.doneChunks / job.totalChunks : 1.0f;
                 ImGui.progressBar(frac, -1f, 14f * s,
-                        job.doneChunks + "/" + job.totalChunks + " chunks (" + job.claimedChunks + " active)");
+                        job.doneChunks + "/" + job.totalChunks + " chunks (" + job.claimedChunks + " active"
+                                + (someFailed ? ", " + job.failedChunks + " failed" : "") + ")");
+                if (someFailed) {
+                    if (job.failReasons != null && !job.failReasons.isEmpty()) {
+                        for (String r : job.failReasons) UiTheme.textColored(WARN, "  failed: " + r);
+                    } else {
+                        UiTheme.textColored(DIM, "  (the fleet server is older than 0.2.3 and does not send why)");
+                    }
+                }
                 if (job.activeWorkers != null && !job.activeWorkers.isEmpty()) {
                     UiTheme.textColored(DIM, "Workers: " + String.join(", ", job.activeWorkers));
                 }
@@ -235,6 +246,12 @@ final class FleetPanel {
                         ImGui.sameLine();
                     } else if ("PAUSED".equals(job.status)) {
                         if (Widgets.button("Resume", 0)) fc.controlJob(job.jobId, "resume");
+                        ImGui.sameLine();
+                    }
+                    if (someFailed && !"CANCELLED".equals(job.status)) {
+                        if (Widgets.button("Retry failed chunks", 0)) fc.controlJob(job.jobId, "retry_failed");
+                        if (ImGui.isItemHovered()) ImGui.setTooltip("Puts the failed chunks back in the queue with fresh retries"
+                                + " (fleet server 0.2.3+). Fix what the reasons above say first.");
                         ImGui.sameLine();
                     }
                     if (!"CANCELLED".equals(job.status) && !"DONE".equals(job.status)) {

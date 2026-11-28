@@ -302,4 +302,66 @@ public final class Api {
     public static void save() {
         Config.save();
     }
+
+    // ------------------------------------------------------------------ sealing water for clear_area
+
+    /** Blocks clear_area may put into water or lava to seal it off: common junk only, never building material. */
+    private static final class SealBlocks {   // a holder, so loading Api does not touch the item registry
+        static final net.minecraft.world.item.Item[] ALL = {
+            net.minecraft.world.item.Items.COBBLESTONE, net.minecraft.world.item.Items.DIRT,
+            net.minecraft.world.item.Items.COBBLED_DEEPSLATE, net.minecraft.world.item.Items.NETHERRACK,
+            net.minecraft.world.item.Items.ANDESITE, net.minecraft.world.item.Items.DIORITE,
+            net.minecraft.world.item.Items.GRANITE, net.minecraft.world.item.Items.TUFF,
+            net.minecraft.world.item.Items.STONE, net.minecraft.world.item.Items.DEEPSLATE};
+    }
+
+    /** The junk block the player carries most of (for sealing), or null when it carries none. */
+    public static net.minecraft.world.item.Item sealBlock(net.minecraft.client.player.LocalPlayer p) {
+        net.minecraft.world.item.Item best = null;
+        int most = 0;
+        for (var it : SealBlocks.ALL) {
+            int n = Util.countItem(p, it);
+            if (n > most) { most = n; best = it; }
+        }
+        return best;
+    }
+
+    /** Whether the player may place blocks at all right now (the path engine's allowPlace). */
+    public static boolean placeAllowed() {
+        return dev.midtown.api.EngineSelector.current().allowPlace();
+    }
+
+    /** Could a block be put into the cell from this eye position (a solid neighbour face visible and in reach)? */
+    public static boolean canFillFrom(net.minecraft.world.level.Level level, net.minecraft.client.player.LocalPlayer p,
+                                      net.minecraft.world.phys.Vec3 eye, net.minecraft.core.BlockPos cell) {
+        return Placer.placeableFrom(level, p, eye, cell);
+    }
+
+    /** Puts one junk block into one cell the way fill_water does (look, then click). Tick it until it is not 0. */
+    public static final class CellFiller {
+        private final Placer placer = new Placer();
+        private net.minecraft.world.item.Item before;
+
+        public void start(net.minecraft.core.BlockPos cell, net.minecraft.world.item.Item block) {
+            before = Placer.preferred;
+            Placer.preferred = block;
+            placer.start(cell, Placer.Mode.BLOCK);
+        }
+
+        /** 1 = placed, 0 = still working, -1 = failed (see failure()). */
+        public int tick(net.minecraft.client.Minecraft mc, net.minecraft.client.player.LocalPlayer p) {
+            Placer.Status st = placer.tick(mc, p);
+            if (st == Placer.Status.WORKING) return 0;
+            Placer.preferred = before;
+            return st == Placer.Status.DONE ? 1 : -1;
+        }
+
+        public void cancel() {
+            Placer.preferred = before;
+        }
+
+        public String failure() {
+            return placer.failure();
+        }
+    }
 }

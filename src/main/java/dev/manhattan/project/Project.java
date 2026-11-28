@@ -130,6 +130,10 @@ public final class Project {
         /** Optional return chest area boxes ({@code [x1, y1, z1, x2, y2, z2]}) whose chests/barrels are auto-discovered. */
         public List<int[]> returnAreas = new ArrayList<>();
         public int[] dumpChest;
+        /** Optional overflow dump chests ({@code [x, y, z]} entries), filled in order once the dump chest is full. */
+        public List<int[]> extraDumpChests = new ArrayList<>();
+        /** Optional dump chest area boxes ({@code [x1, y1, z1, x2, y2, z2]}) whose chests/barrels are auto-discovered. */
+        public List<int[]> dumpAreas = new ArrayList<>();
         public int[] scaffoldChest;
         /** Optional additional scaffolding chests ({@code [x, y, z]} entries). */
         public List<int[]> extraScaffoldChests = new ArrayList<>();
@@ -152,6 +156,8 @@ public final class Project {
             if (supplyAreas == null) supplyAreas = new ArrayList<>();
             if (extraReturnChests == null) extraReturnChests = new ArrayList<>();
             if (returnAreas == null) returnAreas = new ArrayList<>();
+            if (extraDumpChests == null) extraDumpChests = new ArrayList<>();
+            if (dumpAreas == null) dumpAreas = new ArrayList<>();
             if (extraScaffoldChests == null) extraScaffoldChests = new ArrayList<>();
             if (scaffoldAreas == null) scaffoldAreas = new ArrayList<>();
             if (materialChests == null) materialChests = new ArrayList<>();
@@ -186,6 +192,37 @@ public final class Project {
             addUniquePos(out, returnChest);
             for (int[] p : extraReturnChests) addUniquePos(out, p);
             return out;
+        }
+
+        /**
+         * Ordered, deduplicated list of the explicitly configured chests the inventory is dumped into: the dump chest,
+         * then the extra dump chests. When the dump chest is also the return chest (one chest for both, as most bases
+         * have it), the extra return chests follow as overflow too.
+         */
+        public List<int[]> allDumpChests() {
+            ensureInitialized();
+            List<int[]> out = new ArrayList<>();
+            addUniquePos(out, dumpChest);
+            for (int[] p : extraDumpChests) addUniquePos(out, p);
+            if (dumpSharesReturn()) for (int[] p : extraReturnChests) addUniquePos(out, p);
+            return out;
+        }
+
+        /** Dump chest areas, plus the return chest areas when the dump chest is also the return chest. */
+        public List<int[]> allDumpAreas() {
+            ensureInitialized();
+            List<int[]> out = new ArrayList<>(dumpAreas);
+            if (dumpSharesReturn()) out.addAll(returnAreas);
+            return out;
+        }
+
+        private boolean dumpSharesReturn() {
+            return dumpChest != null && returnChest != null && java.util.Arrays.equals(dumpChest, returnChest);
+        }
+
+        public boolean hasAnyDumpStorage() {
+            ensureInitialized();
+            return dumpChest != null || !extraDumpChests.isEmpty() || !dumpAreas.isEmpty();
         }
 
         /** Ordered, deduplicated list of all explicitly configured scaffolding chests. */

@@ -337,6 +337,33 @@ def clear_wet(p, rng):
     return dict(setup=setup, script=clear_job(a, b), checks=checks, est=30 + clear_seconds(vol(a, b), "stone", "haste") * 1.2)
 
 
+@family("clear_seal", "digging", {"size": [5, 8, 12], "sy": [1, 2, 3], "water": ["n", "e", "s", "w", "pocket", "two_sides"],
+                                  "fluid": ["water", "lava"], "material": ["stone", "dirt"]}, base=False)
+def clear_seal(p, rng):
+    # Like clear_wet, but nothing may be left: clear_area seals the fluid off with a junk block (it gets cobblestone
+    # or dirt from the first blocks it mines) and then mines the blocks beside it. Before, it left every block that
+    # touched the fluid, and a fleet chunk with only such blocks left was reported DONE (the U1 tunnel dig).
+    s = p["size"]
+    a = [O[0] + 4, Y, O[2] - s // 2]
+    b = [a[0] + s - 1, Y + p["sy"] - 1, a[2] + s - 1]
+    setup = base_setup() + tools("haste") + fill(*a, *b, p["material"])
+    w = p["water"]
+    if w == "pocket":
+        cx, cz = (a[0] + b[0]) // 2, (a[2] + b[2]) // 2
+        setup.append("setblock %d %d %d %s" % (cx, a[1], cz, p["fluid"]))
+    else:
+        sides = ["n", "e"] if w == "two_sides" else [w]
+        for sd in sides:
+            x1, z1, x2, z2 = {"n": (a[0], a[2] - 1, b[0], a[2] - 1), "s": (a[0], b[2] + 1, b[0], b[2] + 1),
+                              "w": (a[0] - 1, a[2], a[0] - 1, b[2]), "e": (b[0] + 1, a[2], b[0] + 1, b[2])}[sd]
+            setup += fill(x1 - 1, Y, z1 - 1, x2 + 1, Y + p["sy"], z2 + 1, "stone", "keep")
+            setup += fill(x1, Y, z1, x2, Y + p["sy"] - 1, z2, p["fluid"])
+    checks = [ALIVE, check_air(a, b, "every block mined, also beside the fluid"),
+              {"type": "dry", "from": a, "to": b, "label": "no fluid got in"}]
+    return dict(setup=setup, script=clear_job(a, b), checks=checks,
+                est=40 + clear_seconds(vol(a, b), p["material"], "haste") * 1.4)
+
+
 @family("clear_falling", "digging", {"material": ["sand", "gravel"], "layout": ["columns_above", "layer_on_top", "under"],
                                      "size": [4, 7, 10], "sy": [2, 3]})
 def clear_falling(p, rng):
@@ -605,6 +632,37 @@ def dump_chest(p, rng):
             checks.append({"type": "item_count", "item": it, "max": 0, "label": "%s dumped" % it})
     script = ["dump(pos(%d, -60, 100))" % cx]
     return dict(setup=setup, script=script, checks=checks, est=30 + p["chest_dist"])
+
+
+@family("dump_overflow", "logistics", {"full_chests": [1, 2, 3], "junk_stacks": [4, 12, 24], "spread": [2, 8, 20],
+                                       "form": ["list", "single"]}, base=False)
+def dump_overflow(p, rng):
+    # The first chests are full: dump() must go on to the next one instead of giving up (in the AFK base all three bots
+    # dumped into one chest, it filled up, and every trip after that put 0 items in). "single" passes the first
+    # chest only and is expected to fail once it is full, so it only checks that the script carries on.
+    setup = base_setup() + tools("diamond") + give("bread", 8)
+    chests = []
+    for i in range(p["full_chests"] + 1):
+        cx, cz = O[0] + 3 + i * p["spread"], O[2] + (2 if i % 2 else -2)
+        setup.append("setblock %d -60 %d chest" % (cx, cz))
+        chests.append((cx, cz))
+    for cx, cz in chests[:-1]:
+        for k in range(27):
+            setup.append("item replace block %d -60 %d container.%d with oak_sapling 64" % (cx, cz, k))
+    picks = ["cobblestone", "gravel", "andesite", "diorite"]
+    per = p["junk_stacks"] // len(picks)
+    for it in picks:
+        setup += give(it, 64 * per)
+    checks = [ALIVE, {"type": "item_count", "item": "bread", "min": 8, "label": "food kept"},
+              {"type": "item_count", "item": "diamond_pickaxe", "min": 1, "label": "pickaxe kept"}]
+    if p["form"] == "list":
+        arg = "[" + ", ".join("pos(%d, -60, %d)" % c for c in chests) + "]"
+        for it in picks:
+            checks.append({"type": "item_count", "item": it, "max": 0, "label": "%s dumped into the free chest" % it})
+        script = ["dump(%s)" % arg]
+    else:
+        script = ["try", "  dump(pos(%d, -60, %d))" % chests[0], "catch e", "  print(\"full: {e}\")", "end"]
+    return dict(setup=setup, script=script, checks=checks, est=30 + 4 * p["spread"] * len(chests))
 
 
 @family("chest_fetch", "logistics", {"chests": [1, 2, 4], "amount": [16, 64, 200], "item": ["dirt", "torch", "oak_log"],

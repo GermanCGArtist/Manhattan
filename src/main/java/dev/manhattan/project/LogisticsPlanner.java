@@ -109,7 +109,7 @@ public final class LogisticsPlanner {
 
         boolean needDump = survival.dumpEnabled
                 && !suppressDump
-                && places.dumpChest != null
+                && places.hasAnyDumpStorage()
                 && inv.freeSlots() < survival.dumpFreeSlotsBelow;
 
         boolean needRestock = survival.restockEnabled

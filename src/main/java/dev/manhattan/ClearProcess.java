@@ -49,7 +49,7 @@ public final class ClearProcess {
     private static final int TRAVEL_TIMEOUT = 20 * 45, WALK_STUCK = 30, BREAK_TIMEOUT = 20 * 8, PICK_TIMEOUT = 20 * 3;
     private static final int REPORT_EVERY = 20 * 60 * 5;
 
-    private enum State { NEXT, TRAVEL, WALK, WORK, PICK, EXIT }
+    private enum State { NEXT, TRAVEL, WALK, WORK, SEAL, PICK, EXIT }
     /** Name of the no-place area that keeps the cleared boxes clear while the bot climbs out of its pit. */
     private static final String KEEP_CLEAR = "clear_area_keep_clear";
     private BlockPos exitStand;
@@ -87,6 +87,13 @@ public final class ClearProcess {
     private boolean retryingDeferred, allowBridge;
     private final Set<BlockPos> shaftStops = new HashSet<>();   // stops on the shaft's steps: stood on exactly, to carve the next step
     private int gapSkipped;
+    // sealing: a block next to water or lava gets a junk block put into that fluid cell first, then is mined
+    private final dev.buildtools.Api.CellFiller filler = new dev.buildtools.Api.CellFiller();
+    private final List<BlockPos> wetInReach = new ArrayList<>();   // wet blocks seen by the last nextBlock()
+    private final Set<BlockPos> sealFailed = new HashSet<>();      // fluid cells a block could not be put into
+    private BlockPos sealCell;
+    private int sealsHere, sealStop = -1, sealed;
+    private static final int MAX_SEALS_PER_STOP = 48;
 
     // where the time goes
     private int broken, tBreak, tWalk, tTravel, tPick, tOther, nearFluid;
@@ -154,6 +161,8 @@ public final class ClearProcess {
         leftoverCleanupPass = false;
         scaffoldCleanupPass = false;
         skipped.clear();
+        sealFailed.clear();
+        sealed = 0;
         ignoredItems.clear();
         gapSkipped = 0;
         planPass(mc.level);
@@ -250,6 +259,7 @@ public final class ClearProcess {
         }
         if (breakBefore != null) dev.buildtools.Api.setOwnBreak(breakBefore);
         breakBefore = null;
+        if (sealCell != null) { filler.cancel(); sealCell = null; }
         EngineSelector.current().setNoPlaceArea(KEEP_CLEAR, null);
     }
 
@@ -393,7 +403,7 @@ public final class ClearProcess {
                 for (int x = b[0]; x <= b[3]; x++) {
                     for (int z = b[2]; z <= b[5]; z++) {
                         BlockPos pos = new BlockPos(x, y, z);
-                        if (!level.hasChunkAt(pos) || !wanted(level, pos) || nextToFluid(level, pos)) continue;
+                        if (!level.hasChunkAt(pos) || !wanted(level, pos) || skipWet(level, pos)) continue;
                         if (coveredByStop(validStops, pos, reachSq)) continue;
                         BlockPos stand = findStand(level, pos, reachSq);
                         if (stand != null) {
@@ -418,7 +428,7 @@ public final class ClearProcess {
         if (spots.isEmpty()) return;
         spots.sort((a, b) -> Integer.compare(b.getY(), a.getY()));
         for (BlockPos pos : spots) {
-            if (!level.hasChunkAt(pos) || !wanted(level, pos) || nextToFluid(level, pos)) continue;
+            if (!level.hasChunkAt(pos) || !wanted(level, pos) || skipWet(level, pos)) continue;
             if (coveredByStop(validStops, pos, reachSq)) continue;
             BlockPos stand = findStand(level, pos, reachSq);
             if (stand != null) {
@@ -483,7 +493,7 @@ public final class ClearProcess {
                 for (int x = b[0]; x <= b[3]; x++) {
                     for (int z = b[2]; z <= b[5]; z++) {
                         BlockPos pos = new BlockPos(x, y, z);
-                        if (!level.hasChunkAt(pos) || !wanted(level, pos) || nextToFluid(level, pos)) continue;
+                        if (!level.hasChunkAt(pos) || !wanted(level, pos) || skipWet(level, pos)) continue;
                         if (coveredByStop(validStops, pos, reachSq)) continue;
                         BlockPos stand = findStand(level, pos, reachSq);
                         if (stand == null) {
@@ -571,10 +581,50 @@ public final class ClearProcess {
                 for (int dy = minDy; dy <= r + 1; dy++) {
                     BlockPos b = feet.offset(dx, dy, dz);
                     if (eye.distanceTo(Vec3.atCenterOf(b)) > reach) continue;
-                    if (wanted(level, b) && !nextToFluid(level, b)) return true;
+                    if (wanted(level, b) && !skipWet(level, b)) return true;
                 }
             }
         }
+        return false;
+    }
+
+    /** A block next to water or lava that is not worth a stop: it cannot be sealed (no placing or no junk block). */
+    private boolean skipWet(Level level, BlockPos pos) {
+        if (!nextToFluid(level, pos)) return false;
+        LocalPlayer p = Minecraft.getInstance().player;
+        return p == null || !dev.buildtools.Api.placeAllowed() || dev.buildtools.Api.sealBlock(p) == null;
+    }
+
+    /** Sealing is possible: placing is allowed and the player carries a junk block to seal with. */
+    private boolean canSeal(LocalPlayer p) {
+        if (sealStop != stop) { sealStop = stop; sealsHere = 0; }
+        return sealsHere < MAX_SEALS_PER_STOP && dev.buildtools.Api.placeAllowed() && dev.buildtools.Api.sealBlock(p) != null;
+    }
+
+    /**
+     * Starts putting a junk block into a fluid cell next to one of the wet blocks in reach (highest first), so that
+     * block can be mined without letting the water in. False when none can be sealed from here: those blocks are
+     * then left as before ("next to water or lava").
+     */
+    private boolean startSeal(LocalPlayer p, Level level) {
+        if (wetInReach.isEmpty()) return false;
+        Vec3 eye = p.getEyePosition();
+        wetInReach.sort((a, b) -> b.getY() - a.getY());
+        for (BlockPos w : wetInReach) {
+            for (Direction d : Direction.values()) {
+                if (d == Direction.DOWN) continue;
+                BlockPos f = w.relative(d);
+                if (level.getBlockState(f).getFluidState().isEmpty() || sealFailed.contains(f)) continue;
+                if (dev.buildtools.Api.protectedAt(f) || !level.hasChunkAt(f)) continue;
+                if (!dev.buildtools.Api.canFillFrom(level, p, eye, f)) continue;
+                filler.start(f, dev.buildtools.Api.sealBlock(p));
+                sealCell = f;
+                sealsHere++;
+                return true;
+            }
+        }
+        for (BlockPos w : wetInReach) if (skipped.add(w)) nearFluid++;   // nothing sealable from here
+        wetInReach.clear();
         return false;
     }
 
@@ -585,13 +635,16 @@ public final class ClearProcess {
         int r = (int) Math.ceil(reach);
         BlockPos base = BlockPos.containing(eye);
         List<BlockPos> cand = new ArrayList<>();
+        boolean canSeal = canSeal(p);
+        wetInReach.clear();
         for (int dx = -r; dx <= r; dx++) {
             for (int dz = -r; dz <= r; dz++) {
                 for (int dy = -r; dy <= r; dy++) {
                     BlockPos b = base.offset(dx, dy, dz);
                     if (eye.distanceTo(Vec3.atCenterOf(b)) > reach || !wanted(level, b)) continue;
                     if (nextToFluid(level, b)) {
-                        if (skipped.add(b)) nearFluid++;
+                        if (canSeal) wetInReach.add(b);   // sealed first (see startSeal), skipped only if that fails
+                        else if (skipped.add(b)) nearFluid++;
                         continue;
                     }
                     cand.add(b);
@@ -775,7 +828,10 @@ public final class ClearProcess {
                     keysHeld = false;
                 }
                 BlockHitResult hit = nextBlock(p, level);
-                if (hit == null) { state = State.PICK; stateTicks = 0; item = null; return; }
+                if (hit == null) {
+                    if (startSeal(p, level)) { state = State.SEAL; stateTicks = 0; return; }
+                    state = State.PICK; stateTicks = 0; item = null; return;
+                }
                 BodyController.INSTANCE.acquire(mc, MOTOR_OWNER);
                 tBreak++;
                 BlockPos b = hit.getBlockPos();
@@ -797,6 +853,21 @@ public final class ClearProcess {
                     breakTicks = 0;
                     BodyController.INSTANCE.breakBlockTick(mc, b);
                 }
+                return;
+            }
+            case SEAL -> {   // a junk block into the water or lava beside a block, then back to mining
+                tBreak++;
+                BodyController.INSTANCE.acquire(mc, MOTOR_OWNER);
+                int r = filler.tick(mc, p);
+                if (r == 0 && stateTicks < 20 * 12) return;
+                if (r == 1) sealed++;
+                else {
+                    filler.cancel();
+                    sealFailed.add(sealCell);
+                }
+                sealCell = null;
+                state = State.WORK;
+                stateTicks = 0;
                 return;
             }
             case PICK -> {   // the drops close by, then on
@@ -1190,6 +1261,7 @@ public final class ClearProcess {
             }
         }
         int open = left - wet - guarded;
+        if (sealed > 0) Util.msg("Sealed off water or lava with " + sealed + " block" + (sealed == 1 ? "" : "s") + " so the blocks beside it could be mined.");
         if (gapSkipped > 0) Util.msg(gapSkipped + " spot" + (gapSkipped == 1 ? "" : "s") + " across a gap were left rather than bridged and torn down again.");
         result = open;   // what is still worth another go; the wet and protected ones never are
         releaseShaft();
@@ -1221,6 +1293,36 @@ public final class ClearProcess {
     }
 
     /** Counts remaining breakable blocks inside {@code boxes} using ClearProcess's block filter. */
+    /** Blocks of the boxes clear_area leaves because they touch water or lava (0 when none; unloaded parts skipped). */
+    public static int countWet(Level level, List<int[]> boxes) {
+        if (level == null || boxes == null || boxes.isEmpty()) return 0;
+        int count = 0;
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        for (int[] b : boxes) {
+            if (b == null || b.length < 6) continue;
+            for (int x = Math.min(b[0], b[3]); x <= Math.max(b[0], b[3]); x++) {
+                for (int z = Math.min(b[2], b[5]); z <= Math.max(b[2], b[5]); z++) {
+                    for (int y = Math.min(b[1], b[4]); y <= Math.max(b[1], b[4]); y++) {
+                        pos.set(x, y, z);
+                        if (!level.hasChunkAt(pos)) continue;
+                        if (Shaft.inFootprint(Shaft.current, pos) && !Shaft.isCarve(Shaft.current, pos, Math.min(b[1], b[4]))) continue;
+                        BlockState s = level.getBlockState(pos);
+                        if (s.isAir() || !s.getFluidState().isEmpty() || s.getDestroySpeed(level, pos) < 0) continue;
+                        if (protectedOrForbidden(s, pos)) continue;
+                        if (nextToFluid(level, pos)) count++;
+                    }
+                }
+            }
+        }
+        return count;
+    }
+
+    /** The fleet's reason for a chunk whose only leftovers touch water or lava, or null when there are none. */
+    public static String wetReason(Level level, List<int[]> boxes) {
+        int wet = countWet(level, boxes);
+        return wet == 0 ? null : wet + " left next to water or lava (fill the water, then retry the failed chunks)";
+    }
+
     public static int countSolid(Level level, List<int[]> boxes) {
         if (level == null || boxes == null || boxes.isEmpty()) return 0;
         int count = 0;

@@ -890,12 +890,14 @@ final class ProjectPanel {
         renderPlaceRow(rt, "Return Chest", "returnChest", places.returnChest, p -> places.returnChest = p, WorldOverlay.Category.CHEST, s);
         renderPosListEditor(rt, "Extra Return Chests", "extraReturnChests", places.extraReturnChests, WorldOverlay.Category.CHEST, s);
         renderPlaceRow(rt, "Dump Chest", "dumpChest", places.dumpChest, p -> places.dumpChest = p, WorldOverlay.Category.CHEST, s);
+        renderPosListEditor(rt, "Extra Dump Chests", "extraDumpChests", places.extraDumpChests, WorldOverlay.Category.CHEST, s);
         renderPlaceRow(rt, "Scaffold Chest", "scaffoldChest", places.scaffoldChest, p -> places.scaffoldChest = p, WorldOverlay.Category.CHEST, s);
 
         ImGui.spacing();
         Widgets.label("Storage Areas (auto-scan chests/barrels inside)");
         renderStorageAreaEditor(rt, "Supply Chest Areas", "supplyAreas", places.supplyAreas, s);
         renderStorageAreaEditor(rt, "Return Chest Areas", "returnAreas", places.returnAreas, s);
+        renderStorageAreaEditor(rt, "Dump Chest Areas", "dumpAreas", places.dumpAreas, s);
         renderStorageAreaEditor(rt, "Build Supply Areas", "materialAreas", places.materialAreas, s);
         renderStorageAreaEditor(rt, "Scaffolding Chest Areas", "scaffoldAreas", places.scaffoldAreas, s);
 

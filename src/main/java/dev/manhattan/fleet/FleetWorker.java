@@ -151,7 +151,12 @@ public final class FleetWorker {
         }
     }
 
-    /** A project run ended. A failed run reports its leased chunk FAILED and cools down before claiming again. */
+    /**
+     * A project run ended. A failed run hands its leased chunk back as DEFERRED (with the reason) and cools down before
+     * claiming again: the server gives the chunk to a bot again later and only fails it for good after its retry limit.
+     * (It used to report FAILED at once: one bad run, say materials short for a while, lost a whole schematic
+     * placement, and a job could end "DONE" with most of its placements never built.)
+     */
     public void onQueueFinished(boolean success, String summary) {
         if (success) return;
         FleetClient fc = FleetClient.instance();
@@ -160,7 +165,7 @@ public final class FleetWorker {
         lastError = summary == null ? "" : summary;
         FleetProtocol.WorkGrant grant = fc.activeGrant();
         if (grant != null && !grant.idle && grant.jobId != null && grant.chunkKey != null) {
-            fc.reportChunk(grant.jobId, grant.chunkKey, dev.manhattan.fleet.wire.FleetWire.OUTCOME_FAILED, summary);
+            fc.reportChunk(grant.jobId, grant.chunkKey, dev.manhattan.fleet.wire.FleetWire.OUTCOME_DEFERRED, summary, false);
         }
         cooldownTicks = FAILURE_COOLDOWN_TICKS; // 10 s, so a broken grant never tight-loops
         state = State.COOLDOWN;

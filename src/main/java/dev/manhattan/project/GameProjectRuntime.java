@@ -58,27 +58,12 @@ public final class GameProjectRuntime implements PriorityScheduler.Env {
     private int baseTripFailStreak;
     private int emergencyCooldownTicks;
     private int bedCheckTicks;
-    /** Bed checks in a row that found the bed spot empty; a halt needs {@link #BED_MISS_CONFIRM_CHECKS}. */
-    private int bedMissStreak;
-    /** Ticks left in which the bed check trusts nothing (after a respawn, a world change or a teleport). */
-    private int bedCheckGraceTicks;
-    private Object bedCheckLevel;
-    private Object bedCheckPlayer;
-    private BlockPos bedCheckLastPos;
     private volatile String safetyHaltReason;
     /** A disk reload arrived while a queue ran; {@link #tick} applies it once the run has ended. */
     private boolean reloadPendingAfterRun;
 
     private static final int BED_CHECK_INTERVAL_TICKS = 20;
     private static final int BED_TRUST_RADIUS = 48;
-    /** A bed must read as gone this many checks in a row (one a second) before the bot halts. */
-    private static final int BED_MISS_CONFIRM_CHECKS = 5;
-    /**
-     * After a respawn, a world change or a teleport the client still waits for the chunks around it, and an
-     * unfilled chunk reads as air: no bed verdict for 10 s (a respawn right next to the bed once halted a bot
-     * with "All 7 configured beds are missing").
-     */
-    private static final int BED_CHECK_GRACE_TICKS = 200;
     /** Minutes a supply chest seen without an item is skipped when fetching that item. */
     private static final double EMPTY_CHEST_RECHECK_MIN = 10.0;
 
@@ -112,14 +97,6 @@ public final class GameProjectRuntime implements PriorityScheduler.Env {
         if (halt != null) {
             haltForSafety(halt);
             return;
-        }
-
-        trackBedCheckGrace(mc);
-        if (!running()) {
-            if (++bedCheckTicks >= BED_CHECK_INTERVAL_TICKS) {
-                bedCheckTicks = 0;
-                clearBedHaltIfBedIsBack(mc);
-            }
         }
 
         dev.manhattan.fleet.FleetWorker.instance().tick(this, running() || QueueMod.projectRunnerRunning());
@@ -243,57 +220,14 @@ public final class GameProjectRuntime implements PriorityScheduler.Env {
         out.add(new int[]{p[0], p[1], p[2]});
     }
 
-    /** Starts the bed-check grace period on a respawn (new player object), a new level, death or a teleport. */
-    private void trackBedCheckGrace(Minecraft mc) {
-        BlockPos pos = mc.player.blockPosition();
-        boolean jumped = bedCheckLastPos != null && bedCheckLastPos.distSqr(pos) > 32 * 32;
-        if (mc.player.isDeadOrDying() || mc.level != bedCheckLevel || mc.player != bedCheckPlayer || jumped) {
-            bedCheckGraceTicks = BED_CHECK_GRACE_TICKS;
-            bedMissStreak = 0;
-        } else if (bedCheckGraceTicks > 0) {
-            bedCheckGraceTicks--;
-        }
-        bedCheckLevel = mc.level;
-        bedCheckPlayer = mc.player;
-        bedCheckLastPos = pos;
-    }
-
-    private static boolean isMissingBedHalt(String reason) {
-        return reason != null && (reason.contains("configured beds are missing") || reason.startsWith("Bed missing at"));
-    }
-
-    /** A missing-bed halt clears itself once a configured bed is seen again (loaded, nearby, really a bed). */
-    private void clearBedHaltIfBedIsBack(Minecraft mc) {
-        if (!isMissingBedHalt(safetyHaltReason) || bedCheckGraceTicks > 0) return;
-        if (mc.level.dimension() != Level.OVERWORLD) return;
-        for (int[] b : resolveAllBedPositions()) {
-            BlockPos bp = new BlockPos(b[0], b[1], b[2]);
-            if (!mc.level.hasChunkAt(bp)) continue;
-            if (bp.distSqr(mc.player.blockPosition()) > (long) BED_TRUST_RADIUS * BED_TRUST_RADIUS) continue;
-            if (mc.level.getBlockState(bp).getBlock() instanceof net.minecraft.world.level.block.BedBlock) {
-                QueueMod.projectLog("The bed at " + bp.toShortString() + " is there after all - cleared the missing-bed halt.");
-                safetyHaltReason = null;
-                bedMissStreak = 0;
-                dev.manhattan.fleet.FleetClient.instance().clearSafetyHalt();
-                return;
-            }
-        }
-    }
-
     private boolean checkAssignedBedMissing(Minecraft mc) {
-        if (bedCheckGraceTicks > 0 || mc.player.isDeadOrDying()) return false;
         if (mc.level.dimension() != Level.OVERWORLD) return false;
         int[] bed = resolveActiveBedPos();
         if (bed == null || bed.length < 3) return false;
         BlockPos bedPos = new BlockPos(bed[0], bed[1], bed[2]);
-        if (!mc.level.hasChunkAt(bedPos)
-                || bedPos.distSqr(mc.player.blockPosition()) > (long) BED_TRUST_RADIUS * BED_TRUST_RADIUS
-                || mc.level.getBlockState(bedPos).getBlock() instanceof net.minecraft.world.level.block.BedBlock) {
-            bedMissStreak = 0;
-            return false;
-        }
-        if (++bedMissStreak < BED_MISS_CONFIRM_CHECKS) return false;
-        bedMissStreak = 0;
+        if (!mc.level.hasChunkAt(bedPos)) return false;
+        if (bedPos.distSqr(mc.player.blockPosition()) > (long) BED_TRUST_RADIUS * BED_TRUST_RADIUS) return false;
+        if (mc.level.getBlockState(bedPos).getBlock() instanceof net.minecraft.world.level.block.BedBlock) return false;
 
         // Check backup beds before halting: if another configured bed is present (or unloaded), fail over to it.
         List<int[]> allBeds = resolveAllBedPositions();
@@ -1095,7 +1029,7 @@ public final class GameProjectRuntime implements PriorityScheduler.Env {
 
         List<Supplier<PriorityScheduler.ActionHandle>> stepFactories = new ArrayList<>();
         boolean hasDump = plan.steps().contains(LogisticsPlanner.StepKind.DUMP_EXCESS)
-                && proj.places.dumpChest != null
+                && proj.places.hasAnyDumpStorage()
                 && QueueMod.hasItemsToDump();
         boolean hasRestock = plan.steps().contains(LogisticsPlanner.StepKind.RESTOCK_TOOLS_FOOD) && proj.places.hasAnyToolSupply();
         boolean hasReturn = plan.steps().contains(LogisticsPlanner.StepKind.RETURN_WORN)
@@ -1110,8 +1044,7 @@ public final class GameProjectRuntime implements PriorityScheduler.Env {
                     dev.survivalkit.Api::stopRestocking));
         }
         if (hasDump) {
-            BlockPos dumpPos = toBlockPos(proj.places.dumpChest);
-            stepFactories.add(() -> QueueMod.projectCreateDumpHandle(dumpPos));
+            stepFactories.add(() -> dumpChainHandle(proj));
         }
         if (hasRestock) {
             stepFactories.add(() -> QueueMod.projectCreateFeatureHandle(
@@ -1239,7 +1172,7 @@ public final class GameProjectRuntime implements PriorityScheduler.Env {
                         "Base trip incomplete (streak " + baseTripFailStreak + ", backoff " + (baseTripCooldownTicks / 20) + "s)");
                 List<String> reasons = new ArrayList<>();
                 if (err != null) reasons.add("error: " + err);
-                if (dumpStuck) reasons.add("dump full");
+                if (dumpStuck) reasons.add(lastDumpChainSize > 1 ? "all " + lastDumpChainSize + " dump chests full" : "dump full");
                 if (returnStuck) reasons.add("return full");
                 if (restockStuck) reasons.add("restock short");
                 if (fetchStuck) reasons.add("materials short/empty");
@@ -1266,7 +1199,7 @@ public final class GameProjectRuntime implements PriorityScheduler.Env {
             case FLOOD -> startFloodTask(task);
             case DRAIN -> startDrainTask(task);
             case MINE -> startMineTask(task);
-            case DUMP -> QueueMod.projectCreateDumpHandle(toBlockPos(proj.places.dumpChest));
+            case DUMP -> proj.places.hasAnyDumpStorage() ? dumpChainHandle(proj) : QueueMod.projectCreateDumpHandle(null);
             case RESTOCK -> startRestockTask(proj);
             case SCRIPT -> startScriptTask(proj, task);
         };
@@ -1420,7 +1353,7 @@ public final class GameProjectRuntime implements PriorityScheduler.Env {
         PriorityScheduler.ActionHandle mainHandle = QueueMod.projectCreateClearAreaHandle(task.layers, boxes, task.id);
         // Fleet workers exit ChunkRunner between layers/jobs; P3_LOGISTICS handles dumping when inventory fills up,
         // so skip per-exit dumpAfter to avoid pointless 300-block round trips to base with a nearly-empty inventory.
-        boolean runDumpAfter = task.dumpAfter && proj.places.dumpChest != null
+        boolean runDumpAfter = task.dumpAfter && proj.places.hasAnyDumpStorage()
                 && !dev.manhattan.fleet.FleetClient.instance().isWorkerActive();
         if (!task.collectScaffoldAfter && !task.pickupAfter && !runDumpAfter) {
             return mainHandle;
@@ -1434,8 +1367,7 @@ public final class GameProjectRuntime implements PriorityScheduler.Env {
             steps.add(QueueMod::projectCreatePickupHandle);
         }
         if (runDumpAfter) {
-            BlockPos dumpPos = toBlockPos(proj.places.dumpChest);
-            steps.add(() -> QueueMod.projectCreateDumpHandle(dumpPos));
+            steps.add(() -> dumpChainHandle(proj));
         }
         return new SequentialHandle(steps, mainHandle::remainingWork, null);
     }
@@ -1513,6 +1445,8 @@ public final class GameProjectRuntime implements PriorityScheduler.Env {
         places.put("return_chest", proj.places.returnChest);
         places.put("return_chests", proj.places.allReturnChests());
         places.put("dump_chest", proj.places.dumpChest);
+        places.put("dump_chests", proj.places.allDumpChests());
+        places.put("dump_areas", proj.places.allDumpAreas());
         places.put("scaffold_chest", proj.places.scaffoldChest);
         places.put("scaffold_chests", proj.places.allScaffoldChests());
         places.put("material_chests", new ArrayList<>(proj.places.materialChests));
@@ -1969,6 +1903,68 @@ public final class GameProjectRuntime implements PriorityScheduler.Env {
     }
 
     /** Wraps a single container fetch step so a removed/missing shulker or chest skips cleanly to the next container. */
+    /**
+     * The project's dump chests after {@code first}, when {@code first} is one of them (empty otherwise): a script's
+     * dump(dump_chest) goes on into the project's overflow chests when that one is full.
+     */
+    public List<BlockPos> dumpOverflowAfter(BlockPos first) {
+        Project proj = currentExecutionProject();
+        if (proj == null || first == null) return List.of();
+        proj.ensureInitialized();
+        if (!proj.places.hasAnyDumpStorage()) return List.of();
+        Minecraft mc = Minecraft.getInstance();
+        List<BlockPos> all = dev.survivalkit.Api.scanStorageAreas(mc != null ? mc.level : null,
+                proj.places.allDumpChests(), proj.places.allDumpAreas());
+        int i = all.indexOf(first);
+        return i < 0 ? List.of() : new ArrayList<>(all.subList(i + 1, all.size()));
+    }
+
+    /** Dump chests found full lately, with when to try them again: a full chest is not walked to on every trip. */
+    private final Map<BlockPos, Long> dumpFullUntil = new java.util.HashMap<>();
+    private static final long DUMP_FULL_RECHECK_MS = 10 * 60_000L;
+    private int lastDumpChainSize;
+
+    /**
+     * Dumps the inventory into the project's dump chests in order (dump chest, extra dump chests, chests in the dump
+     * areas; with a shared dump/return chest also the return overflow), going on to the next one while items are left.
+     * Chests found full in the last 10 minutes are skipped, unless every one of them is.
+     */
+    private PriorityScheduler.ActionHandle dumpChainHandle(Project proj) {
+        Minecraft mc = Minecraft.getInstance();
+        Level level = mc != null ? mc.level : null;
+        List<BlockPos> all = dev.survivalkit.Api.scanStorageAreas(level, proj.places.allDumpChests(), proj.places.allDumpAreas());
+        lastDumpChainSize = all.size();
+        if (all.isEmpty()) return QueueMod.projectCreateDumpHandle(null);
+        long now = System.currentTimeMillis();
+        List<BlockPos> chain = new ArrayList<>();
+        for (BlockPos c : all) {
+            Long until = dumpFullUntil.get(c);
+            if (until == null || until < now) chain.add(c);
+        }
+        if (chain.isEmpty()) {   // all of them were full lately: look again (someone may have emptied one)
+            dumpFullUntil.clear();
+            chain.addAll(all);
+        }
+        List<Supplier<PriorityScheduler.ActionHandle>> steps = new ArrayList<>();
+        for (int i = 0; i < chain.size(); i++) {
+            final BlockPos c = chain.get(i);
+            final BlockPos prev = i > 0 ? chain.get(i - 1) : null;
+            steps.add(() -> {
+                if (!QueueMod.hasItemsToDump()) return null;
+                if (prev != null) dumpFullUntil.put(prev, System.currentTimeMillis() + DUMP_FULL_RECHECK_MS);
+                return bestEffort(QueueMod.projectCreateDumpHandle(c));
+            });
+        }
+        final BlockPos last = chain.get(chain.size() - 1);
+        return new SequentialHandle(steps, null, err -> {
+            if (QueueMod.hasItemsToDump() && inventoryView().freeSlots() < proj.survival.dumpFreeSlotsBelow) {
+                dumpFullUntil.put(last, System.currentTimeMillis() + DUMP_FULL_RECHECK_MS);
+                if (lastDumpChainSize > 1) QueueMod.projectLog("PROBLEM: all " + lastDumpChainSize
+                        + " dump chests are full. Empty one or add more (Extra Dump Chests / Dump Chest Areas).");
+            }
+        });
+    }
+
     private static PriorityScheduler.ActionHandle bestEffort(PriorityScheduler.ActionHandle delegate) {
         if (delegate == null) return null;
         return new PriorityScheduler.ActionHandle() {

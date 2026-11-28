@@ -39,6 +39,20 @@ The queue scales on the fly; nothing has to be resubmitted (needs fleet server 0
 Server admins can do the same from the console: `/fleet workers`, `/fleet scale <jobId> <maxBots>`,
 `/fleet add <jobId> <bot>`, `/fleet remove <jobId> <bot>`, `/fleet hold <bot>`, `/fleet unhold <bot>`.
 
+## When chunks fail
+
+A job ends **DONE** once every chunk is done or failed. The Server Job Queue shows such a job as
+**DONE, N failed**, with the reasons grouped (fleet server 0.2.3+), for example
+`12x 40 left next to water or lava (fill the water, then retry the failed chunks)`.
+
+- A chunk fails after 3 tries that did not finish it (`maxChunkRetries` in `config/manhattan-fleet.json`). A run
+  that ends with an error only counts as one try (Manhattan 2.16.12+; before, it failed the chunk at once, so a
+  schematic job could end "DONE" with most placements never built).
+- `clear_area` seals water and lava next to the blocks it mines when it may place blocks and carries junk
+  (cobblestone, dirt, ...). A chunk whose leftovers all touch water or lava is no longer reported done.
+- **Retry failed chunks** under the job (or `/fleet retry <jobId>` on the console) puts the failed chunks back in
+  the queue with fresh tries; a DONE job becomes active again. Fix what the reasons say first.
+
 ## What the fleet guarantees
 
 - **A chunk is finished once.** Every lease carries an *epoch*. When a worker's lease runs out (no heartbeat for

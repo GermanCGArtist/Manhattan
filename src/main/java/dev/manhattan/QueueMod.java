@@ -1634,6 +1634,10 @@ public class QueueMod implements ClientModInitializer {
                     Minecraft mc = Minecraft.getInstance();
                     return mc == null || mc.level == null ? 0 : ClearProcess.countSolid(mc.level, clippedBoxes);
                 }
+                @Override public String unfinishedReason(ChunkGrid.ColumnBox chunk, List<int[]> clippedBoxes) {
+                    Minecraft mc = Minecraft.getInstance();
+                    return mc == null || mc.level == null ? null : ClearProcess.wetReason(mc.level, clippedBoxes);
+                }
             }, cs, ChunkGrid.OrderStrategy.parse(cfg.chunkOrder)).withGeometry(csy, cfg.chunkGap).withTaskPrefix(taskId);
             attachFleetLease((ChunkRunner) act);
         } else {

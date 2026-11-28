@@ -55,6 +55,15 @@ public class ChunkRunner extends Actions.Action {
         Actions.Action createChunkAction(ChunkGrid.ColumnBox chunk, List<int[]> clippedBoxes);
         int countRemaining(ChunkGrid.ColumnBox chunk, List<int[]> clippedBoxes);
 
+        /**
+         * What is still unfinished but not worth another go by this bot right now (clear_area: blocks next to water or
+         * lava, which it leaves so nothing floods), with why; null when nothing. A fleet chunk with such leftovers is
+         * not reported DONE, so the job does not end with them standing and someone can retry it once the water is gone.
+         */
+        default String unfinishedReason(ChunkGrid.ColumnBox chunk, List<int[]> clippedBoxes) {
+            return null;
+        }
+
         default Map<String, Integer> requiredItems(ChunkGrid.ColumnBox chunk, List<int[]> clippedBoxes) {
             return Map.of();
         }
@@ -376,8 +385,13 @@ public class ChunkRunner extends Actions.Action {
             }
             currentLeaseKey = claim.chunkKey();
             if (nothingToDo(next)) {
-                tickOffEmpty(next);
-                leaseProvider.reportChunk(currentLeaseKey, "DONE", "already empty");
+                String unfinished = workload.unfinishedReason(next, clippedByChunk.getOrDefault(next.index(), List.of()));
+                if (unfinished == null) {
+                    tickOffEmpty(next);
+                    leaseProvider.reportChunk(currentLeaseKey, "DONE", "already empty");
+                } else {
+                    leaseProvider.reportChunk(currentLeaseKey, "DEFERRED", unfinished);
+                }
                 currentLeaseKey = null;
                 return;
             }
@@ -675,7 +689,8 @@ public class ChunkRunner extends Actions.Action {
             if (rem == 0 && !allMcChunksLoaded(finishedChunk)) {
                 leaseProvider.reportChunk(leaseKey, "DEFERRED", "chunk not loaded");
             } else if (rem == 0) {
-                leaseProvider.reportChunk(leaseKey, "DONE", "");
+                String unfinished = workload.unfinishedReason(finishedChunk, finishedClipped);
+                leaseProvider.reportChunk(leaseKey, unfinished == null ? "DONE" : "DEFERRED", unfinished == null ? "" : unfinished);
             } else {
                 leaseProvider.reportChunk(leaseKey, "DEFERRED", rem + " left");
             }

@@ -187,10 +187,10 @@
         }
       },
       {
-        "local_path": "../manhattan-fleet-server/build/libs/manhattan-fleet-server-0.2.0.jar"
+        "local_path": "../manhattan-fleet-server/build/libs/manhattan-fleet-server-0.2.3.jar"
       },
       {
-        "local_path": "../manhattan-fleet-server/build/libs/manhattan-fleet-benchbridge-0.2.0.jar"
+        "local_path": "../manhattan-fleet-server/build/libs/manhattan-fleet-benchbridge-0.2.3.jar"
       }
     ],
     "online_mode": false,

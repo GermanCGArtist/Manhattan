@@ -752,6 +752,7 @@ public final class WorldOverlay {
             case "build" -> COL_AREA_BUILD;
             case "supply_area" -> COL_TOOL_CHEST;
             case "return_area" -> COL_RETURN_CHEST;
+            case "dump_area" -> COL_DUMP_CHEST;
             case "material_area" -> COL_MATERIAL_CHEST;
             case "scaffold_area" -> COL_SCAFFOLD_CHEST;
             default -> COL_AREA_CUSTOM;
@@ -910,6 +911,11 @@ public final class WorldOverlay {
             }
         }
         addPoint(acc, pl.dumpChest, "Dump Chest", Category.CHEST, Role.DUMP_CHEST);
+        if (pl.extraDumpChests != null) {
+            for (int i = 0; i < pl.extraDumpChests.size(); i++) {
+                addPoint(acc, pl.extraDumpChests.get(i), "Dump Chest #" + (i + 2), Category.CHEST, Role.DUMP_CHEST);
+            }
+        }
         addPoint(acc, pl.scaffoldChest, "Scaffold Chest", Category.CHEST, Role.SCAFFOLD_CHEST);
         if (pl.extraScaffoldChests != null) {
             for (int i = 0; i < pl.extraScaffoldChests.size(); i++) {
@@ -992,6 +998,7 @@ public final class WorldOverlay {
         if (p == null || p.places == null) return;
         addStorageAreaList(dedup, p.places.supplyAreas, "Supply Area", "supply_area");
         addStorageAreaList(dedup, p.places.returnAreas, "Return Area", "return_area");
+        addStorageAreaList(dedup, p.places.dumpAreas, "Dump Area", "dump_area");
         addStorageAreaList(dedup, p.places.materialAreas, "Build Supply Area", "material_area");
         addStorageAreaList(dedup, p.places.scaffoldAreas, "Scaffolding Area", "scaffold_area");
     }
