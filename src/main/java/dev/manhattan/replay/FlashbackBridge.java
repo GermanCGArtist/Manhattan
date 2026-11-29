@@ -23,7 +23,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 /**
- * Pure soft-reflection bridge over {@code com.moulberry.flashback.*} (Flashback 0.43.6 / MC 26.3).
+ * Pure soft-reflection bridge over {@code com.moulberry.flashback.*} (Flashback 0.43.6–0.50.0 / MC 26.3).
  *
  * <p>Has zero compile-time dependency on Flashback and degrades cleanly to a safe no-op
  * when Flashback is absent or running offline in unit tests.
