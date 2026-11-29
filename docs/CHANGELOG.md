@@ -2,6 +2,9 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## 2.16.16 – Crisp 16:9 in-world clip preview screenshots (2026-11-29)
+- New: `ReplayRecorderService` captures a crisp 384 px-wide widescreen `.preview.png` beside each clip after 3 s (60 ticks) cleanly in-world with no modal screen open (avoiding Flashback's blurry 64x64 "Loading terrain..." screenshot at tick 20).
+
 ## 2.16.15 – Hidden/background bots never steal the mouse (2026-11-29)
 Fixed Minecraft 26.3 hidden/background bot windows launched through ModsUndBots hijacking or warping the OS cursor:
 - Fixed: `WindowFocusInitMixin` syncs Minecraft's `Window.focused` field from actual `SDL_WINDOW_INPUT_FOCUS` on window creation instead of leaving it hardcoded `true` when launched with `SDL_WINDOW_ACTIVATE_WHEN_SHOWN=0`.

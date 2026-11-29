@@ -2,11 +2,13 @@ package dev.manhattan.replay;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.mojang.blaze3d.platform.NativeImage;
 import dev.manhattan.QueueMod;
 import dev.manhattan.fleet.FleetClient;
 import dev.manhattan.fleet.FleetProtocol;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.Screenshot;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -21,6 +23,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 
 /**
@@ -160,8 +163,11 @@ public final class ReplayRecorderService {
         final Path zipPath;
         final Path sidecarPath;
         final Path inProgressPath;
+        final Path previewPath;
         final String flashbackTempDir;
         long lastSampleMs;
+        int inWorldNoScreenTicks = 0;
+        boolean previewRequested = false;
         final List<int[]> chunksWorked = new ArrayList<>();
         final Set<Long> seenChunks = new HashSet<>();
         final List<PathSample> pathSamples = new ArrayList<>();
@@ -192,6 +198,7 @@ public final class ReplayRecorderService {
             this.zipPath = rawDir.resolve(clipStem + ".zip");
             this.sidecarPath = rawDir.resolve(clipStem + ".manhattan-clip.json");
             this.inProgressPath = rawDir.resolve(clipStem + ".inprogress.manhattan-clip.json");
+            this.previewPath = rawDir.resolve(clipStem + ".preview.png");
             this.flashbackTempDir = flashbackTempDir;
             this.lastSampleMs = startUtcMs - PATH_SAMPLE_INTERVAL_MS;
         }
@@ -250,9 +257,84 @@ public final class ReplayRecorderService {
         }
     }
 
+    private static final int PREVIEW_MAX_WIDTH = 384;
+    private static final int PREVIEW_SETTLE_TICKS = 60;
+
     public synchronized void tick(Minecraft mc) {
         TickContext ctx = buildTickContext(mc);
         tickState(ctx);
+        maybeCapturePreview(mc, false);
+    }
+
+    private void maybeCapturePreview(Minecraft mc, boolean forceIfReady) {
+        ActiveSegment seg = active;
+        if (seg == null || seg.previewRequested || mc == null || mc.level == null
+                || mc.player == null || mc.gui == null || mc.gameRenderer == null) {
+            return;
+        }
+        if (mc.gui.screen() != null) {
+            seg.inWorldNoScreenTicks = 0;
+            return;
+        }
+        seg.inWorldNoScreenTicks++;
+        if (!forceIfReady && seg.inWorldNoScreenTicks < PREVIEW_SETTLE_TICKS) {
+            return;
+        }
+        seg.previewRequested = true;
+        final Path outPath = seg.previewPath;
+        try {
+            var rt = mc.gameRenderer.mainRenderTarget();
+            if (rt != null) {
+                Screenshot.takeScreenshot(rt, img -> writeScaledPreviewAsync(img, outPath));
+            }
+        } catch (Throwable t) {
+            LOG.debug("[Replay] Failed to capture clip preview screenshot: {}", t.toString());
+        }
+    }
+
+    private static void writeScaledPreviewAsync(NativeImage src, Path outPath) {
+        if (src == null) return;
+        CompletableFuture.runAsync(() -> {
+            NativeImage scaled = null;
+            try {
+                int srcW = src.getWidth();
+                int srcH = src.getHeight();
+                if (srcW <= 0 || srcH <= 0) return;
+                int dstW = Math.min(PREVIEW_MAX_WIDTH, srcW);
+                int dstH = Math.max(1, (int) Math.round(srcH * (dstW / (double) srcW)));
+                NativeImage target;
+                if (dstW == srcW && dstH == srcH) {
+                    target = src;
+                } else {
+                    scaled = new NativeImage(dstW, dstH, false);
+                    for (int y = 0; y < dstH; y++) {
+                        int sy = Math.min(srcH - 1, (int) ((y * (long) srcH) / dstH));
+                        for (int x = 0; x < dstW; x++) {
+                            int sx = Math.min(srcW - 1, (int) ((x * (long) srcW) / dstW));
+                            scaled.setPixel(x, y, src.getPixel(sx, sy));
+                        }
+                    }
+                    target = scaled;
+                }
+                if (outPath.getParent() != null) {
+                    Files.createDirectories(outPath.getParent());
+                }
+                Path tmp = outPath.resolveSibling(outPath.getFileName().toString() + ".tmp");
+                target.writeToFile(tmp);
+                try {
+                    Files.move(tmp, outPath, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                } catch (AtomicMoveNotSupportedException ignored) {
+                    Files.move(tmp, outPath, StandardCopyOption.REPLACE_EXISTING);
+                }
+            } catch (Throwable t) {
+                LOG.debug("[Replay] Failed to write preview PNG {}: {}", outPath, t.toString());
+            } finally {
+                if (scaled != null) {
+                    try { scaled.close(); } catch (Throwable ignored) {}
+                }
+                try { src.close(); } catch (Throwable ignored) {}
+            }
+        });
     }
 
     public synchronized void tickState(TickContext ctx) {
