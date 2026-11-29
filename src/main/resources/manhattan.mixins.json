@@ -3,6 +3,8 @@
   "package": "dev.manhattan.mixin",
   "compatibilityLevel": "JAVA_25",
   "client": [
+    "WindowFocusInitMixin",
+    "MouseHandlerGuardMixin"
   ],
   "injectors": {
     "defaultRequire": 1

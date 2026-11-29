@@ -339,7 +339,9 @@ public final class ImGuiManager {
         focused = false;
         unfocusRequested = true;
         Minecraft mc = Minecraft.getInstance();
-        if (mc != null && mc.gui.screen() == null && mc.level != null && !"true".equals(System.getProperty("manhattan.tests"))) {
+        if (mc != null && mc.gui.screen() == null && mc.level != null
+                && !"true".equals(System.getProperty("manhattan.tests"))
+                && !BotWindowGuard.shouldBlockMouseGrab(mc)) {
             mc.mouseHandler.grabMouse();
         }
         if (mc != null && mc.getWindow() != null) updateViewportMetrics(mc.getWindow());

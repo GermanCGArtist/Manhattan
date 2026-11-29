@@ -35,6 +35,7 @@ public final class FleetClientTest {
         testChestStockUnreserved();
         testSupplyRank();
         testLargeJobCompressionAndChunking();
+        testBotWindowGuard();
         System.out.println("FleetClientTest: ALL " + passed + " tests passed.");
     }
 
@@ -336,6 +337,22 @@ public final class FleetClientTest {
         } catch (java.io.IOException e) {
             throw new AssertionError(e);
         }
+        passed++;
+    }
+
+    private static void testBotWindowGuard() {
+        assertTrue(!BotWindowGuard.shouldBlockMouseGrab(false, false, false, false, true),
+                "Normal focused player allows mouse grab");
+        assertTrue(!BotWindowGuard.shouldBlockMouseGrab(false, false, true, false, true),
+                "Visible player launched via ModsUndBots allows mouse grab when focused");
+        assertTrue(BotWindowGuard.shouldBlockMouseGrab(false, false, false, false, false),
+                "Unfocused window blocks mouse grab");
+        assertTrue(BotWindowGuard.shouldBlockMouseGrab(false, true, true, false, true),
+                "Hidden window blocks mouse grab even if Window reports focused");
+        assertTrue(BotWindowGuard.shouldBlockMouseGrab(true, false, true, false, true),
+                "Explicit noMouseGrab flag blocks mouse grab");
+        assertTrue(BotWindowGuard.shouldBlockMouseGrab(false, false, true, true, true),
+                "ModsUndBots Worker-mode bot blocks mouse grab");
         passed++;
     }
 

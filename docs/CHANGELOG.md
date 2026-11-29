@@ -2,6 +2,11 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## 2.16.15 – Hidden/background bots never steal the mouse (2026-11-29)
+Fixed Minecraft 26.3 hidden/background bot windows launched through ModsUndBots hijacking or warping the OS cursor:
+- Fixed: `WindowFocusInitMixin` syncs Minecraft's `Window.focused` field from actual `SDL_WINDOW_INPUT_FOCUS` on window creation instead of leaving it hardcoded `true` when launched with `SDL_WINDOW_ACTIVATE_WHEN_SHOWN=0`.
+- Fixed: `MouseHandlerGuardMixin` and `BotWindowGuard` (plus `ImGuiManager.closeShell()`) block `MouseHandler.grabMouse()` and suppress OS cursor warping on `releaseMouse()` whenever the window is unfocused, marked hidden/no-grab (`-Dmodsundbots.hiddenWindow=true` / `-Dmodsundbots.noMouseGrab=true`), or running as a ModsUndBots Worker-mode bot.
+
 ## 2.16.14 – BuildTools and LoadChest stay off in Editor mode too (2026-11-29)
 Found on the AFK server right after 2.16.13: swimming by hand through a water tube, BuildTools' air escape
 ("Running out of air - swimming up") took over, could not get up, and the player drowned.
