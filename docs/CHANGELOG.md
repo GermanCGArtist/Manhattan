@@ -2,6 +2,15 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## 2.16.14 – BuildTools and LoadChest stay off in Editor mode too (2026-11-29)
+Found on the AFK server right after 2.16.13: swimming by hand through a water tube, BuildTools' air escape
+("Running out of air - swimming up") took over, could not get up, and the player drowned.
+- Fixed: the Editor-mode gate from 2.16.13 only covered SurvivalKit. BuildTools (drain, fill, air escape,
+  scaffold) and LoadChest (chest trips, pickups) now also stay off in Fleet **Editor** mode unless a script runs,
+  and let go if busy. A terminator started by hand with `/buildtools terminator` keeps going.
+- Fixed: in every mode, the air escape only steps in while a script or an engine task runs, never while you swim
+  by hand.
+
 ## 2.16.13 – survival tools stay off in Editor mode (2026-11-29)
 Found on the AFK server: a survival tool took over the player in Editor mode and got them killed.
 - Fixed: in Fleet **Editor** mode, eating, defence, sleeping, restocking and death recovery now stay off unless a

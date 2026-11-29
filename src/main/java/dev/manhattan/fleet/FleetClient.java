@@ -60,6 +60,18 @@ public final class FleetClient {
         return INSTANCE;
     }
 
+    /**
+     * Fleet Editor mode with no script running: the player drives by hand, so no helper
+     * (SurvivalKit, BuildTools, LoadChest) may take over the body.
+     */
+    public static boolean editorHandsOff() {
+        try {
+            return INSTANCE.mode == FleetMode.EDITOR && !dev.midtown.api.RuntimeBus.isScriptActive();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     private boolean initialized;
     private boolean serverConnected;
     private boolean editorAllowed;

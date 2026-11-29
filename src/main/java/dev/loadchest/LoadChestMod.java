@@ -517,11 +517,12 @@ public class LoadChestMod implements ClientModInitializer {
         LocalPlayer p = mc.player;
         if (p == null || mc.level == null || mc.gameMode == null) { state = State.IDLE; return; }
 
-        if (PauseWatch.isPaused()) {   // #pause: no chest trips, no pickups
+        boolean handsOff = dev.manhattan.fleet.FleetClient.editorHandsOff();
+        if (PauseWatch.isPaused() || handsOff) {   // #pause or Editor mode without a script: no chest trips, no pickups
             pickupProcess.releaseDirectWalk(mc);
             if (state != State.IDLE) {
                 if (p.containerMenu != p.inventoryMenu) p.closeContainer();
-                stop("Paused - chest trip cancelled.");
+                stop(handsOff ? "Editor mode - chest trip cancelled." : "Paused - chest trip cancelled.");
             }
             return;
         }

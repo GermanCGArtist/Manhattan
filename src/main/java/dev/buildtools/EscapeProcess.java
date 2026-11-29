@@ -99,7 +99,8 @@ final class EscapeProcess extends Feature {
         if (cooldown > 0) cooldown--;
         if (p.isInWater()) wetRecently = true;
         if (state != State.AIR && p.isUnderWater() && p.getAirSupply() < p.getMaxAirSupply() / 2
-                && !BuildToolsMod.terminator.busy() && !p.isSleeping()) {   // the water fill dives on its own terms
+                && !BuildToolsMod.terminator.busy() && !p.isSleeping()
+                && (Util.baritoneBusy() || dev.midtown.api.RuntimeBus.isScriptActive())) {   // never while swimming by hand   // the water fill dives on its own terms
             if (state == State.ESCAPING) finish();
             state = State.AIR;
             airTicks = 0;

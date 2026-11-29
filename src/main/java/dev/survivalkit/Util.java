@@ -51,12 +51,7 @@ final class Util {
      * (eating, fighting, sleeping, restocking, death recovery) may take over the body.
      */
     static boolean editorIdle() {
-        try {
-            return dev.manhattan.fleet.FleetClient.instance().mode() == dev.manhattan.fleet.FleetMode.EDITOR
-                    && !dev.midtown.api.RuntimeBus.isScriptActive();
-        } catch (Throwable t) {
-            return false;
-        }
+        return dev.manhattan.fleet.FleetClient.editorHandsOff();
     }
 
     static boolean guiOpen(LocalPlayer p) {

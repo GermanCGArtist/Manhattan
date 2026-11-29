@@ -281,10 +281,19 @@ public class BuildToolsMod implements ClientModInitializer {
         if (mc.player == null) { RegionRules.release(); return; }
         if (PauseWatch.isPaused()) return;   // #pause: nothing starts or continues
         try {
-            drain.tick();
-            fill.tick();
-            escape.tick();
-            scaffold.tick();
+            if (dev.manhattan.fleet.FleetClient.editorHandsOff()) {
+                // Editor mode, no script: the player drives by hand. Automatic helpers let go and stay off;
+                // a terminator started by hand with /buildtools terminator keeps going.
+                if (drain.busy()) drain.onLostControl();
+                if (fill.busy()) fill.onLostControl();
+                if (escape.busy()) escape.onLostControl();
+                if (scaffold.busy()) scaffold.onLostControl();
+            } else {
+                drain.tick();
+                fill.tick();
+                escape.tick();
+                scaffold.tick();
+            }
             terminator.tick();
             // a queue line like "/buildtools terminator" waits while this is set
             boolean btBusy = scaffold.busy() || terminator.busy();
