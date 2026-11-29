@@ -132,7 +132,13 @@ tasks.register('safetyGuardTest', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'dev.survivalkit.SafetyGuardTest'
 }
-tasks.named('check') { dependsOn 'langTest', 'parseScripts', 'midtownTest', 'midtownBodyTest', 'midtownPeerTest', 'projectQueueTest', 'telemetryIncidentTest', 'chunkGridTest', 'chunkRunnerTest', 'fleetClientTest', 'worldOverlayTest', 'safetyGuardTest' }
+tasks.register('replayRecorderTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs FlashbackBridge, ReplayRecorderService, and FleetProtocol recording unit tests.'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.manhattan.ReplayRecorderTest'
+}
+tasks.named('check') { dependsOn 'langTest', 'parseScripts', 'midtownTest', 'midtownBodyTest', 'midtownPeerTest', 'projectQueueTest', 'telemetryIncidentTest', 'chunkGridTest', 'chunkRunnerTest', 'fleetClientTest', 'worldOverlayTest', 'safetyGuardTest', 'replayRecorderTest' }
 tasks.named('test') { failOnNoDiscoveredTests = false }   // the tests above are plain programs, not JUnit
 
 java {

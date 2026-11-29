@@ -7,6 +7,8 @@ import dev.manhattan.MapLayers;
 import dev.manhattan.fleet.FleetProtocol.*;
 import dev.manhattan.fleet.wire.FleetWire;
 import dev.manhattan.project.Project;
+import dev.manhattan.replay.FlashbackBridge;
+import dev.manhattan.replay.ReplayRecorderService;
 import dev.midtown.plan.PeerTraffic;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
@@ -143,7 +145,10 @@ public final class FleetClient {
             client.execute(this::sendHelloIfSupported);
         });
 
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> resetSession());
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            ReplayRecorderService.instance().onDisconnect();
+            resetSession();
+        });
     }
 
     private FleetOutbox outbox() {
@@ -364,6 +369,11 @@ public final class FleetClient {
     // ------------------------------------------------------------------ Editor Actions
 
     public boolean submitProject(Project project, String dimension, AssignmentPolicy policy, List<ChunkSpec> chunks) {
+        return submitProject(project, dimension, policy, chunks, null);
+    }
+
+    public boolean submitProject(Project project, String dimension, AssignmentPolicy policy,
+                                 List<ChunkSpec> chunks, RecordingPolicy recording) {
         if (!isEditorAllowed() || project == null) {
             setNotice("Cannot submit: not connected as authorized Editor.", true);
             return false;
@@ -376,6 +386,9 @@ public final class FleetClient {
         body.addProperty("dimension", dimension != null ? dimension : "minecraft:overworld");
         body.add("assignment", FleetProtocol.GSON.toJsonTree(policy != null ? policy : new AssignmentPolicy()));
         body.add("chunks", FleetProtocol.GSON.toJsonTree(chunks != null ? chunks : List.of()));
+        if (recording != null) {
+            body.add("recording", FleetProtocol.GSON.toJsonTree(recording));
+        }
         body.addProperty("submitId", UUID.randomUUID().toString());
 
         List<int[]> bedPool = new ArrayList<>();
@@ -457,6 +470,59 @@ public final class FleetClient {
         body.addProperty("action", "reassign");
         body.add("assignment", FleetProtocol.GSON.toJsonTree(policy));
         send(FleetWire.JOB_CONTROL, body);
+    }
+
+    public void setJobRecording(String jobId, boolean enabled, int segmentSeconds) {
+        if (!isEditorAllowed() || jobId == null || jobId.isBlank()) return;
+        JsonObject body = new JsonObject();
+        body.addProperty("jobId", jobId);
+        body.addProperty("action", "set_recording");
+        body.addProperty("enabled", enabled);
+        body.addProperty("segmentSeconds", ReplayRecorderService.clampSegmentSeconds(segmentSeconds));
+        send(FleetWire.JOB_CONTROL, body);
+    }
+
+    public void rotateJobRecording(String jobId) {
+        if (!isEditorAllowed() || jobId == null || jobId.isBlank()) return;
+        JsonObject body = new JsonObject();
+        body.addProperty("jobId", jobId);
+        body.addProperty("action", "rotate_recording");
+        send(FleetWire.JOB_CONTROL, body);
+    }
+
+    public void handoffJobRecording(String jobId, String botNameOrNull) {
+        if (!isEditorAllowed() || jobId == null || jobId.isBlank()) return;
+        JsonObject body = new JsonObject();
+        body.addProperty("jobId", jobId);
+        body.addProperty("action", "handoff_recording");
+        if (botNameOrNull != null && !botNameOrNull.isBlank()) {
+            body.addProperty("bot", botNameOrNull.trim());
+        }
+        send(FleetWire.JOB_CONTROL, body);
+    }
+
+    public void sendRecordingStatus(String jobId, String sessionId, String slotId, int segmentSeq,
+                                    String state, int durationTicks, String error) {
+        if (!serverConnected) return;
+        JsonObject body = new JsonObject();
+        body.addProperty("jobId", jobId != null ? jobId : "");
+        body.addProperty("sessionId", sessionId != null ? sessionId : "");
+        body.addProperty("slotId", slotId != null ? slotId : "");
+        body.addProperty("segmentSeq", segmentSeq);
+        body.addProperty("state", state != null ? state : "");
+        body.addProperty("durationTicks", durationTicks);
+        if (error != null && !error.isBlank()) {
+            body.addProperty("error", error);
+        }
+        Runnable task = () -> {
+            if (serverConnected) send(FleetWire.RECORDING_STATUS, body);
+        };
+        Minecraft mc = Minecraft.getInstance();
+        if (mc != null && !mc.isSameThread()) {
+            mc.execute(task);
+        } else {
+            task.run();
+        }
     }
 
     // ------------------------------------------------------------------ Worker Lease API
@@ -780,6 +846,7 @@ public final class FleetClient {
         if (localBed != null && localBed.length == 3) {
             body.add("localBed", FleetProtocol.GSON.toJsonTree(localBed));
         }
+        addRecordingFields(body);
         send(FleetWire.HELLO, body);
     }
 
@@ -812,7 +879,19 @@ public final class FleetClient {
         if (localBed != null && localBed.length == 3) {
             body.add("localBed", FleetProtocol.GSON.toJsonTree(localBed));
         }
+        addRecordingFields(body);
         send(FleetWire.HEARTBEAT, body);
+    }
+
+    private static void addRecordingFields(JsonObject body) {
+        ReplayRecorderService rec = ReplayRecorderService.instance();
+        body.addProperty("hasFlashback", FlashbackBridge.isAvailable());
+        body.addProperty("flashbackVersion", FlashbackBridge.flashbackVersion());
+        body.addProperty("recordingJobId", rec.activeJobId() != null ? rec.activeJobId() : "");
+        body.addProperty("recordingSlotId", rec.activeSlotId() != null ? rec.activeSlotId() : "");
+        body.addProperty("recordingSessionId", rec.activeSessionId() != null ? rec.activeSessionId() : "");
+        body.addProperty("recordingSegmentSeq", rec.activeSegmentSeq());
+        body.addProperty("recordingElapsedSec", rec.elapsedSeconds());
     }
 
     private void handleServerMessage(String rawJson) {
@@ -975,6 +1054,11 @@ public final class FleetClient {
                 String msg = body.has("error") ? body.get("error").getAsString() : "Unknown fleet error";
                 LOG.warn("[Fleet] Server error: {}", msg);
                 setNotice(msg, true);
+            }
+
+            case FleetWire.RECORDING_ORDER -> {
+                RecordingOrder order = FleetProtocol.GSON.fromJson(body, RecordingOrder.class);
+                ReplayRecorderService.instance().handleOrder(order);
             }
 
             default -> {}

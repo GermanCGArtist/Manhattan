@@ -140,6 +140,41 @@ public final class FleetProtocol {
         public String alertSummary;
         public int[] localBed;
         public int[] assignedBed;
+        public boolean hasFlashback;
+        public String flashbackVersion;
+        public String recordingJobId;
+        public String recordingSlotId;
+        public int recordingElapsedSec;
+    }
+
+    public static final class RecordingPolicy {
+        public boolean enabled = false;
+        public int segmentSeconds = 600;
+        public int maxRecorders = 1;
+        public List<String> preferredBots = new ArrayList<>();
+    }
+
+    public static final class ActiveRecorderSummary {
+        public String slotId = "main";
+        public String botUuid;
+        public String botName;
+        public int segmentSeq;
+        public long assignedAtMs;
+        public int elapsedSec;
+        public String state = "ASSIGNED";
+    }
+
+    public static final class RecordingOrder {
+        public String action;
+        public String botUuid;
+        public String botName;
+        public String jobId;
+        public String projectName;
+        public String sessionId;
+        public String slotId;
+        public int segmentSeq;
+        public int segmentSeconds;
+        public String reason;
     }
 
     public static final class JobSummary {
@@ -157,6 +192,10 @@ public final class FleetProtocol {
         public List<String> activeWorkers = new ArrayList<>();
         /** Why chunks failed, most common first ("3x <reason>"); sent by fleet server 0.2.3+. */
         public List<String> failReasons = new ArrayList<>();
+        public boolean recordingEnabled;
+        public int segmentSeconds;
+        public String recordingSessionId;
+        public List<ActiveRecorderSummary> activeRecorders = new ArrayList<>();
     }
 
     public static final class PeerClaim {

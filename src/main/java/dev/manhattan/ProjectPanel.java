@@ -72,6 +72,8 @@ final class ProjectPanel {
     private static final ImInt fleetMaxBots = new ImInt(2);
     private static final ImInt fleetMaxDist = new ImInt(500);
     private static final ImInt fleetPriority = new ImInt(0);
+    private static final ImBoolean fleetRecordReplay = new ImBoolean(false);
+    private static final ImInt fleetRecordSegmentMin = new ImInt(10);
 
     static void render() {
         float s = ImGuiManager.getUiScale();
@@ -1436,6 +1438,32 @@ final class ProjectPanel {
         }
 
         ImGui.spacing();
+        ImGui.checkbox("Record Flashback Replay##fleetRecEnabled", fleetRecordReplay);
+        if (fleetRecordReplay.get()) {
+            ImGui.sameLine(0f, 12f * s);
+            ImGui.setNextItemWidth(76f * s);
+            if (ImGui.inputInt("Segment (min)##fleetRecSegMin", fleetRecordSegmentMin)) {
+                if (fleetRecordSegmentMin.get() < 1) fleetRecordSegmentMin.set(1);
+                if (fleetRecordSegmentMin.get() > 60) fleetRecordSegmentMin.set(60);
+            }
+            dev.manhattan.fleet.FleetProtocol.FleetSnapshot recSnap = fc.snapshot();
+            int fbOnline = 0;
+            int workersOnline = 0;
+            if (recSnap != null && recSnap.bots != null) {
+                for (dev.manhattan.fleet.FleetProtocol.BotInfo b : recSnap.bots) {
+                    if (b != null && b.online && ("WORKER".equalsIgnoreCase(b.mode) || "BOTH".equalsIgnoreCase(b.mode))) {
+                        workersOnline++;
+                        if (b.hasFlashback) fbOnline++;
+                    }
+                }
+            }
+            UiTheme.textColored(fbOnline > 0 ? OK : WARN,
+                    fbOnline > 0
+                            ? "Flashback ready on " + fbOnline + "/" + workersOnline + " online worker(s)."
+                            : "No online workers report Flashback installed yet.");
+        }
+
+        ImGui.spacing();
         List<String> chunkDiags = new ArrayList<>();
         List<dev.manhattan.fleet.FleetProtocol.ChunkSpec> chunks = QueueMod.collectProjectChunkSpecs(active, chunkDiags);
         UiTheme.textColored(chunks.isEmpty() ? WARN : DIM,
@@ -1467,7 +1495,10 @@ final class ProjectPanel {
                     ? mc.level.dimension().identifier().toString()
                     : "minecraft:overworld";
             Project prepared = QueueMod.prepareProjectForFleetSubmit(active);
-            if (fc.submitProject(prepared, dim, pol, chunks)) {
+            dev.manhattan.fleet.FleetProtocol.RecordingPolicy recPol = new dev.manhattan.fleet.FleetProtocol.RecordingPolicy();
+            recPol.enabled = fleetRecordReplay.get();
+            recPol.segmentSeconds = Math.max(1, Math.min(60, fleetRecordSegmentMin.get())) * 60;
+            if (fc.submitProject(prepared, dim, pol, chunks, recPol)) {
                 int schemCount = prepared != null && prepared.embeddedSchematics != null ? prepared.embeddedSchematics.size() : 0;
                 String schemNote = schemCount > 0 ? ", " + schemCount + " embedded schematic(s)" : "";
                 setNotice("Submitted '" + active.name + "' to Fleet Server (" + chunks.size() + " chunks" + schemNote + ").", false);

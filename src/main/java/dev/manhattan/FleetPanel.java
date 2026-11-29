@@ -147,7 +147,12 @@ final class FleetPanel {
                 String tagStr = (bot.tags != null && !bot.tags.isEmpty()) ? " [" + String.join(",", bot.tags) + "]" : "";
                 String workStr = bot.held ? " (HELD)"
                         : (bot.activeJobId != null ? " -> " + bot.activeJobId + " (" + bot.activeChunkKey + ")" : " (" + bot.phase + ")");
-                UiTheme.textColored(col, (bot.online ? "[ON] " : "[OFF] ") + bot.name + " [" + bot.mode + "]" + tagStr + workStr);
+                String fbStr = bot.hasFlashback
+                        ? (bot.recordingJobId != null && !bot.recordingJobId.isBlank()
+                                ? " [FB REC " + bot.recordingJobId + "]"
+                                : " [FB]")
+                        : "";
+                UiTheme.textColored(col, (bot.online ? "[ON] " : "[OFF] ") + bot.name + " [" + bot.mode + "]" + tagStr + fbStr + workStr);
                 if (bot.alertSummary != null && !bot.alertSummary.isBlank()) {
                     UiTheme.textColored(WARN, "   Alert: " + bot.alertSummary);
                 }
@@ -237,6 +242,27 @@ final class FleetPanel {
                 if (job.activeWorkers != null && !job.activeWorkers.isEmpty()) {
                     UiTheme.textColored(DIM, "Workers: " + String.join(", ", job.activeWorkers));
                 }
+                if (job.recordingEnabled || (job.activeRecorders != null && !job.activeRecorders.isEmpty())) {
+                    int segSec = job.segmentSeconds > 0 ? job.segmentSeconds : 600;
+                    if (job.activeRecorders != null && !job.activeRecorders.isEmpty()) {
+                        StringBuilder recText = new StringBuilder("REC: ");
+                        for (int i = 0; i < job.activeRecorders.size(); i++) {
+                            FleetProtocol.ActiveRecorderSummary ar = job.activeRecorders.get(i);
+                            if (i > 0) recText.append(", ");
+                            int em = ar.elapsedSec / 60;
+                            int es = ar.elapsedSec % 60;
+                            int sm = segSec / 60;
+                            recText.append(ar.botName != null ? ar.botName : "?")
+                                    .append(" #").append(ar.segmentSeq)
+                                    .append(String.format(" (%02d:%02d/%02d:00)", em, es, sm));
+                        }
+                        UiTheme.textColored(ERR, recText.toString());
+                    } else if ("ACTIVE".equals(job.status)) {
+                        UiTheme.textColored(WARN, "REC: enabled (waiting for Flashback worker)");
+                    } else {
+                        UiTheme.textColored(DIM, "REC: enabled (" + (segSec / 60) + "m segments)");
+                    }
+                }
                 if (fc.isEditorAllowed() && ("ACTIVE".equals(job.status) || "PAUSED".equals(job.status))) {
                     drawJobScaling(fc, snap, job, s);
                 }
@@ -256,6 +282,17 @@ final class FleetPanel {
                     }
                     if (!"CANCELLED".equals(job.status) && !"DONE".equals(job.status)) {
                         if (Widgets.button("Cancel", 2)) fc.controlJob(job.jobId, "cancel");
+                        ImGui.sameLine();
+                        int segSec = job.segmentSeconds > 0 ? job.segmentSeconds : 600;
+                        if (Widgets.button(job.recordingEnabled ? "REC OFF" : "REC ON", job.recordingEnabled ? 2 : 0)) {
+                            fc.setJobRecording(job.jobId, !job.recordingEnabled, segSec);
+                        }
+                        if (job.recordingEnabled) {
+                            ImGui.sameLine();
+                            if (Widgets.button("Rotate", 0)) fc.rotateJobRecording(job.jobId);
+                            ImGui.sameLine();
+                            if (Widgets.button("Handoff", 0)) fc.handoffJobRecording(job.jobId, null);
+                        }
                     }
                 }
                 ImGui.spacing();
