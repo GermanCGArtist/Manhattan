@@ -326,6 +326,11 @@ public final class Api {
         return best;
     }
 
+    /** How many of the item the player carries. */
+    public static int carried(net.minecraft.client.player.LocalPlayer p, net.minecraft.world.item.Item item) {
+        return Util.countItem(p, item);
+    }
+
     /** Whether the player may place blocks at all right now (the path engine's allowPlace). */
     public static boolean placeAllowed() {
         return dev.midtown.api.EngineSelector.current().allowPlace();
@@ -335,6 +340,13 @@ public final class Api {
     public static boolean canFillFrom(net.minecraft.world.level.Level level, net.minecraft.client.player.LocalPlayer p,
                                       net.minecraft.world.phys.Vec3 eye, net.minecraft.core.BlockPos cell) {
         return Placer.placeableFrom(level, p, eye, cell);
+    }
+
+    /** As {@link #canFillFrom}, once the block at {@code gone} is broken (it no longer hides the cell). */
+    public static boolean canFillAfterBreak(net.minecraft.world.level.Level level, net.minecraft.client.player.LocalPlayer p,
+                                            net.minecraft.world.phys.Vec3 eye, net.minecraft.core.BlockPos cell,
+                                            net.minecraft.core.BlockPos gone) {
+        return Placer.placeableFrom(level, p, eye, cell, gone);
     }
 
     /** Puts one junk block into one cell the way fill_water does (look, then click). Tick it until it is not 0. */

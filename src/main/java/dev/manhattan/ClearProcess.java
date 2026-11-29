@@ -85,15 +85,24 @@ public final class ClearProcess {
     private Shaft.Spec shaft;                     // the stair shaft of this dig (kept, and carved step by step), or null
     private final List<BlockPos> deferred = new ArrayList<>();   // stops behind a gap, tried again at the end of the pass
     private boolean retryingDeferred, allowBridge;
-    private final Set<BlockPos> shaftStops = new HashSet<>();   // stops on the shaft's steps: stood on exactly, to carve the next step
+    private final Set<BlockPos> shaftStops = new HashSet<>();
+    private final Set<BlockPos> plugStops = new HashSet<>();    // cleanup stops beside a wet block: stood on exactly   // stops on the shaft's steps: stood on exactly, to carve the next step
     private int gapSkipped;
     // sealing: a block next to water or lava gets a junk block put into that fluid cell first, then is mined
     private final dev.buildtools.Api.CellFiller filler = new dev.buildtools.Api.CellFiller();
     private final List<BlockPos> wetInReach = new ArrayList<>();   // wet blocks seen by the last nextBlock()
     private final Set<BlockPos> sealFailed = new HashSet<>();      // fluid cells a block could not be put into
+    private final Set<BlockPos> wetSkipped = new HashSet<>();
+    // a block whose fluid is out of sight behind it (a wall of water): mined first, then the fluid is plugged at once
+    private BlockPos plugAfter;
+    private int cleanupRound;   // leftover passes run so far
+    private int wetLeft;        // wet blocks the last leftover pass found
+    private boolean refilling;                                     // the plug failed: the hole gets a block back
+    private final java.util.Map<BlockPos, BlockPos> plugGaveUp = new java.util.HashMap<>();   // refilled block -> the stand it was tried from      // in skipped only because no seal could be placed from that stop
     private BlockPos sealCell;
     private int sealsHere, sealStop = -1, sealed;
     private static final int MAX_SEALS_PER_STOP = 48;
+    private static final boolean SEAL_DEBUG = Boolean.getBoolean("manhattan.sealDebug") || System.getenv("MANHATTAN_SEAL_DEBUG") != null;
 
     // where the time goes
     private int broken, tBreak, tWalk, tTravel, tPick, tOther, nearFluid;
@@ -159,9 +168,15 @@ public final class ClearProcess {
         feetY = Math.max(yBottom, yTop - (pass - 1));
         lastPass = feetY == yBottom;
         leftoverCleanupPass = false;
+        cleanupRound = 0;
+        wetLeft = 0;
         scaffoldCleanupPass = false;
         skipped.clear();
         sealFailed.clear();
+        wetSkipped.clear();
+        plugAfter = null;
+        refilling = false;
+        plugGaveUp.clear();
         sealed = 0;
         ignoredItems.clear();
         gapSkipped = 0;
@@ -291,6 +306,8 @@ public final class ClearProcess {
                 BlockPos stand = surfaceStand(level, c[0], c[1], b[4] + 4, b[1] - 2);
                 if (stand == null) continue;
                 double d = feet.distSqr(stand);
+                // a stair dug through the wall that holds water or lava back floods the dig: other edges first
+                if (wetColumn(level, c[0], c[1], feet.getY(), stand.getY() + 1)) d += 1e6;
                 if (d < bestD) {
                     bestD = d;
                     best = stand;
@@ -308,6 +325,17 @@ public final class ClearProcess {
         stateTicks = 0;
         midtownTraveling = false;
         return true;
+    }
+
+    /** Fluid in or right beside column (x, z) between y0 and y1. */
+    private static boolean wetColumn(Level level, int x, int z, int y0, int y1) {
+        for (int y = y0; y <= y1; y++) {
+            BlockPos at = new BlockPos(x, y, z);
+            if (!level.getFluidState(at).isEmpty()) return true;
+            for (Direction d : Direction.Plane.HORIZONTAL)
+                if (!level.getFluidState(at.relative(d)).isEmpty()) return true;
+        }
+        return false;
     }
 
     /** The highest spot to stand in column (x, z) between yHigh and yLow: solid below, two free above. */
@@ -348,6 +376,7 @@ public final class ClearProcess {
         retryingDeferred = false;
         allowBridge = false;
         shaftStops.clear();
+        plugStops.clear();
         addShaftStops();
         for (int[] b : boxes) {
             if (feetY < b[1] || feetY > b[4] + pass) continue;
@@ -487,15 +516,38 @@ public final class ClearProcess {
     private void addLeftoverCleanupStops(Level level) {
         final double reach = 4.4;
         final double reachSq = reach * reach;
+        // blocks beside water or lava that could not be sealed or plugged from their lane stop: another try from
+        // right next to them, where the fluid behind can be seen through the hole once the block is mined
+        LocalPlayer pl = Minecraft.getInstance().player;
+        if (pl != null && dev.buildtools.Api.placeAllowed() && dev.buildtools.Api.sealBlock(pl) != null) {
+            for (BlockPos w : wetSkipped) if (skipped.remove(w)) nearFluid--;
+            for (BlockPos w : plugGaveUp.keySet()) if (skipped.remove(w)) nearFluid--;   // once more, from right beside it
+            sealFailed.clear();   // a fluid cell out of sight from a lane stop may be in sight from beside the block
+            wetSkipped.clear();
+        }
+        if (SEAL_DEBUG) System.out.println("[seal] cleanup junk=" + (pl == null ? null : dev.buildtools.Api.sealBlock(pl)) + " skipped=" + skipped.size() + " feetY=" + feetY);
+        final double nearSq = 2.6 * 2.6;
+        wetLeft = 0;
         List<BlockPos> validStops = new ArrayList<>();
+        List<BlockPos> wetStops = new ArrayList<>();
         for (int[] b : boxes) {
             for (int y = b[4]; y >= b[1]; y--) {
                 for (int x = b[0]; x <= b[3]; x++) {
                     for (int z = b[2]; z <= b[5]; z++) {
                         BlockPos pos = new BlockPos(x, y, z);
+                        if (SEAL_DEBUG && nextToFluid(level, pos)) System.out.println("[seal] cleanup cell " + pos.toShortString() + " wanted=" + wanted(level, pos) + " skipWet=" + skipWet(level, pos) + " stand=" + findStand(level, pos, 2.6 * 2.6));
                         if (!level.hasChunkAt(pos) || !wanted(level, pos) || skipWet(level, pos)) continue;
-                        if (coveredByStop(validStops, pos, reachSq)) continue;
-                        BlockPos stand = findStand(level, pos, reachSq);
+                        boolean wet = nextToFluid(level, pos);
+                        if (wet) wetLeft++;
+                        BlockPos stand = wet && pl != null ? plugStand(level, pl, pos) : null;
+                        if (stand != null) {   // checked from there: each wet block gets its own
+                            if (!wetStops.contains(stand)) { stops.add(stand); wetStops.add(stand); plugStops.add(stand); }
+                            continue;
+                        }
+                        if (wet ? besideStop(wetStops, pos) : coveredByStop(validStops, pos, reachSq)) continue;
+                        if (wet) stand = findStand(level, pos, nearSq);
+                        if (wet && stand != null) { stops.add(stand); wetStops.add(stand); plugStops.add(stand); continue; }
+                        stand = findStand(level, pos, reachSq);
                         if (stand == null) {
                             stand = pillarStand(level, pos, reach);
                         }
@@ -509,17 +561,66 @@ public final class ClearProcess {
         }
     }
 
+    /**
+     * The nearest stand from which every fluid cell feeding a wet block can be plugged once the block is mined (under
+     * a low lintel that can be a block further back than right beside it); null if there is none.
+     */
+    private BlockPos plugStand(Level level, LocalPlayer p, BlockPos w) {
+        List<BlockPos> feed = new ArrayList<>();
+        for (Direction d : Direction.values())
+            if (d != Direction.DOWN && feedsFrom(level, w.relative(d))) feed.add(w.relative(d));
+        if (feed.isEmpty()) return null;
+        BlockPos best = null;
+        int bestDistSq = Integer.MAX_VALUE;
+        int bestN = 0;   // fluid cells pluggable from there: all if it can be, else as many as can (a corner)
+        for (int dy = -2; dy <= 1; dy++) {
+            for (int dx = -3; dx <= 3; dx++) {
+                for (int dz = -3; dz <= 3; dz++) {
+                    int distSq = dx * dx + dy * dy + dz * dz;
+                    if (distSq > 13) continue;
+                    BlockPos stand = w.offset(dx, dy, dz);
+                    if (feed.contains(stand) || feed.contains(stand.above()) || !level.hasChunkAt(stand)) continue;
+                    if (!dev.buildtools.Api.solid(level, stand.below())) continue;
+                    if (!passable(level, stand) || !passable(level, stand.above())) continue;
+                    if (!level.getBlockState(stand).getFluidState().isEmpty() || !level.getBlockState(stand.above()).getFluidState().isEmpty()) continue;
+                    Vec3 eye = new Vec3(stand.getX() + 0.5, stand.getY() + 1.62, stand.getZ() + 0.5);
+                    if (eye.distanceTo(Vec3.atCenterOf(w)) > 4.2) continue;
+                    int n = 0;
+                    for (BlockPos f : feed)
+                        if (!dev.buildtools.Api.protectedAt(f) && dev.buildtools.Api.canFillAfterBreak(level, p, eye, f, w)) n++;
+                    if (n > 0 && n < feed.size() && !dev.buildtools.Api.canFillAfterBreak(level, p, eye, w, w)) continue;   // no way back
+                    if (n > bestN || (n == bestN && n > 0 && distSq < bestDistSq)) { best = stand; bestDistSq = distSq; bestN = n; }
+                }
+            }
+        }
+        if (SEAL_DEBUG) System.out.println("[seal] plug stand " + w.toShortString() + " -> " + (best == null ? null : best.toShortString()));
+        return best;
+    }
+
+    /** A stop at most one block away sideways (close enough to try a plug, see startSeal). */
+    private static boolean besideStop(List<BlockPos> stops, BlockPos pos) {
+        for (BlockPos s : stops)
+            if (Math.abs(s.getX() - pos.getX()) <= 1 && Math.abs(s.getZ() - pos.getZ()) <= 1) return true;
+        return false;
+    }
+
     /** Goes to the next pass down; false when this was the last one. */
     private boolean nextPass(Level level) {
         if (lastPass) {
-            if (!leftoverCleanupPass) {
+            // the leftover pass runs again (up to 3 times) while it gets wet blocks done: a corner with fluid on two
+            // sides gets one side plugged per round
+            if (!scaffoldCleanupPass && (!leftoverCleanupPass || (cleanupRound < 3 && wetLeft > 0))) {
+                boolean first = !leftoverCleanupPass;
+                int wetBefore = wetLeft;
                 leftoverCleanupPass = true;
+                cleanupRound++;
                 stops.clear();
                 stop = 0;
                 deferred.clear();
                 retryingDeferred = false;
                 allowBridge = true;
                 addLeftoverCleanupStops(level);
+                if (!first && wetLeft >= wetBefore) { stops.clear(); wetLeft = 0; }   // no headway: stop trying
                 if (!stops.isEmpty()) return true;
             }
             if (!scaffoldCleanupPass) {
@@ -623,9 +724,127 @@ public final class ClearProcess {
                 return true;
             }
         }
-        for (BlockPos w : wetInReach) if (skipped.add(w)) nearFluid++;   // nothing sealable from here
+        // the fluid hides behind the block (a wall of water or lava): mine the block, then plug the fluid through the
+        // hole straight away, before more than a cell's worth flows in. Only when every fluid cell beside it can be
+        // plugged from here once it is gone, and enough junk is at hand.
+        net.minecraft.world.item.Item junk = dev.buildtools.Api.sealBlock(p);
+        for (BlockPos w : wetInReach) {
+            if (p.blockPosition().equals(plugGaveUp.get(w)) || clipTo(p, level, w) == null) continue;   // tried from here already
+            int cells = 0, can = 0, blind = 0;
+            boolean ok = true;
+            for (Direction d : Direction.values()) {
+                if (d == Direction.DOWN) continue;
+                BlockPos f = w.relative(d);
+                if (!feedsFrom(level, f)) continue;
+                cells++;
+                if (dev.buildtools.Api.protectedAt(f) || !level.hasChunkAt(f)) { ok = false; break; }
+                // right next to the block it is worth a try even when the face to click is not in sight yet: the
+                // hole gets its block back if the plug fails
+                if (sealFailed.contains(f)) continue;
+                if (dev.buildtools.Api.canFillAfterBreak(level, p, eye, f, w)) can++;
+                else if (close(eye, w)) blind++;
+            }
+            // a plug that may not close every fluid cell needs the way back: the hole must take its block again
+            if (ok && can + blind > 0 && can < cells && !dev.buildtools.Api.canFillAfterBreak(level, p, eye, w, w)) {
+                if (SEAL_DEBUG) System.out.println("[seal] no refill from here " + w.toShortString());
+                ok = false;
+            }
+            can += blind;
+            // the leftover pass also takes a block of which only some fluid cells can be plugged from here (a
+            // corner): the rest are left to the next round, the hole gets its block back meanwhile
+            if (ok && can < cells && !(leftoverCleanupPass && can > 0)) ok = false;
+            if (SEAL_DEBUG) System.out.println("[seal] plug? " + w.toShortString() + " ok=" + ok + " cells=" + cells + " eye=" + eye);
+            if (ok && cells > 0 && junk != null && dev.buildtools.Api.carried(p, junk) >= cells) {
+                plugAfter = w;
+                wetInReach.clear();
+                return false;   // WORK breaks it next
+            }
+        }
+        for (BlockPos w : wetInReach) if ((!leftoverCleanupPass || close(eye, w)) && skipped.add(w)) { nearFluid++; wetSkipped.add(w); if (SEAL_DEBUG) System.out.println("[seal] skip " + w.toShortString()); }   // nothing sealable from here
         wetInReach.clear();
         return false;
+    }
+
+    /** Starts a junk block into a fluid cell beside the hole left by {@link #plugAfter}; false when none is left. */
+    private boolean startPlug(LocalPlayer p, Level level) {
+        net.minecraft.world.item.Item junk = dev.buildtools.Api.sealBlock(p);
+        if (junk == null || !dev.buildtools.Api.placeAllowed()) return false;
+        Vec3 eye = p.getEyePosition();
+        for (Direction d : Direction.values()) {
+            if (d == Direction.DOWN) continue;
+            BlockPos f = plugAfter.relative(d);
+            if (SEAL_DEBUG && !level.getBlockState(f).getFluidState().isEmpty()) System.out.println("[seal] plug cand " + f.toShortString() + " feeds=" + feedsFrom(level, f) + " failed=" + sealFailed.contains(f) + " src=" + level.getBlockState(f).getFluidState().isSource());
+            if (!feedsFrom(level, f) || sealFailed.contains(f)) continue;
+            if (!dev.buildtools.Api.canFillFrom(level, p, eye, f)) { sealFailed.add(f); if (SEAL_DEBUG) System.out.println("[seal] plug face hidden " + f.toShortString()); continue; }
+            filler.start(f, junk);
+            sealCell = f;
+            sealsHere++;
+            return true;
+        }
+        // nothing (more) to plug: if fluid still runs into the hole from a cell that could not be plugged, put a
+        // block back into the hole so the dig does not flood
+        boolean open = false;
+        for (Direction d : Direction.values())
+            if (d != Direction.DOWN && feedsFrom(level, plugAfter.relative(d))) open = true;
+        if (open && !refilling) {
+            refilling = true;
+            plugGaveUp.put(plugAfter, p.blockPosition());
+            if (SEAL_DEBUG) System.out.println("[seal] refill " + plugAfter.toShortString() + " sealed=" + sealed);
+            filler.start(plugAfter, junk);
+            sealCell = plugAfter;
+            return true;
+        }
+        return false;
+    }
+
+    /** The eye is right beside the block (at most a block away sideways): the cleanup pass's stop for it. */
+    private static boolean close(Vec3 eye, BlockPos w) {
+        return Math.abs(eye.x - (w.getX() + 0.5)) <= 1.6 && Math.abs(eye.z - (w.getZ() + 0.5)) <= 1.6;
+    }
+
+    /** A fluid cell that keeps feeding the dig: a source, or flowing fluid from outside the selection. */
+    private boolean feedsFrom(Level level, BlockPos f) {
+        var fs = level.getBlockState(f).getFluidState();
+        if (fs.isEmpty()) return false;
+        return fs.isSource() || !inSelection(f);
+    }
+
+    /** The aim at a block's outline if it can be seen from the eye, else null. */
+    private static BlockHitResult clipTo(LocalPlayer p, Level level, BlockPos b) {
+        Vec3 eye = p.getEyePosition();
+        var shape = level.getBlockState(b).getShape(level, b);
+        Vec3 to = shape.isEmpty() ? Vec3.atCenterOf(b) : shape.bounds().getCenter().add(b.getX(), b.getY(), b.getZ());
+        double range = Math.min(4.4, p.blockInteractionRange() - 0.1);
+        if (eye.distanceTo(to) > range) return null;
+        BlockHitResult hit = clipAt(p, level, eye, to, b);
+        if (hit != null || shape.isEmpty()) return hit;
+        // the line to the middle can graze a block next to it (a wall block under stone, seen from below its top):
+        // try points spread over the faces turned to the eye
+        var bb = shape.bounds().move(b);
+        double[] t = {0.5, 0.2, 0.8};
+        for (Direction d : Direction.values()) {
+            double fx = d.getStepX() > 0 ? bb.maxX : d.getStepX() < 0 ? bb.minX : 0;
+            double fy = d.getStepY() > 0 ? bb.maxY : d.getStepY() < 0 ? bb.minY : 0;
+            double fz = d.getStepZ() > 0 ? bb.maxZ : d.getStepZ() < 0 ? bb.minZ : 0;
+            if (d.getStepX() != 0 && (eye.x - fx) * d.getStepX() <= 0) continue;   // face turned away
+            if (d.getStepY() != 0 && (eye.y - fy) * d.getStepY() <= 0) continue;
+            if (d.getStepZ() != 0 && (eye.z - fz) * d.getStepZ() <= 0) continue;
+            for (double u : t) for (double v : t) {
+                double x = d.getStepX() != 0 ? fx - d.getStepX() * 0.01 : bb.minX + (bb.maxX - bb.minX) * u;
+                double y = d.getStepY() != 0 ? fy - d.getStepY() * 0.01 : bb.minY + (bb.maxY - bb.minY) * (d.getStepX() != 0 ? v : u);
+                double z = d.getStepZ() != 0 ? fz - d.getStepZ() * 0.01 : bb.minZ + (bb.maxZ - bb.minZ) * v;
+                Vec3 at = new Vec3(x, y, z);
+                if (eye.distanceTo(at) > range) continue;
+                hit = clipAt(p, level, eye, at, b);
+                if (hit != null) return hit;
+            }
+        }
+        return null;
+    }
+
+    private static BlockHitResult clipAt(LocalPlayer p, Level level, Vec3 eye, Vec3 to, BlockPos b) {
+        BlockHitResult hit = level.clip(new ClipContext(eye, to, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, p));
+        return hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(b) ? hit : null;
     }
 
     /** The nearest block in reach that can be seen, or null. */
@@ -644,7 +863,9 @@ public final class ClearProcess {
                     if (eye.distanceTo(Vec3.atCenterOf(b)) > reach || !wanted(level, b)) continue;
                     if (nextToFluid(level, b)) {
                         if (canSeal) wetInReach.add(b);   // sealed first (see startSeal), skipped only if that fails
-                        else if (skipped.add(b)) nearFluid++;
+                        // no junk block yet (the first stops of a dig carry none): left for now, not for good, so a
+                        // later stop comes back once the bot has picked some up; skipped for good only if placing is off
+                        else if (!dev.buildtools.Api.placeAllowed() && skipped.add(b)) nearFluid++;
                         continue;
                     }
                     cand.add(b);
@@ -827,9 +1048,31 @@ public final class ClearProcess {
                     BodyController.INSTANCE.clearMovementKeys(mc);
                     keysHeld = false;
                 }
-                BlockHitResult hit = nextBlock(p, level);
+                BlockHitResult hit;
+                if (plugAfter != null) {
+                    BlockState ps = level.getBlockState(plugAfter);
+                    if (refilling && !ps.isAir() && ps.getFluidState().isEmpty()) {   // the hole has its block back
+                        if (skipped.add(plugAfter)) nearFluid++;
+                        refilling = false;
+                        plugAfter = null;
+                        return;
+                    }
+                    if (!ps.isAir() && ps.getFluidState().isEmpty()) {   // still there: break it
+                        hit = clipTo(p, level, plugAfter);
+                        if (hit == null) { if (SEAL_DEBUG) System.out.println("[seal] plug target hidden " + plugAfter.toShortString()); if (skipped.add(plugAfter)) nearFluid++; plugAfter = null; return; }
+                    } else {   // gone: plug each fluid cell beside the hole
+                        if (startPlug(p, level)) { state = State.SEAL; stateTicks = 0; return; }
+                        if (refilling && skipped.add(plugAfter)) nearFluid++;
+                        refilling = false;
+                        plugAfter = null;
+                        return;
+                    }
+                } else {
+                    hit = nextBlock(p, level);
+                }
                 if (hit == null) {
                     if (startSeal(p, level)) { state = State.SEAL; stateTicks = 0; return; }
+                    if (plugAfter != null) return;   // a wall block to mine and plug: next tick
                     state = State.PICK; stateTicks = 0; item = null; return;
                 }
                 BodyController.INSTANCE.acquire(mc, MOTOR_OWNER);
@@ -860,9 +1103,15 @@ public final class ClearProcess {
                 BodyController.INSTANCE.acquire(mc, MOTOR_OWNER);
                 int r = filler.tick(mc, p);
                 if (r == 0 && stateTicks < 20 * 12) return;
-                if (r == 1) sealed++;
-                else {
+                if (r == 1) {
+                    sealed++;
+                    // a block that could not be sealed from its own stop may be dry now (this seal closed the
+                    // fluid it touched): worth another look
+                    for (BlockPos w : wetSkipped) if (!nextToFluid(level, w) && skipped.remove(w)) nearFluid--;
+                    wetSkipped.removeIf(w -> !skipped.contains(w));
+                } else {
                     filler.cancel();
+                    if (SEAL_DEBUG) System.out.println("[seal] filler failed " + sealCell.toShortString() + " r=" + r);
                     sealFailed.add(sealCell);
                 }
                 sealCell = null;
@@ -1031,7 +1280,8 @@ public final class ClearProcess {
             target = s;
             break;
         }
-        if (shaftStops.contains(stops.get(stop)) && target.equals(stops.get(stop))) exactTarget = true;   // on the step itself
+        if ((shaftStops.contains(stops.get(stop)) || plugStops.contains(stops.get(stop)))
+                && target.equals(stops.get(stop))) exactTarget = true;   // on the step itself
         // no bridging over gaps just to build it and tear it down again: a stop that can only be reached by placing
         // blocks in mid-air waits (the digging may open a way) and is only bridged at the end, if it is worth it
         if (!allowBridge && !exactTarget && !p.blockPosition().equals(target)

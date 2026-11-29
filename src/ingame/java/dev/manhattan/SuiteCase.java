@@ -199,8 +199,11 @@ final class SuiteCase {
         for (var en : expected.entrySet()) {
             // only what the client has loaded: the corners of the floor fill lie outside its view distance and never
             // arrive, so every case used to wait the full 10 s (with the setup's mobs already hitting the player)
-            if (!mc.level.hasChunkAt(en.getKey())) continue;
-            if (mc.level.getBlockState(en.getKey()) != en.getValue()) return false;
+            // (hasChunkAt is no test on the client: its chunk cache answers an empty chunk, all void_air, for one
+            // it does not have)
+            var seen = mc.level.getBlockState(en.getKey());
+            if (seen.is(net.minecraft.world.level.block.Blocks.VOID_AIR)) continue;
+            if (seen != en.getValue()) return false;
         }
         return true;
     }

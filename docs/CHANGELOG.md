@@ -14,6 +14,14 @@ blocks standing everywhere while its chunks counted as done.
   puts a junk block (cobblestone, dirt, deepslate, ...) into the water or lava beside the block, then mines it. It
   does so when it may place blocks and carries junk, which it gets from the first blocks it mines. Blocks it still
   cannot get at keep the chunk open ("N left next to water or lava") instead of done.
+- New: when the fluid hides behind the block (a wall of water or lava along the selection's edge), `clear_area`
+  mines the block and plugs the fluid through the hole straight away. If that plug fails, it puts the block back.
+  A last pass walks to a spot beside or just behind each leftover wet block from which the fluid can be plugged,
+  and tries again.
+- Fixed: a block under a low ceiling counted as out of sight when the line to its middle grazed the block above,
+  and placing through a block about to be mined failed when looking at it from its east, top or south side.
+- Fixed: climbing out of a finished pit could dig its stair through the wall holding water or lava back and flood
+  the dig. Edges without fluid beside them are used first.
 - New: the Fleet panel shows failed chunks ("DONE, 26 failed") with the reasons, and **Retry failed chunks** puts
   them back in the queue (needs fleet server 0.2.3; `/fleet retry <jobId>` on the console).
 - New: overflow dump chests. A project can have **Extra Dump Chests** and **Dump Chest Areas**; trips fill them in

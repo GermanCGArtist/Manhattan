@@ -248,3 +248,49 @@ Ordered by how much they cost. Each has repro commands in the baseline report.
 - Fleet cases (several cases per server) and the endurance suite are not built. Faster than real time needs the
   client timer sped up in the test bridge (`/tick rate` does not speed up the bot).
 - `build/libs/manhattan-*-2.16.8.jar` were rebuilt from this branch for the run.
+
+## Second round (2026-11-28 to 29)
+
+Goal: every family at 95 % or more. New families since the first run: `clear_seal` (a water or lava wall or
+pocket beside the selection that must be sealed, not left), `dump_overflow` (extra dump chests), and more
+parameters for clear_wet, combo_clear and defend_work. The case pool is 2910 cases (`tmp/suite/cases_v10`).
+
+| run | build | cases | pass % (started) | what it checked |
+|---|---|---|---|---|
+| weak1 | 2.16.9 | 541 | 86 | the weak families of the first run |
+| r5 | 2.16.9 | 700 | 98 | after the thin-block, descent and setup-timing fixes |
+| full2 | 2.16.9 | 2910 | 94 | everything (239 games never started: network) |
+| full3 | 2.16.9 | 2910 | 93 | everything, after the tower-log and pickup fixes |
+| r11 | 2.16.12 | 597 | 87 | failures of full3 after the sync fix (clear_seal new and at 22 %) |
+| r14 | 2.16.12 | 582 | 93 | clear families after mine-then-plug (clear_seal 55 %) |
+| r16 | 2.16.12 | 832 | 98 | all clearing families (clear_seal 93 %, the rest 98-100 %) |
+| r17 | 2.16.12 | 166 | 96 | clear_seal and clear_wet after the corner refill guard (clear_seal 93 %) |
+| r18 | 2.16.12 | 166 | 98 | the release build: clear_seal 96 %, clear_wet 99 % |
+
+### What it found in Manhattan (fixed in 2.16.12)
+
+- **`clear_area` left every block that touches water or lava.** It now seals the fluid with a junk block first.
+  When the fluid hides behind the block (a wall along the selection's edge) it mines the block and plugs the fluid
+  through the hole, or puts the block back if the plug fails. A last pass (up to 3 rounds while it makes headway)
+  walks to a stand from which the fluid can be plugged, a block further back under a low ceiling.
+- Line of sight: a block under a low ceiling counted as hidden when the line to its middle grazed the block above
+  (now face points are tried too), and looking past a block that is about to be mined failed from its east, top or
+  south side (the hit point lies on the boundary of the cell outside).
+- Climbing out of a finished pit could dig its stair through the wall that holds the water back (r17: "0 left"
+  but 28 cells of water); dry edges are used first now.
+- Fleet: one bad run failed a chunk for good, so jobs ended "DONE" with most of the work left; see the changelog.
+
+### What it found in the harness (fixed)
+
+- `SuiteCase.synced()` used `hasChunkAt`, which is always true on the client (an unloaded chunk reads as
+  void_air), so every case waited the full 10 s with the setup's mobs already attacking. That caused most
+  combo_build, combo_clear and defend_work deaths in full3 (51-85 % there, 97-99 % after).
+
+### Still open
+
+- `clear_seal` with a 1-high area and fluid on two sides leaves the corner block: both fluid cells lie under a
+  stone ceiling and only one can be seen from any stand at standing eye height. The block stays dry and counts
+  as "1 left next to water or lava", so the dig never floods.
+- drown_escape: a 1-wide shaft full of water still drowns the bot now and then.
+
+`tests/suite/baseline/` is still the first run's; the next full run on 2.16.12 should replace it.

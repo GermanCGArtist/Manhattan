@@ -99,11 +99,16 @@ final class Placer {
 
     /** Could a block be put into the cell from an eye at this point (a solid face of a neighbour visible and in reach)? */
     static boolean placeableFrom(Level level, LocalPlayer p, Vec3 eye, BlockPos cell) {
+        return placeableFrom(level, p, eye, cell, null);
+    }
+
+    /** As above, as if the block at {@code gone} were already broken (it does not hide a face and is no support). */
+    static boolean placeableFrom(Level level, LocalPlayer p, Vec3 eye, BlockPos cell, BlockPos gone) {
         for (Direction d : Direction.values()) {
             BlockPos n = cell.relative(d);
-            if (!Util.isSolid(level, n)) continue;
+            if (n.equals(gone) || !Util.isSolid(level, n)) continue;
             Direction face = d.getOpposite();
-            if (findFaceAim(level, p, eye, n, face, REACH - 0.15) != null) return true;
+            if (findFaceAim(level, p, eye, n, face, REACH - 0.15, gone) != null) return true;
         }
         return false;
     }
@@ -118,17 +123,22 @@ final class Placer {
 
     /** Returns a visible aim point on {@code face} of {@code n} within {@code maxReach}, or null. */
     private static Vec3 findFaceAim(Level level, LocalPlayer p, Vec3 eye, BlockPos n, Direction face, double maxReach) {
+        return findFaceAim(level, p, eye, n, face, maxReach, null);
+    }
+
+    private static Vec3 findFaceAim(Level level, LocalPlayer p, Vec3 eye, BlockPos n, Direction face, double maxReach,
+                                    BlockPos gone) {
         Vec3 center = Vec3.atCenterOf(n).add(face.getStepX() * 0.5, face.getStepY() * 0.5, face.getStepZ() * 0.5);
-        if (eye.distanceTo(center) <= maxReach && faceVisible(level, p, eye, n, face, center)) return center;
+        if (eye.distanceTo(center) <= maxReach && faceVisible(level, p, eye, n, face, center, gone)) return center;
         if (face.getAxis().isHorizontal()) {
             for (double dy : new double[]{0.28, -0.28}) {
                 Vec3 cand = center.add(0, dy, 0);
-                if (eye.distanceTo(cand) <= maxReach && faceVisible(level, p, eye, n, face, cand)) return cand;
+                if (eye.distanceTo(cand) <= maxReach && faceVisible(level, p, eye, n, face, cand, gone)) return cand;
             }
         } else {
             for (double[] off : new double[][]{{0.25, 0}, {-0.25, 0}, {0, 0.25}, {0, -0.25}}) {
                 Vec3 cand = center.add(off[0], 0, off[1]);
-                if (eye.distanceTo(cand) <= maxReach && faceVisible(level, p, eye, n, face, cand)) return cand;
+                if (eye.distanceTo(cand) <= maxReach && faceVisible(level, p, eye, n, face, cand, gone)) return cand;
             }
         }
         return null;
@@ -136,8 +146,20 @@ final class Placer {
 
     /** The straight line from the eye to the aim point ends on exactly that face. */
     private static boolean faceVisible(Level level, LocalPlayer p, Vec3 eye, BlockPos n, Direction face, Vec3 aim) {
+        return faceVisible(level, p, eye, n, face, aim, null);
+    }
+
+    private static boolean faceVisible(Level level, LocalPlayer p, Vec3 eye, BlockPos n, Direction face, Vec3 aim,
+                                       BlockPos gone) {
         Vec3 end = aim.subtract(face.getStepX() * 0.02, face.getStepY() * 0.02, face.getStepZ() * 0.02);
         BlockHitResult hit = level.clip(new ClipContext(eye, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, p));
+        if (gone != null && hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(gone)) {
+            // look on past the block that will be broken first: from just behind where the line leaves it
+            Vec3 dir = end.subtract(eye).normalize();
+            Vec3 from = hit.getLocation().add(dir.scale(0.001));   // a hit on a +x/+y/+z face lies on the cell outside
+            for (int i = 0; i < 40 && net.minecraft.core.BlockPos.containing(from).equals(gone); i++) from = from.add(dir.scale(0.05));
+            hit = level.clip(new ClipContext(from, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, p));
+        }
         return hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(n) && hit.getDirection() == face;
     }
 
