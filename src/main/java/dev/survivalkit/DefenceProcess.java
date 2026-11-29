@@ -144,6 +144,11 @@ final class DefenceProcess extends Feature {
     }
 
     @Override
+    boolean forcedByHand() {
+        return forced;
+    }
+
+    @Override
     boolean busy() {
         return target != null;
     }

@@ -223,11 +223,15 @@ public class SurvivalKitMod implements ClientModInitializer {
         if (!p.isDeadOrDying()) {
             deadTicks = 0;
             lastAlivePos = p.blockPosition();
-            recovery.tick(mc, p);
+            if (Util.editorIdle()) {
+                if (Recovery.waiting) recovery.cancel();   // no death recovery while driving by hand
+            } else {
+                recovery.tick(mc, p);
+            }
             return;
         }
         if (deadTicks++ == 0) {
-            recovery.onDeath(lastAlivePos);
+            if (!Util.editorIdle()) recovery.onDeath(lastAlivePos);
             if (lastAlivePos != null && mc.level != null) {
                 String dim = mc.level.dimension().identifier().toString();
                 var summary = dev.midtown.exec.MidtownEngine.recordDeath(dim, lastAlivePos);

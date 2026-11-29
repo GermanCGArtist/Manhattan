@@ -17,9 +17,14 @@ abstract class Feature {
 
     void onLostControl() {}
 
+    /** True while the player asked for this by hand (e.g. /survival fight); runs even in Editor mode. */
+    boolean forcedByHand() {
+        return false;
+    }
+
     public final boolean isActive() {
         try {
-            if (PauseWatch.isPaused() || Util.addonOff(name)) {
+            if (PauseWatch.isPaused() || Util.addonOff(name) || (Util.editorIdle() && !forcedByHand())) {
                 if (busy()) onLostControl();
                 return false;
             }

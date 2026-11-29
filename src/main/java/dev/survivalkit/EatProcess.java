@@ -36,6 +36,11 @@ final class EatProcess extends Feature {
     }
 
     @Override
+    boolean forcedByHand() {
+        return forced;
+    }
+
+    @Override
     boolean busy() {
         return eating;
     }

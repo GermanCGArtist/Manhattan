@@ -2,6 +2,13 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## 2.16.13 – survival tools stay off in Editor mode (2026-11-29)
+Found on the AFK server: a survival tool took over the player in Editor mode and got them killed.
+- Fixed: in Fleet **Editor** mode, eating, defence, sleeping, restocking and death recovery now stay off unless a
+  script is running. If one of them was busy when you switched to Editor mode, it lets go. Running
+  `/survival fight` or a forced eat by hand still works. Local, Worker and Editor + Worker modes behave as before.
+- New: headless Flashback replay recording, rotation and Fleet UI controls (in since 2.16.12).
+
 ## 2.16.12 – fleet jobs that stop "done" with work left, overflow dump chests (2026-11-28)
 Found on the AFK server: the metro tunnel job ended "DONE" at 19 of 45 placements, and the U1 tunnel dig left
 blocks standing everywhere while its chunks counted as done.

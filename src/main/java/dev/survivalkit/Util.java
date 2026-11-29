@@ -46,6 +46,19 @@ final class Util {
         return dev.midtown.api.RuntimeBus.isAddonOff(feature);
     }
 
+    /**
+     * Fleet Editor mode with no script running: the player is driving by hand, so no survival tool
+     * (eating, fighting, sleeping, restocking, death recovery) may take over the body.
+     */
+    static boolean editorIdle() {
+        try {
+            return dev.manhattan.fleet.FleetClient.instance().mode() == dev.manhattan.fleet.FleetMode.EDITOR
+                    && !dev.midtown.api.RuntimeBus.isScriptActive();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     static boolean guiOpen(LocalPlayer p) {
         return p.containerMenu != p.inventoryMenu || !p.isAlive();
     }
