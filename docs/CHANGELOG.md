@@ -2,6 +2,19 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## 2.18.0 – Job Presets, trades with any offer, repeat infinitely (2026-12-01)
+- New: Job Presets window (G, or `/presets`): ready-made jobs for villager trading, area mining, filling water and
+  clearing trees. Pick locations in the world, see them in a 3D preview, save presets locally or push them to the
+  server, and run them or open the generated script in the editor.
+- New: villager trade picker for every profession. `trade()`, `villagers()` and `all_sold_out()` take an optional
+  result, second payment item and enchantment (`trade(v, "emerald", "enchanted_book", "book", "mending")`), so the
+  bot can buy as well as sell.
+- New: "Repeat infinitely" for trade presets. The job never ends on its own: when the source chests run out it waits
+  for a refill, when every villager is sold out it waits for a restock, and a failed restock, craft or stash is logged
+  and retried. Only Stop ends it. "Stop after received" is ignored while it is on.
+- Fixed: the "Low threshold" field next to "Unpack pay item from storage block" was squeezed to one digit (64 read
+  as "6"). It now has its own row, and the number fields in that section are wide enough for three digits.
+
 ## 2.17.1 – Trading keeps going in menus, collects XP (2026-11-30)
 - Fixed: the bot kept stopping while your inventory or another menu was open. It now works on, and single-player no
   longer pauses for menus while it works (`set("pauseInMenus", true)` restores the pause). While it holds a chest or

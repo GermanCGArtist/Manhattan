@@ -898,6 +898,22 @@ final class GameBuiltins {
         throw error("trade() needs a villager from villagers(\"area\") (or its id).", line);
     }
 
+    private static TradeSpec tradeSpec(List<Object> a, int start, String fn, int line) {
+        Item costA = item(a.get(start), fn, line);
+        Item result = a.size() > start + 1 && a.get(start + 1) != null && !"".equals(a.get(start + 1))
+                ? item(a.get(start + 1), fn, line) : null;
+        Item costB = a.size() > start + 2 && a.get(start + 2) != null && !"".equals(a.get(start + 2))
+                ? item(a.get(start + 2), fn, line) : null;
+        String enchant = null;
+        if (a.size() > start + 3 && a.get(start + 3) != null) {
+            if (!(a.get(start + 3) instanceof String s)) {
+                throw error(fn + " needs an enchantment name in quotes (for example \"mending\" or \"efficiency:5\").", line);
+            }
+            if (!s.isBlank()) enchant = s;
+        }
+        return TradeSpec.of(costA, result, costB, enchant);
+    }
+
     private static void trading() {
         String g = "trading";
         def(g, "storage", 1, 1, "storage(\"area\")", "every chest, barrel and placed shulker box in the area, as a list of positions (for take, take_upto, put, dump)", (in, a, l) -> {
@@ -935,11 +951,12 @@ final class GameBuiltins {
             BlockPos table = toPos(a, 1, "compact()", l).block();
             return in.await(() -> new Actions.Craft(pair.block(), -1, table), "compact " + ChestOp.name(it), l);
         });
-        def(g, "villagers", 1, 2, "villagers(\"area\" [, \"item\"])", "the villagers in the area, nearest first, as maps {id, pos, profession, level}. With an item: only those worth visiting to sell it (not known to lack the trade, not seen sold out in the last 2 minutes)", (in, a, l) -> {
+        def(g, "villagers", 1, 5, "villagers(\"area\" [, \"item\" [, \"result\" [, \"costB\" [, \"enchant\"]]]])", "the villagers in the area, nearest first, as maps {id, pos, profession, level}. With an item (and optional result, secondary item, enchantment): only those worth visiting for that trade (not known to lack it, not seen sold out in the last 2 minutes)", (in, a, l) -> {
             List<int[]> boxes = areaBoxes(a.get(0), "villagers()", l);
-            Item it = a.size() > 1 && a.get(1) != null ? item(a.get(1), "villagers()", l) : null;
+            TradeSpec spec = a.size() > 1 && a.get(1) != null && !"".equals(a.get(1))
+                    ? tradeSpec(a, 1, "villagers()", l) : null;
             List<Object> out = new ArrayList<>();
-            for (var v : VillagerScan.candidates(boxes, it)) {
+            for (var v : VillagerScan.candidates(boxes, spec)) {
                 Map<Object, Object> m = Values.newMap();
                 m.put("id", v.getUUID().toString());
                 m.put("pos", Pos.of(v.blockPosition()));
@@ -949,13 +966,13 @@ final class GameBuiltins {
             }
             return out;
         });
-        def(g, "trade", 2, 2, "trade(villager, \"item\")", "walk to the villager, open its trades without a screen and sell the item until the offer is sold out or the item runs out; returns {traded, got, item, sold_out, no_offer}", (in, a, l) -> {
+        def(g, "trade", 2, 5, "trade(villager, \"item\" [, \"result\" [, \"costB\" [, \"enchant\"]]])", "walk to the villager, open its trades without a screen and execute the matching trade until sold out or payment runs out; returns {traded, got, item, sold_out, no_offer}", (in, a, l) -> {
             java.util.UUID id = villagerId(a.get(0), l);
-            Item it = item(a.get(1), "trade()", l);
-            return in.await(() -> new Actions.Trade(id, it), "trade " + ChestOp.name(it), l);
+            TradeSpec spec = tradeSpec(a, 1, "trade()", l);
+            return in.await(() -> new Actions.Trade(id, spec), "trade " + spec.describe(), l);
         });
-        def(g, "all_sold_out", 2, 2, "all_sold_out(\"area\", \"item\")", "true when every villager in the area that buys the item was seen sold out in the last 2 minutes (then wait for a restock)", (in, a, l) ->
-                VillagerScan.allSoldOut(areaBoxes(a.get(0), "all_sold_out()", l), item(a.get(1), "all_sold_out()", l)));
+        def(g, "all_sold_out", 2, 5, "all_sold_out(\"area\", \"item\" [, \"result\" [, \"costB\" [, \"enchant\"]]])", "true when every villager in the area with that trade was seen sold out in the last 2 minutes (then wait for a restock)", (in, a, l) ->
+                VillagerScan.allSoldOut(areaBoxes(a.get(0), "all_sold_out()", l), tradeSpec(a, 1, "all_sold_out()", l)));
     }
 
     // ------------------------------------------------------------------ the selection

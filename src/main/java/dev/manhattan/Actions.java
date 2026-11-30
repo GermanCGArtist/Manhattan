@@ -503,18 +503,22 @@ final class Actions {
         }
     }
 
-    /** trade(): sells an item to one villager with {@link TradeProcess}; the result is a map of what happened. */
+    /** trade(): executes a villager trade with {@link TradeProcess}; the result is a map of what happened. */
     static final class Trade extends Action {
         private final java.util.UUID villager;
-        private final net.minecraft.world.item.Item item;
+        private final TradeSpec spec;
 
         Trade(java.util.UUID villager, net.minecraft.world.item.Item item) {
+            this(villager, TradeSpec.sellOnly(item));
+        }
+
+        Trade(java.util.UUID villager, TradeSpec spec) {
             this.villager = villager;
-            this.item = item;
+            this.spec = spec;
         }
 
         void start() {
-            String err = QueueMod.trade.begin(villager, item);
+            String err = QueueMod.trade.begin(villager, spec);
             if (err != null) fail(err);
             else if (!QueueMod.trade.working()) finish(result());
         }

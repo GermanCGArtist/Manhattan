@@ -37,7 +37,7 @@ final class VillagerScan {
         boolean soldOut;
     }
 
-    private static final Map<UUID, Map<Item, Memo>> memory = new HashMap<>();
+    private static final Map<UUID, Map<String, Memo>> memory = new HashMap<>();
 
     /** Every villager (with a profession, not a baby) standing inside the boxes of the area. */
     static List<Villager> inArea(List<int[]> boxes) {
@@ -59,13 +59,22 @@ final class VillagerScan {
      * seen sold out lately. Nearest first.
      */
     static List<Villager> candidates(List<int[]> boxes, Item item) {
+        return candidates(boxes, item == null ? null : TradeSpec.sellOnly(item));
+    }
+
+    /**
+     * The villagers worth visiting for {@code spec} (null = every villager): not known to lack the trade, not seen
+     * sold out lately. Nearest first.
+     */
+    static List<Villager> candidates(List<int[]> boxes, TradeSpec spec) {
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer p = mc == null ? null : mc.player;
         long now = mc == null || mc.level == null ? 0 : mc.level.getGameTime();
+        String key = spec == null ? null : spec.cacheKey();
         List<Villager> out = new ArrayList<>();
         for (Villager v : inArea(boxes)) {
-            if (item != null) {
-                Memo m = memo(v.getUUID(), item, false);
+            if (key != null) {
+                Memo m = memo(v.getUUID(), key, false);
                 if (m != null && !m.hasOffer && now - m.seenAt < NO_OFFER_TICKS) continue;
                 if (m != null && m.hasOffer && m.soldOut && now - m.seenAt < RECHECK_TICKS) continue;
             }
@@ -77,24 +86,37 @@ final class VillagerScan {
 
     /** True when the area has villagers that buy {@code item} and every one of them was seen sold out lately. */
     static boolean allSoldOut(List<int[]> boxes, Item item) {
+        return item != null && allSoldOut(boxes, TradeSpec.sellOnly(item));
+    }
+
+    /** True when the area has villagers with a matching offer for {@code spec} and every one was seen sold out lately. */
+    static boolean allSoldOut(List<int[]> boxes, TradeSpec spec) {
+        if (spec == null) return false;
+        String key = spec.cacheKey();
         boolean anyBuyer = false;
         for (Villager v : inArea(boxes)) {
-            Memo m = memo(v.getUUID(), item, false);
+            Memo m = memo(v.getUUID(), key, false);
             if (m == null) return false;   // not looked at yet
             if (m.hasOffer) anyBuyer = true;
         }
-        return anyBuyer && candidates(boxes, item).isEmpty();
+        return anyBuyer && candidates(boxes, spec).isEmpty();
     }
 
     /** Notes what an open trade window shows for {@code item}. */
     static void note(UUID villager, Item item, MerchantOffers offers) {
+        if (item != null) note(villager, TradeSpec.sellOnly(item), offers);
+    }
+
+    /** Notes what an open trade window shows for {@code spec}. */
+    static void note(UUID villager, TradeSpec spec, MerchantOffers offers) {
+        if (spec == null) return;
         Minecraft mc = Minecraft.getInstance();
-        Memo m = memo(villager, item, true);
+        Memo m = memo(villager, spec.cacheKey(), true);
         m.seenAt = mc == null || mc.level == null ? 0 : mc.level.getGameTime();
         m.hasOffer = false;
         m.soldOut = true;
         for (MerchantOffer o : offers) {
-            if (!o.getCostA().is(item)) continue;
+            if (!spec.matches(o)) continue;
             m.hasOffer = true;
             if (!o.isOutOfStock()) m.soldOut = false;
         }
@@ -105,10 +127,10 @@ final class VillagerScan {
         memory.clear();
     }
 
-    private static Memo memo(UUID id, Item item, boolean create) {
-        Map<Item, Memo> byItem = create ? memory.computeIfAbsent(id, k -> new HashMap<>()) : memory.get(id);
-        if (byItem == null) return null;
-        return create ? byItem.computeIfAbsent(item, k -> new Memo()) : byItem.get(item);
+    private static Memo memo(UUID id, String key, boolean create) {
+        Map<String, Memo> byKey = create ? memory.computeIfAbsent(id, k -> new HashMap<>()) : memory.get(id);
+        if (byKey == null) return null;
+        return create ? byKey.computeIfAbsent(key, k -> new Memo()) : byKey.get(key);
     }
 
     /** "armorer", "toolsmith" ... */

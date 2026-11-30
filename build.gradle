@@ -138,7 +138,19 @@ tasks.register('replayRecorderTest', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'dev.manhattan.ReplayRecorderTest'
 }
-tasks.named('check') { dependsOn 'langTest', 'parseScripts', 'midtownTest', 'midtownBodyTest', 'midtownPeerTest', 'projectQueueTest', 'telemetryIncidentTest', 'chunkGridTest', 'chunkRunnerTest', 'fleetClientTest', 'worldOverlayTest', 'safetyGuardTest', 'replayRecorderTest' }
+tasks.register('jobPresetTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs JobPreset, VillagerTradeCatalog, JobPresetCompiler, and JobPresetStore offline unit tests.'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.manhattan.JobPresetTest'
+}
+tasks.register('tradeSpecTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs TradeSpec parsing, cache-key, and matching offline unit tests.'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.manhattan.TradeSpecTest'
+}
+tasks.named('check') { dependsOn 'langTest', 'parseScripts', 'midtownTest', 'midtownBodyTest', 'midtownPeerTest', 'projectQueueTest', 'telemetryIncidentTest', 'chunkGridTest', 'chunkRunnerTest', 'fleetClientTest', 'worldOverlayTest', 'safetyGuardTest', 'replayRecorderTest', 'jobPresetTest', 'tradeSpecTest' }
 tasks.named('test') { failOnNoDiscoveredTests = false }   // the tests above are plain programs, not JUnit
 
 java {

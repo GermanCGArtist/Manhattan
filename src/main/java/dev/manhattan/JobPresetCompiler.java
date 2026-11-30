@@ -1,0 +1,460 @@
+package dev.manhattan;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * Compiles a {@link JobPreset} into an executable Manhattan script.
+ */
+public final class JobPresetCompiler {
+
+    public record CompileResult(List<String> lines, List<String> errors, List<String> warnings) {
+        public boolean ok() {
+            return errors == null || errors.isEmpty();
+        }
+
+        public String text() {
+            return lines == null ? "" : String.join("\n", lines);
+        }
+    }
+
+    private JobPresetCompiler() {}
+
+    public static CompileResult compile(JobPreset preset) {
+        List<String> lines = new ArrayList<>();
+        List<String> errors = new ArrayList<>();
+        List<String> warnings = new ArrayList<>();
+
+        if (preset == null) {
+            errors.add("No preset selected.");
+            return new CompileResult(lines, errors, warnings);
+        }
+        preset.ensureInitialized();
+
+        lines.add("// Manhattan Job Preset: " + preset.name + " [" + preset.template.shortTag + "]");
+        if (preset.description != null && !preset.description.isBlank()) {
+            lines.add("// " + preset.description.replace('\n', ' ').trim());
+        }
+        lines.add("");
+
+        switch (preset.template) {
+            case VILLAGER_TRADE -> compileVillagerTrade(preset, lines, errors, warnings);
+            case AREA_MINE -> compileAreaMine(preset, lines, errors, warnings);
+            case FILL_WATER -> compileFillWater(preset, lines, errors, warnings);
+            case CLEAR_TREES -> compileClearTrees(preset, lines, errors, warnings);
+        }
+
+        return new CompileResult(List.copyOf(lines), List.copyOf(errors), List.copyOf(warnings));
+    }
+
+    private static void emitCommonHeader(JobPreset preset, String workAreaName, List<String> lines, List<String> warnings) {
+        JobPreset.SafetyConfig s = preset.safety;
+
+        if (s.protectArea != null && s.protectArea.isSet()) {
+            lines.add("// --- protected area");
+            emitBoxes("protect", "safe_zone", s.protectArea, lines);
+            lines.add("");
+        }
+
+        if (s.confineToWorkArea && workAreaName != null && !workAreaName.isBlank()) {
+            lines.add("confine(" + q(workAreaName) + ")");
+        }
+
+        lines.add("set(\"allowBreak\", " + s.allowBreak + ")");
+        lines.add("set(\"allowPlace\", " + s.allowPlace + ")");
+        lines.add("set(\"collectXp\", " + s.collectXp + ")");
+        lines.add("option(\"queue.logoffOnDone\", " + s.logoffOnDone + ")");
+        lines.add("option(\"queue.logoffOnError\", " + s.logoffOnError + ")");
+
+        if (s.autoEat) {
+            lines.add("option(\"survival.eatBelow\", " + Math.max(1, Math.min(20, s.eatBelow)) + ")");
+        }
+        if (s.autoSleep) {
+            if (s.bed != null && s.bed.set) {
+                lines.add("option(\"survival.bed\", " + posExpr(s.bed) + ")");
+                lines.add("option(\"survival.bedLead\", " + Math.max(0, s.bedLead) + ")");
+            } else {
+                warnings.add("Auto-sleep is enabled, but no bed position is set.");
+            }
+        }
+        lines.add("");
+
+        if (s.defendMobs) {
+            int minHp = Math.max(1, Math.min(20, s.defendMinHealth));
+            int rad = Math.max(1, s.defendRadius);
+            lines.add("on mobs_near(" + rad + ") > 0 and health >= " + minHp);
+            lines.add("  defend()");
+            lines.add("end");
+            lines.add("");
+        }
+
+        if (s.autoEat) {
+            int eatBelow = Math.max(1, Math.min(20, s.eatBelow));
+            if (s.foodChest != null && s.foodChest.set) {
+                String foodItem = cleanItem(s.foodItem, "bread");
+                int takeCount = Math.max(1, s.foodTakeCount);
+                lines.add("let food_chest = " + posExpr(s.foodChest));
+                lines.add("on food < " + eatBelow);
+                lines.add("  if not has(" + q(foodItem) + ") then");
+                lines.add("    take(food_chest, " + q(foodItem) + ", " + takeCount + ")");
+                lines.add("  end");
+                lines.add("  eat()");
+                lines.add("end");
+            } else {
+                lines.add("on food < " + eatBelow);
+                lines.add("  eat()");
+                lines.add("end");
+            }
+            lines.add("");
+        }
+
+        if (s.autoSleep && s.bed != null && s.bed.set) {
+            lines.add("on bed_time");
+            lines.add("  sleep()");
+            lines.add("end");
+            lines.add("");
+        }
+    }
+
+    private static void compileVillagerTrade(JobPreset preset, List<String> lines, List<String> errors, List<String> warnings) {
+        JobPreset.VillagerTradeConfig v = preset.villager;
+        String payItem = cleanItem(v.payItem, "");
+        String payItemB = cleanItem(v.payItemB, "");
+        String receiveItem = cleanItem(v.receiveItem, "");
+        String reqEnchant = cleanItem(v.requiredEnchant, "");
+
+        if (payItem.isEmpty()) errors.add("Pay item is required.");
+        if (receiveItem.isEmpty()) errors.add("Receive item is required.");
+        if (!v.tradeHall.isSet()) errors.add("Trade hall area is required.");
+        if (!v.sourceChests.isSet()) errors.add("Source chests area is required.");
+        if (!v.returnChests.isSet()) errors.add("Return chests area is required.");
+
+        String compactBlock = VillagerTradeCatalog.storageBlockOf(receiveItem);
+        boolean doCompact = v.compactResult && compactBlock != null;
+        if (doCompact && !v.craftingTable.set) {
+            errors.add("Crafting table position is required when Compact Result is enabled for " + receiveItem + ".");
+        }
+        if (!payItemB.isEmpty() && !v.secondarySourceChests.isSet()) {
+            warnings.add("Secondary source chests area is not set; will look for " + payItemB + " in primary source chests.");
+        }
+
+        if (v.tradeHall.isSet()) {
+            emitBoxes("area_box", "trade_hall", v.tradeHall, lines);
+        }
+        if (v.sourceChests.isSet()) {
+            emitBoxes("area_box", "source_chests", v.sourceChests, lines);
+        }
+        if (v.secondarySourceChests.isSet()) {
+            emitBoxes("area_box", "secondary_chests", v.secondarySourceChests, lines);
+        }
+        if (v.returnChests.isSet()) {
+            emitBoxes("area_box", "return_chests", v.returnChests, lines);
+        }
+        lines.add("");
+
+        emitCommonHeader(preset, v.tradeHall.isSet() ? "trade_hall" : null, lines, warnings);
+
+        lines.add("let pay_src = storage(\"source_chests\")");
+        if (v.secondarySourceChests.isSet()) {
+            lines.add("let sec_src = storage(\"secondary_chests\")");
+        }
+        lines.add("let ret_dst = storage(\"return_chests\")");
+        if (doCompact && v.craftingTable.set) {
+            lines.add("let table_pos = " + posExpr(v.craftingTable));
+        }
+        lines.add("");
+
+        lines.add("if len(pay_src) == 0 then error(\"No storage chests found in source_chests.\") end");
+        lines.add("if len(ret_dst) == 0 then error(\"No storage chests found in return_chests.\") end");
+        lines.add("if len(villagers(\"trade_hall\")) == 0 then error(\"No villagers found in trade_hall.\") end");
+        lines.add("");
+
+        lines.add("func stash(item)");
+        lines.add("  for c in ret_dst");
+        lines.add("    if count(item) == 0 then break end");
+        lines.add("    try");
+        lines.add("      put(c, item)");
+        lines.add("    catch err");
+        lines.add("      print(\"Skipped return chest {c}: {err}\")");
+        lines.add("    end");
+        lines.add("  end");
+        lines.add("  if count(item) > 0 then print(\"Return chests full or unreachable: {count(item)} {item} stayed in inventory.\") end");
+        lines.add("end");
+        lines.add("");
+
+        lines.add("func flush_output()");
+        if (doCompact && v.craftingTable.set) {
+            lines.add("  if count(" + q(receiveItem) + ") >= 9 then compact(" + q(receiveItem) + ", table_pos) end");
+            lines.add("  if count(" + q(compactBlock) + ") > 0 then stash(" + q(compactBlock) + ") end");
+        } else {
+            lines.add("  if count(" + q(receiveItem) + ") > 0 then stash(" + q(receiveItem) + ") end");
+        }
+        lines.add("end");
+        lines.add("");
+
+        boolean simpleSellMode = "emerald".equals(receiveItem)
+                && payItemB.isEmpty()
+                && reqEnchant.isEmpty()
+                && !"emerald".equals(payItem);
+
+        String villagersCall = simpleSellMode
+                ? "villagers(\"trade_hall\", " + q(payItem) + ")"
+                : "villagers(\"trade_hall\", " + q(payItem) + ", " + q(receiveItem) + ", " + q(payItemB) + ", " + q(reqEnchant) + ")";
+        String tradeCall = simpleSellMode
+                ? "trade(v, " + q(payItem) + ")"
+                : "trade(v, " + q(payItem) + ", " + q(receiveItem) + ", " + q(payItemB) + ", " + q(reqEnchant) + ")";
+        String soldOutCall = simpleSellMode
+                ? "all_sold_out(\"trade_hall\", " + q(payItem) + ")"
+                : "all_sold_out(\"trade_hall\", " + q(payItem) + ", " + q(receiveItem) + ", " + q(payItemB) + ", " + q(reqEnchant) + ")";
+
+        String payBlock = VillagerTradeCatalog.storageBlockOf(payItem);
+        int lowPay = Math.max(1, v.lowPayThreshold);
+        int minPay = Math.max(1, v.minPayPerTrade);
+        boolean forever = v.repeatForever;
+        int stopTarget = forever ? 0 : Math.max(0, v.stopAfterReceived);
+        // "Out of pay": stop the job, or (repeat forever) wait for the source chests to be refilled.
+        String outOf = forever ? "starved" : null;
+
+        if (stopTarget > 0) {
+            lines.add("let total_got = 0");
+        }
+        if (forever) {
+            lines.add("let starved = false");
+            lines.add("print(\"Repeating forever: press Stop to end the job.\")");
+        }
+        lines.add("loop");
+        List<String> body = new ArrayList<>();
+        body.add("  if " + soldOutCall + " then");
+        body.add("    flush_output()");
+        if (v.waitOnSoldOut || forever) {
+            body.add("    print(\"Every villager is sold out: waiting for a restock.\")");
+            body.add("    wait until not " + soldOutCall);
+            body.add("    continue");
+        } else {
+            body.add("    print(\"Every villager is sold out: stopping.\")");
+            body.add("    stop(\"All villagers sold out.\")");
+        }
+        body.add("  end");
+        body.add("");
+
+        if (v.unpackPayFromBlock && payBlock != null) {
+            body.add("  if count(" + q(payItem) + ") < " + lowPay + " then");
+            body.add("    let blocks = int(room_for(" + q(payItem) + ") / 9 / 2)");
+            body.add("    if blocks > 0 then take_upto(pay_src, " + q(payBlock) + ", blocks) end");
+            body.add("    if has(" + q(payBlock) + ") then craft(" + q(payItem) + ", \"all\") end");
+            body.add("    if count(" + q(payItem) + ") < " + minPay + " then");
+            body.add("      let loose = int(room_for(" + q(payItem) + ") / 2)");
+            body.add("      if loose > 0 then take_upto(pay_src, " + q(payItem) + ", min(" + lowPay + ", loose)) end");
+            body.add("    end");
+            body.add("  end");
+            body.add("  if count(" + q(payItem) + ") < " + minPay + " and count(" + q(payBlock) + ") == 0 then");
+            emitOutOf(body, payItem, outOf);
+            body.add("  end");
+        } else {
+            body.add("  if count(" + q(payItem) + ") < " + lowPay + " then");
+            body.add("    let want_n = min(" + lowPay + ", max(1, int(room_for(" + q(payItem) + ") / 2)))");
+            body.add("    if want_n > 0 then take_upto(pay_src, " + q(payItem) + ", want_n) end");
+            body.add("  end");
+            body.add("  if count(" + q(payItem) + ") < " + minPay + " then");
+            emitOutOf(body, payItem, outOf);
+            body.add("  end");
+        }
+
+        if (!payItemB.isEmpty()) {
+            String secList = v.secondarySourceChests.isSet() ? "sec_src" : "pay_src";
+            body.add("  if count(" + q(payItemB) + ") < 1 then");
+            body.add("    take_upto(" + secList + ", " + q(payItemB) + ", 64)");
+            body.add("  end");
+            body.add("  if count(" + q(payItemB) + ") == 0 then");
+            emitOutOf(body, payItemB, outOf);
+            body.add("  end");
+        }
+        if (forever) {
+            body.add("  starved = false");
+        }
+        body.add("");
+
+        body.add("  let targets = " + villagersCall);
+        body.add("  let visited = 0");
+        body.add("  for v in targets");
+        body.add("    if count(" + q(payItem) + ") < " + minPay + " then break end");
+        if (!payItemB.isEmpty()) {
+            body.add("    if count(" + q(payItemB) + ") == 0 then break end");
+        }
+        if (stopTarget > 0) {
+            body.add("    if total_got >= " + stopTarget + " then break end");
+        }
+        body.add("    try");
+        body.add("      let tr = " + tradeCall);
+        if (stopTarget > 0) {
+            body.add("      total_got += tr[\"got\"]");
+        }
+        body.add("    catch err");
+        body.add("      print(\"Skipped a {v.profession}: {err}\")");
+        body.add("    end");
+        body.add("    visited += 1");
+        body.add("    if full or room_for(" + q(receiveItem) + ") == 0 then flush_output() end");
+        body.add("  end");
+        body.add("  if visited == 0 then wait 10 end");
+        body.add("  flush_output()");
+        if (stopTarget > 0) {
+            body.add("  if total_got >= " + stopTarget + " then stop(\"Reached target: {total_got} " + receiveItem + ".\") end");
+        }
+
+        if (forever) {
+            // A failed restock, craft or stash must not end an endless job: log it, wait, go round again.
+            lines.add("  try");
+            for (String l : body) lines.add(l.isEmpty() ? l : "  " + l);
+            lines.add("  catch err");
+            lines.add("    print(\"Trade round failed, retrying in 10s: {err}\")");
+            lines.add("    wait 10");
+            lines.add("  end");
+        } else {
+            lines.addAll(body);
+        }
+        lines.add("end");
+    }
+
+    /** Body of an "out of pay item" branch: stop the job, or with repeat-forever wait for a refill. */
+    private static void emitOutOf(List<String> body, String item, String starvedVar) {
+        body.add("    flush_output()");
+        if (starvedVar == null) {
+            body.add("    stop(" + q("Out of " + item + ".") + ")");
+        } else {
+            body.add("    if not " + starvedVar + " then print(" + q("Out of " + item + ": waiting for the source chests to be refilled.") + ") end");
+            body.add("    " + starvedVar + " = true");
+            body.add("    wait 30");
+            body.add("    continue");
+        }
+    }
+
+    private static void compileAreaMine(JobPreset preset, List<String> lines, List<String> errors, List<String> warnings) {
+        JobPreset.AreaMineConfig m = preset.areaMine;
+        if (!m.workArea.isSet()) errors.add("Mine work area is required.");
+        if (m.dumpOnFull && !m.dumpChest.set) {
+            warnings.add("Dump on full is enabled, but no dump chest is set.");
+        }
+
+        if (m.workArea.isSet()) {
+            emitBoxes("area_box", "mine_area", m.workArea, lines);
+            lines.add("area(\"mine_area\")");
+            if (m.insetHorizontal != 0) {
+                int d = -Math.abs(m.insetHorizontal);
+                lines.add("expand_selection(" + d + ", 0, " + d + ")");
+            }
+            lines.add("");
+        }
+
+        emitCommonHeader(preset, m.workArea.isSet() ? "mine_area" : null, lines, warnings);
+
+        if (m.toolChest.set) {
+            lines.add("option(\"survival.supply\", " + posExpr(m.toolChest) + ")");
+        }
+        if (m.returnChest.set) {
+            lines.add("option(\"survival.returnChest\", " + posExpr(m.returnChest) + ")");
+        }
+        if (m.pickupDrops) {
+            lines.add("enable(\"pickup\")");
+        }
+        if (m.dumpChest.set) {
+            lines.add("let dump_chest = " + posExpr(m.dumpChest));
+            if (m.dumpOnFull) {
+                lines.add("on full");
+                lines.add("  dump(dump_chest)");
+                lines.add("end");
+            }
+        }
+        if (m.restockTools) {
+            lines.add("on restock_needed");
+            lines.add("  restock()");
+            lines.add("end");
+        }
+        lines.add("");
+
+        int layers = Math.max(1, m.layersPerPass);
+        lines.add("job \"area_mine\"");
+        lines.add("  clear_area(" + layers + ")");
+        if (m.dumpChest.set) {
+            lines.add("  dump(dump_chest)");
+        }
+        lines.add("end");
+    }
+
+    private static void compileFillWater(JobPreset preset, List<String> lines, List<String> errors, List<String> warnings) {
+        JobPreset.FillWaterConfig f = preset.fillWater;
+        String fillBlock = cleanItem(f.fillBlock, "");
+        if (!f.workArea.isSet()) errors.add("Fill water work area is required.");
+        if (fillBlock.isEmpty()) errors.add("Fill block is required.");
+
+        if (f.workArea.isSet()) {
+            emitBoxes("area_box", "fill_area", f.workArea, lines);
+            lines.add("area(\"fill_area\")");
+            if (f.expandHorizontal != 0) {
+                lines.add("expand_selection(" + f.expandHorizontal + ", 0, " + f.expandHorizontal + ")");
+            }
+            lines.add("");
+        }
+
+        emitCommonHeader(preset, f.workArea.isSet() ? "fill_area" : null, lines, warnings);
+
+        lines.add("job \"fill_water\"");
+        if (f.materialChest.set) {
+            lines.add("  let material_chest = " + posExpr(f.materialChest));
+            lines.add("  fill_water(" + q(fillBlock) + ", material_chest)");
+            if (f.putLeftoverBack) {
+                lines.add("  if has(" + q(fillBlock) + ") then");
+                lines.add("    put(material_chest, " + q(fillBlock) + ")");
+                lines.add("  end");
+            }
+        } else {
+            lines.add("  fill_water(" + q(fillBlock) + ")");
+        }
+        lines.add("end");
+    }
+
+    private static void compileClearTrees(JobPreset preset, List<String> lines, List<String> errors, List<String> warnings) {
+        JobPreset.ClearTreesConfig c = preset.clearTrees;
+        if (!c.workArea.isSet()) errors.add("Clear trees work area is required.");
+
+        if (c.workArea.isSet()) {
+            emitBoxes("area_box", "tree_area", c.workArea, lines);
+            lines.add("area(\"tree_area\")");
+            lines.add("");
+        }
+
+        emitCommonHeader(preset, c.workArea.isSet() ? "tree_area" : null, lines, warnings);
+
+        lines.add("job \"clear_trees\"");
+        if (c.woodChest.set) {
+            lines.add("  let wood_chest = " + posExpr(c.woodChest));
+            lines.add("  clear_trees(wood_chest)");
+        } else {
+            lines.add("  clear_trees()");
+        }
+        lines.add("end");
+    }
+
+    private static void emitBoxes(String fn, String name, JobPreset.AreaRef area, List<String> lines) {
+        if (area == null || area.boxes == null) return;
+        for (int[] b : area.boxes) {
+            if (b == null || b.length < 6) continue;
+            lines.add(fn + "(" + q(name) + ", pos(" + b[0] + ", " + b[1] + ", " + b[2] + "), pos(" + b[3] + ", " + b[4] + ", " + b[5] + "))");
+        }
+    }
+
+    private static String posExpr(JobPreset.PosRef pos) {
+        return "pos(" + pos.x + ", " + pos.y + ", " + pos.z + ")";
+    }
+
+    private static String cleanItem(String s, String fallback) {
+        if (s == null) return fallback;
+        String t = s.trim().toLowerCase(Locale.ROOT);
+        if (t.startsWith("minecraft:")) t = t.substring("minecraft:".length());
+        return t.isEmpty() ? fallback : t;
+    }
+
+    private static String q(String s) {
+        return "\"" + (s == null ? "" : s.replace("\\", "\\\\").replace("\"", "\\\"")) + "\"";
+    }
+}

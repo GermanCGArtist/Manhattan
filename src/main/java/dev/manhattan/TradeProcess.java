@@ -47,7 +47,7 @@ final class TradeProcess {
 
     private State state = State.IDLE;
     private UUID villager;
-    private Item buy;
+    private TradeSpec spec;
     private int timer, rounds, opens, closer;
     private boolean pathing;
     private BlockPos goalAt;
@@ -96,13 +96,18 @@ final class TradeProcess {
     }
 
     String begin(UUID id, Item item) {
+        return begin(id, item == null ? null : TradeSpec.sellOnly(item));
+    }
+
+    String begin(UUID id, TradeSpec spec) {
         if (state != State.IDLE) return "The trading helper is busy.";
+        if (spec == null || spec.costA() == null) return "No item specified.";
         Villager v = VillagerScan.byId(id);
         if (v == null) return "That villager is not here any more (dead, or out of sight).";
         LocalPlayer p = Minecraft.getInstance().player;
         if (p == null) return "Not in a world.";
         villager = id;
-        buy = item;
+        this.spec = spec;
         timer = rounds = opens = closer = traded = gotTotal = 0;
         offerIndex = -1;
         gotItem = null;
@@ -110,7 +115,8 @@ final class TradeProcess {
         failure = null;
         who = VillagerScan.profession(v).replace('_', ' ');
         xpBefore = p.totalExperience;
-        if (CraftProcess.countOf(p, item) == 0) return null;   // nothing to sell: done at once
+        if (CraftProcess.countOf(p, spec.costA()) == 0
+                || (spec.costB() != null && CraftProcess.countOf(p, spec.costB()) == 0)) return null;   // missing payment: done at once
         breakBefore = dev.buildtools.Api.setOwnBreak(false);
         placeBefore = EngineSelector.current().allowPlace();
         EngineSelector.current().setAllowPlace(false);
@@ -191,21 +197,24 @@ final class TradeProcess {
                     if (++timer > OFFERS_TIMEOUT) end("The " + who + " shows no trades.");
                     return;
                 }
-                VillagerScan.note(villager, buy, m.getOffers());
+                VillagerScan.note(villager, spec, m.getOffers());
                 offerIndex = pick(m);
                 if (offerIndex < 0) {
                     boolean any = false;
-                    for (MerchantOffer o : m.getOffers()) any |= o.getCostA().is(buy);
+                    for (MerchantOffer o : m.getOffers()) any |= spec.matches(o);
                     noOffer = !any;
                     soldOut = any;
                     if (noOffer) {
                         StringBuilder list = new StringBuilder();
                         for (MerchantOffer o : m.getOffers()) {
                             if (!list.isEmpty()) list.append(", ");
-                            list.append(o.getCostA().getCount()).append(' ').append(ChestOp.name(o.getCostA().getItem()))
-                                    .append(" -> ").append(o.getResult().getCount()).append(' ').append(ChestOp.name(o.getResult().getItem()));
+                            list.append(o.getCostA().getCount()).append(' ').append(ChestOp.name(o.getCostA().getItem()));
+                            if (!o.getCostB().isEmpty()) {
+                                list.append(" + ").append(o.getCostB().getCount()).append(' ').append(ChestOp.name(o.getCostB().getItem()));
+                            }
+                            list.append(" -> ").append(o.getResult().getCount()).append(' ').append(ChestOp.name(o.getResult().getItem()));
                         }
-                        Util.msg("The " + who + " does not buy " + ChestOp.name(buy) + " (its trades: " + list + ").");
+                        Util.msg("The " + who + " has no trade for " + spec.describe() + " (its trades: " + list + ").");
                     }
                     state = State.CLOSE;
                     timer = 0;
@@ -221,7 +230,9 @@ final class TradeProcess {
                 if (!(p.containerMenu instanceof MerchantMenu m)) { reopen(); return; }
                 MerchantOffer o = m.getOffers().get(offerIndex);
                 // checked once per round: selecting the offer moves the payment out of the inventory into the trade slots
-                if (timer == 0 && (o.isOutOfStock() || available(p, m) < o.getCostA().getCount() || rounds >= MAX_ROUNDS)) {
+                boolean enoughA = available(p, m, spec.costA()) >= o.getCostA().getCount();
+                boolean enoughB = spec.costB() == null || available(p, m, spec.costB()) >= o.getCostB().getCount();
+                if (timer == 0 && (o.isOutOfStock() || !enoughA || !enoughB || rounds >= MAX_ROUNDS)) {
                     soldOut = o.isOutOfStock();
                     state = State.CLOSE;
                     timer = 0;
@@ -264,7 +275,7 @@ final class TradeProcess {
             }
             case CLOSE -> {
                 if (p.containerMenu instanceof MerchantMenu m) {
-                    VillagerScan.note(villager, buy, m.getOffers());
+                    VillagerScan.note(villager, spec, m.getOffers());
                     if (offerIndex >= 0 && offerIndex < m.getOffers().size()) soldOut = m.getOffers().get(offerIndex).isOutOfStock();
                     p.closeContainer();   // payment left in the trade slots goes back to the inventory (server side)
                 }
@@ -303,28 +314,31 @@ final class TradeProcess {
         timer = 0;
     }
 
-    /** The item to sell in the inventory plus what already lies in the trade's payment slots. */
-    private int available(LocalPlayer p, MerchantMenu m) {
-        int n = CraftProcess.countOf(p, buy);
+    /** The payment item in the inventory plus what already lies in the trade's payment slots. */
+    private static int available(LocalPlayer p, MerchantMenu m, Item item) {
+        int n = CraftProcess.countOf(p, item);
         for (int i = 0; i < 2; i++) {
             ItemStack st = m.slots.get(i).getItem();
-            if (st.is(buy)) n += st.getCount();
+            if (st.is(item)) n += st.getCount();
         }
         return n;
     }
 
-    /** The first offer that buys our item (and nothing else) and is not sold out. */
+    /** The first offer that matches {@link #spec} and is not sold out. */
     private int pick(MerchantMenu m) {
         for (int i = 0; i < m.getOffers().size(); i++) {
             MerchantOffer o = m.getOffers().get(i);
-            if (o.getCostA().is(buy) && o.getCostB().isEmpty() && !o.isOutOfStock()) return i;
+            if (spec.matches(o) && !o.isOutOfStock()) return i;
         }
         return -1;
     }
 
     private void showDetail(MerchantMenu m, MerchantOffer o) {
         ItemStack a = o.getCostA();
-        HeadlessContainers.setDetail(a.getCount() + " " + ChestOp.name(a.getItem()) + " -> " + o.getResult().getCount() + " "
+        ItemStack b = o.getCostB();
+        String cost = a.getCount() + " " + ChestOp.name(a.getItem())
+                + (b.isEmpty() ? "" : " + " + b.getCount() + " " + ChestOp.name(b.getItem()));
+        HeadlessContainers.setDetail(cost + " -> " + o.getResult().getCount() + " "
                 + ChestOp.name(o.getResult().getItem()) + "  (" + o.getUses() + "/" + o.getMaxUses() + ", got " + gotTotal + ")");
     }
 

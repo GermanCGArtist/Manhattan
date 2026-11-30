@@ -50,7 +50,7 @@ public class QueueMod implements ClientModInitializer {
     static final TradeProcess trade = new TradeProcess();
     static final ClearProcess clear = new ClearProcess();
     static final SchemProcess schem = new SchemProcess();
-    static KeyMapping open, capture;
+    static KeyMapping open, capture, presetsKey;
     private boolean registered = false;
     private int noPlayer, areaTick;
 
@@ -72,18 +72,28 @@ public class QueueMod implements ClientModInitializer {
                 : projectConfigDir().resolve("manhattan-deaths");
         dev.midtown.exec.MidtownEngine.configureDeathStorage(deathDir, QueueMod::projectWorld);
         ImGuiManager.registerLayers();
+        JobPresetStore.init();
+        JobPresetsWindow.register();
         registerLiskovIntegrations();
         LevelRenderEvents.BEFORE_GIZMOS.register(ctx -> {
             Areas.renderWireframe();
             WorldOverlay.render();
             PathRender.render();
+            PresetWorldBridge.renderPreview(JobPresetsWindow.selectedPreset(), JobPresetsWindow.showPreview());
         });
         KeyMapping.Category category = KeyMapping.Category.register(Identifier.fromNamespaceAndPath("baritonequeue", "main"));
         open = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.baritonequeue.open", com.mojang.blaze3d.platform.InputConstants.KEY_J, category));
         capture = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.baritonequeue.capture", com.mojang.blaze3d.platform.InputConstants.KEY_K, category));
+        presetsKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.baritonequeue.presets", com.mojang.blaze3d.platform.InputConstants.KEY_G, category));
 
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> SchemCmd.register(dispatcher));
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> registerProjectCommands(dispatcher));
+        ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) ->
+                dispatcher.register(ClientCommands.literal("presets").executes(ctx -> {
+                    Minecraft mc = Minecraft.getInstance();
+                    mc.execute(() -> JobPresetsWindow.get().setOpen(true));
+                    return 1;
+                })));
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) ->
                 dispatcher.register(ClientCommands.literal("queue")
                         .executes(ctx -> list())
@@ -543,6 +553,10 @@ public class QueueMod implements ClientModInitializer {
             registered = true;
         }
         while (open.consumeClick()) {
+            if (PresetWorldBridge.isAiming()) {
+                PresetWorldBridge.handleAimCapture();
+                continue;
+            }
             if (Capture.aiming) {
                 Places.Target t = Places.target();
                 if (t == null) {   // the sky: back to the workspace
@@ -567,12 +581,21 @@ public class QueueMod implements ClientModInitializer {
             }
         }
         while (capture.consumeClick()) {
-            if (Capture.aiming) {
+            if (PresetWorldBridge.isAiming()) {
+                PresetWorldBridge.cancelAim();
+            } else if (Capture.aiming) {
                 Capture.aiming = false;
                 backFromAiming(Shell.Drawer.CAPTURE);
             } else if (mc.gui.screen() == null || ImGuiManager.isDockedViewportActive()) {
                 if (!Shell.isOpen()) ImGuiManager.openShell(Shell.lastMode());
                 Shell.drawer = Shell.Drawer.CAPTURE;
+            }
+        }
+        while (presetsKey.consumeClick()) {
+            if (PresetWorldBridge.isAiming()) {
+                PresetWorldBridge.handleAimCapture();
+            } else if (mc.gui.screen() == null || ImGuiManager.isDockedViewportActive()) {
+                JobPresetsWindow.toggle();
             }
         }
         Capture.tick(mc);
@@ -948,17 +971,32 @@ public class QueueMod implements ClientModInitializer {
     static void reloadAllFromDisk() {
         DockedPanels.reloadDiskScripts();
         GameProjectRuntime.instance().reloadAllFromDisk();
+        JobPresetStore.reload();
         Capture.invalidateFromDisk();
         WorldOverlay.invalidateCache();
-        dev.liskov.ui.theme.MubWidgets.ToastHost.push("Reloaded Manhattan scripts, projects & captures",
+        dev.liskov.ui.theme.MubWidgets.ToastHost.push("Reloaded Manhattan scripts, projects, presets & captures",
                 dev.liskov.core.SemanticColor.MR);
     }
 
     private static void registerLiskovIntegrations() {
+        if (dev.liskov.core.LiskovFs.isInitialized()) {
+            dev.liskov.core.LiskovFs.get().fileTypes().register(new dev.liskov.core.LiskovFileType(
+                    JobPresetStore.FILE_TYPE_ID,
+                    JobPresetStore.FILE_EXT,
+                    List.of(),
+                    "Jp",
+                    "Manhattan Job Preset",
+                    dev.liskov.core.SemanticColor.MR,
+                    dev.liskov.core.LiskovFileType.PreviewKind.TEXT_EDITABLE));
+        }
+
         // 1. Shared Ctrl+P Command Palette entries
         dev.liskov.ui.theme.MubWidgets.CommandPalette.register(new dev.liskov.ui.theme.MubWidgets.CommandPalette.Entry(
                 "manhattan.shell.toggle", "Manhattan: Toggle Workspace (J)", "Mp",
                 dev.liskov.core.SemanticColor.MR, ImGuiManager::toggleShell));
+        dev.liskov.ui.theme.MubWidgets.CommandPalette.register(new dev.liskov.ui.theme.MubWidgets.CommandPalette.Entry(
+                "manhattan.presets.open", "Manhattan: Open Job Presets (G)", "Jp",
+                dev.liskov.core.SemanticColor.MR, JobPresetsWindow::toggle));
         dev.liskov.ui.theme.MubWidgets.CommandPalette.register(new dev.liskov.ui.theme.MubWidgets.CommandPalette.Entry(
                 "manhattan.script.run", "Manhattan: Run Active Script", "Mp",
                 dev.liskov.core.SemanticColor.CTA, DockedPanels::runCurrent));
@@ -1001,6 +1039,17 @@ public class QueueMod implements ClientModInitializer {
                         ImGuiManager.openShell(Shell.Mode.EDIT);
                         Shell.drawer = Shell.Drawer.NONE;
                     }
+                    dev.liskov.ui.explorer.LiskovExplorer.get().setOpen(false);
+                }));
+
+        dev.liskov.ui.explorer.FileActionRegistry.registerAction(new dev.liskov.ui.explorer.FileActionRegistry.Action(
+                "manhattan.open_in_job_presets",
+                "OPEN IN JOB PRESETS",
+                dev.liskov.core.SemanticColor.MR,
+                ft -> ft != null && JobPresetStore.FILE_TYPE_ID.equals(ft.id()),
+                path -> {
+                    if (path == null) return;
+                    JobPresetsWindow.openFromPath(path);
                     dev.liskov.ui.explorer.LiskovExplorer.get().setOpen(false);
                 }));
 
@@ -1084,6 +1133,10 @@ public class QueueMod implements ClientModInitializer {
                             8f * ImGuiManager.getUiScale());
                     if (dev.liskov.ui.theme.MubWidgets.termButton("WORKSPACE (J)##mn_ov_ws", dev.liskov.core.SemanticColor.MR)) {
                         ImGuiManager.openShell(Shell.lastMode());
+                    }
+                    imgui.ImGui.sameLine();
+                    if (dev.liskov.ui.theme.MubWidgets.termButton("JOB PRESETS##mn_ov_jp", dev.liskov.core.SemanticColor.PLAYER)) {
+                        JobPresetsWindow.get().setOpen(true);
                     }
                     imgui.ImGui.sameLine();
                     if (dev.liskov.ui.theme.MubWidgets.termButton("LISKOV (F8)##mn_ov_lk2", dev.liskov.core.SemanticColor.FOCUS)) {
