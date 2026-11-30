@@ -129,19 +129,32 @@ final class Placer {
     private static Vec3 findFaceAim(Level level, LocalPlayer p, Vec3 eye, BlockPos n, Direction face, double maxReach,
                                     BlockPos gone) {
         Vec3 center = Vec3.atCenterOf(n).add(face.getStepX() * 0.5, face.getStepY() * 0.5, face.getStepZ() * 0.5);
+        // a face turned away from the eye cannot be seen at any point
+        Vec3 toEye = eye.subtract(center);
+        if (toEye.x * face.getStepX() + toEye.y * face.getStepY() + toEye.z * face.getStepZ() <= 0) return null;
         if (eye.distanceTo(center) <= maxReach && faceVisible(level, p, eye, n, face, center, gone)) return center;
-        if (face.getAxis().isHorizontal()) {
-            for (double dy : new double[]{0.28, -0.28}) {
-                Vec3 cand = center.add(0, dy, 0);
-                if (eye.distanceTo(cand) <= maxReach && faceVisible(level, p, eye, n, face, cand, gone)) return cand;
-            }
-        } else {
-            for (double[] off : new double[][]{{0.25, 0}, {-0.25, 0}, {0, 0.25}, {0, -0.25}}) {
-                Vec3 cand = center.add(off[0], 0, off[1]);
-                if (eye.distanceTo(cand) <= maxReach && faceVisible(level, p, eye, n, face, cand, gone)) return cand;
-            }
+        // the rest of the face, nearest the middle first: a face seen only through a slit (a hole under a low
+        // ceiling, past the edge of a corner) shows just a strip of it, often along its width and not its height
+        for (double[] off : FACE_OFFSETS) {
+            Vec3 cand = switch (face.getAxis()) {
+                case X -> center.add(0, off[0], off[1]);
+                case Y -> center.add(off[0], 0, off[1]);
+                case Z -> center.add(off[0], off[1], 0);
+            };
+            if (eye.distanceTo(cand) <= maxReach && faceVisible(level, p, eye, n, face, cand, gone)) return cand;
         }
         return null;
+    }
+
+    /** Aim offsets on a face (along its two in-plane axes), the middle left out, nearest the middle first. */
+    private static final double[][] FACE_OFFSETS;
+
+    static {
+        double[] steps = {-0.4, -0.2, 0, 0.2, 0.4};
+        java.util.List<double[]> l = new java.util.ArrayList<>();
+        for (double a : steps) for (double b : steps) if (a != 0 || b != 0) l.add(new double[]{a, b});
+        l.sort(java.util.Comparator.comparingDouble(o -> o[0] * o[0] + o[1] * o[1]));
+        FACE_OFFSETS = l.toArray(new double[0][]);
     }
 
     /** The straight line from the eye to the aim point ends on exactly that face. */

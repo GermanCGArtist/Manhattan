@@ -589,7 +589,11 @@ public final class ClearProcess {
                     for (BlockPos f : feed)
                         if (!dev.buildtools.Api.protectedAt(f) && dev.buildtools.Api.canFillAfterBreak(level, p, eye, f, w)) n++;
                     if (n > 0 && n < feed.size() && !dev.buildtools.Api.canFillAfterBreak(level, p, eye, w, w)) continue;   // no way back
-                    if (n > bestN || (n == bestN && n > 0 && distSq < bestDistSq)) { best = stand; bestDistSq = distSq; bestN = n; }
+                    if (n == 0) continue;
+                    // a stand from which the block itself is in sight comes first: from the others it cannot be mined
+                    // (a corner under a low ceiling, seen past the edge from a stand further back)
+                    if (clipTo(p, level, eye, w) != null) n += 100;
+                    if (n > bestN || (n == bestN && distSq < bestDistSq)) { best = stand; bestDistSq = distSq; bestN = n; }
                 }
             }
         }
@@ -811,7 +815,11 @@ public final class ClearProcess {
 
     /** The aim at a block's outline if it can be seen from the eye, else null. */
     private static BlockHitResult clipTo(LocalPlayer p, Level level, BlockPos b) {
-        Vec3 eye = p.getEyePosition();
+        return clipTo(p, level, p.getEyePosition(), b);
+    }
+
+    /** As above, from any eye point (a stand not yet walked to). */
+    private static BlockHitResult clipTo(LocalPlayer p, Level level, Vec3 eye, BlockPos b) {
         var shape = level.getBlockState(b).getShape(level, b);
         Vec3 to = shape.isEmpty() ? Vec3.atCenterOf(b) : shape.bounds().getCenter().add(b.getX(), b.getY(), b.getZ());
         double range = Math.min(4.4, p.blockInteractionRange() - 0.1);
@@ -1059,7 +1067,7 @@ public final class ClearProcess {
                     }
                     if (!ps.isAir() && ps.getFluidState().isEmpty()) {   // still there: break it
                         hit = clipTo(p, level, plugAfter);
-                        if (hit == null) { if (SEAL_DEBUG) System.out.println("[seal] plug target hidden " + plugAfter.toShortString()); if (skipped.add(plugAfter)) nearFluid++; plugAfter = null; return; }
+                        if (hit == null) { if (SEAL_DEBUG) System.out.println("[seal] plug target hidden " + plugAfter.toShortString() + " eye=" + p.getEyePosition() + " w=" + level.getBlockState(plugAfter.west()) + " s=" + level.getBlockState(plugAfter.south()) + " up=" + level.getBlockState(plugAfter.above())); if (skipped.add(plugAfter)) nearFluid++; plugAfter = null; return; }
                     } else {   // gone: plug each fluid cell beside the hole
                         if (startPlug(p, level)) { state = State.SEAL; stateTicks = 0; return; }
                         if (refilling && skipped.add(plugAfter)) nearFluid++;
