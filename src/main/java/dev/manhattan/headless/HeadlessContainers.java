@@ -75,10 +75,43 @@ public final class HeadlessContainers {
         detail = text == null ? "" : text;
     }
 
-    /** True while the user has a container screen of their own open: the bot waits before opening one. */
+    /**
+     * True while the user has a container of their own open (a chest, a furnace ...): the bot waits before opening one,
+     * since the server knows only one open container. The player's inventory (survival or creative) does not count: it
+     * is no container on the server, and while the bot works the clicks into it wait ({@link #blocksUserClick}).
+     */
     public static boolean userBusy() {
         Minecraft mc = Minecraft.getInstance();
-        return mc != null && mc.gui != null && mc.gui.screen() instanceof AbstractContainerScreen<?>;
+        if (mc == null || mc.gui == null) return false;
+        var s = mc.gui.screen();
+        return s instanceof AbstractContainerScreen<?>
+                && !(s instanceof net.minecraft.client.gui.screens.inventory.InventoryScreen)
+                && !(s instanceof net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen);
+    }
+
+    private static boolean inventoryBusy;   // the bot is crafting in the player's 2x2 grid
+
+    /** CraftProcess crafts in the 2x2 grid of the inventory: the user's clicks into the inventory wait meanwhile. */
+    public static void setInventoryBusy(boolean b) {
+        inventoryBusy = b;
+    }
+
+    /** Whether a click of the user into {@code screenMenu} has to wait for the bot (see ContainerScreenGuardMixin). */
+    public static boolean blocksUserClick(AbstractContainerMenu screenMenu) {
+        boolean block = (current() != null && screenMenu != current()) || inventoryBusy;
+        if (block) {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc != null && mc.player != null) {
+                mc.player.sendOverlayMessage(net.minecraft.network.chat.Component.literal("The bot is using a container - one moment"));
+            }
+        }
+        return block;
+    }
+
+    /** The user holds something on the cursor in their own inventory screen: the bot's 2x2 crafting must wait. */
+    public static boolean userCarrying() {
+        Minecraft mc = Minecraft.getInstance();
+        return mc != null && mc.player != null && !mc.player.inventoryMenu.getCarried().isEmpty();
     }
 
     /** Whether the bot's last hidden menu was closed because the user opened a container (then a reopen is free). */

@@ -116,6 +116,8 @@ See [Chunked runs and resuming](GUIDES.md#chunked-runs-and-resuming).
 | `maxReplans` | 25 | how often a walk may be planned again before it fails |
 | `freeLook` | true | while a script runs or the engine walks, your mouse turns only the camera; the bot turns the player (what the server sees) on its own. Off: the camera follows the bot as before |
 | `containerPreview` | true | the small view of a hidden container in the top-right corner |
+| `pauseInMenus` | false | single-player pauses for menus even while the bot works (vanilla). Off: the inventory, options, maps and the game menu do not stop the bot |
+| `collectXp` | true | after trading, walk over the experience orbs the villager dropped |
 | `headless` | true | containers the bot opens get no screen (chat, maps and the workspace stay open). Off: vanilla screens |
 
 The walk boundary is not a setting: `confine("area")` sets it (see [FUNCTIONS.md](FUNCTIONS.md#crafting-and-villager-trading)).

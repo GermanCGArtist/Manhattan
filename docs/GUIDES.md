@@ -319,8 +319,12 @@ at their workstations and goes on.
   it was used.
 - Your mouse only turns the camera while the bot works (`freeLook`). The bot turns the player on its own, and the
   server sees normal, smooth turns.
-- If you open a container yourself (your inventory, say), the bot closes its own and waits until you are done. The
-  server knows only one open container at a time.
+- Your inventory and other menus (options, maps, the game menu) do not stop the bot, and in single-player they no
+  longer pause the game while it works (`set("pauseInMenus", true)` brings the pause back). While the bot has a chest
+  or villager open, or crafts in your 2x2 grid, clicks into your inventory wait a moment ("The bot is using a
+  container"). If you open a chest yourself, the bot waits until you close it: the server knows only one open
+  container at a time.
+- After trading, the bot walks over the experience orbs the villager dropped.
 
 **Building your own loop.** Use the same functions to sell other items:
 - `villagers(area, item)` lists the villagers worth visiting.

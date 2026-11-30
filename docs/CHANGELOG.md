@@ -2,6 +2,19 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## 2.17.1 – Trading keeps going in menus, collects XP (2026-11-30)
+- Fixed: the bot kept stopping while your inventory or another menu was open. It now works on, and single-player no
+  longer pauses for menus while it works (`set("pauseInMenus", true)` restores the pause). While it holds a chest or
+  villager open, or crafts in your 2x2 grid, clicks into your inventory wait a moment. Closing your inventory no
+  longer closes the bot's open container.
+- New: `trade()` picks up the experience orbs the villager drops (`set("collectXp", false)` turns that off) and
+  reports `xp`.
+- Fixed: "Reached the toolsmith but it is out of reach" for villagers behind glass or their workstation: no line of
+  sight is needed any more, and the bot steps one block closer before giving up.
+- Fixed: `compact()` stopped the script with "The server did not craft emerald_block" when the result was late.
+  It waits 5 s, takes the grid back and tries again (twice) before giving up, and then says what was in the grid.
+- Tests: `trade_iron_inventory` and `trade_iron_menu` (the same trade with the inventory or the options menu open).
+
 ## 2.17.0 – Villager trading, hidden containers, free camera, walk boundary (2026-11-30)
 - New: villager trading. `villagers()`, `trade()` and `all_sold_out()` handle the villagers, `craft()`, `compact()`
   and `room_for()` handle storage blocks, and `storage()` lists the chests in an area. The preset script

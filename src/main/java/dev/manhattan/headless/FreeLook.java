@@ -34,6 +34,18 @@ public final class FreeLook {
         return enabled;
     }
 
+    private static boolean pauseInMenus;
+
+    /** Option "pauseInMenus": true = single-player pauses for menus even while the bot works (vanilla). */
+    public static void setPauseInMenus(boolean b) {
+        pauseInMenus = b;
+    }
+
+    /** While the bot works, a menu does not pause single-player (see MinecraftKeepRunningMixin). */
+    public static boolean keepRunningInMenus() {
+        return !pauseInMenus && botDriving.getAsBoolean();
+    }
+
     /** True while the camera is detached from the player's rotation. */
     public static boolean active() {
         return on;

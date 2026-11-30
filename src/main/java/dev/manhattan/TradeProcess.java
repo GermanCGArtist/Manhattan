@@ -11,6 +11,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.network.protocol.game.ServerboundSelectTradePacket;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.ExperienceOrb;
 import net.minecraft.world.entity.npc.villager.Villager;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.MerchantMenu;
@@ -29,17 +30,25 @@ import java.util.UUID;
  * out. Afterwards {@link VillagerScan} knows whether the villager is sold out.
  */
 final class TradeProcess {
-    private enum State { IDLE, PATHING, TURN, OPENING, OFFERS, SELECT, TAKE, CLOSE }
+    private enum State { IDLE, PATHING, TURN, OPENING, OFFERS, SELECT, TAKE, CLOSE, COLLECT }
 
     private static final int PATH_TIMEOUT = 20 * 90;
     private static final int OPEN_TIMEOUT = 20 * 4;
     private static final int OFFERS_TIMEOUT = 20 * 3;
     private static final int MAX_ROUNDS = 64;
+    private static final int XP_TICKS = 20 * 4;   // at most this long picking up the trade's experience orbs
+
+    private static boolean collectXp = true;
+
+    /** Option "collectXp": walk over the experience orbs a trade drops (default on). */
+    static void setCollectXp(boolean b) {
+        collectXp = b;
+    }
 
     private State state = State.IDLE;
     private UUID villager;
     private Item buy;
-    private int timer, rounds, opens;
+    private int timer, rounds, opens, closer;
     private boolean pathing;
     private BlockPos goalAt;
     private Boolean breakBefore, placeBefore;
@@ -49,6 +58,8 @@ final class TradeProcess {
     private int gotBefore, gotTotal, usesBefore, traded;
     private boolean soldOut, noOffer;
     private String who = "villager";
+    private int xpBefore;
+    private BlockPos xpGoal;
 
     boolean working() {
         return state != State.IDLE;
@@ -60,6 +71,12 @@ final class TradeProcess {
 
     int traded() {
         return traded;
+    }
+
+    /** Experience points gained (the orbs picked up). */
+    int xp() {
+        LocalPlayer p = Minecraft.getInstance().player;
+        return p == null ? 0 : Math.max(0, p.totalExperience - xpBefore);
     }
 
     int got() {
@@ -86,12 +103,13 @@ final class TradeProcess {
         if (p == null) return "Not in a world.";
         villager = id;
         buy = item;
-        timer = rounds = opens = traded = gotTotal = 0;
+        timer = rounds = opens = closer = traded = gotTotal = 0;
         offerIndex = -1;
         gotItem = null;
         soldOut = noOffer = false;
         failure = null;
         who = VillagerScan.profession(v).replace('_', ' ');
+        xpBefore = p.totalExperience;
         if (CraftProcess.countOf(p, item) == 0) return null;   // nothing to sell: done at once
         breakBefore = dev.buildtools.Api.setOwnBreak(false);
         placeBefore = EngineSelector.current().allowPlace();
@@ -118,7 +136,7 @@ final class TradeProcess {
 
     private void step(Minecraft mc, LocalPlayer p) {
         Villager v = VillagerScan.byId(villager);
-        if (v == null && state != State.CLOSE) { end("The villager is gone (dead, or out of sight)."); return; }
+        if (v == null && state != State.CLOSE && state != State.COLLECT) { end("The villager is gone (dead, or out of sight)."); return; }
         switch (state) {
             case PATHING -> {
                 if (inReach(p, v)) {
@@ -129,7 +147,7 @@ final class TradeProcess {
                 }
                 BlockPos at = v.blockPosition();
                 if (!pathing || goalAt == null || goalAt.distManhattan(at) > 1) {   // the villager moved: aim again
-                    EngineSelector.current().goTo(GoalSpec.near(at, 2));
+                    EngineSelector.current().goTo(GoalSpec.near(at, closer > 0 ? 1 : 2));   // still out of reach: one block closer
                     goalAt = at;
                     pathing = true;
                 }
@@ -138,7 +156,7 @@ final class TradeProcess {
                     if (++rounds > 3) { end("Could not find a path to the " + who + " at " + at.toShortString() + "."); return; }
                     EngineSelector.current().goTo(GoalSpec.near(at, 3));
                 } else if (st == EngineStatus.DONE || st == EngineStatus.IDLE) {
-                    if (!inReach(p, v) && ++rounds > 6) { end("Reached the " + who + " but it is out of reach (" + at.toShortString() + ")."); return; }
+                    if (!inReach(p, v) && ++closer > 4) { end("Reached the " + who + " but it is out of reach (" + at.toShortString() + ")."); return; }
                     pathing = false;   // plan again from here
                 }
                 if (++timer > PATH_TIMEOUT) end("Could not reach the " + who + " at " + at.toShortString() + " in time.");
@@ -250,7 +268,29 @@ final class TradeProcess {
                     if (offerIndex >= 0 && offerIndex < m.getOffers().size()) soldOut = m.getOffers().get(offerIndex).isOutOfStock();
                     p.closeContainer();   // payment left in the trade slots goes back to the inventory (server side)
                 }
+                if (collectXp && gotTotal > 0 && failure == null) {   // the trades dropped experience orbs at the villager
+                    state = State.COLLECT;
+                    timer = 0;
+                    return;
+                }
                 end(failure);
+            }
+            case COLLECT -> {
+                if (++timer < 6) return;   // the orbs appear a moment after the trade
+                ExperienceOrb nearest = null;
+                for (ExperienceOrb o : mc.level.getEntitiesOfClass(ExperienceOrb.class, p.getBoundingBox().inflate(8), ExperienceOrb::isAlive)) {
+                    if (nearest == null || o.distanceToSqr(p) < nearest.distanceToSqr(p)) nearest = o;
+                }
+                if (nearest == null || timer > XP_TICKS) { end(failure); return; }
+                if (nearest.distanceToSqr(p) > 1.0) {
+                    BlockPos at = nearest.blockPosition();
+                    if (!pathing || xpGoal == null || xpGoal.distManhattan(at) > 1) {   // orbs drift toward the player: re-aim only when it moved
+                        EngineSelector.current().goTo(GoalSpec.near(at, 1));
+                        xpGoal = at;
+                        pathing = true;
+                    }
+                    if (EngineSelector.current().status() == EngineStatus.FAILED) { end(failure); return; }   // out of reach (behind glass)
+                }
             }
             default -> {}
         }
@@ -288,8 +328,12 @@ final class TradeProcess {
                 + ChestOp.name(o.getResult().getItem()) + "  (" + o.getUses() + "/" + o.getMaxUses() + ", got " + gotTotal + ")");
     }
 
+    /**
+     * Close enough to talk to it. No line of sight is needed (the server does not check it): a villager behind glass or
+     * its workstation is still in reach.
+     */
     private static boolean inReach(LocalPlayer p, Villager v) {
-        return p.isWithinEntityInteractionRange(v, -0.5) && p.hasLineOfSight(v);
+        return p.isWithinEntityInteractionRange(v, 0.0);
     }
 
     /** Turns the player (not the user's camera, see FreeLook) toward the villager's head. */
@@ -314,6 +358,7 @@ final class TradeProcess {
         failure = why;
         state = State.IDLE;
         goalAt = null;
-        if (why == null && gotTotal > 0) Util.msg("Traded with the " + who + ": got " + gotTotal + " " + gotName() + (soldOut ? " (sold out)." : "."));
+        xpGoal = null;
+        if (why == null && gotTotal > 0) Util.msg("Traded with the " + who + ": got " + gotTotal + " " + gotName() + (xp() > 0 ? " and " + xp() + " XP" : "") + (soldOut ? " (sold out)." : "."));
     }
 }

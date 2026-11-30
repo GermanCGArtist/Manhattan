@@ -6,19 +6,22 @@ let dump_chest = pos(100, -60, 96)
 confine("tt_hall")
 set("allowBreak", false)
 set("allowPlace", false)
+index_refresh(0)                  // an earlier test in this game emptied the same chest: always look again
 print("TEST trade armed")
 let src = storage("tt_iron")
 take_upto(src, "iron_block", 6)
 let ingots = craft("iron_ingot", "all")
 print("TEST ingots={ingots}")
 let got = 0
+let xp = 0
 for v in villagers("tt_hall", "iron_ingot")
   let r = trade(v, "iron_ingot")
   print("TEST trade result {r}")
   got += r.got
+  xp += r.xp
 end
 let sold = all_sold_out("tt_hall", "iron_ingot")
-print("TEST traded got={got} soldout={sold}")
+print("TEST traded got={got} soldout={sold} xp={xp}")
 let blocks = compact("emerald", table)
 put(dump_chest, "emerald_block")
 let c = chest_contents(dump_chest)

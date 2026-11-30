@@ -8,7 +8,9 @@
     "MenuScreensHeadlessMixin",
     "LocalPlayerHeadlessCloseMixin",
     "CameraFreeLookMixin",
-    "MouseHandlerFreeLookMixin"
+    "MouseHandlerFreeLookMixin",
+    "MinecraftKeepRunningMixin",
+    "ContainerScreenGuardMixin"
   ],
   "injectors": {
     "defaultRequire": 1

@@ -291,6 +291,8 @@ public class TestBridge implements ClientModInitializer {
             case "screen": return onGame(() -> {
                 if (a.length > 0 && a[0].equals("close")) mc.gui.setScreen(null);
                 if (a.length > 0 && a[0].equals("chat")) mc.gui.setScreen(new net.minecraft.client.gui.screens.ChatScreen("", false));
+                if (a.length > 0 && a[0].equals("inventory")) mc.gui.setScreen(new net.minecraft.client.gui.screens.inventory.InventoryScreen(mc.player));
+                if (a.length > 0 && a[0].equals("options")) mc.gui.setScreen(new net.minecraft.client.gui.screens.options.OptionsScreen(null, mc.options));
                 return ok("\"screen\":" + q(mc.gui.screen() == null ? "" : mc.gui.screen().getClass().getName()));
             });
             case "imgui": return onGame(() -> handleImGui(mc, a));

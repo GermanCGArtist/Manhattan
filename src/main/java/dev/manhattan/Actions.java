@@ -530,6 +530,7 @@ final class Actions {
             java.util.Map<Object, Object> m = Values.newMap();
             m.put("traded", (double) QueueMod.trade.traded());
             m.put("got", (double) QueueMod.trade.got());
+            m.put("xp", (double) QueueMod.trade.xp());
             m.put("item", QueueMod.trade.gotName());
             m.put("sold_out", QueueMod.trade.soldOut());
             m.put("no_offer", QueueMod.trade.noOffer());

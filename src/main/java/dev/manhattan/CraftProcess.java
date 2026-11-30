@@ -72,14 +72,16 @@ final class CraftProcess {
 
     private static final int PATH_TIMEOUT = 20 * 120;
     private static final int OPEN_TIMEOUT = 20 * 5;
-    private static final int RESULT_TIMEOUT = 20 * 3;
+    private static final int RESULT_TIMEOUT = 20 * 5;
+    private static final int RETRIES = 2;   // a round without a result is taken back and tried again this often
 
     private State state = State.IDLE;
     private Item output, input;
     private boolean pack;          // 9 inputs -> 1 output (3x3 on a table) / 1 input -> 9 outputs (any grid)
     private int wanted;            // outputs still wanted, -1 = as many as possible
     private BlockPos table;        // null = the 2x2 grid of the inventory
-    private int timer, fillSlot, perSlot, rounds;
+    private int timer, fillSlot, perSlot, rounds, retries;
+    private boolean retryAfterCleanup;
     private int produced;
     private int outputBefore;
     private String failure;
@@ -116,6 +118,8 @@ final class CraftProcess {
         failure = null;
         produced = 0;
         rounds = 0;
+        retries = 0;
+        retryAfterCleanup = false;
         timer = 0;
         LocalPlayer pl = Minecraft.getInstance().player;
         if (pl == null) return "Not in a world.";
@@ -123,6 +127,7 @@ final class CraftProcess {
             return null;   // nothing to craft: done at once (produced 0)
         }
         state = table != null ? State.PATHING : State.FILL;
+        if (table == null) HeadlessContainers.setInventoryBusy(true);   // the user's inventory clicks wait while the 2x2 grid is ours
         if (table != null) breakBefore = dev.buildtools.Api.setOwnBreak(false);   // never break anything on the way
         return null;
     }
@@ -185,7 +190,7 @@ final class CraftProcess {
             case FILL -> {
                 AbstractContainerMenu m = menu(p);
                 if (m == null) { reopenOrFail(p); return; }
-                if (table == null && HeadlessContainers.userBusy()) return;   // the user's inventory screen shows this grid
+                if (table == null && HeadlessContainers.userCarrying()) return;   // the user is moving an item in their inventory: after that
                 if (timer == 0) {
                     planRound(p);
                     if (perSlot <= 0) { state = State.CLEANUP; timer = 0; return; }
@@ -215,9 +220,14 @@ final class CraftProcess {
                     return;
                 }
                 if (++timer > RESULT_TIMEOUT) {
-                    state = State.CLEANUP;   // no recipe answer (a datapack changed it?): take the grid back
+                    state = State.CLEANUP;   // no answer (lag, the grid changed under us): take the grid back ...
                     timer = 0;
-                    failure = "The server did not craft " + ChestOp.name(output) + " from " + ChestOp.name(input) + ".";
+                    if (++retries <= RETRIES) {
+                        retryAfterCleanup = true;   // ... and fill it again from scratch
+                    } else {
+                        failure = "The server did not craft " + ChestOp.name(output) + " from " + ChestOp.name(input)
+                                + " (grid: " + gridText(m) + ").";
+                    }
                 }
             }
             case TAKE -> {
@@ -239,10 +249,28 @@ final class CraftProcess {
                     }
                 }
                 if (++timer < 3) return;
+                if (retryAfterCleanup) {
+                    retryAfterCleanup = false;
+                    if (table != null && p.containerMenu instanceof CraftingMenu) p.closeContainer();   // open it fresh
+                    state = table != null ? State.OPENING : State.FILL;
+                    timer = 0;
+                    return;
+                }
                 finish(failure);
             }
             default -> {}
         }
+    }
+
+    /** What lies in the grid, for an error message: "emerald x16, emerald x16, -, ...". */
+    private String gridText(AbstractContainerMenu m) {
+        StringBuilder b = new StringBuilder();
+        for (int g : gridSlots()) {
+            if (!b.isEmpty()) b.append(", ");
+            ItemStack st = m.slots.get(g).getItem();
+            b.append(st.isEmpty() ? "-" : ChestOp.name(st.getItem()) + " x" + st.getCount());
+        }
+        return b.toString();
     }
 
     /** How many per grid slot this round: limited by what is carried, what is wanted and room for the result. */
@@ -338,6 +366,7 @@ final class CraftProcess {
     }
 
     private void finish(String why) {
+        HeadlessContainers.setInventoryBusy(false);
         if (pathing) {
             EngineSelector.current().cancel();
             pathing = false;

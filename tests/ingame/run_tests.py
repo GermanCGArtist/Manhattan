@@ -770,9 +770,10 @@ def test_eat(t):
     return "%s, %d bread left" % (line.split("TEST ", 1)[1], bread)
 
 
-def test_trade_iron(t):
+def test_trade_iron(t, screen="chat", expect_screen="ChatScreen"):
     """Iron blocks from a chest -> ingots (2x2) -> a villager -> an emerald block (table) -> the dump chest, inside a
-    walk boundary, without breaking anything and without ever showing a container screen: chat stays open meanwhile."""
+    walk boundary, without breaking anything and without ever showing a container screen: chat stays open meanwhile.
+    The trade's experience orbs are picked up."""
     reset_area(t)
     villager = ('{NoAI:1b,PersistenceRequired:1b,VillagerData:{profession:"minecraft:armorer",level:2,type:"minecraft:plains"},'
                 'Offers:{Recipes:[{buy:{id:"minecraft:iron_ingot",count:4},sell:{id:"minecraft:emerald",count:1},maxUses:12,uses:0}]}}')
@@ -783,7 +784,7 @@ def test_trade_iron(t):
           "/fill 106 -60 103 107 -58 103 glass", "/fill 106 -60 105 107 -58 105 glass",
           "/summon minecraft:villager 107 -60 104 " + villager)
     before = {(x, y, z): t.block((x, y, z)) for x in range(94, 111, 4) for y in (-61, -60) for z in range(94, 111, 4)}
-    t.b("screen chat")
+    t.b("screen " + screen)
     t.run("trade-iron.txt")
     t.wait_chat("TEST trade armed", 15)
     screens = set()
@@ -800,11 +801,13 @@ def test_trade_iron(t):
         raise Fail("trading went wrong: %s" % traded)
     if "blocks=1" not in line or "in_chest=1" not in line:
         raise Fail("compacting or putting away went wrong: %s" % line)
-    bad = {s for s in screens if s != "ChatScreen"}
+    bad = {s for s in screens if s != expect_screen}
     if bad:
-        raise Fail("a container screen was shown: %s" % sorted(bad))
-    if "ChatScreen" not in screens:
-        raise Fail("the chat screen did not stay open (seen: %s)" % sorted(screens))
+        raise Fail("another screen was shown: %s" % sorted(bad))
+    if expect_screen not in screens:
+        raise Fail("the %s did not stay open (seen: %s)" % (expect_screen, sorted(screens)))
+    if "xp=0" in traded:
+        raise Fail("no experience was picked up: %s" % traded)
     after = {p: t.block(p) for p in before}
     changed = {p: (before[p], after[p]) for p in before if before[p] != after[p]}
     if changed:
@@ -812,6 +815,16 @@ def test_trade_iron(t):
     if t.count("iron_ingot") != 6 or t.count("emerald") != 3:
         raise Fail("left over: %d iron ingots, %d emeralds (expected 6 and 3)" % (t.count("iron_ingot"), t.count("emerald")))
     return "%s; %s" % (traded.split("TEST ", 1)[1], line.split("TEST ", 1)[1])
+
+
+def test_trade_iron_inventory(t):
+    """The same with the player's inventory open the whole time: the bot keeps working (it does not wait for it)."""
+    return test_trade_iron(t, "inventory", "InventoryScreen")
+
+
+def test_trade_iron_menu(t):
+    """The same with the options menu open: single-player does not pause while the bot works."""
+    return test_trade_iron(t, "options", "OptionsScreen")
 
 
 def test_defend(t):
@@ -2548,7 +2561,7 @@ print("TEST far done secs={secs} left={left} dirt_carried={dirt_carried} blocks=
 FAR_TESTS = [("trees_far_%d" % k, (lambda k: lambda t: run_far(t, k))(k)) for k in range(1, 17)]
 
 
-TESTS = [("smoke", test_smoke), ("workspace", test_workspace), ("viewport", test_viewport), ("monitor", test_monitor), ("panels", test_panels), ("ui_screens", test_ui_screens), ("fill_water", test_fill_water), ("fill_water_deep", test_fill_water_deep), ("fill_water_shaft", test_fill_water_shaft), ("fill_water_submerged_shaft", test_fill_water_submerged_shaft), ("fill_water_submerged_pocket", test_fill_water_submerged_pocket), ("eat", test_eat), ("trade_iron", test_trade_iron), ("defend", test_defend), ("death_recover", test_death_recover), ("death_unlimited", test_death_unlimited),("clear_resume", test_clear_resume), ("clear_shaft", test_clear_shaft), ("clear_overnight_stress", test_clear_overnight_stress), ("dump", test_dump), ("chest_index", test_chest_index), ("hotbar_tools", test_hotbar_tools), ("air", test_air), ("clear_wet", test_clear_wet),
+TESTS = [("smoke", test_smoke), ("workspace", test_workspace), ("viewport", test_viewport), ("monitor", test_monitor), ("panels", test_panels), ("ui_screens", test_ui_screens), ("fill_water", test_fill_water), ("fill_water_deep", test_fill_water_deep), ("fill_water_shaft", test_fill_water_shaft), ("fill_water_submerged_shaft", test_fill_water_submerged_shaft), ("fill_water_submerged_pocket", test_fill_water_submerged_pocket), ("eat", test_eat), ("trade_iron", test_trade_iron), ("trade_iron_inventory", test_trade_iron_inventory), ("trade_iron_menu", test_trade_iron_menu), ("defend", test_defend), ("death_recover", test_death_recover), ("death_unlimited", test_death_unlimited),("clear_resume", test_clear_resume), ("clear_shaft", test_clear_shaft), ("clear_overnight_stress", test_clear_overnight_stress), ("dump", test_dump), ("chest_index", test_chest_index), ("hotbar_tools", test_hotbar_tools), ("air", test_air), ("clear_wet", test_clear_wet),
          ("schem_list", test_schem_list), ("schem_add", test_schem_add), ("schem_fix", test_schem_fix), ("schem_fix_wrong", test_schem_fix_wrong), ("schem_exact", test_schem_exact),
          ("colossal_schem", test_colossal_schem)]
 

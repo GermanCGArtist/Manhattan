@@ -125,7 +125,7 @@ hides it, `set("headless", false)` brings the vanilla screens back). See the [tr
 | `compact("item", table)` | waits; turns every 9 of the item into its block on the crafting table (`compact("emerald", table)`). Returns how many blocks |
 | `room_for("item")` | how many more of the item fit into the inventory |
 | `villagers("area" [, "item"])` | the villagers in the area, nearest first, as maps `{id, pos, profession, level}`. With an item, only those worth visiting to sell it: not known to lack the trade and not seen sold out in the last 2 minutes |
-| `trade(villager, "item")` | waits; walks to the villager, opens its trades without a screen and sells the item until the offer is sold out or the item runs out. Returns `{traded, got, item, sold_out, no_offer}` |
+| `trade(villager, "item")` | waits; walks to the villager, opens its trades without a screen and sells the item until the offer is sold out or the item runs out. Returns `{traded, got, xp, item, sold_out, no_offer}`. Afterwards it picks up the experience orbs (`set("collectXp", false)` skips that) |
 | `all_sold_out("area", "item")` | true when every villager in the area that buys the item was seen sold out in the last 2 minutes |
 | `confine("area")` | a walk boundary: from now on Midtown only stands inside the area, and a goal outside it fails. Ends with the script or `unconfine()` |
 | `unconfine()` | removes the walk boundary |

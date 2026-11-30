@@ -1129,6 +1129,8 @@ final class GameBuiltins {
                     case "freelook" -> { dev.manhattan.headless.FreeLook.setEnabled(b); return null; }
                     case "containerpreview" -> { dev.manhattan.headless.ContainerPreviewHud.setEnabled(b); return null; }
                     case "headless" -> { dev.manhattan.headless.HeadlessContainers.setEnabled(b); return null; }
+                    case "pauseinmenus" -> { dev.manhattan.headless.FreeLook.setPauseInMenus(b); return null; }
+                    case "collectxp" -> { TradeProcess.setCollectXp(b); return null; }
                     default -> {}
                 }
             }
