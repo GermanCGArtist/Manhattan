@@ -193,19 +193,29 @@ final class SuiteCase {
     static boolean synced() {
         if (!setupDone) return false;
         // blocks that change by themselves (falling sand, spreading water) never match: give up waiting after 10 s
-        if (setupFailed || expected.isEmpty() || System.currentTimeMillis() - setupDoneAt > 10_000) return true;
+        if (setupFailed || expected.isEmpty()) return true;
+        long waited = System.currentTimeMillis() - setupDoneAt;
+        if (waited > 30_000) return true;
         Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null) return false;
+        if (mc.level == null || mc.player == null) return false;
+        BlockPos at = mc.player.blockPosition();
+        boolean nearMissing = false;
         for (var en : expected.entrySet()) {
             // only what the client has loaded: the corners of the floor fill lie outside its view distance and never
             // arrive, so every case used to wait the full 10 s (with the setup's mobs already hitting the player)
             // (hasChunkAt is no test on the client: its chunk cache answers an empty chunk, all void_air, for one
             // it does not have)
             var seen = mc.level.getBlockState(en.getKey());
-            if (seen.is(net.minecraft.world.level.block.Blocks.VOID_AIR)) continue;
-            if (seen != en.getValue()) return false;
+            if (seen.is(net.minecraft.world.level.block.Blocks.VOID_AIR)) {
+                // but the chunks around the player must have come: under load (32 games, the server seconds behind)
+                // none had, every sample was skipped, and the script planned in an empty world ("no way to it")
+                BlockPos q = en.getKey();
+                if (Math.abs(q.getX() - at.getX()) <= 24 && Math.abs(q.getZ() - at.getZ()) <= 24) nearMissing = true;
+                continue;
+            }
+            if (seen != en.getValue()) return waited > 10_000;   // blocks that change by themselves never match
         }
-        return true;
+        return !nearMissing || waited > 30_000;
     }
 
     static void failSetup(String why) {
