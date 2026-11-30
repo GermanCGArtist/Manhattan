@@ -74,6 +74,13 @@ def parse_log(gd):
     for m in RESULT_RX.finditer(text):
         pass
     if not m:
+        # a JVM that died leaves hs_err_pid*.log in the game dir; its last log line (often a harmless Realms error)
+        # says nothing about why
+        for crash in glob.glob(os.path.join(gd, "hs_err_pid*.log")):
+            head = open(crash, encoding="utf-8", errors="replace").read(4000)
+            if "Native memory allocation" in head or "Out of Memory" in head:
+                return None, "no SUITE_RESULT: JVM crashed, native out of memory (Windows commit limit)"
+            return None, "no SUITE_RESULT: JVM crashed (%s)" % os.path.basename(crash)
         tail = [l for l in text.splitlines() if "Exception" in l or "FATAL" in l or "ERROR" in l][-1:]
         return None, "no SUITE_RESULT" + ((": " + tail[0][-200:]) if tail else "")
     keys = ["id", "pass", "script_pass", "checks", "elapsed_ms", "blocks_moved", "stuck_count",
