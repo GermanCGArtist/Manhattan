@@ -29,8 +29,9 @@ if os.path.normcase(os.path.abspath(PROFILE)) == os.path.normcase(os.path.abspat
     raise RuntimeError("the harness never runs in the user's 'Manhatten Testing' profile; use a copy (tmp/ingame/wN)")
 WORKER = True   # every game is a copy: the lighter settings apply to all of them
 AFK_MODS = os.path.join(MODRINTH, "profiles", "26.1.1 AFK", "mods")
-VERSION = "26.1.1-0.20.1"   # Modrinth's id for Minecraft 26.1.1 + Fabric Loader 0.20.1
-FABRIC_API = "fabric-api-0.145.4+26.1.1.jar"
+VERSION = "26.3-0.20.1"   # Modrinth's id for Minecraft 26.3 + Fabric Loader 0.20.1
+FABRIC_API_VERSION = "0.167.0+26.3"   # the one gradle.properties builds against
+FABRIC_API = "fabric-api-%s.jar" % FABRIC_API_VERSION
 # bridge ports: 25700 + worker number (25701 for a single game). 25599..25603 belong to the other harness users.
 PORT_BASE = int(os.environ.get("MANHATTAN_PORT_BASE", "25700"))
 PORT = int(os.environ.get("MANHATTAN_BRIDGE_PORT", str(PORT_BASE + 1)))
@@ -41,7 +42,7 @@ WORLD = "manhattan-test"
 FORBIDDEN = ("survivalkit", "buildtools", "loadchest", "litematica-printer")
 
 # Litematica + malilib for the schematic tests: copied (read only) from the profile the user builds in, if it is there.
-LITEMATICA_SRC = os.path.join(MODRINTH, "profiles", "Bestes_projekt_1.26.0", "mods")
+LITEMATICA_SRC = os.path.join(MODRINTH, "profiles", "Bestes_projekt_1.26.3", "mods")
 LITEMATICA_JARS = ("litematica-fabric-", "malilib-fabric-")
 
 # Settings that make an unattended client behave (no pause when unfocused, no sound, no first-start screens).
@@ -111,6 +112,7 @@ def install():
     os.makedirs(mods, exist_ok=True)
     wanted = {
         FABRIC_API: _fabric_api_jar(),
+        "liskov-%s.jar" % _liskov_version(): _liskov_jar(),   # Manhattan needs it (UI and file layout)
         "manhattan-%s.jar" % ver: os.path.join(REPO, "build", "libs", "manhattan-%s.jar" % ver),
         "manhattan-testbridge-%s.jar" % ver: os.path.join(REPO, "build", "libs", "manhattan-testbridge-%s.jar" % ver),
     }
@@ -123,7 +125,7 @@ def install():
             raise RuntimeError("missing %s (looked for %s). Build first: build.bat" % (name, src))
     for f in os.listdir(mods):
         low = f.lower()
-        stale = (low.startswith(("baritonequeue-", "manhattan-", "manhattan-testbridge-", "fabric-api-", "litematica-fabric-", "malilib-fabric-", "baritone-", "baritoneui-")) and f not in wanted) \
+        stale = (low.startswith(("liskov-", "baritonequeue-", "manhattan-", "manhattan-testbridge-", "fabric-api-", "litematica-fabric-", "malilib-fabric-", "baritone-", "baritoneui-")) and f not in wanted) \
             or low.startswith(FORBIDDEN)
         if stale and low.endswith(".jar"):
             os.remove(os.path.join(mods, f))
@@ -151,15 +153,31 @@ def _reset_mod_config():
 
 
 def _fabric_api_jar():
-    """Fabric API 0.145.4+26.1.1: the copy Gradle downloaded from maven.fabricmc.net for building this mod."""
+    """Fabric API FABRIC_API_VERSION: the copy Gradle downloaded from maven.fabricmc.net for building this mod."""
     local = os.path.join(PROFILE, "mods", FABRIC_API)
     base = os.path.join(os.path.expanduser("~"), ".gradle", "caches", "modules-2", "files-2.1",
-                        "net.fabricmc.fabric-api", "fabric-api", "0.145.4+26.1.1")
+                        "net.fabricmc.fabric-api", "fabric-api", FABRIC_API_VERSION)
     if os.path.isdir(base):
         for root, _, files in os.walk(base):
             if FABRIC_API in files:
                 return os.path.join(root, FABRIC_API)
     return local if os.path.isfile(local) else None
+
+
+def _liskov_version():
+    """liskov_version from gradle.properties (what Manhattan is built against)."""
+    with open(os.path.join(REPO, "gradle.properties"), encoding="utf-8") as f:
+        for line in f:
+            if line.strip().startswith("liskov_version="):
+                return line.split("=", 1)[1].strip()
+    raise RuntimeError("no liskov_version in gradle.properties")
+
+
+def _liskov_jar():
+    """The Liskov jar Gradle builds against: the local Maven repository (Liskov is published there with publishToMavenLocal)."""
+    v = _liskov_version()
+    p = os.path.join(os.path.expanduser("~"), ".m2", "repository", "dev", "liskov", "liskov", v, "liskov-%s.jar" % v)
+    return p if os.path.isfile(p) else None
 
 
 def _sha1(p):

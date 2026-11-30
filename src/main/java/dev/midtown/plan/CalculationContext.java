@@ -133,6 +133,7 @@ public final class CalculationContext {
     private final Set<Long> blacklistedNodes;
     private final Set<Long> blacklistedEdges;
     private final EdgeBlacklistPredicate dynamicEdgeBlacklist;
+    private final List<Area> confine;   // empty = anywhere; else the player may only stand inside these boxes
     private final EnumMap<BlockKind, Integer> defaultBreakTicksByKind;
     private final DeathMemory.DeathField deathField;
     private final PeerTraffic.PeerField peerField;
@@ -167,6 +168,7 @@ public final class CalculationContext {
         this.blacklistedEdges = b.blacklistedEdges.isEmpty()
                 ? Set.of() : Collections.unmodifiableSet(new HashSet<>(b.blacklistedEdges));
         this.dynamicEdgeBlacklist = b.dynamicEdgeBlacklist;
+        this.confine = List.copyOf(b.confine);
         this.defaultBreakTicksByKind = new EnumMap<>(b.defaultBreakTicksByKind);
         this.deathField = b.deathField;
         this.peerField = b.peerField;
@@ -387,7 +389,22 @@ public final class CalculationContext {
 
     /** Returns true if standing at {@code (x, y, z)} is blacklisted. */
     public boolean isNodeBlacklisted(int x, int y, int z) {
+        if (!confine.isEmpty() && !isInsideConfine(x, y, z)) return true;
         return !blacklistedNodes.isEmpty() && blacklistedNodes.contains(BlockPos.asLong(x, y, z));
+    }
+
+    /** True when there is no walk boundary or {@code (x, y, z)} lies inside one of its boxes. */
+    public boolean isInsideConfine(int x, int y, int z) {
+        if (confine.isEmpty()) return true;
+        for (Area a : confine) {
+            if (a.contains(x, y, z)) return true;
+        }
+        return false;
+    }
+
+    /** The walk boundary (empty = none). */
+    public List<Area> confine() {
+        return confine;
     }
 
     /** Returns true if the directed edge {@code from -> to} is temporarily blacklisted. */
@@ -561,6 +578,7 @@ public final class CalculationContext {
         private final Set<Long> blacklistedNodes = new HashSet<>();
         private final Set<Long> blacklistedEdges = new HashSet<>();
         private EdgeBlacklistPredicate dynamicEdgeBlacklist;
+        private final List<Area> confine = new ArrayList<>();
         private final EnumMap<BlockKind, Integer> defaultBreakTicksByKind = new EnumMap<>(BlockKind.class);
         private List<ToolEntry> tools = List.of();
         private float digSpeedMultiplier = 1.0f;
@@ -677,6 +695,12 @@ public final class CalculationContext {
         }
         public Builder blacklistEdgeKey(long edgeKey) {
             this.blacklistedEdges.add(edgeKey);
+            return this;
+        }
+        /** The player may only stand inside these boxes (a walk boundary); null or empty = anywhere. */
+        public Builder confine(Collection<Area> boxes) {
+            this.confine.clear();
+            if (boxes != null) this.confine.addAll(boxes);
             return this;
         }
         public Builder dynamicEdgeBlacklist(EdgeBlacklistPredicate predicate) {

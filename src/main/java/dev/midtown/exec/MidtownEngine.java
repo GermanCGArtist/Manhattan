@@ -60,6 +60,7 @@ public final class MidtownEngine implements PathEngine {
     private final MidtownPlanner aStarPlanner = new MidtownPlanner();
     private final MineController mineController = new MineController();
     private final Map<String, List<Area>> protectedAreas = new ConcurrentHashMap<>();
+    private volatile List<Area> confineArea = List.of();   // walk boundary, empty = none
     private final Map<String, List<Area>> noPlaceAreas = new ConcurrentHashMap<>();
     private final Map<String, List<Area>> noBreakAreas = new ConcurrentHashMap<>();
     private final Set<Block> disallowedBreakBlocks = Collections.synchronizedSet(new LinkedHashSet<>());
@@ -715,6 +716,14 @@ public final class MidtownEngine implements PathEngine {
                 builder.addProtectedArea(entry.getKey(), area);
             }
         }
+        List<Area> fence = confineArea;
+        if (!fence.isEmpty()) {
+            BlockPos at = player.blockPosition();
+            boolean inside = false;
+            for (Area a : fence) inside |= a.within(at, 1);   // standing on the edge (a slab, a carpet) counts as inside
+            if (inside) builder.confine(fence);
+            else LOGGER.warn("[MidtownEngine] the player at {} is outside the walk boundary: planning without it to get back in", at.toShortString());
+        }
         for (Map.Entry<String, List<Area>> entry : noPlaceAreas.entrySet()) {
             for (Area area : entry.getValue()) {
                 builder.addProtectedRegion(new CalculationContext.ProtectedRegion(
@@ -905,6 +914,16 @@ public final class MidtownEngine implements PathEngine {
     @Override
     public void clearProtectedAreas() {
         protectedAreas.clear();
+    }
+
+    @Override
+    public void setConfineArea(List<Area> boxes) {
+        confineArea = boxes == null || boxes.isEmpty() ? List.of() : List.copyOf(boxes);
+    }
+
+    @Override
+    public List<Area> confineArea() {
+        return confineArea;
     }
 
     @Override

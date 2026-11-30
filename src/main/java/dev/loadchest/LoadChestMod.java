@@ -583,7 +583,9 @@ public class LoadChestMod implements ClientModInitializer {
                 }
             }
             case OPENING -> {
+                if (dev.manhattan.headless.HeadlessContainers.userBusy() && p.containerMenu == p.inventoryMenu) return;   // the user has a container open: wait
                 if (timer == 4) {   // give the player a few ticks to stop moving
+                    dev.manhattan.headless.HeadlessContainers.arm("Unloading into a chest");
 
                     BlockHitResult hit = new BlockHitResult(Vec3.atCenterOf(target), Direction.UP, target, false);
                     mc.gameMode.useItemOn(p, InteractionHand.MAIN_HAND, hit);

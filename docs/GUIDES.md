@@ -13,6 +13,7 @@ How the big built-in jobs work, and how to put a long unattended script together
 - [Chunked runs and resuming](#chunked-runs-and-resuming)
 - [Safe areas](#safe-areas)
 - [Moving a whole setup](#moving-a-whole-setup)
+- [Villager trading](#villager-trading)
 
 ---
 
@@ -291,6 +292,45 @@ bridging inside it ([COMMANDS.md](COMMANDS.md#buildtools)).
 
 Areas pushed by Heavymatica with the `PROTECT` role become safe areas by themselves (see
 [HEAVYMATICA_API.md](HEAVYMATICA_API.md)).
+
+## Villager trading
+
+`scripts/trade-iron.txt` sells iron to villagers around the clock:
+
+1. It takes iron blocks from the chests and placed shulker boxes in a storage area.
+2. It crafts them into ingots in your own 2x2 grid.
+3. It visits every villager in the hall that buys iron ingots.
+4. It turns the emeralds into emerald blocks on a crafting table.
+5. It puts the blocks into a chain of dump chests.
+
+The bot eats from a food chest when it gets hungry. When every villager is sold out, it waits for them to restock
+at their workstations and goes on.
+
+**Set it up once**
+- `/queue area save trade_hall`: the whole hall, from the floor to head height, with every villager inside. The bot
+  never steps outside it, and it never breaks or places a block.
+- `/queue area save iron_storage`: the chests, barrels or **placed** shulker boxes with the iron blocks. Shulker boxes
+  lying as items in a chest are not unpacked.
+- In the script, give the positions of the crafting table, the food chest and the dump chests.
+
+**What you see.** Nothing pops up:
+- Every chest, crafting table and trade window opens without a screen. Chat, JourneyMap and the workspace stay open.
+- A small view in the top-right corner shows the open container. For a villager it also shows the offer and how often
+  it was used.
+- Your mouse only turns the camera while the bot works (`freeLook`). The bot turns the player on its own, and the
+  server sees normal, smooth turns.
+- If you open a container yourself (your inventory, say), the bot closes its own and waits until you are done. The
+  server knows only one open container at a time.
+
+**Building your own loop.** Use the same functions to sell other items:
+- `villagers(area, item)` lists the villagers worth visiting.
+- `trade(v, item)` sells to one villager.
+- `all_sold_out(area, item)` tells you when to wait.
+- `craft` and `compact` handle the storage blocks.
+- `confine(area)` keeps the bot inside the area.
+
+Each villager's offers are remembered from the last time its window was open. A sold-out villager is skipped for
+2 minutes, and one that does not buy the item is skipped for 20 minutes.
 
 ## Moving a whole setup
 

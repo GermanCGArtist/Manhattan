@@ -1,0 +1,74 @@
+// Iron trading: iron blocks from a storage area -> iron ingots -> villagers -> emerald blocks -> dump chests.
+// Nothing is broken or placed, the bot never leaves the hall, eats from the food chest, and when every villager is
+// sold out it waits for their restock and goes on. Containers open without a screen: chat, maps and the workspace
+// stay usable, and a small view in the top-right corner shows what the bot is doing.
+//
+// Set up once (stand in the world, then in chat):
+//   /queue area save trade_hall     the whole hall the bot may walk in: floor to head height, every villager inside
+//   /queue area save iron_storage   the chests / barrels / placed shulker boxes that hold the iron blocks
+// and fill in the positions below (Pick block in the editor writes them for you).
+
+let hall = "trade_hall"
+let iron_storage = "iron_storage"
+let table = pos(0, 64, 0)                       // a crafting table in the hall
+let food_chest = pos(0, 64, 2)
+let food_item = "bread"
+let dumps = [pos(0, 64, 4), pos(0, 64, 5)]      // the emeralds go here; a full chest hands on to the next
+
+confine(hall)
+set("allowBreak", false)
+set("allowPlace", false)
+
+on food < 14
+  if count("food") == 0 then take_upto(food_chest, food_item, 16) end
+  eat()
+end
+
+// put every one of an item into the dump chests, one after the other until it is all in
+func stash(item)
+  for c in dumps
+    if count(item) == 0 then break end
+    put(c, item)
+  end
+  if count(item) > 0 then print("The dump chests are full: {count(item)} {item} stayed in the inventory.") end
+end
+
+let sources = storage(iron_storage)
+if len(sources) == 0 then stop("There are no chests or shulker boxes in the area '{iron_storage}'.") end
+if len(villagers(hall)) == 0 then stop("There are no villagers in the area '{hall}'.") end
+
+loop
+  if all_sold_out(hall, "iron_ingot")
+    compact("emerald", table)
+    stash("emerald_block")
+    print("Every villager is sold out: waiting for a restock.")
+    wait until not all_sold_out(hall, "iron_ingot")
+  end
+
+  // fetch iron blocks only when the ingots run low; leave room for the ingots and the emeralds
+  if count("iron_ingot") < 64
+    let blocks = int(room_for("iron_ingot") / 9 / 2)
+    if blocks > 0 then take_upto(sources, "iron_block", blocks) end
+    craft("iron_ingot", "all")
+  end
+  if count("iron_ingot") < 4 and count("iron_block") == 0 then
+    compact("emerald", table)
+    stash("emerald_block")
+    stop("Out of iron.")
+  end
+
+  let visited = 0
+  for v in villagers(hall, "iron_ingot")
+    if count("iron_ingot") < 4 then break end
+    try
+      trade(v, "iron_ingot")
+    catch err
+      print("Skipped a {v.profession}: {err}")   // out of reach, busy with a player ... the next round tries again
+    end
+    visited += 1
+  end
+  if visited == 0 then wait 10 end                // nobody to visit right now (villagers not looked at again yet)
+
+  compact("emerald", table)
+  stash("emerald_block")
+end

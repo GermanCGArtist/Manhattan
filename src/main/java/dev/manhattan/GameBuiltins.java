@@ -186,6 +186,7 @@ final class GameBuiltins {
         info();
         actions();
         chests();
+        trading();
         areas();
         helpers();
         settings();
@@ -866,6 +867,97 @@ final class GameBuiltins {
         });
     }
 
+    // ------------------------------------------------------------------ crafting and villager trading
+
+    private static boolean scriptConfine;   // the walk boundary was set by the running script (cleared when it ends)
+
+    /** Called every tick while no script runs: removes a walk boundary a script left behind. */
+    static void releaseScriptConfine() {
+        if (!scriptConfine) return;
+        scriptConfine = false;
+        dev.midtown.api.EngineSelector.current().setConfineArea(null);
+    }
+
+    /** The boxes of a saved (or area_box) area, by name. */
+    private static List<int[]> areaBoxes(Object v, String fn, int line) {
+        if (!(v instanceof String name)) throw error(fn + " needs the name of an area in quotes, for example \"hall\" (save one with /queue area save <name> or area_box).", line);
+        List<int[]> boxes = Areas.getBoxes(name);
+        if (boxes == null || boxes.isEmpty()) throw error("There is no area '" + name + "'. Save one with /queue area save " + name + ", or write area_box(\"" + name + "\", corner1, corner2).", line);
+        return boxes;
+    }
+
+    private static java.util.UUID villagerId(Object v, int line) {
+        Object id = v instanceof Map<?, ?> m ? m.get("id") : v;
+        if (id instanceof String s) {
+            try {
+                return java.util.UUID.fromString(s);
+            } catch (IllegalArgumentException e) {
+                // falls through to the error below
+            }
+        }
+        throw error("trade() needs a villager from villagers(\"area\") (or its id).", line);
+    }
+
+    private static void trading() {
+        String g = "trading";
+        def(g, "storage", 1, 1, "storage(\"area\")", "every chest, barrel and placed shulker box in the area, as a list of positions (for take, take_upto, put, dump)", (in, a, l) -> {
+            List<int[]> boxes = areaBoxes(a.get(0), "storage()", l);
+            List<Object> out = new ArrayList<>();
+            for (BlockPos b : dev.survivalkit.Api.scanStorageAreas(level(l), List.of(), boxes)) out.add(Pos.of(b));
+            return out;
+        });
+        def(g, "confine", 1, 1, "confine(\"area\")", "a walk boundary: from now on Midtown only walks inside the area (a goal outside it fails); ends with the script or unconfine()", (in, a, l) -> {
+            List<int[]> boxes = areaBoxes(a.get(0), "confine()", l);
+            List<dev.midtown.api.Area> areas = new ArrayList<>();
+            for (int[] b : boxes) areas.add(dev.midtown.api.Area.of(b[0], b[1], b[2], b[3], b[4], b[5]));
+            dev.midtown.api.EngineSelector.current().setConfineArea(areas);
+            scriptConfine = true;
+            return null;
+        });
+        def(g, "unconfine", 0, 0, "unconfine()", "remove the walk boundary", (in, a, l) -> {
+            dev.midtown.api.EngineSelector.current().setConfineArea(null);
+            scriptConfine = false;
+            return null;
+        });
+        def(g, "room_for", 1, 1, "room_for(\"item\")", "how many more of the item fit into the inventory", (in, a, l) ->
+                (double) CraftProcess.roomFor(player(l), item(a.get(0), "room_for()", l)));
+        def(g, "craft", 2, 3, "craft(\"item\", count | \"all\" [, table])", "craft storage blocks or take them apart, without a screen: \"iron_ingot\" from iron blocks in your own 2x2 grid, \"emerald_block\" from emeralds on the crafting table at table; returns how many were made", (in, a, l) -> {
+            Item it = item(a.get(0), "craft()", l);
+            int n = "all".equals(a.get(1)) ? -1 : Math.max(0, toInt(a.get(1), "The count", l));
+            BlockPos table = a.size() > 2 && a.get(2) != null ? toPos(a, 2, "craft()", l).block() : null;
+            if (n == 0) return 0.0;
+            return in.await(() -> new Actions.Craft(it, n, table), "craft " + ChestOp.name(it), l);
+        });
+        def(g, "compact", 2, 2, "compact(\"item\", table)", "turn every 9 of the item into its block on the crafting table at table (\"emerald\" -> emerald blocks); returns how many blocks", (in, a, l) -> {
+            Item it = item(a.get(0), "compact()", l);
+            CraftProcess.Pair pair = CraftProcess.pairs().get(it);
+            if (pair == null || pair.item() != it) throw error("compact() works on items that have a storage block (emerald, iron_ingot, diamond ...), not '" + ChestOp.name(it) + "'.", l);
+            BlockPos table = toPos(a, 1, "compact()", l).block();
+            return in.await(() -> new Actions.Craft(pair.block(), -1, table), "compact " + ChestOp.name(it), l);
+        });
+        def(g, "villagers", 1, 2, "villagers(\"area\" [, \"item\"])", "the villagers in the area, nearest first, as maps {id, pos, profession, level}. With an item: only those worth visiting to sell it (not known to lack the trade, not seen sold out in the last 2 minutes)", (in, a, l) -> {
+            List<int[]> boxes = areaBoxes(a.get(0), "villagers()", l);
+            Item it = a.size() > 1 && a.get(1) != null ? item(a.get(1), "villagers()", l) : null;
+            List<Object> out = new ArrayList<>();
+            for (var v : VillagerScan.candidates(boxes, it)) {
+                Map<Object, Object> m = Values.newMap();
+                m.put("id", v.getUUID().toString());
+                m.put("pos", Pos.of(v.blockPosition()));
+                m.put("profession", VillagerScan.profession(v));
+                m.put("level", (double) v.getVillagerData().level());
+                out.add(m);
+            }
+            return out;
+        });
+        def(g, "trade", 2, 2, "trade(villager, \"item\")", "walk to the villager, open its trades without a screen and sell the item until the offer is sold out or the item runs out; returns {traded, got, item, sold_out, no_offer}", (in, a, l) -> {
+            java.util.UUID id = villagerId(a.get(0), l);
+            Item it = item(a.get(1), "trade()", l);
+            return in.await(() -> new Actions.Trade(id, it), "trade " + ChestOp.name(it), l);
+        });
+        def(g, "all_sold_out", 2, 2, "all_sold_out(\"area\", \"item\")", "true when every villager in the area that buys the item was seen sold out in the last 2 minutes (then wait for a restock)", (in, a, l) ->
+                VillagerScan.allSoldOut(areaBoxes(a.get(0), "all_sold_out()", l), item(a.get(1), "all_sold_out()", l)));
+    }
+
     // ------------------------------------------------------------------ the selection
 
     private static void areas() {
@@ -1031,6 +1123,14 @@ final class GameBuiltins {
             if (name.equalsIgnoreCase("allowBreak") && v instanceof Boolean b) {
                 dev.buildtools.Api.setOwnBreak(b);
                 return null;
+            }
+            if (v instanceof Boolean b) {   // the client-side display options
+                switch (name.toLowerCase()) {
+                    case "freelook" -> { dev.manhattan.headless.FreeLook.setEnabled(b); return null; }
+                    case "containerpreview" -> { dev.manhattan.headless.ContainerPreviewHud.setEnabled(b); return null; }
+                    case "headless" -> { dev.manhattan.headless.HeadlessContainers.setEnabled(b); return null; }
+                    default -> {}
+                }
             }
             String text = v instanceof List<?> list ? String.join(",", list.stream().map(Values::str).toList()) : str(v);
             if (!dev.midtown.api.EngineSelector.current().setSetting(name, text)) {

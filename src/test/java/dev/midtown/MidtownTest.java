@@ -68,6 +68,7 @@ public class MidtownTest {
         testMidtownPlanner();
         testItemSaverSettings();
         testMultiBoxProtectedArea();
+        testConfineArea();
         testWaterToShoreCrossing();
         testGoalChunkRadius();
         testPlannerComponentsParity();
@@ -1329,6 +1330,43 @@ public class MidtownTest {
         }
         fails++;
         System.out.println("FAIL " + name + "\n  expected: " + expected + "\n  got:      " + got);
+    }
+
+    /** confine(): the planner never stands outside the walk boundary, even when the only way round leads out. */
+    private static void testConfineArea() {
+        System.out.println("Checking the walk boundary (confine)...");
+        MidtownPlanner planner = new MidtownPlanner();
+        try {
+            // a wall at x = 2 with its only gap at z = 5; the boundary ends at z = 3, so the gap is outside it
+            GridWorldSnapshot world = GridWorldSnapshot.builder(0, 0, -5, 6, 4, 5)
+                    .fillFloor(0, BlockKind.SOLID)
+                    .fillBox(2, 1, -5, 2, 3, 4, BlockKind.SOLID)
+                    .build();
+            List<Area> fence = List.of(Area.of(0, 1, -5, 6, 2, 3));
+            CalculationContext free = CalculationContext.builder().allowBreak(false).allowPlace(false).build();
+            CalculationContext fenced = CalculationContext.builder().allowBreak(false).allowPlace(false).confine(fence).build();
+
+            PlanResult around = planner.planSync(world, free, new BlockPos(0, 1, 0), GoalSpec.exact(new BlockPos(4, 1, 0)));
+            assertTrue("without a boundary the path goes round through the gap", around.isComplete());
+
+            PlanResult blocked = planner.planSync(world, fenced, new BlockPos(0, 1, 0), GoalSpec.exact(new BlockPos(4, 1, 0)));
+            assertTrue("with the boundary the way out through the gap is not taken", !blocked.isComplete());
+            assertTrue("no waypoint outside the boundary", blocked.waypoints().stream()
+                    .allMatch(w -> fence.get(0).contains(w)));
+
+            PlanResult inside = planner.planSync(world, fenced, new BlockPos(0, 1, 0), GoalSpec.exact(new BlockPos(1, 1, 3)));
+            assertTrue("a goal inside the boundary is reached", inside.isComplete());
+            assertTrue("that path stays inside", inside.waypoints().stream().allMatch(w -> fence.get(0).contains(w)));
+
+            PlanResult outside = planner.planSync(world, fenced, new BlockPos(0, 1, 0), GoalSpec.exact(new BlockPos(0, 1, 5)));
+            assertTrue("a goal outside the boundary fails", !outside.isComplete());
+
+            assertTrue("isInsideConfine true inside", fenced.isInsideConfine(1, 1, 1));
+            assertTrue("isInsideConfine false outside", !fenced.isInsideConfine(1, 1, 4));
+            assertTrue("no boundary = everywhere", free.isInsideConfine(100, 1, 100));
+        } finally {
+            planner.shutdown();
+        }
     }
 
     private static void assertTrue(String name, boolean condition) {

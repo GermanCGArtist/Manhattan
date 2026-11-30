@@ -46,6 +46,8 @@ import static dev.manhattan.Config.cfg;
 public class QueueMod implements ClientModInitializer {
     static final Runner runner = new Runner();
     static final ChestProcess chest = new ChestProcess();
+    static final CraftProcess craft = new CraftProcess();
+    static final TradeProcess trade = new TradeProcess();
     static final ClearProcess clear = new ClearProcess();
     static final SchemProcess schem = new SchemProcess();
     static KeyMapping open, capture;
@@ -422,6 +424,10 @@ public class QueueMod implements ClientModInitializer {
                         }))));
 
         ClientTickEvents.END_CLIENT_TICK.register(this::tick);
+        dev.manhattan.headless.ContainerPreviewHud.register();
+        // the user's camera and mouse stay free while the bot steers; not while aiming (Pick block, Capture): that needs the crosshair
+        dev.manhattan.headless.FreeLook.setBotDriving(() -> !picking && !Capture.aiming && (runner.running() || chest.working() || craft.working() || trade.working()
+                || GameProjectRuntime.instance().running() || dev.midtown.api.EngineSelector.current().isBusy()));
         // The run status, aiming hints and error toasts over the game are drawn by Overlay (Dear ImGui).
     }
 
@@ -512,6 +518,9 @@ public class QueueMod implements ClientModInitializer {
 
     private void tick(Minecraft mc) {
         Util.flush();
+        dev.manhattan.headless.HeadlessContainers.tick(mc);
+        dev.manhattan.headless.ContainerPreviewHud.tick();
+        dev.manhattan.headless.FreeLook.tick(mc);
         ScaffoldZones.syncWorld(mc);
         if (mc.player == null) {
             picking = false;
@@ -569,6 +578,9 @@ public class QueueMod implements ClientModInitializer {
         Capture.tick(mc);
         ChestIndexView.tickHighlight();
         chest.tick();
+        craft.tick();
+        trade.tick();
+        if (!runner.running()) GameBuiltins.releaseScriptConfine();   // a walk boundary set by a script ends with it
         clear.tick();
         schem.tick();
         dev.midtown.api.EngineSelector.current().tick();

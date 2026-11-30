@@ -460,9 +460,11 @@ final class RestockProcess extends Feature {
                     queue = null;
                     return;
                 }
+                if (dev.manhattan.headless.HeadlessContainers.userBusy()) return;   // the user has a container open: wait
                 if (timer == 1) Util.readyToOpen(p);   // never place a block on top of it or pour a bucket
                 if (timer == 4) {   // let the player come to a stop first
                     Util.readyToOpen(p);
+                    dev.manhattan.headless.HeadlessContainers.arm("Restock: " + chestName());
                     BlockHitResult hit = new BlockHitResult(Vec3.atCenterOf(chest), Direction.UP, chest, false);
                     mc.gameMode.useItemOn(p, InteractionHand.MAIN_HAND, hit);
                 }

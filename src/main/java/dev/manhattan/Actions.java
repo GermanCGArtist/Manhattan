@@ -472,6 +472,76 @@ final class Actions {
         }
     }
 
+    /** craft(): packs or unpacks storage blocks with {@link CraftProcess}; the result is how many were made. */
+    static final class Craft extends Action {
+        private final net.minecraft.world.item.Item out;
+        private final int count;
+        private final BlockPos table;
+
+        Craft(net.minecraft.world.item.Item out, int count, BlockPos table) {
+            this.out = out;
+            this.count = count;
+            this.table = table;
+        }
+
+        void start() {
+            String err = QueueMod.craft.begin(out, count, table);
+            if (err != null) fail(err);
+            else if (!QueueMod.craft.working()) finish((double) QueueMod.craft.produced());
+        }
+
+        void tick() {
+            if (QueueMod.craft.working()) return;
+            String failed = QueueMod.craft.failure();
+            if (failed != null) fail(failed);
+            else finish((double) QueueMod.craft.produced());
+        }
+
+        @Override
+        void cancel() {
+            QueueMod.craft.cancel();
+        }
+    }
+
+    /** trade(): sells an item to one villager with {@link TradeProcess}; the result is a map of what happened. */
+    static final class Trade extends Action {
+        private final java.util.UUID villager;
+        private final net.minecraft.world.item.Item item;
+
+        Trade(java.util.UUID villager, net.minecraft.world.item.Item item) {
+            this.villager = villager;
+            this.item = item;
+        }
+
+        void start() {
+            String err = QueueMod.trade.begin(villager, item);
+            if (err != null) fail(err);
+            else if (!QueueMod.trade.working()) finish(result());
+        }
+
+        void tick() {
+            if (QueueMod.trade.working()) return;
+            String failed = QueueMod.trade.failure();
+            if (failed != null) fail(failed);
+            else finish(result());
+        }
+
+        private Object result() {
+            java.util.Map<Object, Object> m = Values.newMap();
+            m.put("traded", (double) QueueMod.trade.traded());
+            m.put("got", (double) QueueMod.trade.got());
+            m.put("item", QueueMod.trade.gotName());
+            m.put("sold_out", QueueMod.trade.soldOut());
+            m.put("no_offer", QueueMod.trade.noOffer());
+            return m;
+        }
+
+        @Override
+        void cancel() {
+            QueueMod.trade.cancel();
+        }
+    }
+
     // ------------------------------------------------------------------ the built-in helpers (sleep, fill water ...)
 
     /**

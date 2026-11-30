@@ -114,6 +114,11 @@ See [Chunked runs and resuming](GUIDES.md#chunked-runs-and-resuming).
 | `edgeTimeoutTicks` | 80 | longest time one step may take |
 | `blacklistTicks` | 100 | how long a failed step is avoided |
 | `maxReplans` | 25 | how often a walk may be planned again before it fails |
+| `freeLook` | true | while a script runs or the engine walks, your mouse turns only the camera; the bot turns the player (what the server sees) on its own. Off: the camera follows the bot as before |
+| `containerPreview` | true | the small view of a hidden container in the top-right corner |
+| `headless` | true | containers the bot opens get no screen (chat, maps and the workspace stay open). Off: vanilla screens |
+
+The walk boundary is not a setting: `confine("area")` sets it (see [FUNCTIONS.md](FUNCTIONS.md#crafting-and-villager-trading)).
 
 Scaffolding (bridges, pillars) uses dirt, cobblestone, stone, cobbled deepslate, netherrack or sandstone from the
 inventory.

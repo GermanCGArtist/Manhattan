@@ -241,9 +241,11 @@ final class ChestProcess {
                     timer = 0;
                     return;
                 }
+                if (dev.manhattan.headless.HeadlessContainers.userBusy()) return;   // the user has a container open: wait, never take it from them
                 if (timer == 1) Util.readyToOpen(p);   // never place a block on top of it or pour a bucket
                 if (timer == 4 || timer == 24 || timer == 44 || timer == 64) {   // let the player come to a stop first, retry if a server lag spike drops the click
                     Util.readyToOpen(p);
+                    dev.manhattan.headless.HeadlessContainers.arm("Chest: " + op.describe());   // no screen: the user keeps theirs
                     BlockHitResult hit = new BlockHitResult(Vec3.atCenterOf(chest), Direction.UP, chest, false);
                     mc.gameMode.useItemOn(p, InteractionHand.MAIN_HAND, hit);
                 }
@@ -252,7 +254,7 @@ final class ChestProcess {
             case TRANSFER -> {
                 AbstractContainerMenu h = p.containerMenu;
                 if (h == p.inventoryMenu) {
-                    if (++reopen <= 3) {   // server lag or closing mid-transfer: open it again and re-plan
+                    if (dev.manhattan.headless.HeadlessContainers.consumeClosedForUser() || ++reopen <= 3) {   // closed for the user's own screen: a free retry   // server lag or closing mid-transfer: open it again and re-plan
                         todo = null;
                         state = State.OPENING;
                         timer = 0;

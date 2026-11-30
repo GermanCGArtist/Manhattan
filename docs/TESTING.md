@@ -33,9 +33,9 @@ tests\ingame\run.bat --keep-open        leave the game running afterwards
 tests\ingame\run.bat --attach           use the testing instance that is already running (no build/install/launch)
 ```
 
-Needs: Python 3.9+ (standard library only), the Modrinth App with Minecraft 26.1.1 + Fabric Loader 0.20.1 already
-downloaded once (its `meta` folder; any 26.1.1 Fabric 0.20.1 profile that has been started once is enough).
-Baritone is not used any more; Litematica and MaLiLib are copied from the `Bestes_projekt_1.26.0` profile if it is there.
+Needs: Python 3.9+ (standard library only), the Modrinth App with Minecraft 26.3 + Fabric Loader 0.20.1 already
+downloaded once (its `meta` folder; any 26.3 Fabric 0.20.1 profile that has been started once is enough).
+Baritone is not used any more; Litematica and MaLiLib are copied from the `Bestes_projekt_1.26.3` profile if it is there.
 
 Nothing to do by hand: there is **no Microsoft login**. The test starts the game itself in offline mode (user
 `ManhattanTest`, single-player only), not through the Modrinth App.
@@ -113,8 +113,9 @@ keeps exactly this in its `mods` folder, copying only when a file changed:
 
 | jar | from |
 |---|---|
-| `fabric-api-0.145.4+26.1.1.jar` | the Gradle cache (downloaded from maven.fabricmc.net for building this mod) |
-| `litematica-fabric-*.jar`, `malilib-fabric-*.jar` | the `Bestes_projekt_1.26.0` profile's `mods` folder (read only; skipped if missing) |
+| `fabric-api-0.167.0+26.3.jar` | the Gradle cache (downloaded from maven.fabricmc.net for building this mod) |
+| `liskov-<liskov_version>.jar` | the local Maven repository (`~/.m2`, where Liskov's `publishToMavenLocal` puts it) |
+| `litematica-fabric-*.jar`, `malilib-fabric-*.jar` | the `Bestes_projekt_1.26.3` profile's `mods` folder (read only; skipped if missing) |
 | `manhattan-<version>.jar` | `build\libs` |
 | `manhattan-testbridge-<version>.jar` | `build\libs` (test only, see below) |
 
@@ -138,7 +139,7 @@ structures, seed 20261109) and reused afterwards. Delete the folder to start fre
 
 ### Launching (`tests/ingame/mc.py`)
 `mc.launch()` builds the command line the way a launcher does, from the Modrinth App's own files:
-`meta/versions/26.1.1-0.20.1/26.1.1-0.20.1.json` (libraries, main class `KnotClient`, asset index),
+`meta/versions/26.3-0.20.1/26.3-0.20.1.json` (libraries, main class `KnotClient`, asset index),
 `meta/libraries`, `meta/assets`, Modrinth's Java 25 (`meta/java_versions/zulu25*`, else `tools\jdk-25*`), and its
 own copy of the natives in the profile's `.natives` folder. Game output goes to the profile's
 `logs/testbridge-stdout.txt`; the normal log is `logs/latest.log`.

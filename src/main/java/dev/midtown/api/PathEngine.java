@@ -95,6 +95,17 @@ public interface PathEngine {
 
     default void clearProtectedAreas() {}
 
+    /**
+     * A walk boundary: the bot may only stand inside these boxes (it never steps out, a goal outside fails).
+     * Null or empty removes it.
+     */
+    default void setConfineArea(List<Area> boxes) {}
+
+    /** The walk boundary, empty when there is none. */
+    default List<Area> confineArea() {
+        return List.of();
+    }
+
     default boolean isProtectedAt(BlockPos pos) {
         return false;
     }

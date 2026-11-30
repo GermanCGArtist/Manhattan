@@ -57,8 +57,6 @@ import java.util.concurrent.TimeUnit;
  */
 public class TestBridge implements ClientModInitializer {
     private static final List<String> chat = Collections.synchronizedList(new ArrayList<>());
-    private static GuiMessage lastHead;
-    private static Field allMessages;
 
     private static final String BENCHMARK = System.getProperty("manhattan.benchmark");
     private enum BenchState { IDLE, OPENING_WORLD, WAIT_IN_WORLD, SETUP, RUNNING, DONE }
@@ -78,6 +76,11 @@ public class TestBridge implements ClientModInitializer {
     public void onInitializeClient() {
         int port = Integer.getInteger("manhattan.testbridge.port", 25599);
         ClientTickEvents.END_CLIENT_TICK.register(TestBridge::tick);
+        // every system line (command feedback, the mod's "[Queue] ..." messages, TEST lines) goes into the chat log;
+        // reading ChatComponent by reflection stopped working in 26.3 (the chat moved out of Gui)
+        net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
+            if (!overlay && message != null) chat.add(message.getString());
+        });
         Thread t = new Thread(() -> serve(port), "manhattan-testbridge");
         t.setDaemon(true);
         t.start();
@@ -86,7 +89,6 @@ public class TestBridge implements ClientModInitializer {
     // ---------------------------------------------------------------- game thread
 
     private static void tick(Minecraft mc) {
-        captureChat(mc);
         // an unfocused window must not pause the test world
         if (mc.gui.screen() instanceof PauseScreen && mc.level != null) mc.gui.setScreen(null);
         // a test game never keeps the user's mouse: let go whenever the game grabbed it (this jar exists only in test profiles)
@@ -96,39 +98,6 @@ public class TestBridge implements ClientModInitializer {
             fleetBench.tick(mc, chat);
         } else if (BENCHMARK != null && !BENCHMARK.isBlank()) {
             tickBenchmark(mc);
-        }
-    }
-
-    /** Copies every new chat line (also the client-only ones mods print) into {@link #chat}. */
-    @SuppressWarnings("unchecked")
-    private static void captureChat(Minecraft mc) {
-        try {
-            if (allMessages == null) {
-                allMessages = net.minecraft.client.gui.components.ChatComponent.class.getDeclaredField("allMessages");
-                allMessages.setAccessible(true);
-            }
-            Object chatComp = null;
-            for (Field f : mc.gui.getClass().getDeclaredFields()) {
-                if (f.getType() == net.minecraft.client.gui.components.ChatComponent.class) {
-                    f.setAccessible(true);
-                    chatComp = f.get(mc.gui);
-                    break;
-                }
-            }
-            if (chatComp == null) return;
-            List<GuiMessage> all = (List<GuiMessage>) allMessages.get(chatComp);
-            if (all.isEmpty()) { lastHead = null; return; }
-            if (all.get(0) == lastHead) return;
-            List<String> fresh = new ArrayList<>();
-            for (GuiMessage m : all) {   // newest first
-                if (m == lastHead) break;
-                fresh.add(m.content().getString());
-            }
-            Collections.reverse(fresh);
-            chat.addAll(fresh);
-            lastHead = all.get(0);
-        } catch (ReflectiveOperationException e) {
-            throw new RuntimeException(e);
         }
     }
 
@@ -321,6 +290,7 @@ public class TestBridge implements ClientModInitializer {
             });
             case "screen": return onGame(() -> {
                 if (a.length > 0 && a[0].equals("close")) mc.gui.setScreen(null);
+                if (a.length > 0 && a[0].equals("chat")) mc.gui.setScreen(new net.minecraft.client.gui.screens.ChatScreen("", false));
                 return ok("\"screen\":" + q(mc.gui.screen() == null ? "" : mc.gui.screen().getClass().getName()));
             });
             case "imgui": return onGame(() -> handleImGui(mc, a));

@@ -1,0 +1,319 @@
+package dev.manhattan;
+
+import dev.manhattan.headless.HeadlessContainers;
+import dev.midtown.api.EngineSelector;
+import dev.midtown.api.EngineStatus;
+import dev.midtown.api.GoalSpec;
+import dev.midtown.body.BodyController;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.protocol.game.ServerboundSelectTradePacket;
+import net.minecraft.util.Mth;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.npc.villager.Villager;
+import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.inventory.MerchantMenu;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.trading.MerchantOffer;
+import net.minecraft.world.phys.EntityHitResult;
+import net.minecraft.world.phys.Vec3;
+
+import java.util.UUID;
+
+/**
+ * Sells one item to one villager: walks into reach (Midtown, nothing broken on the way), turns to the villager,
+ * opens its trade window hidden ({@link HeadlessContainers}: no screen, the corner preview shows it), picks the offer
+ * that buys the item and is not sold out, and shift-clicks the result until the offer is sold out or the item runs
+ * out. Afterwards {@link VillagerScan} knows whether the villager is sold out.
+ */
+final class TradeProcess {
+    private enum State { IDLE, PATHING, TURN, OPENING, OFFERS, SELECT, TAKE, CLOSE }
+
+    private static final int PATH_TIMEOUT = 20 * 90;
+    private static final int OPEN_TIMEOUT = 20 * 4;
+    private static final int OFFERS_TIMEOUT = 20 * 3;
+    private static final int MAX_ROUNDS = 64;
+
+    private State state = State.IDLE;
+    private UUID villager;
+    private Item buy;
+    private int timer, rounds, opens;
+    private boolean pathing;
+    private BlockPos goalAt;
+    private Boolean breakBefore, placeBefore;
+    private String failure;
+    private int offerIndex = -1;
+    private Item gotItem;
+    private int gotBefore, gotTotal, usesBefore, traded;
+    private boolean soldOut, noOffer;
+    private String who = "villager";
+
+    boolean working() {
+        return state != State.IDLE;
+    }
+
+    String failure() {
+        return failure;
+    }
+
+    int traded() {
+        return traded;
+    }
+
+    int got() {
+        return gotTotal;
+    }
+
+    String gotName() {
+        return gotItem == null ? "" : ChestOp.name(gotItem);
+    }
+
+    boolean soldOut() {
+        return soldOut;
+    }
+
+    boolean noOffer() {
+        return noOffer;
+    }
+
+    String begin(UUID id, Item item) {
+        if (state != State.IDLE) return "The trading helper is busy.";
+        Villager v = VillagerScan.byId(id);
+        if (v == null) return "That villager is not here any more (dead, or out of sight).";
+        LocalPlayer p = Minecraft.getInstance().player;
+        if (p == null) return "Not in a world.";
+        villager = id;
+        buy = item;
+        timer = rounds = opens = traded = gotTotal = 0;
+        offerIndex = -1;
+        gotItem = null;
+        soldOut = noOffer = false;
+        failure = null;
+        who = VillagerScan.profession(v).replace('_', ' ');
+        if (CraftProcess.countOf(p, item) == 0) return null;   // nothing to sell: done at once
+        breakBefore = dev.buildtools.Api.setOwnBreak(false);
+        placeBefore = EngineSelector.current().allowPlace();
+        EngineSelector.current().setAllowPlace(false);
+        state = State.PATHING;
+        return null;
+    }
+
+    void cancel() {
+        if (state != State.IDLE) end(null);
+    }
+
+    void tick() {
+        if (state == State.IDLE) return;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null || mc.gameMode == null || mc.level == null) { end("Left the world."); return; }
+        try {
+            step(mc, mc.player);
+        } catch (Throwable t) {
+            t.printStackTrace();
+            end("Trading hit an error (" + t + "). Details are in the game log.");
+        }
+    }
+
+    private void step(Minecraft mc, LocalPlayer p) {
+        Villager v = VillagerScan.byId(villager);
+        if (v == null && state != State.CLOSE) { end("The villager is gone (dead, or out of sight)."); return; }
+        switch (state) {
+            case PATHING -> {
+                if (inReach(p, v)) {
+                    if (pathing) { EngineSelector.current().cancel(); pathing = false; }
+                    state = State.TURN;
+                    timer = 0;
+                    return;
+                }
+                BlockPos at = v.blockPosition();
+                if (!pathing || goalAt == null || goalAt.distManhattan(at) > 1) {   // the villager moved: aim again
+                    EngineSelector.current().goTo(GoalSpec.near(at, 2));
+                    goalAt = at;
+                    pathing = true;
+                }
+                EngineStatus st = EngineSelector.current().status();
+                if (st == EngineStatus.FAILED) {
+                    if (++rounds > 3) { end("Could not find a path to the " + who + " at " + at.toShortString() + "."); return; }
+                    EngineSelector.current().goTo(GoalSpec.near(at, 3));
+                } else if (st == EngineStatus.DONE || st == EngineStatus.IDLE) {
+                    if (!inReach(p, v) && ++rounds > 6) { end("Reached the " + who + " but it is out of reach (" + at.toShortString() + ")."); return; }
+                    pathing = false;   // plan again from here
+                }
+                if (++timer > PATH_TIMEOUT) end("Could not reach the " + who + " at " + at.toShortString() + " in time.");
+            }
+            case TURN -> {
+                aimAt(p, v);
+                if (++timer >= 6) { state = State.OPENING; timer = 0; }
+            }
+            case OPENING -> {
+                if (p.containerMenu instanceof MerchantMenu) {
+                    state = State.OFFERS;
+                    timer = 0;
+                    return;
+                }
+                if (p.containerMenu != p.inventoryMenu) p.closeContainer();   // something else of the bot's is open
+                if (HeadlessContainers.userBusy()) return;   // the user has a container open: wait
+                if (!inReach(p, v)) { state = State.PATHING; timer = 0; pathing = false; return; }
+                aimAt(p, v);
+                if (timer == 0 || timer == 30 || timer == 60) {
+                    HeadlessContainers.arm("Trading with " + who);
+                    Vec3 hit = v.getBoundingBox().getCenter();
+                    mc.gameMode.interact(p, v, new EntityHitResult(v, hit), InteractionHand.MAIN_HAND);
+                }
+                if (++timer > OPEN_TIMEOUT) {
+                    if (++opens < 3) { timer = 0; return; }
+                    end("The " + who + " did not open its trades (busy with another player, or asleep?).");
+                }
+            }
+            case OFFERS -> {
+                if (!(p.containerMenu instanceof MerchantMenu m)) { reopen(); return; }
+                if (m.getOffers().isEmpty()) {
+                    if (++timer > OFFERS_TIMEOUT) end("The " + who + " shows no trades.");
+                    return;
+                }
+                VillagerScan.note(villager, buy, m.getOffers());
+                offerIndex = pick(m);
+                if (offerIndex < 0) {
+                    boolean any = false;
+                    for (MerchantOffer o : m.getOffers()) any |= o.getCostA().is(buy);
+                    noOffer = !any;
+                    soldOut = any;
+                    if (noOffer) {
+                        StringBuilder list = new StringBuilder();
+                        for (MerchantOffer o : m.getOffers()) {
+                            if (!list.isEmpty()) list.append(", ");
+                            list.append(o.getCostA().getCount()).append(' ').append(ChestOp.name(o.getCostA().getItem()))
+                                    .append(" -> ").append(o.getResult().getCount()).append(' ').append(ChestOp.name(o.getResult().getItem()));
+                        }
+                        Util.msg("The " + who + " does not buy " + ChestOp.name(buy) + " (its trades: " + list + ").");
+                    }
+                    state = State.CLOSE;
+                    timer = 0;
+                    return;
+                }
+                MerchantOffer o = m.getOffers().get(offerIndex);
+                gotItem = o.getResult().getItem();
+                usesBefore = o.getUses();
+                state = State.SELECT;
+                timer = 0;
+            }
+            case SELECT -> {
+                if (!(p.containerMenu instanceof MerchantMenu m)) { reopen(); return; }
+                MerchantOffer o = m.getOffers().get(offerIndex);
+                // checked once per round: selecting the offer moves the payment out of the inventory into the trade slots
+                if (timer == 0 && (o.isOutOfStock() || available(p, m) < o.getCostA().getCount() || rounds >= MAX_ROUNDS)) {
+                    soldOut = o.isOutOfStock();
+                    state = State.CLOSE;
+                    timer = 0;
+                    return;
+                }
+                if (timer == 0) {
+                    gotBefore = CraftProcess.countOf(p, gotItem);
+                    m.setSelectionHint(offerIndex);   // what the vanilla screen does when an offer is clicked
+                    m.tryMoveItems(offerIndex);
+                    p.connection.send(new ServerboundSelectTradePacket(offerIndex));
+                }
+                showDetail(m, o);
+                if (++timer < 3) return;
+                if (m.slots.get(2).getItem().isEmpty()) {   // the payment did not satisfy the offer (price went up?)
+                    if (timer > 20) { state = State.CLOSE; timer = 0; }
+                    return;
+                }
+                mc.gameMode.handleContainerInput(m.containerId, 2, 0, ContainerInput.QUICK_MOVE, p);
+                state = State.TAKE;
+                timer = 0;
+            }
+            case TAKE -> {
+                if (++timer < 4) return;   // the server's slot updates
+                if (!(p.containerMenu instanceof MerchantMenu m)) { reopen(); return; }
+                int now = CraftProcess.countOf(p, gotItem);
+                int gained = Math.max(0, now - gotBefore);
+                gotTotal += gained;
+                MerchantOffer o = m.getOffers().get(offerIndex);
+                traded = Math.max(traded, o.getUses() - usesBefore);
+                showDetail(m, o);
+                rounds++;
+                if (gained == 0 && rounds > 2) {   // nothing happens any more (full inventory?)
+                    if (CraftProcess.roomFor(p, gotItem) == 0) failure = "No room in the inventory for " + ChestOp.name(gotItem) + ".";
+                    state = State.CLOSE;
+                    timer = 0;
+                    return;
+                }
+                state = State.SELECT;
+                timer = 0;
+            }
+            case CLOSE -> {
+                if (p.containerMenu instanceof MerchantMenu m) {
+                    VillagerScan.note(villager, buy, m.getOffers());
+                    if (offerIndex >= 0 && offerIndex < m.getOffers().size()) soldOut = m.getOffers().get(offerIndex).isOutOfStock();
+                    p.closeContainer();   // payment left in the trade slots goes back to the inventory (server side)
+                }
+                end(failure);
+            }
+            default -> {}
+        }
+    }
+
+    private void reopen() {
+        if (++opens > 4) { end("The trade window closed unexpectedly."); return; }
+        HeadlessContainers.consumeClosedForUser();
+        state = State.OPENING;
+        timer = 0;
+    }
+
+    /** The item to sell in the inventory plus what already lies in the trade's payment slots. */
+    private int available(LocalPlayer p, MerchantMenu m) {
+        int n = CraftProcess.countOf(p, buy);
+        for (int i = 0; i < 2; i++) {
+            ItemStack st = m.slots.get(i).getItem();
+            if (st.is(buy)) n += st.getCount();
+        }
+        return n;
+    }
+
+    /** The first offer that buys our item (and nothing else) and is not sold out. */
+    private int pick(MerchantMenu m) {
+        for (int i = 0; i < m.getOffers().size(); i++) {
+            MerchantOffer o = m.getOffers().get(i);
+            if (o.getCostA().is(buy) && o.getCostB().isEmpty() && !o.isOutOfStock()) return i;
+        }
+        return -1;
+    }
+
+    private void showDetail(MerchantMenu m, MerchantOffer o) {
+        ItemStack a = o.getCostA();
+        HeadlessContainers.setDetail(a.getCount() + " " + ChestOp.name(a.getItem()) + " -> " + o.getResult().getCount() + " "
+                + ChestOp.name(o.getResult().getItem()) + "  (" + o.getUses() + "/" + o.getMaxUses() + ", got " + gotTotal + ")");
+    }
+
+    private static boolean inReach(LocalPlayer p, Villager v) {
+        return p.isWithinEntityInteractionRange(v, -0.5) && p.hasLineOfSight(v);
+    }
+
+    /** Turns the player (not the user's camera, see FreeLook) toward the villager's head. */
+    private static void aimAt(LocalPlayer p, Villager v) {
+        Vec3 eye = p.getEyePosition();
+        Vec3 to = v.getEyePosition();
+        double dx = to.x - eye.x, dy = to.y - eye.y, dz = to.z - eye.z;
+        float yaw = (float) (Mth.atan2(dz, dx) * (180.0 / Math.PI)) - 90.0f;
+        float pitch = (float) -(Mth.atan2(dy, Math.sqrt(dx * dx + dz * dz)) * (180.0 / Math.PI));
+        BodyController.INSTANCE.aimSmooth(p, yaw, pitch);
+    }
+
+    private void end(String why) {
+        if (pathing) {
+            EngineSelector.current().cancel();
+            pathing = false;
+        }
+        LocalPlayer p = Minecraft.getInstance().player;
+        if (p != null && p.containerMenu instanceof MerchantMenu) p.closeContainer();
+        if (breakBefore != null) { dev.buildtools.Api.setOwnBreak(breakBefore); breakBefore = null; }
+        if (placeBefore != null) { EngineSelector.current().setAllowPlace(placeBefore); placeBefore = null; }
+        failure = why;
+        state = State.IDLE;
+        goalAt = null;
+        if (why == null && gotTotal > 0) Util.msg("Traded with the " + who + ": got " + gotTotal + " " + gotName() + (soldOut ? " (sold out)." : "."));
+    }
+}

@@ -112,6 +112,24 @@ it out. Litematica itself is optional: without it, placements are read from Lite
 | `chest_age(chest)` | minutes since the chest was last seen open (`null` if never seen). Never walks |
 | `index_refresh([minutes])` | how old a chest index entry may get before a list fetch opens that chest again (default 30, `0` = always). With a number it sets it for this run. Returns the value |
 
+## Crafting and villager trading
+
+Containers the bot opens (chests, crafting tables, villagers) open **without a screen**: chat, maps and the workspace
+stay usable, and a small view in the top-right corner shows what the bot is doing (`set("containerPreview", false)`
+hides it, `set("headless", false)` brings the vanilla screens back). See the [trading guide](GUIDES.md#villager-trading).
+
+| function | |
+|---|---|
+| `storage("area")` | every chest, barrel and placed shulker box in the area, as a list of positions. Give it to `take`, `take_upto`, `put` or `dump` |
+| `craft("item", n \| "all" [, table])` | waits; crafts storage blocks or takes them apart: `"iron_ingot"` from iron blocks in your own 2x2 grid, `"emerald_block"` from emeralds on the crafting table at `table`. Knows iron, gold, emerald, diamond, redstone, lapis, coal and netherite. Returns how many were made |
+| `compact("item", table)` | waits; turns every 9 of the item into its block on the crafting table (`compact("emerald", table)`). Returns how many blocks |
+| `room_for("item")` | how many more of the item fit into the inventory |
+| `villagers("area" [, "item"])` | the villagers in the area, nearest first, as maps `{id, pos, profession, level}`. With an item, only those worth visiting to sell it: not known to lack the trade and not seen sold out in the last 2 minutes |
+| `trade(villager, "item")` | waits; walks to the villager, opens its trades without a screen and sells the item until the offer is sold out or the item runs out. Returns `{traded, got, item, sold_out, no_offer}` |
+| `all_sold_out("area", "item")` | true when every villager in the area that buys the item was seen sold out in the last 2 minutes |
+| `confine("area")` | a walk boundary: from now on Midtown only stands inside the area, and a goal outside it fails. Ends with the script or `unconfine()` |
+| `unconfine()` | removes the walk boundary |
+
 ## Survival helpers
 
 | function | |

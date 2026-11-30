@@ -2,6 +2,24 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## 2.17.0 – Villager trading, hidden containers, free camera, walk boundary (2026-11-30)
+- New: villager trading. `villagers()`, `trade()` and `all_sold_out()` handle the villagers, `craft()`, `compact()`
+  and `room_for()` handle storage blocks, and `storage()` lists the chests in an area. The preset script
+  `scripts/trade-iron.txt` turns iron blocks into emerald blocks and dumps them in the dump chests
+  ([guide](GUIDES.md#villager-trading)).
+- New: containers the bot opens (chests, shulker boxes, barrels, crafting tables, villagers) open without a screen,
+  for the take/put/dump, restock and LoadChest trips too. A small view in the top-right corner shows them
+  (`set("containerPreview", false)` hides it, `set("headless", false)` brings the vanilla screens back). If you open
+  a container yourself, the bot gives way.
+- New: free camera. While a script runs or the engine walks, your mouse turns only the camera, and the bot turns the
+  player on its own (`set("freeLook", false)` turns this off). Pick block and Capture aiming still use the crosshair
+  as before.
+- New: `confine("area")` / `unconfine()`, a walk boundary for Midtown. Its planner never stands outside the area.
+- Tests: the in-game harness runs on Minecraft 26.3. It now uses Fabric API 0.167.0 and Liskov, takes Litematica
+  from the 1.26.3 profile, and reads chat through Fabric's message events (26.3 moved the chat out of `Gui`). New
+  test `trade_iron`. Still failing on 26.3 with or without this release: `workspace`, `panels` (a mouse method
+  changed), `defend`, `chest_index` (no path in a new world) and `canal_survival_restock` (respawns at world spawn).
+
 ## 2.16.16 – Crisp 16:9 in-world clip preview screenshots (2026-11-29)
 - New: `ReplayRecorderService` captures a crisp 384 px-wide widescreen `.preview.png` beside each clip after 3 s (60 ticks) cleanly in-world with no modal screen open (avoiding Flashback's blurry 64x64 "Loading terrain..." screenshot at tick 20).
 
