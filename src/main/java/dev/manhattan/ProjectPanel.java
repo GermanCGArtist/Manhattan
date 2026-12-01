@@ -917,6 +917,14 @@ final class ProjectPanel {
         }
 
         ImGui.spacing();
+        Widgets.label("Bot Messages");
+        ImBoolean bc = new ImBoolean(Config.cfg.botChatSeparate);
+        if (ImGui.checkbox("Own chat box (bottom right)##botChat", bc)) { Config.cfg.botChatSeparate = bc.get(); Config.save(); }
+        if (ImGui.isItemHovered()) {
+            ImGui.setTooltip("Show the bot's messages in a second chat box instead of the normal chat. Also: /queue botchat on|off|clear");
+        }
+
+        ImGui.spacing();
         Widgets.label("3D World Overlay");
         ImBoolean ov = new ImBoolean();
         ov.set(Config.cfg.showWorldOverlay);

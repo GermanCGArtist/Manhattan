@@ -23,7 +23,7 @@ final class Util {
             return;
         }
         flush();
-        if (mc.player != null) mc.player.sendSystemMessage(Component.literal("[Queue] " + s));
+        show(mc, s);
     }
 
     static void flush() {
@@ -34,7 +34,25 @@ final class Util {
             pending.clear();
         }
         Minecraft mc = Minecraft.getInstance();
-        if (mc.player != null) for (String s : out) mc.player.sendSystemMessage(Component.literal("[Queue] " + s));
+        for (String s : out) show(mc, s);
+    }
+
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger("Manhattan");
+
+    /** Sees every bot message on the game thread (the in-game test bridge reads them here). */
+    static volatile java.util.function.Consumer<String> listener;
+
+    /** Shows a bot message: in the bot's own chat box ({@link BotChatHud}), or in the normal chat if so configured. */
+    private static void show(Minecraft mc, String s) {
+        if (mc.player == null) return;
+        var l = listener;
+        if (l != null) l.accept("[Queue] " + s);
+        if (Config.cfg.botChatSeparate) {
+            LOG.info("[Queue] {}", s);   // the game log keeps every line, as it did with chat
+            BotChatHud.add(s);
+        } else {
+            mc.player.sendSystemMessage(Component.literal("[Queue] " + s));
+        }
     }
 
     /** Where a // comment starts in the line (at the start or after a space), or -1. */

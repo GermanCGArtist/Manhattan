@@ -2,6 +2,15 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## 2.18.4 – The bot gets its own chat box (2026-12-01)
+- New: the bot's messages ("Took 42 iron_block ...", "Traded with the toolsmith ...") show in a second chat box at
+  the bottom right instead of the normal chat, so player chat is no longer buried. Lines fade after 10 s like chat;
+  with the chat open, the last 20 stay visible under a "Manhattan" title. Errors are red. The full history is still
+  in the workspace's Log panel and in the game log (`[Queue] ...` lines).
+- `/queue botchat on|off|clear`, and "Own chat box" under Bot Messages in the settings, switch back to the normal chat.
+- Tests: the in-game test bridge reads bot messages directly, and has a `vshot` command for vanilla screenshots.
+  New in-game test `bot_chat`.
+
 ## 2.18.3 – Any food from the food chest (2026-12-01)
 - New: `take(chest, "food", n)` and `take_upto(chest, "food", n)` take any good food the chest has (not rotten
   flesh, spider eyes, poisonous potatoes, pufferfish or raw chicken), whatever kind it is.

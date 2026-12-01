@@ -1,0 +1,8 @@
+// bot-chat: a few bot messages, for a look at the bot chat box (bottom right)
+print("Took 42 iron_block from 'at 1241 89 633'.")
+print("Crafted 378 iron_ingot.")
+print("Traded with the toolsmith: got 12 emerald and 54 XP (sold out).")
+print("PROBLEM in line 18 (take(food_chest, \"bread\", 16)): The chest at 1242 89 636 has no bread.")
+print("A long message that has to wrap onto a second line because it is much wider than the bot chat box on the right.")
+print("TEST botchat printed")
+wait 8

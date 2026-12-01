@@ -139,6 +139,11 @@ public class QueueMod implements ClientModInitializer {
                                             Util.msg("Capture sheets now go to " + Capture.dir() + ".");
                                             return 1;
                                         }))))
+                        .then(ClientCommands.literal("botchat")
+                                .executes(ctx -> setBotChat(!cfg.botChatSeparate))
+                                .then(ClientCommands.literal("on").executes(ctx -> setBotChat(true)))
+                                .then(ClientCommands.literal("off").executes(ctx -> setBotChat(false)))
+                                .then(ClientCommands.literal("clear").executes(ctx -> { BotChatHud.clear(); return 1; })))
                         .then(ClientCommands.literal("run").executes(ctx -> run()))
                         .then(ClientCommands.literal("start").executes(ctx -> run()))
                         .then(ClientCommands.literal("stop").executes(ctx -> {
@@ -435,6 +440,7 @@ public class QueueMod implements ClientModInitializer {
 
         ClientTickEvents.END_CLIENT_TICK.register(this::tick);
         dev.manhattan.headless.ContainerPreviewHud.register();
+        BotChatHud.register();
         // the user's camera and mouse stay free while the bot steers; not while aiming (Pick block, Capture): that needs the crosshair
         dev.manhattan.headless.FreeLook.setBotDriving(() -> !picking && !Capture.aiming && (runner.running() || chest.working() || craft.working() || trade.working()
                 || GameProjectRuntime.instance().running() || dev.midtown.api.EngineSelector.current().isBusy()));
@@ -2219,6 +2225,15 @@ public class QueueMod implements ClientModInitializer {
     public static void projectApplySelection(List<int[]> boxes) {
         if (boxes == null || boxes.isEmpty()) Areas.clearSelection();
         else Areas.apply(boxes);
+    }
+
+    /** /queue botchat on|off: bot messages in their own chat box, or in the normal chat. */
+    private static int setBotChat(boolean separate) {
+        cfg.botChatSeparate = separate;
+        Config.save();
+        Util.msg(separate ? "Bot messages now show in their own chat box (bottom right). /queue botchat off puts them back in the chat."
+                : "Bot messages now show in the normal chat. /queue botchat on gives them their own box again.");
+        return 1;
     }
 
     private static int setOverlayMaster(boolean on) {

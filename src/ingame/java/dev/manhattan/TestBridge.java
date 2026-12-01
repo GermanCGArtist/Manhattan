@@ -79,8 +79,10 @@ public class TestBridge implements ClientModInitializer {
         // every system line (command feedback, the mod's "[Queue] ..." messages, TEST lines) goes into the chat log;
         // reading ChatComponent by reflection stopped working in 26.3 (the chat moved out of Gui)
         net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
-            if (!overlay && message != null) chat.add(message.getString());
+            if (!overlay && message != null && !message.getString().startsWith("[Queue] ")) chat.add(message.getString());
         });
+        // the mod's own messages go to its bot chat box, not the chat: read them where they are made
+        Util.listener = chat::add;
         Thread t = new Thread(() -> serve(port), "manhattan-testbridge");
         t.setDaemon(true);
         t.start();
@@ -159,6 +161,10 @@ public class TestBridge implements ClientModInitializer {
         Minecraft mc = Minecraft.getInstance();
         switch (cmd) {
             case "ping": return ok("\"pong\":true");
+            case "vshot": return onGame(() -> {   // vshot <name>.png: the vanilla screenshot (F2) into <gameDir>/screenshots
+                net.minecraft.client.Screenshot.grab(mc.gameDirectory, rest.trim(), mc.gameRenderer.mainRenderTarget(), 1, msg -> {});
+                return ok("");
+            });
             case "state": return onGame(() -> state(mc));
             case "chat": return onGame(() -> {
                 if (mc.player == null) return err("not in a world");

@@ -47,6 +47,8 @@ final class Config {
     boolean captureShow = true;
     /** Draw the planned path in the world (red line, green boxes on blocks to break, blue goal). */
     boolean showPath = true;
+    /** Bot messages in their own chat box (bottom right) instead of the normal chat. */
+    boolean botChatSeparate = true;
     /** Client-side 3D world visualization of chests, beds, safe areas and task areas (with live block verification). */
     boolean showWorldOverlay = true;
     boolean overlayShowWhenIdle = false;
