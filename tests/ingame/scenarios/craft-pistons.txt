@@ -1,0 +1,11 @@
+// craft-pistons: birch logs -> planks, iron and redstone blocks taken apart, then pistons from mixed planks on a table
+print("TEST piston armed")
+let planks = craft("birch_planks", "all")
+let ingots = craft("iron_ingot", 64)
+let dust = craft("redstone", 64)
+let made = craft("piston", "all", pos(98, -60, 96))
+let have = count("piston")
+let cobble = count("cobblestone")
+let wood = count("planks")
+let iron = count("iron_ingot")
+print("TEST done planks={planks} ingots={ingots} dust={dust} made={made} have={have} cobble={cobble} wood={wood} iron={iron}")

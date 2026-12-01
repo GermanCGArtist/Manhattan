@@ -871,6 +871,82 @@ def test_compact_rounds(t):
     return "%s in %.1f s" % (line.split("TEST ", 1)[1], took)
 
 
+def test_craft_pistons(t):
+    """Planks from logs, ingots and dust from blocks, then 64 pistons from three kinds of planks (one kind per slot)."""
+    reset_area(t)
+    t.cmd("/clear @s", "/setblock 98 -60 96 crafting_table",
+          "/item replace entity @s inventory.0 with minecraft:oak_planks 64",
+          "/item replace entity @s inventory.1 with minecraft:oak_planks 36",
+          "/item replace entity @s inventory.2 with minecraft:spruce_planks 30",
+          "/item replace entity @s inventory.3 with minecraft:birch_log 16",
+          "/item replace entity @s inventory.4 with minecraft:cobblestone 64",
+          "/item replace entity @s inventory.5 with minecraft:cobblestone 64",
+          "/item replace entity @s inventory.6 with minecraft:cobblestone 64",
+          "/item replace entity @s inventory.7 with minecraft:cobblestone 64",
+          "/item replace entity @s inventory.8 with minecraft:iron_block 8",
+          "/item replace entity @s inventory.9 with minecraft:redstone_block 8")
+    t.b.wait(lambda: t.count("redstone_block") == 8, 5, step=0.2, what="the piston materials in the inventory")
+    t.run("craft-pistons.txt")
+    t.wait_chat("TEST piston armed", 15)
+    line = t.b.wait(lambda: next((l for l in t.lines() if "TEST done" in l), None), 120, step=0.25, what="chat 'TEST done'")
+    for want in ("planks=64", "ingots=72", "dust=72", "made=64", "have=64", "cobble=0", "wood=2", "iron=8"):
+        if want not in line:
+            raise Fail("crafting pistons went wrong (%s expected): %s" % (want, line))
+    return line.split("TEST ", 1)[1]
+
+
+def test_craft_note_blocks(t):
+    """Planks from logs, dust from blocks, then note blocks from two kinds of planks (8 slots, one kind each)."""
+    reset_area(t)
+    t.cmd("/clear @s", "/setblock 98 -60 96 crafting_table",
+          "/item replace entity @s inventory.0 with minecraft:spruce_planks 64",
+          "/item replace entity @s inventory.1 with minecraft:spruce_planks 36",
+          "/item replace entity @s inventory.2 with minecraft:oak_log 15",
+          "/item replace entity @s inventory.3 with minecraft:redstone_block 3")
+    t.b.wait(lambda: t.count("redstone_block") == 3, 5, step=0.2, what="the note block materials in the inventory")
+    t.run("craft-note-blocks.txt")
+    t.wait_chat("TEST noteblock armed", 15)
+    line = t.b.wait(lambda: next((l for l in t.lines() if "TEST done" in l), None), 120, step=0.25, what="chat 'TEST done'")
+    # 100 spruce + 60 oak planks: per slot 20 (5 spruce slots, 3 oak slots), = 20 note blocks; 27 dust - 20 = 7
+    for want in ("planks=60", "dust=27", "made=20", "have=20", "wood=0", "red=7"):
+        if want not in line:
+            raise Fail("crafting note blocks went wrong (%s expected): %s" % (want, line))
+    return line.split("TEST ", 1)[1]
+
+
+def test_craft_observers(t):
+    """Dust from blocks, then 40 observers from cobblestone, redstone and quartz over one round."""
+    reset_area(t)
+    t.cmd("/clear @s", "/setblock 98 -60 96 crafting_table",
+          "/item replace entity @s inventory.0 with minecraft:cobblestone 64",
+          "/item replace entity @s inventory.1 with minecraft:cobblestone 64",
+          "/item replace entity @s inventory.2 with minecraft:cobblestone 64",
+          "/item replace entity @s inventory.3 with minecraft:cobblestone 64",
+          "/item replace entity @s inventory.4 with minecraft:redstone_block 9",
+          "/item replace entity @s inventory.5 with minecraft:quartz 40")
+    t.b.wait(lambda: t.count("quartz") == 40, 5, step=0.2, what="the observer materials in the inventory")
+    t.run("craft-observers.txt")
+    t.wait_chat("TEST observer armed", 15)
+    line = t.b.wait(lambda: next((l for l in t.lines() if "TEST done" in l), None), 120, step=0.25, what="chat 'TEST done'")
+    # 81 dust; 256 cobblestone / 6 slots = 42, quartz 40 -> 40 observers; 16 cobblestone and 1 dust left
+    for want in ("dust=81", "made=40", "have=40", "cobble=16", "red=1", "quartz=0"):
+        if want not in line:
+            raise Fail("crafting observers went wrong (%s expected): %s" % (want, line))
+    return line.split("TEST ", 1)[1]
+
+
+def test_task_progress(t):
+    """progress(25, 100, "widgets"): the bar shows 25 % and "25 / 100 widgets", not how far the script lines are."""
+    t.run("task-progress.txt")
+    t.wait_chat("TEST progress armed", 15)
+    st = t.b.wait(lambda: (lambda s: s if s["runnerRunning"] and s["taskText"] else None)(t.b("imgui")), 5, step=0.2,
+                  what="the task progress in the snapshot")
+    if st["overallPercent"] != 25 or st["taskText"] != "25 / 100 widgets":
+        raise Fail("task progress wrong: %s%% %r" % (st["overallPercent"], st["taskText"]))
+    t.wait_chat("TEST done", 15)
+    return "%s%% %s" % (st["overallPercent"], st["taskText"])
+
+
 def test_take_food(t):
     """take(chest, "food", 20) takes any good food (beef, then carrots), never rotten flesh; bread is missing."""
     reset_area(t)
@@ -2653,7 +2729,7 @@ print("TEST far done secs={secs} left={left} dirt_carried={dirt_carried} blocks=
 FAR_TESTS = [("trees_far_%d" % k, (lambda k: lambda t: run_far(t, k))(k)) for k in range(1, 17)]
 
 
-TESTS = [("smoke", test_smoke), ("workspace", test_workspace), ("viewport", test_viewport), ("monitor", test_monitor), ("panels", test_panels), ("ui_screens", test_ui_screens), ("fill_water", test_fill_water), ("fill_water_deep", test_fill_water_deep), ("fill_water_shaft", test_fill_water_shaft), ("fill_water_submerged_shaft", test_fill_water_submerged_shaft), ("fill_water_submerged_pocket", test_fill_water_submerged_pocket), ("eat", test_eat), ("trade_iron", test_trade_iron), ("trade_iron_inventory", test_trade_iron_inventory), ("trade_iron_menu", test_trade_iron_menu), ("compact_many", test_compact_many), ("unpack_many", test_unpack_many), ("compact_rounds", test_compact_rounds), ("take_food", test_take_food), ("bot_chat", test_bot_chat), ("defend", test_defend), ("death_recover", test_death_recover), ("death_unlimited", test_death_unlimited),("clear_resume", test_clear_resume), ("clear_shaft", test_clear_shaft), ("clear_overnight_stress", test_clear_overnight_stress), ("dump", test_dump), ("chest_index", test_chest_index), ("hotbar_tools", test_hotbar_tools), ("air", test_air), ("clear_wet", test_clear_wet),
+TESTS = [("smoke", test_smoke), ("workspace", test_workspace), ("viewport", test_viewport), ("monitor", test_monitor), ("panels", test_panels), ("ui_screens", test_ui_screens), ("fill_water", test_fill_water), ("fill_water_deep", test_fill_water_deep), ("fill_water_shaft", test_fill_water_shaft), ("fill_water_submerged_shaft", test_fill_water_submerged_shaft), ("fill_water_submerged_pocket", test_fill_water_submerged_pocket), ("eat", test_eat), ("trade_iron", test_trade_iron), ("trade_iron_inventory", test_trade_iron_inventory), ("trade_iron_menu", test_trade_iron_menu), ("compact_many", test_compact_many), ("unpack_many", test_unpack_many), ("compact_rounds", test_compact_rounds), ("craft_pistons", test_craft_pistons), ("craft_note_blocks", test_craft_note_blocks), ("craft_observers", test_craft_observers), ("task_progress", test_task_progress), ("take_food", test_take_food), ("bot_chat", test_bot_chat), ("defend", test_defend), ("death_recover", test_death_recover), ("death_unlimited", test_death_unlimited),("clear_resume", test_clear_resume), ("clear_shaft", test_clear_shaft), ("clear_overnight_stress", test_clear_overnight_stress), ("dump", test_dump), ("chest_index", test_chest_index), ("hotbar_tools", test_hotbar_tools), ("air", test_air), ("clear_wet", test_clear_wet),
          ("schem_list", test_schem_list), ("schem_add", test_schem_add), ("schem_fix", test_schem_fix), ("schem_fix_wrong", test_schem_fix_wrong), ("schem_exact", test_schem_exact),
          ("colossal_schem", test_colossal_schem)]
 

@@ -952,9 +952,15 @@ final class GameBuiltins {
             scriptConfine = false;
             return null;
         });
+        def(g, "progress", 2, 3, "progress(done, total [, \"label\"])", "how far the task itself is (progress(642, 5000, \"pistons\")): the progress bar, its percent and the time left follow it instead of the script lines; returns done", (in, a, l) -> {
+            double done = Values.toNum(a.get(0), "progress()", l), total = Values.toNum(a.get(1), "progress()", l);
+            if (total <= 0) throw error("progress() needs a total above 0.", l);
+            ProgressModel.setTask(QueueMod.runner.runKey(), done, total, a.size() > 2 && a.get(2) != null ? str(a.get(2)) : "");
+            return done;
+        });
         def(g, "room_for", 1, 1, "room_for(\"item\")", "how many more of the item fit into the inventory", (in, a, l) ->
                 (double) CraftProcess.roomFor(player(l), item(a.get(0), "room_for()", l)));
-        def(g, "craft", 2, 3, "craft(\"item\", count | \"all\" [, table])", "craft storage blocks or take them apart, without a screen: \"iron_ingot\" from iron blocks in your own 2x2 grid, \"emerald_block\" from emeralds on the crafting table at table; returns how many were made", (in, a, l) -> {
+        def(g, "craft", 2, 3, "craft(\"item\", count | \"all\" [, table])", "craft without a screen: storage blocks and their items (\"iron_ingot\" from iron blocks in your own 2x2 grid, \"emerald_block\" from emeralds on the crafting table at table), planks from any log of their wood (\"oak_planks\"), \"piston\" (any planks, cobblestone, iron ingot, redstone), \"note_block\" (any planks, redstone) and \"observer\" (cobblestone, redstone, quartz) on the table; returns how many were made", (in, a, l) -> {
             Item it = item(a.get(0), "craft()", l);
             int n = "all".equals(a.get(1)) ? -1 : Math.max(0, toInt(a.get(1), "The count", l));
             BlockPos table = a.size() > 2 && a.get(2) != null ? toPos(a, 2, "craft()", l).block() : null;

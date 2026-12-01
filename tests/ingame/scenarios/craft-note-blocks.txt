@@ -1,0 +1,9 @@
+// craft-note-blocks: oak logs -> planks, redstone blocks taken apart, note blocks from mixed planks on a table
+print("TEST noteblock armed")
+let planks = craft("oak_planks", "all")
+let dust = craft("redstone", 20)
+let made = craft("note_block", "all", pos(98, -60, 96))
+let have = count("note_block")
+let wood = count("planks")
+let red = count("redstone")
+print("TEST done planks={planks} dust={dust} made={made} have={have} wood={wood} red={red}")

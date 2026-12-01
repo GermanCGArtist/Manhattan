@@ -64,7 +64,7 @@ final class Overlay {
 
     private static float pill(ImDrawList dl, ProgressModel.Snapshot snap, float W, float y, float s) {
         boolean failing = Widgets.failing();
-        String step = "STEP " + snap.currentStep() + "/" + snap.totalSteps();
+        String step = snap.taskText().isEmpty() ? "STEP " + snap.currentStep() + "/" + snap.totalSteps() : snap.taskText();
         String what = Alerts.shorten(Widgets.runningStepText(snap), 46);
         String pct = failing ? "ERROR" : snap.overallPercent() + "%";
         String eta = snap.stepEtaText();

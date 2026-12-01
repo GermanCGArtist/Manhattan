@@ -1,0 +1,9 @@
+// craft-observers: redstone blocks taken apart, then observers on a table
+print("TEST observer armed")
+let dust = craft("redstone", 80)
+let made = craft("observer", "all", pos(98, -60, 96))
+let have = count("observer")
+let cobble = count("cobblestone")
+let red = count("redstone")
+let quartz = count("quartz")
+print("TEST done dust={dust} made={made} have={have} cobble={cobble} red={red} quartz={quartz}")

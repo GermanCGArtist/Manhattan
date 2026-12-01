@@ -490,6 +490,7 @@ public class TestBridge implements ClientModInitializer {
                 + ",\"currentStep\":" + snap.currentStep()
                 + ",\"totalSteps\":" + snap.totalSteps()
                 + ",\"overallPercent\":" + snap.overallPercent()
+                + ",\"taskText\":" + q(snap.taskText())
                 + ",\"segDone\":" + segDone
                 + ",\"segRunning\":" + segRun
                 + ",\"segPending\":" + segPend

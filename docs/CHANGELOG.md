@@ -2,6 +2,37 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## 2.21.0 – Crafting runs to the end; the bar shows the task (2026-12-01)
+- Fixed: the piston script stopped at 642 of 5000 with "The crafting table made no pistons". The server sometimes
+  drops the shift-click that takes the result. A round that made nothing is now taken back and tried again (up to 4
+  times) instead of ending the craft, and the scripts try a failed craft 3 times before they stop.
+- Fixed: after a round that ended short, the next rounds ignored what was still in the grid and filled only the
+  empty slots, so a crafting table made 1-3 pistons per round. Rounds are now planned with the grid's contents too.
+- Faster, fewer lost clicks: a grid slot that needs a whole inventory stack gets it with one click instead of one
+  right-click per item (a piston round was about 600 clicks, now about 30).
+- New: the session report counts what was crafted ("642 crafted piston"). Planks and ingots made on the way are not
+  counted.
+- New: `progress(done, total, "label")`. The progress bar, its percent and the time left follow the task
+  ("642 / 5000 pistons") instead of how far the script's lines are. The piston, note block and observer scripts use
+  it, and warn when the inventory has too little room for full trips.
+- New in-game test `task_progress`.
+
+## 2.20.0 – Crafting note blocks and observers (2026-12-01)
+- New: `craft("note_block", n, table)` (8 planks of any wood, mixed too, and a redstone) and
+  `craft("observer", n, table)` (6 cobblestone, 2 redstone, 1 quartz) on a crafting table.
+- New scripts `scripts/craft-note-blocks.txt` and `scripts/craft-observers.txt`: 5000 of each from the supply area
+  (redstone as blocks, any wood as planks or logs) into the return area, like `craft-pistons.txt`.
+- New in-game tests `craft_note_blocks` and `craft_observers`.
+
+## 2.19.0 – Crafting planks and pistons (2026-12-01)
+- New: `craft()` knows shaped recipes besides storage blocks: `craft("oak_planks", "all")` turns any oak log, wood
+  or stripped log into planks (every wood, also stems and bamboo blocks), and `craft("piston", n, table)` makes
+  pistons on a crafting table from planks of any wood, cobblestone, iron ingots and redstone. Different woods are
+  mixed in one piston: each grid slot gets one kind, and a round is planned so that every slot gets the same amount.
+- New script `scripts/craft-pistons.txt`: 5000 pistons from a supply area (iron and redstone as blocks, any wood
+  as planks or logs) into a return area.
+- Tests: offline `craftRecipeTest`, in-game test `craft_pistons`.
+
 ## 2.18.4 – The bot gets its own chat box (2026-12-01)
 - New: the bot's messages ("Took 42 iron_block ...", "Traded with the toolsmith ...") show in a second chat box at
   the bottom right instead of the normal chat, so player chat is no longer buried. Lines fade after 10 s like chat;

@@ -8,6 +8,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ContainerInput;
@@ -20,14 +21,19 @@ import net.minecraft.world.level.block.CraftingTableBlock;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
- * Crafts storage blocks and takes them apart, with clicks and no screen: one block into nine items in the player's own
- * 2x2 grid (iron block -> 9 iron ingots), nine items into one block on a crafting table (9 emeralds -> 1 emerald
- * block). The table is walked to and opened hidden ({@link HeadlessContainers}). Recipes come from a small built-in
- * table, not the recipe book: the client does not know the server's recipes, and the book only has unlocked ones.
+ * Crafts with clicks and no screen, from a small built-in table of shaped recipes ({@link #recipes()}): storage blocks
+ * and their items both ways (iron block -> 9 iron ingots in the player's own 2x2 grid, 9 emeralds -> 1 emerald block
+ * on a crafting table), planks from any log of their wood, pistons and note blocks from any planks, and observers. The table is walked to and
+ * opened hidden ({@link HeadlessContainers}). Recipes are built in, not read from the recipe book: the client does not
+ * know the server's recipes, and the book only has unlocked ones.
  * <p>
  * The grid is filled with exact right-clicks (one item per click, at most {@link #CLICKS_PER_TICK} clicks a tick), the
  * result is shift-clicked once (the server crafts as many as the grid allows) and whatever is left in the grid goes
@@ -67,11 +73,72 @@ final class CraftProcess {
         m.put(item, p);
     }
 
-    /** What making {@code output} takes: true = packing (9 items -> 1 block, needs a table). Null if not craftable. */
-    static Boolean packs(Item output) {
-        Pair p = pairs().get(output);
-        if (p == null) return null;
-        return p.block() == output;
+    /** One cell of a recipe: any of these items (any planks, any oak log ...). A grid slot holds one kind of them. */
+    record Ingredient(String name, Set<Item> items) {
+        boolean test(ItemStack st) {
+            return !st.isEmpty() && items.contains(st.getItem());
+        }
+    }
+
+    /** A shaped recipe: {@code pattern} is the 3x3 grid row by row (null = empty), {@code yield} what one craft makes. */
+    record Recipe(Item output, int yield, Ingredient[] pattern) {
+        /** A cell in the third row or column does not fit the inventory's 2x2 grid. */
+        boolean needsTable() {
+            for (int i = 0; i < 9; i++) if (pattern[i] != null && (i / 3 == 2 || i % 3 == 2)) return true;
+            return false;
+        }
+    }
+
+    private static Map<Item, Recipe> recipes;
+
+    /** Every recipe craft() knows, by what it makes. Built on first use (the item registry). */
+    static Map<Item, Recipe> recipes() {
+        if (recipes == null) {
+            Map<Item, Recipe> m = new LinkedHashMap<>();
+            for (Pair p : new LinkedHashSet<>(pairs().values())) {
+                Ingredient block = one(p.block()), item = one(p.item());
+                m.put(p.item(), new Recipe(p.item(), 9, cells(block, null, null, null, null, null, null, null, null)));
+                m.put(p.block(), new Recipe(p.block(), 1, cells(item, item, item, item, item, item, item, item, item)));
+            }
+            Set<Item> planks = new LinkedHashSet<>();
+            for (var id : BuiltInRegistries.ITEM.keySet()) {
+                if (!id.getNamespace().equals("minecraft") || !id.getPath().endsWith("_planks")) continue;
+                Item plank = BuiltInRegistries.ITEM.getValue(id);
+                String wood = id.getPath().substring(0, id.getPath().length() - "_planks".length());
+                Set<Item> logs = new LinkedHashSet<>();
+                for (String form : new String[]{"%s_log", "%s_wood", "%s_stem", "%s_hyphae", "%s_block"}) {
+                    for (String n : new String[]{form.formatted(wood), "stripped_" + form.formatted(wood)}) {
+                        Item it = ChestOp.itemOf(n);
+                        if (it != null) logs.add(it);
+                    }
+                }
+                planks.add(plank);
+                if (logs.isEmpty()) continue;
+                Ingredient log = new Ingredient(wood + " log", logs);
+                m.put(plank, new Recipe(plank, wood.equals("bamboo") ? 2 : 4, cells(log, null, null, null, null, null, null, null, null)));
+            }
+            Ingredient P = new Ingredient("planks", planks), I = one(Items.IRON_INGOT), R = one(Items.REDSTONE);
+            Ingredient C = new Ingredient("cobblestone", new LinkedHashSet<>(List.of(Items.COBBLESTONE, Items.COBBLED_DEEPSLATE, Items.BLACKSTONE)));
+            m.put(Items.PISTON, new Recipe(Items.PISTON, 1, cells(P, P, P, C, I, C, C, R, C)));
+            m.put(Items.NOTE_BLOCK, new Recipe(Items.NOTE_BLOCK, 1, cells(P, P, P, P, R, P, P, P, P)));
+            Ingredient K = one(Items.COBBLESTONE), Q = one(Items.QUARTZ);
+            m.put(Items.OBSERVER, new Recipe(Items.OBSERVER, 1, cells(K, K, K, R, R, Q, K, K, K)));
+            recipes = m;
+        }
+        return recipes;
+    }
+
+    private static Ingredient one(Item it) {
+        return new Ingredient(ChestOp.name(it), Set.of(it));
+    }
+
+    private static Ingredient[] cells(Ingredient... c) {
+        return c;
+    }
+
+    /** What craft() can make, for an error message. */
+    static String known() {
+        return "storage blocks and their items (iron_block <-> iron_ingot, emerald <-> emerald_block ...), planks from logs (\"oak_planks\"), \"piston\", \"note_block\" and \"observer\"";
     }
 
     private enum State { IDLE, PATHING, OPENING, FILL, WAIT_RESULT, TAKE, CLEANUP }
@@ -89,8 +156,10 @@ final class CraftProcess {
     private static final int USER_CARRY_MAX = 200;   // the user may hold an item in their open inventory this long
 
     private State state = State.IDLE;
-    private Item output, input;
-    private boolean pack;          // 9 inputs -> 1 output (3x3 on a table) / 1 input -> 9 outputs (any grid)
+    private Item output;
+    private Recipe recipe;
+    private int[] grid = new int[0];               // the menu slots the recipe uses ...
+    private Ingredient[] gridIng = new Ingredient[0];   // ... and what goes into each
     private int wanted;            // outputs still wanted, -1 = as many as possible
     private BlockPos table;        // null = the 2x2 grid of the inventory
     private int timer, fillSlot, perSlot, rounds, retries, topUps;
@@ -120,15 +189,22 @@ final class CraftProcess {
      */
     String begin(Item out, int count, BlockPos tablePos) {
         if (state != State.IDLE) return "The crafting helper is busy.";
-        Boolean p = packs(out);
-        if (p == null) return "craft() only knows storage blocks and their items (iron_block <-> iron_ingot, emerald_block <-> emerald ...), not '" + ChestOp.name(out) + "'.";
-        if (p && tablePos == null) return "Making " + ChestOp.name(out) + " needs a crafting table: craft(\"" + ChestOp.name(out) + "\", n, pos(...)).";
-        Pair pair = pairs().get(out);
+        Recipe r = recipes().get(out);
+        if (r == null) return "craft() knows " + known() + ", not '" + ChestOp.name(out) + "'.";
+        if (r.needsTable() && tablePos == null) return "Making " + ChestOp.name(out) + " needs a crafting table: craft(\"" + ChestOp.name(out) + "\", n, pos(...)).";
         output = out;
-        input = p ? pair.item() : pair.block();
-        pack = p;
+        recipe = r;
         wanted = count;
         table = tablePos;
+        List<Integer> slots = new ArrayList<>();
+        List<Ingredient> ings = new ArrayList<>();
+        for (int i = 0; i < 9; i++) {
+            if (r.pattern()[i] == null) continue;
+            slots.add(table != null ? 1 + i : 1 + (i / 3) * 2 + i % 3);   // the table's 3x3 grid / the inventory's 2x2
+            ings.add(r.pattern()[i]);
+        }
+        grid = slots.stream().mapToInt(Integer::intValue).toArray();
+        gridIng = ings.toArray(new Ingredient[0]);
         failure = null;
         produced = 0;
         rounds = 0;
@@ -140,7 +216,7 @@ final class CraftProcess {
         timer = 0;
         LocalPlayer pl = Minecraft.getInstance().player;
         if (pl == null) return "Not in a world.";
-        if (countOf(pl, input) < (pack ? 9 : 1)) {
+        if (!canCraftOnce(pl)) {
             return null;   // nothing to craft: done at once (produced 0)
         }
         state = table != null ? State.PATHING : State.FILL;
@@ -222,20 +298,19 @@ final class CraftProcess {
                 carriedTicks = 0;
                 if (timer == 0 && fillSlot == 0 && topUps == 0) {
                     planRound(p);
-                    trace("round " + rounds + ": " + ChestOp.name(input) + " have=" + countOf(p, input) + " perSlot=" + perSlot
+                    trace("round " + rounds + ": " + ChestOp.name(output) + " from " + haveText(p) + " perSlot=" + perSlot
                             + " grid=" + gridText(m) + " carried=" + m.getCarried());
                     if (perSlot <= 0) { state = State.CLEANUP; timer = 0; return; }
                     outputBefore = countOf(p, output);
                 }
                 timer++;
-                int[] grid = gridSlots();
                 int budget = CLICKS_PER_TICK;
                 while (fillSlot < grid.length && budget > 2) {
-                    int need = perSlot - countIn(m, grid[fillSlot]);
+                    int need = perSlot - countIn(m, fillSlot);
                     if (need <= 0) { fillSlot++; continue; }
-                    int placed = placeExact(mc, p, m, grid[fillSlot], Math.min(need, budget - 2));
+                    int placed = placeExact(mc, p, m, fillSlot, need, Math.min(need, budget - 2));
                     if (placed < 0) {   // no more input in the inventory
-                        trace("no input for slot " + grid[fillSlot] + ": have=" + countOf(p, input) + " grid=" + gridText(m)
+                        trace("no input for slot " + grid[fillSlot] + ": have " + haveText(p) + " grid=" + gridText(m)
                                 + " carried=" + m.getCarried());
                         if (gridComplete(m)) { fillSlot = grid.length; break; }   // every slot has some: craft what is there
                         // the inventory looked fuller than it was (an update from the server came late): take the grid
@@ -245,11 +320,11 @@ final class CraftProcess {
                         if (++retries <= RETRIES) {
                             retryAfterCleanup = true;
                         } else if (produced == 0) {
-                            failure = "Ran out of " + ChestOp.name(input) + " while filling the crafting grid.";
+                            failure = "Ran out of " + gridIng[fillSlot].name() + " while filling the crafting grid.";
                         }
                         return;
                     }
-                    budget -= placed + 2;   // the pick-up and the put-back
+                    budget -= clicks;
                     if (placed >= need) fillSlot++;
                 }
                 if (fillSlot < grid.length) return;   // click budget used up: go on next tick
@@ -285,8 +360,7 @@ final class CraftProcess {
                     if (++retries <= RETRIES) {
                         retryAfterCleanup = true;   // ... and fill it again from scratch
                     } else if (produced == 0) {
-                        failure = "The server did not craft " + ChestOp.name(output) + " from " + ChestOp.name(input)
-                                + " (grid: " + gridText(m) + ").";
+                        failure = "The server did not craft " + ChestOp.name(output) + " (grid: " + gridText(m) + ").";
                     }
                 }
             }
@@ -304,8 +378,15 @@ final class CraftProcess {
                         + gridText(tm != null ? tm : p.inventoryMenu));
                 if (made > 0) produced += made;
                 rounds++;
-                boolean more = (wanted < 0 || produced < wanted) && countOf(p, input) >= (pack ? 9 : 1)
-                        && made > 0 && rounds < 64;
+                if (made <= 0) {   // the server dropped the shift-click (lost clicks, a stale menu): try the round again
+                    trace("nothing made: retries=" + retries);
+                    state = State.CLEANUP;
+                    timer = 0;
+                    if (++retries <= RETRIES + 2) retryAfterCleanup = true;
+                    else if (produced == 0) failure = "The server made no " + ChestOp.name(output) + " (grid: " + gridText(tm != null ? tm : p.inventoryMenu) + ").";
+                    return;
+                }
+                boolean more = (wanted < 0 || produced < wanted) && canCraftOnce(p) && made > 0 && rounds < 64;
                 state = more ? State.FILL : State.CLEANUP;
                 timer = 0;
                 fillSlot = 0;
@@ -315,7 +396,7 @@ final class CraftProcess {
                 AbstractContainerMenu m = menu(p);
                 if (m != null) {
                     if (!m.getCarried().isEmpty()) putCarriedBack(mc, p, m);
-                    for (int g : gridSlots()) {
+                    for (int g : grid) {
                         if (!m.slots.get(g).getItem().isEmpty()) mc.gameMode.handleContainerInput(m.containerId, g, 0, ContainerInput.QUICK_MOVE, p);
                     }
                 }
@@ -338,7 +419,7 @@ final class CraftProcess {
     /** What lies in the grid, for an error message: "emerald x16, emerald x16, -, ...". */
     private String gridText(AbstractContainerMenu m) {
         StringBuilder b = new StringBuilder();
-        for (int g : gridSlots()) {
+        for (int g : grid) {
             if (!b.isEmpty()) b.append(", ");
             ItemStack st = m.slots.get(g).getItem();
             b.append(st.isEmpty() ? "-" : ChestOp.name(st.getItem()) + " x" + st.getCount());
@@ -348,21 +429,85 @@ final class CraftProcess {
 
     /** How many per grid slot this round: limited by what is carried, what is wanted and room for the result. */
     private void planRound(LocalPlayer p) {
-        int have = countOf(p, input);
         int left = wanted < 0 ? Integer.MAX_VALUE : wanted - produced;
-        if (pack) {
-            perSlot = Math.min(64, Math.min(have / 9, left));
-        } else {
-            int room = roomFor(p, output) + 64;   // the input's own slot frees up as it goes into the grid
-            int byRoom = room / 9;
-            int byWant = left == Integer.MAX_VALUE ? Integer.MAX_VALUE : (left + 8) / 9;
-            perSlot = Math.min(64, Math.min(have, Math.min(byRoom, byWant)));
-            if (perSlot <= 0 && failure == null && produced == 0) failure = "No room in the inventory for " + ChestOp.name(output) + ".";
+        int per = Math.min(64, left == Integer.MAX_VALUE ? Integer.MAX_VALUE : (left + recipe.yield() - 1) / recipe.yield());
+        AbstractContainerMenu gm = menu(p);
+        for (Ingredient ing : distinct()) {
+            // what already lies in the grid counts too (a round that ended short leaves some): plan an even grid
+            List<Integer> counts = new ArrayList<>();
+            int max = 64;
+            for (Item it : ing.items()) {
+                int c = countOf(p, it);
+                if (gm != null) for (int k = 0; k < grid.length; k++) {
+                    ItemStack st = gm.slots.get(grid[k]).getItem();
+                    if (gridIng[k] == ing && st.is(it)) c += st.getCount();
+                }
+                if (c > 0) { counts.add(c); max = Math.min(max, new ItemStack(it).getMaxStackSize()); }
+            }
+            per = Math.min(per, maxPer(counts, max, cellsOf(ing)));
         }
+        if (grid.length == 1) {
+            int room = roomFor(p, output) + 64;   // the input's own slot frees up as it goes into the grid
+            int byRoom = room / recipe.yield();
+            if (byRoom <= 0 && per > 0 && failure == null && produced == 0) failure = "No room in the inventory for " + ChestOp.name(output) + ".";
+            per = Math.min(per, byRoom);
+        }
+        perSlot = Math.max(0, per);
     }
 
-    private int[] gridSlots() {
-        return pack ? new int[]{1, 2, 3, 4, 5, 6, 7, 8, 9} : new int[]{1};
+    /** The ingredients of the recipe, each once. */
+    private List<Ingredient> distinct() {
+        List<Ingredient> out = new ArrayList<>();
+        for (Ingredient i : gridIng) if (!out.contains(i)) out.add(i);
+        return out;
+    }
+
+    private int cellsOf(Ingredient ing) {
+        int k = 0;
+        for (Ingredient i : gridIng) if (i.equals(ing)) k++;
+        return k;
+    }
+
+    /**
+     * The most per slot that {@code k} grid slots of the ingredient can get from the inventory, each slot holding one
+     * kind of item (3 slots of planks from 100 oak and 100 spruce: 50, not 66).
+     */
+    static int maxPer(LocalPlayer p, Ingredient ing, int k) {
+        List<Integer> counts = new ArrayList<>();
+        int max = 64;
+        for (Item it : ing.items()) {
+            int c = countOf(p, it);
+            if (c > 0) { counts.add(c); max = Math.min(max, new ItemStack(it).getMaxStackSize()); }
+        }
+        return maxPer(counts, max, k);
+    }
+
+    /** {@link #maxPer(LocalPlayer, Ingredient, int)} on plain counts (tested without a game). */
+    static int maxPer(List<Integer> counts, int max, int k) {
+        for (int per = max; per > 0; per--) {
+            int slots = 0;
+            for (int c : counts) slots += c / per;
+            if (slots >= k) return per;
+        }
+        return 0;
+    }
+
+    /** True when the inventory has enough of every ingredient for one craft. */
+    private boolean canCraftOnce(LocalPlayer p) {
+        for (Ingredient ing : distinct()) if (maxPer(p, ing, cellsOf(ing)) < 1) return false;
+        return true;
+    }
+
+    /** What the inventory holds of the ingredients, for the trace: "planks 192, cobblestone 256 ...". */
+    private String haveText(LocalPlayer p) {
+        StringBuilder b = new StringBuilder();
+        for (Ingredient ing : distinct()) {
+            int n = 0;
+            for (Item it : ing.items()) n += countOf(p, it);
+            if (!b.isEmpty()) b.append(", ");
+            b.append(ing.name()).append(' ').append(n);
+        }
+        return b.toString();
     }
 
     /** The menu crafting happens in: the open crafting table, or the inventory's own grid. */
@@ -384,44 +529,76 @@ final class CraftProcess {
         finish("The crafting grid closed unexpectedly.");
     }
 
-    /** Items of the input in grid slot {@code g} as the client sees it (the server corrects it when a click got lost). */
-    private int countIn(AbstractContainerMenu m, int g) {
-        ItemStack st = m.slots.get(g).getItem();
-        return st.is(input) ? st.getCount() : 0;
+    /** Items of the ingredient in the k-th grid slot as the client sees it (the server corrects it when a click got lost). */
+    private int countIn(AbstractContainerMenu m, int k) {
+        ItemStack st = m.slots.get(grid[k]).getItem();
+        return gridIng[k].test(st) ? st.getCount() : 0;
     }
 
-    /** True when every grid slot holds some of the input (enough for at least one craft). */
+    /** True when every grid slot holds some of its ingredient (enough for at least one craft). */
     private boolean gridComplete(AbstractContainerMenu m) {
-        for (int g : gridSlots()) if (countIn(m, g) == 0) return false;
+        for (int k = 0; k < grid.length; k++) if (countIn(m, k) == 0) return false;
         return true;
     }
 
-    /** True when a grid slot holds less than planned and the inventory still has input to top it up. */
+    /** True when a grid slot holds less than planned and the inventory still has its item to top it up. */
     private boolean gridShort(AbstractContainerMenu m) {
         LocalPlayer p = Minecraft.getInstance().player;
-        if (p == null || countOf(p, input) == 0) return false;
-        for (int g : gridSlots()) if (countIn(m, g) < perSlot) return true;
+        if (p == null) return false;
+        for (int k = 0; k < grid.length; k++) {
+            if (countIn(m, k) >= perSlot) continue;
+            ItemStack st = m.slots.get(grid[k]).getItem();
+            if (gridIng[k].test(st) ? countOf(p, st.getItem()) > 0 : maxPer(p, gridIng[k], 1) > 0) return true;
+        }
         return false;
     }
 
     /**
-     * Puts up to {@code k} of the input into grid slot {@code target}, one right-click per item, from a single
-     * inventory stack. Returns how many were placed, or -1 when the inventory has none of the input.
+     * Puts its ingredient into the given grid slot from a single inventory stack: the whole stack with one left-click
+     * when all of it is needed ({@code need}), otherwise up to {@code k} items, one right-click each. A slot that already holds some is topped up with the same item; an empty one gets the item the
+     * inventory has most of. Returns how many were placed, or -1 when the inventory has none.
      */
-    private int placeExact(Minecraft mc, LocalPlayer p, AbstractContainerMenu m, int target, int k) {
+    private int clicks;   // clicks the last placeExact used (the fill loop's budget)
+
+    private int placeExact(Minecraft mc, LocalPlayer p, AbstractContainerMenu m, int slot, int need, int k) {
+        clicks = 2;
         if (!m.getCarried().isEmpty()) putCarriedBack(mc, p, m);
-        int origin = findInput(p, m);
+        int target = grid[slot];
+        Ingredient ing = gridIng[slot];
+        ItemStack there = m.slots.get(target).getItem();
+        Item want = null;
+        if (there.isEmpty()) {
+            int best = 0;
+            for (Item it : ing.items()) {
+                int c = countOf(p, it);
+                if (c > best) { best = c; want = it; }
+            }
+            if (want == null) return -1;
+        } else if (ing.test(there)) {
+            want = there.getItem();
+        } else {   // something else lies there (left by a click the server answered differently): out with it first
+            mc.gameMode.handleContainerInput(m.containerId, target, 0, ContainerInput.QUICK_MOVE, p);
+            return 0;
+        }
+        int origin = findInput(p, m, want);
         if (origin < 0) return -1;
         mc.gameMode.handleContainerInput(m.containerId, origin, 0, ContainerInput.PICKUP, p);
         ItemStack carried = m.getCarried();
-        if (carried.isEmpty() || !carried.is(input)) {
+        if (carried.isEmpty() || !carried.is(want)) {
             if (!carried.isEmpty()) putCarriedBack(mc, p, m);
             return -1;
         }
+        if (carried.getCount() <= need) {   // the whole stack fits what the slot still needs: one left-click puts it all
+            int n = carried.getCount();
+            mc.gameMode.handleContainerInput(m.containerId, target, 0, ContainerInput.PICKUP, p);
+            if (!m.getCarried().isEmpty()) putCarriedBack(mc, p, m);
+            return n;
+        }
         int n = Math.min(k, carried.getCount());
+        clicks = n + 2;
         for (int i = 0; i < n; i++) mc.gameMode.handleContainerInput(m.containerId, target, 1, ContainerInput.PICKUP, p);
         if (!m.getCarried().isEmpty()) {
-            if (m.slots.get(origin).getItem().isEmpty() || m.slots.get(origin).getItem().is(input)) {
+            if (m.slots.get(origin).getItem().isEmpty() || m.slots.get(origin).getItem().is(want)) {
                 mc.gameMode.handleContainerInput(m.containerId, origin, 0, ContainerInput.PICKUP, p);
             } else {
                 putCarriedBack(mc, p, m);
@@ -430,13 +607,13 @@ final class CraftProcess {
         return n;
     }
 
-    /** The menu slot of an inventory stack of the input (the fullest first, so fewer pick-ups). */
-    private int findInput(LocalPlayer p, AbstractContainerMenu m) {
+    /** The menu slot of an inventory stack of the item (the fullest first, so fewer pick-ups). */
+    private int findInput(LocalPlayer p, AbstractContainerMenu m, Item item) {
         int best = -1, bestCount = 0;
         for (Slot s : m.slots) {
             if (s.container != p.getInventory() || s.getContainerSlot() >= 36) continue;
             ItemStack st = s.getItem();
-            if (st.is(input) && st.getCount() > bestCount) { best = s.index; bestCount = st.getCount(); }
+            if (st.is(item) && st.getCount() > bestCount) { best = s.index; bestCount = st.getCount(); }
         }
         return best;
     }
@@ -473,6 +650,9 @@ final class CraftProcess {
         failure = why;
         state = State.IDLE;
         if (why == null && produced > 0) Util.msg("Crafted " + produced + " " + ChestOp.name(output) + ".");
+        if (produced > 0 && recipe != null && recipe.yield() == 1 && recipe.pattern()[1] != null) {
+            dev.survivalkit.Api.count("crafted " + ChestOp.name(output), produced);   // products, not ingots and planks
+        }
     }
 
     // ------------------------------------------------------------------ inventory counting

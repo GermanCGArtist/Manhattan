@@ -52,8 +52,46 @@ public final class ProgressModel {
             int posY,
             int posZ,
             String posText,
-            List<String> interrupts
+            List<String> interrupts,
+            String taskText
     ) {}
+
+    // ------------------------------------------------------------------ the task's own progress
+
+    private static Object taskOwner;          // the run that set it (a new run starts without one)
+    private static double taskDone, taskTotal, firstDone;
+    private static long firstAt;
+    private static String taskLabel = "";
+
+    /** progress(done, total, "label") from a script: the bar shows the task (642 / 5000 pistons), not the script lines. */
+    public static synchronized void setTask(Object owner, double done, double total, String label) {
+        if (!java.util.Objects.equals(owner, taskOwner) || done < taskDone || total != taskTotal) {
+            firstDone = done;
+            firstAt = System.currentTimeMillis();
+        }
+        taskOwner = owner;
+        taskDone = done;
+        taskTotal = total;
+        taskLabel = label == null ? "" : label;
+    }
+
+    /** The task progress text ("642 / 5000 pistons"), the fraction and the ETA; null when the run set none. */
+    static synchronized Object[] task(Object run) {
+        if (run == null || !run.equals(taskOwner) || taskTotal <= 0) return null;
+        double frac = Math.max(0.0, Math.min(1.0, taskDone / taskTotal));
+        String text = num(taskDone) + " / " + num(taskTotal) + (taskLabel.isEmpty() ? "" : " " + taskLabel);
+        String eta = "";
+        long ms = System.currentTimeMillis() - firstAt;
+        if (taskDone > firstDone && ms > 0 && taskDone < taskTotal) {
+            long left = Math.round(ms / (taskDone - firstDone) * (taskTotal - taskDone));
+            eta = "about " + Estimate.duration(left / 50L) + " left";
+        }
+        return new Object[]{text, frac, eta};
+    }
+
+    private static String num(double d) {
+        return d == Math.floor(d) && Math.abs(d) < 1e15 ? String.valueOf((long) d) : String.valueOf(Math.round(d * 10) / 10.0);
+    }
 
     /** Computes the segmented step list for a script (usable both in-game and in offline unit tests). */
     public static List<Segment> computeSegments(List<String> scriptLines, boolean running, int currentLine, double runningFraction) {
@@ -150,11 +188,19 @@ public final class ProgressModel {
             }
         }
         int overallPct = computeOverallPercent(segments, running);
+        String taskText = "";
+        Object[] task = running ? task(r.runKey()) : null;
+        if (task != null) {   // the script reports the task itself: the bar and the ETA follow it, not the lines
+            taskText = (String) task[0];
+            overallPct = (int) Math.round((Double) task[1] * 100.0);
+            if (!((String) task[2]).isEmpty()) etaText = (String) task[2];
+            tail.insert(0, taskText + "  -  ");
+        }
 
         return buildSnapshot(running, line, curStep, segments.size(), overallPct,
                 actionsDone, elapsedMillis, elapsedText, controller, currentCmd,
                 known, frac, pctText, leftText, etaText, tail.toString(), stallWarn,
-                segments, r != null ? r.interrupts() : List.of());
+                segments, r != null ? r.interrupts() : List.of(), taskText);
     }
 
     private static Snapshot snapshotProject(GameProjectRuntime rt) {
@@ -279,7 +325,7 @@ public final class ProgressModel {
         return buildSnapshot(true, line, curStep, totalSteps, overallPct,
                 actionsDone, elapsedMillis, elapsedText, controller, currentCmd,
                 known, frac, pctText, leftText, etaText, tailText, stallWarn,
-                segments, r != null ? r.interrupts() : List.of());
+                segments, r != null ? r.interrupts() : List.of(), "");
     }
 
     private static String formatProjectLane(PriorityScheduler.Telemetry t, int curStep, int totalSteps) {
@@ -306,7 +352,7 @@ public final class ProgressModel {
             boolean running, int line, int curStep, int totalSteps, int overallPct,
             int actionsDone, long elapsedMillis, String elapsedText, String controller, String currentCmd,
             boolean known, double frac, String pctText, String leftText, String etaText, String tailText, String stallWarn,
-            List<Segment> segments, List<String> interrupts) {
+            List<Segment> segments, List<String> interrupts, String taskText) {
         float health = 20f, maxHealth = 20f, saturation = 5f;
         int food = 20, px = 0, py = 0, pz = 0;
         String posText = "-";
@@ -330,7 +376,7 @@ public final class ProgressModel {
                 running, line, curStep, totalSteps, overallPct,
                 actionsDone, elapsedMillis, elapsedText, controller, currentCmd,
                 known, frac, pctText, leftText, etaText, tailText, stallWarn,
-                segments, health, maxHealth, food, saturation, px, py, pz, posText, interrupts
+                segments, health, maxHealth, food, saturation, px, py, pz, posText, interrupts, taskText
         );
     }
 }

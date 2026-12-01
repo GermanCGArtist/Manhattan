@@ -1,0 +1,5 @@
+// task-progress: progress() drives the bar instead of the script lines
+print("TEST progress armed")
+progress(25, 100, "widgets")
+wait 4
+print("TEST done")

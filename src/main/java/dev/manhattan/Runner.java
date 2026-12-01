@@ -109,6 +109,11 @@ public final class Runner {
         return Util.stripComment(lines[line - 1]).trim();
     }
 
+    /** Tells one run from the next (for progress() of the task). */
+    Object runKey() {
+        return running ? (Object) startedAt : null;
+    }
+
     int actionsDone() {
         return actions;
     }

@@ -14,6 +14,11 @@ public final class Api {
 
     public static volatile Runnable onBeforeDisconnect;
 
+    /** Adds to a counter of the session report ("crafted piston" 64 -> "64 crafted piston"). */
+    public static void count(String what, long n) {
+        if (n > 0) Session.add(what, n);
+    }
+
     public static boolean isDisconnectSuppressed() {
         return Reconnect.isSuppressed();
     }

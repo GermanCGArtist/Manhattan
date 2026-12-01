@@ -121,7 +121,7 @@ hides it, `set("headless", false)` brings the vanilla screens back). See the [tr
 | function | |
 |---|---|
 | `storage("area")` | every chest, barrel and placed shulker box in the area, as a list of positions. Give it to `take`, `take_upto`, `put` or `dump` |
-| `craft("item", n \| "all" [, table])` | waits; crafts storage blocks or takes them apart: `"iron_ingot"` from iron blocks in your own 2x2 grid, `"emerald_block"` from emeralds on the crafting table at `table`. Knows iron, gold, emerald, diamond, redstone, lapis, coal and netherite. Returns how many were made |
+| `craft("item", n \| "all" [, table])` | waits; crafts n of the item (`"all"`: as many as the inventory allows). Knows: storage blocks both ways (`"iron_ingot"` from iron blocks in your own 2x2 grid, `"emerald_block"` from emeralds on the crafting table at `table`; iron, gold, emerald, diamond, redstone, lapis, coal and netherite), planks from any log, wood, stem or bamboo block of their wood (`"oak_planks"`, in the 2x2 grid), and on the table `"piston"` (planks of any wood, mixed too, cobblestone, iron ingot, redstone), `"note_block"` (planks of any wood, redstone) and `"observer"` (cobblestone, redstone, quartz). Returns how many were made |
 | `compact("item", table)` | waits; turns every 9 of the item into its block on the crafting table (`compact("emerald", table)`). Returns how many blocks |
 | `room_for("item")` | how many more of the item fit into the inventory |
 | `villagers("area" [, "item"])` | the villagers in the area, nearest first, as maps `{id, pos, profession, level}`. With an item, only those worth visiting to sell it: not known to lack the trade and not seen sold out in the last 2 minutes |
@@ -181,6 +181,7 @@ give you full control; `enable(...)` is the short way. Respawn, resume after dea
 
 | function | |
 |---|---|
+| `progress(done, total [, "label"])` | how far the task itself is: `progress(642, 5000, "pistons")`. The progress bar, its percent and the time left then follow the task instead of the script lines, and the bar reads "642 / 5000 pistons". Call it again whenever the count changes |
 | `print(value, ...)` | writes a message in the chat |
 | `log(value, ...)` | writes a line into the game log only (`logs/latest.log`) |
 | `str(value)` | the value as text |

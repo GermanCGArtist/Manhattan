@@ -1,0 +1,183 @@
+// Piston factory: crafts 5000 pistons from the supply chests on the crafting table and puts them into the return
+// chests. Pure crafting: nothing is broken or placed.
+//
+// A piston is 3 planks + 4 cobblestone + 1 iron ingot + 1 redstone.
+// * Iron and redstone come as blocks; they are taken apart in the inventory's own 2x2 grid.
+// * Wood can be any kind: planks of every wood, and logs / wood / stems / bamboo blocks (also stripped), which are
+//   turned into planks of their own wood. Different woods may be mixed in one piston.
+// * Needs Manhattan 2.21.0 or newer (craft("piston") and craft("oak_planks")).
+// * Keep about 30 inventory slots free: a full trip (128 pistons) carries 6 stacks of planks, 8 of cobblestone,
+//   2 of iron ingots and 2 of redstone at once.
+
+// --- places
+let crafting_table = pos(1400, 85, 570)   // spot; crafting_table
+
+// --- areas
+area_box("supply", pos(1394, 85, 565), pos(1408, 85, 568))   // area; 15x1x4 = 60 blocks
+area_box("return", pos(1396, 85, 573), pos(1406, 85, 574))   // area; 11x1x2 = 22 blocks
+
+let target = 5000         // pistons to make in this run
+let trip = 128            // pistons per trip to the supply chests (fewer when the inventory is short of room)
+
+set("allowBreak", false)
+set("allowPlace", false)
+
+let supply = storage("supply")
+let returns = storage("return")
+if len(supply) == 0 then stop("There are no chests in the area 'supply'.") end
+if len(returns) == 0 then stop("There are no chests in the area 'return'.") end
+
+// ------------------------------------------------------------------ wood of any kind
+
+let WOODS = ["oak", "spruce", "birch", "jungle", "acacia", "dark_oak", "mangrove", "cherry", "pale_oak",
+             "bamboo", "crimson", "warped"]
+
+// every item that makes planks of this wood
+func logs_of(w)
+  if w == "crimson" or w == "warped"
+    return ["{w}_stem", "stripped_{w}_stem", "{w}_hyphae", "stripped_{w}_hyphae"]
+  elif w == "bamboo"
+    return ["bamboo_block", "stripped_bamboo_block"]
+  end
+  return ["{w}_log", "stripped_{w}_log", "{w}_wood", "stripped_{w}_wood"]
+end
+
+func planks_per_log(w)
+  if w == "bamboo" then return 2 end
+  return 4
+end
+
+// planks the logs in the inventory would make
+func planks_in_logs()
+  let n = 0
+  for w in WOODS
+    for log in logs_of(w)
+      n += count(log) * planks_per_log(w)
+    end
+  end
+  return n
+end
+
+let supply_keys = {}
+for c in supply
+  supply_keys[str(c)] = true
+end
+let REFRESH = index_refresh()
+
+// true when a supply chest was never looked into, or not lately (then a take opens it and looks)
+func supply_unknown()
+  for c in supply
+    let age = chest_age(c)
+    if age == null or age >= REFRESH then return true end
+  end
+  return false
+end
+
+// true when the chest index knows a supply chest with this item
+func in_supply(item)
+  for e in find_item(item)
+    if str(e.pos) in supply_keys then return true end
+  end
+  return false
+end
+
+func worth_looking(item)
+  return in_supply(item) or supply_unknown()
+end
+
+// carry at least `want` planks: planks of any wood first, then logs made into planks
+func fetch_wood(want)
+  for w in WOODS
+    let short = want - count("planks")
+    if short <= 0 then break end
+    let p = "{w}_planks"
+    if worth_looking(p) then take_upto(supply, p, count(p) + short, 2) end
+  end
+  for w in WOODS
+    for log in logs_of(w)
+      let short = want - count("planks") - planks_in_logs()
+      if short <= 0 then break end
+      if worth_looking(log) then take_upto(supply, log, count(log) + ceil(short / planks_per_log(w)), 2) end
+    end
+  end
+  for w in WOODS
+    let n = 0
+    for log in logs_of(w)
+      n += count(log)
+    end
+    if n > 0 then craft("{w}_planks", "all") end
+  end
+end
+
+// carry at least `want` of an item that comes as storage blocks (iron_ingot, redstone)
+func fetch_unpacked(item, block, want)
+  let short = want - count(item)
+  if short <= 0 then return end
+  let blocks = ceil(short / 9) - count(block)
+  if blocks > 0 then take_upto(supply, block, count(block) + blocks, 2) end
+  craft(item, short)
+end
+
+// ------------------------------------------------------------------ the return chests
+
+let full_returns = {}
+
+func deliver()
+  for c in returns
+    if count("piston") == 0 then break end
+    if str(c) in full_returns then continue end
+    try
+      put(c, "piston")
+    catch err
+      print("Could not use the return chest {c}: {err}")
+    end
+    if count("piston") > 0 then full_returns[str(c)] = true end
+  end
+  let left = count("piston")
+  if left > 0 then stop("Every return chest is full: {left} pistons stayed in the inventory.") end
+end
+
+// ------------------------------------------------------------------ the work
+
+let made = 0
+progress(0, target, "pistons")
+if free_slots < 24 then print("Only {free_slots} free inventory slots: trips will be small and slow. Empty the inventory for full trips.") end
+if count("piston") > 0 then deliver() end   // pistons from an earlier run first
+
+while made < target
+  // how many this trip: about 10 inventory slots per 64 pistons
+  let room = max(1, int((free_slots - 4) / 10))
+  let b = min(trip, room * 64, target - made)
+
+  fetch_wood(b * 3)
+  take_upto(supply, "cobblestone", b * 4, 2)
+  fetch_unpacked("iron_ingot", "iron_block", b)
+  fetch_unpacked("redstone", "redstone_block", b)
+
+  let can = min(int(count("planks") / 3), int(count("cobblestone") / 4), count("iron_ingot"), count("redstone"))
+  if can == 0
+    let missing = []
+    if count("planks") < 3 then push(missing, "planks or logs") end
+    if count("cobblestone") < 4 then push(missing, "cobblestone") end
+    if count("iron_ingot") < 1 then push(missing, "iron blocks") end
+    if count("redstone") < 1 then push(missing, "redstone blocks") end
+    let what = join(missing, ", ")
+    stop("Out of {what} in the supply chests after {made} pistons.")
+  end
+
+  // a click the server drops can leave a round empty: try again before giving up
+  let got = 0
+  repeat 3 times
+    got = craft("piston", min(b, can), crafting_table)
+    if got > 0 then break end
+    print("The crafting table made no pistons: trying again.")
+    wait 2
+  end
+  if got == 0 then stop("The crafting table made no pistons three times (see the log). {made} pistons so far.") end
+  made += got
+  deliver()
+  progress(made, target, "pistons")
+  print("Pistons: {made} / {target}")
+end
+
+print("Done: {made} pistons are in the return chests.")
