@@ -2,6 +2,20 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## 2.18.2 – Crafting waits for the server (2026-12-01)
+- Fixed: on a real server, compacting emeralds still failed now and then with "Ran out of emerald while filling the
+  crafting grid", and unpacking iron blocks could hang for a minute. The client cannot craft by itself, so after the
+  shift-click the bot now waits for the server's answer (up to 5 s) before it counts what was made and plans the next
+  round. Before, it counted after a fixed 4 ticks and planned with stale counts.
+- Fixed: an item left on the cursor by a click the server answered differently made the 2x2 grid wait as if you
+  were moving an item. It now only waits while your inventory is open, and otherwise puts the item back at once.
+- Running out of input in the middle of a round takes the grid back and plans again from fresh counts. A missing
+  result after some blocks were already made no longer counts as a failure.
+- Crafting writes a `[Craft]` line per round to the game log, for diagnosing server problems.
+- New in-game tests `unpack_many` (42 iron blocks with a half-full inventory, must take under 15 s) and
+  `compact_rounds` (600 emeralds over two rounds). The test harness copes with Modrinth naming a
+  `-mojang-` LWJGL build it has not downloaded yet.
+
 ## 2.18.1 – Compacting no longer loses grid slots (2026-12-01)
 - Fixed: `compact()` could fail with "The server did not craft emerald_block" and a grid with an empty or short slot
   (for example 207 emeralds: one slot got nothing). Grid clicks are now spread over several ticks (12 a tick instead

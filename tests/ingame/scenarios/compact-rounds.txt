@@ -1,0 +1,9 @@
+// compact-rounds: 600 emeralds -> 66 blocks over two rounds (64 per slot, then 2), 6 left over
+let table = pos(98, -60, 96)
+set("allowBreak", false)
+set("allowPlace", false)
+print("TEST compact armed")
+let blocks = compact("emerald", table)
+let left = count("emerald")
+let have = count("emerald_block")
+print("TEST done blocks={blocks} left={left} have={have}")

@@ -834,6 +834,43 @@ def test_compact_many(t):
     return line.split("TEST ", 1)[1]
 
 
+def test_unpack_many(t):
+    """42 iron blocks -> 378 ingots in the 2x2 grid with 20 slots full of dirt: must not crawl (it took a minute)."""
+    reset_area(t)
+    cmds = ["/clear @s", "/item replace entity @s inventory.0 with minecraft:iron_block 42"]
+    cmds += ["/item replace entity @s inventory.%d with minecraft:dirt 64" % i for i in range(1, 21)]
+    t.cmd(*cmds)
+    t.b.wait(lambda: t.count("iron_block") == 42, 5, step=0.2, what="42 iron blocks in the inventory")
+    t.run("unpack-many.txt")
+    t.wait_chat("TEST unpack armed", 15)
+    start = time.time()
+    line = t.b.wait(lambda: next((l for l in t.lines() if "TEST done" in l), None), 120, step=0.25, what="chat 'TEST done'")
+    took = time.time() - start
+    if "made=378" not in line or "left=0" not in line or "have=378" not in line:
+        raise Fail("unpacking went wrong: %s" % line)
+    if took > 15:
+        raise Fail("unpacking took %.0f s (expected well under 15 s): %s" % (took, line))
+    return "%s in %.1f s" % (line.split("TEST ", 1)[1], took)
+
+
+def test_compact_rounds(t):
+    """600 emeralds -> 66 blocks on a table over two rounds, 6 left over."""
+    reset_area(t)
+    cmds = ["/clear @s", "/setblock 98 -60 96 crafting_table"]
+    cmds += ["/item replace entity @s inventory.%d with minecraft:emerald 64" % i for i in range(9)]
+    cmds += ["/item replace entity @s inventory.9 with minecraft:emerald 24"]
+    t.cmd(*cmds)
+    t.b.wait(lambda: t.count("emerald") == 600, 5, step=0.2, what="600 emeralds in the inventory")
+    t.run("compact-rounds.txt")
+    t.wait_chat("TEST compact armed", 15)
+    start = time.time()
+    line = t.b.wait(lambda: next((l for l in t.lines() if "TEST done" in l), None), 120, step=0.25, what="chat 'TEST done'")
+    took = time.time() - start
+    if "blocks=66" not in line or "left=6" not in line or "have=66" not in line:
+        raise Fail("compacting went wrong: %s" % line)
+    return "%s in %.1f s" % (line.split("TEST ", 1)[1], took)
+
+
 def test_trade_iron_inventory(t):
     """The same with the player's inventory open the whole time: the bot keeps working (it does not wait for it)."""
     return test_trade_iron(t, "inventory", "InventoryScreen")
@@ -2578,7 +2615,7 @@ print("TEST far done secs={secs} left={left} dirt_carried={dirt_carried} blocks=
 FAR_TESTS = [("trees_far_%d" % k, (lambda k: lambda t: run_far(t, k))(k)) for k in range(1, 17)]
 
 
-TESTS = [("smoke", test_smoke), ("workspace", test_workspace), ("viewport", test_viewport), ("monitor", test_monitor), ("panels", test_panels), ("ui_screens", test_ui_screens), ("fill_water", test_fill_water), ("fill_water_deep", test_fill_water_deep), ("fill_water_shaft", test_fill_water_shaft), ("fill_water_submerged_shaft", test_fill_water_submerged_shaft), ("fill_water_submerged_pocket", test_fill_water_submerged_pocket), ("eat", test_eat), ("trade_iron", test_trade_iron), ("trade_iron_inventory", test_trade_iron_inventory), ("trade_iron_menu", test_trade_iron_menu), ("compact_many", test_compact_many), ("defend", test_defend), ("death_recover", test_death_recover), ("death_unlimited", test_death_unlimited),("clear_resume", test_clear_resume), ("clear_shaft", test_clear_shaft), ("clear_overnight_stress", test_clear_overnight_stress), ("dump", test_dump), ("chest_index", test_chest_index), ("hotbar_tools", test_hotbar_tools), ("air", test_air), ("clear_wet", test_clear_wet),
+TESTS = [("smoke", test_smoke), ("workspace", test_workspace), ("viewport", test_viewport), ("monitor", test_monitor), ("panels", test_panels), ("ui_screens", test_ui_screens), ("fill_water", test_fill_water), ("fill_water_deep", test_fill_water_deep), ("fill_water_shaft", test_fill_water_shaft), ("fill_water_submerged_shaft", test_fill_water_submerged_shaft), ("fill_water_submerged_pocket", test_fill_water_submerged_pocket), ("eat", test_eat), ("trade_iron", test_trade_iron), ("trade_iron_inventory", test_trade_iron_inventory), ("trade_iron_menu", test_trade_iron_menu), ("compact_many", test_compact_many), ("unpack_many", test_unpack_many), ("compact_rounds", test_compact_rounds), ("defend", test_defend), ("death_recover", test_death_recover), ("death_unlimited", test_death_unlimited),("clear_resume", test_clear_resume), ("clear_shaft", test_clear_shaft), ("clear_overnight_stress", test_clear_overnight_stress), ("dump", test_dump), ("chest_index", test_chest_index), ("hotbar_tools", test_hotbar_tools), ("air", test_air), ("clear_wet", test_clear_wet),
          ("schem_list", test_schem_list), ("schem_add", test_schem_add), ("schem_fix", test_schem_fix), ("schem_fix_wrong", test_schem_fix_wrong), ("schem_exact", test_schem_exact),
          ("colossal_schem", test_colossal_schem)]
 

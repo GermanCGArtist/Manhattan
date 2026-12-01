@@ -38,7 +38,11 @@ final class CraftProcess {
     /** A storage block and the item it is made of (9 of them). */
     record Pair(Item block, Item item) {}
 
-    private static Map<Item, Pair> pairs;   // built on first use: the item registry is not there at class load in tests
+    private static Map<Item, Pair> pairs;
+
+    static void trace(String msg) {
+        System.out.println("[Craft] " + msg);
+    }   // built on first use: the item registry is not there at class load in tests
 
     /** Storage block and item, looked up by either of them. */
     static Map<Item, Pair> pairs() {
@@ -79,6 +83,10 @@ final class CraftProcess {
     private static final int CLICKS_PER_TICK = 12;   // a burst of ~200 clicks in a few ticks lost whole grid slots
     private static final int VERIFY_TICKS = 10;      // no result after this long: compare the grid with the plan
     private static final int TOP_UPS = 3;            // short grid slots are refilled this often per round
+    private static final int TAKE_MIN = 4;           // ticks after the shift-click before the result is counted ...
+    private static final int TAKE_STABLE = 10;       // ... then until the server answered or the count held this long
+    private static final int TAKE_MAX = 100;         // ... but never longer than this (laggy servers)
+    private static final int USER_CARRY_MAX = 200;   // the user may hold an item in their open inventory this long
 
     private State state = State.IDLE;
     private Item output, input;
@@ -86,6 +94,7 @@ final class CraftProcess {
     private int wanted;            // outputs still wanted, -1 = as many as possible
     private BlockPos table;        // null = the 2x2 grid of the inventory
     private int timer, fillSlot, perSlot, rounds, retries, topUps;
+    private int takeState, lastOut, stableTicks, carriedTicks;
     private boolean retryAfterCleanup;
     private int produced;
     private int outputBefore;
@@ -126,6 +135,7 @@ final class CraftProcess {
         retries = 0;
         fillSlot = 0;
         topUps = 0;
+        carriedTicks = 0;
         retryAfterCleanup = false;
         timer = 0;
         LocalPlayer pl = Minecraft.getInstance().player;
@@ -197,9 +207,23 @@ final class CraftProcess {
             case FILL -> {
                 AbstractContainerMenu m = menu(p);
                 if (m == null) { reopenOrFail(p); return; }
-                if (table == null && HeadlessContainers.userCarrying()) return;   // the user is moving an item in their inventory: after that
+                if (!m.getCarried().isEmpty()) {
+                    boolean userMoving = table == null && Minecraft.getInstance().gui != null
+                            && Minecraft.getInstance().gui.screen() instanceof net.minecraft.client.gui.screens.inventory.InventoryScreen;
+                    if (userMoving && ++carriedTicks < USER_CARRY_MAX) return;   // the user is moving an item: after that
+                    if (!userMoving || carriedTicks >= USER_CARRY_MAX) {
+                        // left on the cursor by a click the server answered differently: put it back, do not wait on it
+                        trace("stray carried " + m.getCarried() + ", putting it back");
+                        putCarriedBack(mc, p, m);
+                        carriedTicks = 0;
+                        return;
+                    }
+                }
+                carriedTicks = 0;
                 if (timer == 0 && fillSlot == 0 && topUps == 0) {
                     planRound(p);
+                    trace("round " + rounds + ": " + ChestOp.name(input) + " have=" + countOf(p, input) + " perSlot=" + perSlot
+                            + " grid=" + gridText(m) + " carried=" + m.getCarried());
                     if (perSlot <= 0) { state = State.CLEANUP; timer = 0; return; }
                     outputBefore = countOf(p, output);
                 }
@@ -211,10 +235,18 @@ final class CraftProcess {
                     if (need <= 0) { fillSlot++; continue; }
                     int placed = placeExact(mc, p, m, grid[fillSlot], Math.min(need, budget - 2));
                     if (placed < 0) {   // no more input in the inventory
+                        trace("no input for slot " + grid[fillSlot] + ": have=" + countOf(p, input) + " grid=" + gridText(m)
+                                + " carried=" + m.getCarried());
                         if (gridComplete(m)) { fillSlot = grid.length; break; }   // every slot has some: craft what is there
-                        failure = "Ran out of " + ChestOp.name(input) + " while filling the crafting grid.";
+                        // the inventory looked fuller than it was (an update from the server came late): take the grid
+                        // back and plan the round again from fresh counts
                         state = State.CLEANUP;
                         timer = 0;
+                        if (++retries <= RETRIES) {
+                            retryAfterCleanup = true;
+                        } else if (produced == 0) {
+                            failure = "Ran out of " + ChestOp.name(input) + " while filling the crafting grid.";
+                        }
                         return;
                     }
                     budget -= placed + 2;   // the pick-up and the put-back
@@ -228,33 +260,48 @@ final class CraftProcess {
                 AbstractContainerMenu m = menu(p);
                 if (m == null) { reopenOrFail(p); return; }
                 if (!m.slots.get(0).getItem().isEmpty()) {   // the server worked out the result
+                    trace("result after " + timer + " ticks: " + m.slots.get(0).getItem() + " grid=" + gridText(m));
+                    takeState = m.getStateId();
                     mc.gameMode.handleContainerInput(m.containerId, 0, 0, ContainerInput.QUICK_MOVE, p);
                     state = State.TAKE;
                     timer = 0;
+                    lastOut = countOf(p, output);
+                    stableTicks = 0;
                     return;
                 }
                 timer++;
                 if (timer == VERIFY_TICKS && topUps < TOP_UPS && gridShort(m)) {
                     topUps++;   // clicks got lost on the way: refill the short slots and wait again
+                    trace("top-up " + topUps + ": grid=" + gridText(m));
                     fillSlot = 0;
                     state = State.FILL;
                     timer = 1;
                     return;
                 }
                 if (timer > RESULT_TIMEOUT) {
+                    trace("no result: grid=" + gridText(m) + " retries=" + retries);
                     state = State.CLEANUP;   // no answer (lag, the grid changed under us): take the grid back ...
                     timer = 0;
                     if (++retries <= RETRIES) {
                         retryAfterCleanup = true;   // ... and fill it again from scratch
-                    } else {
+                    } else if (produced == 0) {
                         failure = "The server did not craft " + ChestOp.name(output) + " from " + ChestOp.name(input)
                                 + " (grid: " + gridText(m) + ").";
                     }
                 }
             }
             case TAKE -> {
-                if (++timer < 4) return;   // let the server's slot updates arrive
-                int made = countOf(p, output) - outputBefore;
+                timer++;
+                int out = countOf(p, output);
+                if (out == lastOut) stableTicks++; else { stableTicks = 0; lastOut = out; }
+                AbstractContainerMenu tm = menu(p);
+                boolean answered = tm != null && tm.getStateId() != takeState;
+                // the client cannot craft by itself (it has no recipes): only the server's slot updates say what was
+                // made, and on a laggy server they arrive after a few ticks
+                if (timer < TAKE_MAX && (timer < TAKE_MIN || stableTicks < (answered ? 2 : TAKE_STABLE))) return;
+                int made = out - outputBefore;
+                trace("took after " + timer + " ticks (answered=" + answered + "): made=" + made + " grid="
+                        + gridText(tm != null ? tm : p.inventoryMenu));
                 if (made > 0) produced += made;
                 rounds++;
                 boolean more = (wanted < 0 || produced < wanted) && countOf(p, input) >= (pack ? 9 : 1)

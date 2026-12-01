@@ -266,6 +266,13 @@ def launch():
         if not lib.get("include_in_classpath", True) or not _rules_allow(lib.get("rules")):
             continue
         p = os.path.join(META, "libraries", *_lib_path(lib).split("/"))
+        if not os.path.isfile(p) and "-mojang-" in p:
+            # Modrinth's meta can name a Mojang build (3.4.3-mojang-2.15.0) before it has downloaded it: use the
+            # plain upstream build of the same version when that is on disk.
+            plain = re.sub(r"-mojang-\d+(?:\.\d+)*", "", p)
+            if os.path.isfile(plain):
+                log("library %s not downloaded yet, using %s" % (lib["name"], os.path.basename(plain)))
+                p = plain
         if os.path.isfile(p):
             cp.append(p)
         else:

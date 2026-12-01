@@ -1,0 +1,6 @@
+// unpack-many: 42 iron blocks -> 378 ingots in the 2x2 grid, with a half-full inventory (the slow case)
+print("TEST unpack armed")
+let made = craft("iron_ingot", "all")
+let left = count("iron_block")
+let have = count("iron_ingot")
+print("TEST done made={made} left={left} have={have}")
