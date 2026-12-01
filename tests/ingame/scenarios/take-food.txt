@@ -1,0 +1,14 @@
+// take-food: take(chest, "food", n) takes any good food, skipping junk; a specific food that is missing fails
+let c = pos(96, -60, 96)
+print("TEST food armed")
+let got = take(c, "food", 20)
+let beef = count("cooked_beef")
+let carrot = count("carrot")
+let flesh = count("rotten_flesh")
+let missing = "none"
+try
+  take(c, "bread", 4)
+catch err
+  missing = err
+end
+print("TEST done got={got} beef={beef} carrot={carrot} flesh={flesh} missing={missing}")

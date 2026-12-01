@@ -188,7 +188,7 @@ final class WorldCheck {
 
     /** The chest was seen open and had none of the item. */
     private void contains(BlockPos p, String item, int line) {
-        if (item == null) return;
+        if (item == null || item.equalsIgnoreCase("food") || item.equalsIgnoreCase("@food")) return;   // any food: not checked
         Map<String, Integer> m = dev.survivalkit.Api.chestContents(p);
         if (m == null) return;   // never opened: unknown
         int have = 0;

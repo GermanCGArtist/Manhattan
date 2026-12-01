@@ -92,14 +92,32 @@ public final class JobPresetCompiler {
         if (s.autoEat) {
             int eatBelow = Math.max(1, Math.min(20, s.eatBelow));
             if (s.foodChest != null && s.foodChest.set) {
-                String foodItem = cleanItem(s.foodItem, "bread");
+                String foodItem = s.foodItem == null || s.foodItem.isBlank() || s.foodItem.trim().equalsIgnoreCase("food")
+                        ? "food" : cleanItem(s.foodItem, "food");
                 int takeCount = Math.max(1, s.foodTakeCount);
                 lines.add("let food_chest = " + posExpr(s.foodChest));
                 lines.add("on food < " + eatBelow);
-                lines.add("  if not has(" + q(foodItem) + ") then");
-                lines.add("    take(food_chest, " + q(foodItem) + ", " + takeCount + ")");
+                lines.add("  if count(\"food\") == 0 then");
+                lines.add("    try");
+                lines.add("      take(food_chest, " + q(foodItem) + ", " + takeCount + ")");
+                lines.add("    catch err");
+                if (!foodItem.equals("food")) {
+                    // the chosen food ran out: any other good food in the chest will do
+                    lines.add("      try");
+                    lines.add("        take(food_chest, \"food\", " + takeCount + ")");
+                    lines.add("      catch err2");
+                    lines.add("        print(\"No food in the food chest: {err2}\")");
+                    lines.add("      end");
+                } else {
+                    lines.add("      print(\"No food in the food chest: {err}\")");
+                }
+                lines.add("    end");
                 lines.add("  end");
-                lines.add("  eat()");
+                lines.add("  try");
+                lines.add("    eat()");
+                lines.add("  catch err");
+                lines.add("    print(\"Could not eat: {err}\")");
+                lines.add("  end");
                 lines.add("end");
             } else {
                 lines.add("on food < " + eatBelow);

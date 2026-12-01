@@ -137,6 +137,11 @@ final class GameBuiltins {
         return n;
     }
 
+    /** take(chest, "food") / take_upto(chest, "food", n): any good food instead of one item. */
+    private static boolean isFoodWord(Object o) {
+        return o instanceof String s && (s.equalsIgnoreCase("food") || s.equalsIgnoreCase("@food"));
+    }
+
     /** "food" = anything edible; otherwise the item id contains the word ("pickaxe", "diamond_sword"). */
     private static boolean matchesItem(ItemStack st, String want) {
         if (st.isEmpty()) return false;
@@ -784,9 +789,15 @@ final class GameBuiltins {
         String g = "chests";
         def(g, "take", 2, 3, "take(chest | chests, \"item\" [, count | \"all\"])", "walk to the chest and take items (default one stack); returns how many. Given a list of chests it uses the chest index: only chests known to hold the item, nearest first, until it has that many; unknown or stale chests are opened once to look", (in, a, l) -> {
             List<Object[]> many = chestList(a.get(0), "take()", l);
-            Item it = item(a.get(1), "take()", l);
             int n = 0;
             if (a.size() > 2) n = "all".equals(a.get(2)) ? -1 : Math.max(1, toInt(a.get(2), "The count", l));
+            if (isFoodWord(a.get(1))) {   // any good food the chest has
+                if (many != null) throw error("take(chests, \"food\") needs one chest, not a list.", l);
+                Object[] c = chest(a.get(0), "take()", l);
+                ChestOp op = ChestOp.anyFood((String) c[1], n == 0 ? 16 : n, false);
+                return in.await(() -> new Actions.Chest(op, (BlockPos) c[0]), "take food", l);
+            }
+            Item it = item(a.get(1), "take()", l);
             if (many != null) return listTake(in, many, it, n == 0 ? new ItemStack(it).getMaxStackSize() : n, false, 0, l);
             Object[] c = chest(a.get(0), "take()", l);
             ChestOp op = new ChestOp((String) c[1], ChestOp.Kind.GET, it, n, false);
@@ -794,8 +805,14 @@ final class GameBuiltins {
         });
         def(g, "take_upto", 3, 4, "take_upto(chest | chests, \"item\", count [, keep_free])", "take only as many as needed to carry that many in all; returns how many were taken. Given a list of chests it uses the chest index (see take); keep_free = stop when only that many inventory slots are empty", (in, a, l) -> {
             List<Object[]> many = chestList(a.get(0), "take_upto()", l);
-            Item it = item(a.get(1), "take_upto()", l);
             int n = Math.max(1, toInt(a.get(2), "The count", l));
+            if (isFoodWord(a.get(1))) {   // any good food, up to n in all
+                if (many != null) throw error("take_upto(chests, \"food\", n) needs one chest, not a list.", l);
+                Object[] c = chest(a.get(0), "take_upto()", l);
+                ChestOp op = ChestOp.anyFood((String) c[1], n, true);
+                return in.await(() -> new Actions.Chest(op, (BlockPos) c[0]), "take up to " + n + " food", l);
+            }
+            Item it = item(a.get(1), "take_upto()", l);
             if (many != null) return listTake(in, many, it, n, true, a.size() > 3 ? Math.max(0, toInt(a.get(3), "keep_free", l)) : 0, l);
             if (a.size() > 3) throw error("keep_free only works with a list of chests.", l);
             Object[] c = chest(a.get(0), "take_upto()", l);

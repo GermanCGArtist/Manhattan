@@ -1265,7 +1265,19 @@ public final class JobPresetsWindow implements UiLayer {
                 sf.eatBelow = eatBelowInt.get();
                 markDirty();
             }
-            drawItemInputRow("Food Item", "##sf_food_item", foodItemBuf, val -> sf.foodItem = val, s);
+            boolean anyFood = sf.foodItem == null || sf.foodItem.isBlank() || sf.foodItem.trim().equalsIgnoreCase("food");
+            if (MubWidgets.termToggle("sf_any_food", "Use any food from the food chest", anyFood, SemanticColor.MR)) {
+                sf.foodItem = anyFood ? "bread" : "food";
+                foodItemBuf.set(sf.foodItem);
+                markDirty();
+                anyFood = !anyFood;
+            }
+            if (anyFood) {
+                UiTheme.textColored(UiTheme.DIM, "Takes whatever good food the chest has (not rotten flesh, spider eyes ...).");
+            } else {
+                drawItemInputRow("Food Item", "##sf_food_item", foodItemBuf, val -> sf.foodItem = val, s);
+                UiTheme.textColored(UiTheme.DIM, "When it runs out, any other good food in the chest is taken.");
+            }
             ImGui.textUnformatted("Take count");
             ImGui.sameLine(170f * s);
             ImGui.setNextItemWidth(80f * s);

@@ -200,7 +200,8 @@ final class ScriptCheck {
     }
 
     private void itemArg(Ast.Expr a) {
-        if (a instanceof Ast.Lit l && l.value instanceof String s && ChestOp.itemOf(s) == null) {
+        if (a instanceof Ast.Lit l && l.value instanceof String s && ChestOp.itemOf(s) == null
+                && !s.equalsIgnoreCase("food") && !s.equalsIgnoreCase("@food")) {   // "food" = any good food
             add(Level.ERROR, a.line, "'" + s + "' is not an item name.");
         }
     }

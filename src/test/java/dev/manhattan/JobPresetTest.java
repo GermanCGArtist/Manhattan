@@ -145,6 +145,25 @@ public class JobPresetTest {
         Parser.parse(rf.text());
         passes++;
 
+        // 2c. Food: any food by default, a chosen food falls back to any food, eating never stops the job
+        JobPreset fed = ironSell.deepCopy("fed", "Fed");
+        fed.safety.autoEat = true;
+        fed.safety.foodChest.setPos(1, 64, 1, "chest");
+        assertEquals("new presets eat any food", JobPreset.newDefault(JobPreset.Template.VILLAGER_TRADE, "x").safety.foodItem, "food");
+        fed.safety.foodItem = "food";
+        String any = JobPresetCompiler.compile(fed).text();
+        assertTrue("any food takes food", any.contains("take(food_chest, \"food\", 16)"));
+        assertTrue("any food checks every food", any.contains("if count(\"food\") == 0 then"));
+        assertTrue("eat() is wrapped", any.contains("Could not eat: {err}"));
+        assertTrue("empty food chest does not stop", any.contains("No food in the food chest: {err}"));
+        Parser.parse(any);
+        fed.safety.foodItem = "bread";
+        String bread = JobPresetCompiler.compile(fed).text();
+        assertTrue("bread first", bread.contains("take(food_chest, \"bread\", 16)"));
+        assertTrue("then any food", bread.contains("take(food_chest, \"food\", 16)"));
+        Parser.parse(bread);
+        passes++;
+
         // 3. Villager Trade: buy Mending book with emerald + book
         JobPreset buyMending = JobPreset.newDefault(JobPreset.Template.VILLAGER_TRADE, "Buy Mending");
         buyMending.villager.profession = "librarian";

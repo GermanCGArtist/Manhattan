@@ -173,7 +173,7 @@ public final class JobPreset {
         public boolean autoEat = true;
         public int eatBelow = 14;
         public PosRef foodChest = new PosRef();
-        public String foodItem = "bread";
+        public String foodItem = "food";   // "food" = any good food the chest has
         public int foodTakeCount = 16;
 
         public boolean defendMobs = false;
@@ -198,7 +198,7 @@ public final class JobPreset {
             c.autoEat = this.autoEat;
             c.eatBelow = this.eatBelow;
             c.foodChest = this.foodChest != null ? this.foodChest.copy() : new PosRef();
-            c.foodItem = this.foodItem == null ? "bread" : this.foodItem;
+            c.foodItem = this.foodItem == null ? "food" : this.foodItem;
             c.foodTakeCount = this.foodTakeCount;
             c.defendMobs = this.defendMobs;
             c.defendMinHealth = this.defendMinHealth;
@@ -353,7 +353,7 @@ public final class JobPreset {
 
         if (safety == null) safety = new SafetyConfig();
         if (safety.foodChest == null) safety.foodChest = new PosRef();
-        if (safety.foodItem == null || safety.foodItem.isBlank()) safety.foodItem = "bread";
+        if (safety.foodItem == null || safety.foodItem.isBlank()) safety.foodItem = "food";
         if (safety.bed == null) safety.bed = new PosRef();
         if (safety.protectArea == null) safety.protectArea = new AreaRef();
         if (safety.protectArea.boxes == null) safety.protectArea.boxes = new ArrayList<>();

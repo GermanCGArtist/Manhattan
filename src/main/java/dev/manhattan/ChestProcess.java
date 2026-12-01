@@ -269,7 +269,7 @@ final class ChestProcess {
                     dev.survivalkit.Api.noteOpenChest(chest);   // every look into a chest updates the index
                     String problem = plan(p, h);
                     if (problem != null) { fail(problem); return; }
-                    if (todo.isEmpty()) { finish(noItem ? "No " + ChestOp.name(op.item) + " in " + op.chest + "." : nothingToDo()); return; }
+                    if (todo.isEmpty()) { finish(noItem ? "No " + op.itemName() + " in " + op.chest + "." : nothingToDo()); return; }
                 }
                 if (++timer % 2 != 0) return;   // one click every 2 ticks
                 Integer index = todo.poll();
@@ -322,25 +322,25 @@ final class ChestProcess {
         switch (op.kind) {
             case GET -> {
                 int have = 0;
-                for (Slot s : h.slots) if (mine(s, p) && s.getItem().is(op.item)) have += s.getItem().getCount();
+                for (Slot s : h.slots) if (mine(s, p) && op.matches(s.getItem())) have += s.getItem().getCount();
                 if (op.topUp) needed = Math.max(0, op.count - have);
                 else if (op.count < 0) needed = Integer.MAX_VALUE;
-                else if (op.count == 0) needed = new ItemStack(op.item).getMaxStackSize();
+                else if (op.count == 0) needed = op.item != null ? new ItemStack(op.item).getMaxStackSize() : 64;
                 else needed = op.count;
                 if (needed == 0) return null;   // already carrying enough: nothing to do
                 int available = 0;
                 for (Slot s : h.slots) {
-                    if (mine(s, p) || !s.getItem().is(op.item)) continue;
+                    if (mine(s, p) || !op.matches(s.getItem())) continue;
                     available += s.getItem().getCount();
                     todo.add(s.index);
                 }
                 if (available == 0 && op.soft) { noItem = true; return null; }
-                if (available == 0) return "The chest " + op.chest + " has no " + ChestOp.name(op.item) + ".";
+                if (available == 0) return "The chest " + op.chest + " has no " + op.itemName() + ".";
             }
             case PUT -> {
                 needed = op.count < 0 ? Integer.MAX_VALUE : op.count;
                 for (Slot s : h.slots) {
-                    if (mine(s, p) && s.getItem().is(op.item)) todo.add(s.index);   // the hotbar counts too: it is named on purpose
+                    if (mine(s, p) && op.matches(s.getItem())) todo.add(s.index);   // the hotbar counts too: it is named on purpose
                 }
             }
             case DUMP -> {
@@ -359,8 +359,7 @@ final class ChestProcess {
     }
 
     /** Food a mob drops or that makes you sick: never kept by a dump. */
-    private static final java.util.Set<String> JUNK_FOOD = java.util.Set.of(
-            "rotten_flesh", "spider_eye", "poisonous_potato", "pufferfish", "chicken");
+    private static final java.util.Set<String> JUNK_FOOD = ChestOp.JUNK_FOOD;
 
     private static final String[] KINDS = {"pickaxe", "shovel", "axe", "hoe", "sword", "crossbow", "bow", "shears",
             "fishing_rod", "trident", "mace", "shield", "helmet", "chestplate", "leggings", "boots", "flint_and_steel",
@@ -487,15 +486,15 @@ final class ChestProcess {
 
     private String nothingToDo() {
         return switch (op.kind) {
-            case GET -> "Already carrying enough " + ChestOp.name(op.item) + ", nothing taken.";
-            case PUT -> "No " + ChestOp.name(op.item) + " in the inventory, nothing put in.";
+            case GET -> "Already carrying enough " + op.itemName() + ", nothing taken.";
+            case PUT -> "No " + op.itemName() + " in the inventory, nothing put in.";
             case DUMP -> "Nothing to put in (everything is wanted tools, food or kept).";
         };
     }
 
     /** Called when the last slot is done. */
     private String summary() {
-        String what = op.kind == ChestOp.Kind.DUMP ? "items" : ChestOp.name(op.item);
+        String what = op.kind == ChestOp.Kind.DUMP ? "items" : op.itemName();
         switch (op.kind) {
             case GET -> {
                 if (moved == 0 && op.soft) {

@@ -2,6 +2,15 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## 2.18.3 – Any food from the food chest (2026-12-01)
+- New: `take(chest, "food", n)` and `take_upto(chest, "food", n)` take any good food the chest has (not rotten
+  flesh, spider eyes, poisonous potatoes, pufferfish or raw chicken), whatever kind it is.
+- New: Job Presets safety settings have "Use any food from the food chest", on by default. With a chosen food
+  instead, the bot falls back to any other good food when that one runs out.
+- Fixed: an empty food chest ("The chest ... has no bread") stopped the whole job. Taking food and eating now log
+  the problem, and the job goes on.
+- New in-game test `take_food`.
+
 ## 2.18.2 – Crafting waits for the server (2026-12-01)
 - Fixed: on a real server, compacting emeralds still failed now and then with "Ran out of emerald while filling the
   crafting grid", and unpacking iron blocks could hang for a minute. The client cannot craft by itself, so after the
