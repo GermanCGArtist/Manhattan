@@ -185,7 +185,15 @@ public final class JobPresetCompiler {
 
         lines.add("func flush_output()");
         if (doCompact && v.craftingTable.set) {
-            lines.add("  if count(" + q(receiveItem) + ") >= 9 then compact(" + q(receiveItem) + ", table_pos) end");
+            // A failed compact must not end the job: store the loose items instead and try again next round.
+            lines.add("  if count(" + q(receiveItem) + ") >= 9 then");
+            lines.add("    try");
+            lines.add("      compact(" + q(receiveItem) + ", table_pos)");
+            lines.add("    catch err");
+            lines.add("      print(\"Compacting failed, storing loose " + receiveItem + " instead: {err}\")");
+            lines.add("      stash(" + q(receiveItem) + ")");
+            lines.add("    end");
+            lines.add("  end");
             lines.add("  if count(" + q(compactBlock) + ") > 0 then stash(" + q(compactBlock) + ") end");
         } else {
             lines.add("  if count(" + q(receiveItem) + ") > 0 then stash(" + q(receiveItem) + ") end");

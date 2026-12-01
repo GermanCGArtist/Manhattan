@@ -2,6 +2,14 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## 2.18.1 – Compacting no longer loses grid slots (2026-12-01)
+- Fixed: `compact()` could fail with "The server did not craft emerald_block" and a grid with an empty or short slot
+  (for example 207 emeralds: one slot got nothing). Grid clicks are now spread over several ticks (12 a tick instead
+  of ~25), and when no result shows up the grid is compared with the plan and short slots are topped up (3 times)
+  before the round is retried. New in-game test `compact_many` (207 emeralds -> 23 blocks in one round).
+- Fixed: in trade presets, a failed compact no longer ends the job: the loose items go to the return chests and the
+  next round tries compacting again.
+
 ## 2.18.0 – Job Presets, trades with any offer, repeat infinitely (2026-12-01)
 - New: Job Presets window (G, or `/presets`): ready-made jobs for villager trading, area mining, filling water and
   clearing trees. Pick locations in the world, see them in a 3D preview, save presets locally or push them to the

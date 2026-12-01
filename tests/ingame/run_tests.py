@@ -817,6 +817,23 @@ def test_trade_iron(t, screen="chat", expect_screen="ChatScreen"):
     return "%s; %s" % (traded.split("TEST ", 1)[1], line.split("TEST ", 1)[1])
 
 
+def test_compact_many(t):
+    """207 emeralds in four stacks -> 23 emerald blocks on a crafting table in one round (23 per grid slot)."""
+    reset_area(t)
+    t.cmd("/clear @s", "/setblock 98 -60 96 crafting_table",
+          "/item replace entity @s inventory.0 with minecraft:emerald 64",
+          "/item replace entity @s inventory.1 with minecraft:emerald 64",
+          "/item replace entity @s inventory.2 with minecraft:emerald 64",
+          "/item replace entity @s inventory.3 with minecraft:emerald 15")
+    t.b.wait(lambda: t.count("emerald") == 207, 5, step=0.2, what="207 emeralds in the inventory")
+    t.run("compact-many.txt")
+    t.wait_chat("TEST compact armed", 15)
+    line = t.b.wait(lambda: next((l for l in t.lines() if "TEST done" in l), None), 120, step=0.25, what="chat 'TEST done'")
+    if "blocks=23" not in line or "left=0" not in line or "have=23" not in line:
+        raise Fail("compacting went wrong: %s" % line)
+    return line.split("TEST ", 1)[1]
+
+
 def test_trade_iron_inventory(t):
     """The same with the player's inventory open the whole time: the bot keeps working (it does not wait for it)."""
     return test_trade_iron(t, "inventory", "InventoryScreen")
@@ -2561,7 +2578,7 @@ print("TEST far done secs={secs} left={left} dirt_carried={dirt_carried} blocks=
 FAR_TESTS = [("trees_far_%d" % k, (lambda k: lambda t: run_far(t, k))(k)) for k in range(1, 17)]
 
 
-TESTS = [("smoke", test_smoke), ("workspace", test_workspace), ("viewport", test_viewport), ("monitor", test_monitor), ("panels", test_panels), ("ui_screens", test_ui_screens), ("fill_water", test_fill_water), ("fill_water_deep", test_fill_water_deep), ("fill_water_shaft", test_fill_water_shaft), ("fill_water_submerged_shaft", test_fill_water_submerged_shaft), ("fill_water_submerged_pocket", test_fill_water_submerged_pocket), ("eat", test_eat), ("trade_iron", test_trade_iron), ("trade_iron_inventory", test_trade_iron_inventory), ("trade_iron_menu", test_trade_iron_menu), ("defend", test_defend), ("death_recover", test_death_recover), ("death_unlimited", test_death_unlimited),("clear_resume", test_clear_resume), ("clear_shaft", test_clear_shaft), ("clear_overnight_stress", test_clear_overnight_stress), ("dump", test_dump), ("chest_index", test_chest_index), ("hotbar_tools", test_hotbar_tools), ("air", test_air), ("clear_wet", test_clear_wet),
+TESTS = [("smoke", test_smoke), ("workspace", test_workspace), ("viewport", test_viewport), ("monitor", test_monitor), ("panels", test_panels), ("ui_screens", test_ui_screens), ("fill_water", test_fill_water), ("fill_water_deep", test_fill_water_deep), ("fill_water_shaft", test_fill_water_shaft), ("fill_water_submerged_shaft", test_fill_water_submerged_shaft), ("fill_water_submerged_pocket", test_fill_water_submerged_pocket), ("eat", test_eat), ("trade_iron", test_trade_iron), ("trade_iron_inventory", test_trade_iron_inventory), ("trade_iron_menu", test_trade_iron_menu), ("compact_many", test_compact_many), ("defend", test_defend), ("death_recover", test_death_recover), ("death_unlimited", test_death_unlimited),("clear_resume", test_clear_resume), ("clear_shaft", test_clear_shaft), ("clear_overnight_stress", test_clear_overnight_stress), ("dump", test_dump), ("chest_index", test_chest_index), ("hotbar_tools", test_hotbar_tools), ("air", test_air), ("clear_wet", test_clear_wet),
          ("schem_list", test_schem_list), ("schem_add", test_schem_add), ("schem_fix", test_schem_fix), ("schem_fix_wrong", test_schem_fix_wrong), ("schem_exact", test_schem_exact),
          ("colossal_schem", test_colossal_schem)]
 

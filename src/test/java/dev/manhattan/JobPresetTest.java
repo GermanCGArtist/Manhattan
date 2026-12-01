@@ -108,6 +108,7 @@ public class JobPresetTest {
         assertTrue("ironSell uses 2-arg trade", r1.text().contains("let tr = trade(v, \"iron_ingot\")"));
         assertTrue("ironSell unpacks iron_ingot", r1.text().contains("craft(\"iron_ingot\", \"all\")"));
         assertTrue("ironSell compacts emerald", r1.text().contains("compact(\"emerald\", table_pos)"));
+        assertTrue("ironSell stores loose emeralds when compact fails", r1.text().contains("Compacting failed, storing loose emerald instead"));
         Parser.parse(r1.text());
         passes++;
 

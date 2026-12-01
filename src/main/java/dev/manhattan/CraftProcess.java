@@ -29,8 +29,10 @@ import java.util.Map;
  * block). The table is walked to and opened hidden ({@link HeadlessContainers}). Recipes come from a small built-in
  * table, not the recipe book: the client does not know the server's recipes, and the book only has unlocked ones.
  * <p>
- * The grid is filled with exact right-clicks (one item per click, one grid slot per tick), the result is shift-clicked
- * once (the server crafts as many as the grid allows) and whatever is left in the grid goes back to the inventory.
+ * The grid is filled with exact right-clicks (one item per click, at most {@link #CLICKS_PER_TICK} clicks a tick), the
+ * result is shift-clicked once (the server crafts as many as the grid allows) and whatever is left in the grid goes
+ * back to the inventory. Clicks can get lost on busy servers: when no result shows up, the grid is checked against
+ * what the server says lies in it and short slots are topped up before the round is given up.
  */
 final class CraftProcess {
     /** A storage block and the item it is made of (9 of them). */
@@ -74,13 +76,16 @@ final class CraftProcess {
     private static final int OPEN_TIMEOUT = 20 * 5;
     private static final int RESULT_TIMEOUT = 20 * 5;
     private static final int RETRIES = 2;   // a round without a result is taken back and tried again this often
+    private static final int CLICKS_PER_TICK = 12;   // a burst of ~200 clicks in a few ticks lost whole grid slots
+    private static final int VERIFY_TICKS = 10;      // no result after this long: compare the grid with the plan
+    private static final int TOP_UPS = 3;            // short grid slots are refilled this often per round
 
     private State state = State.IDLE;
     private Item output, input;
     private boolean pack;          // 9 inputs -> 1 output (3x3 on a table) / 1 input -> 9 outputs (any grid)
     private int wanted;            // outputs still wanted, -1 = as many as possible
     private BlockPos table;        // null = the 2x2 grid of the inventory
-    private int timer, fillSlot, perSlot, rounds, retries;
+    private int timer, fillSlot, perSlot, rounds, retries, topUps;
     private boolean retryAfterCleanup;
     private int produced;
     private int outputBefore;
@@ -119,6 +124,8 @@ final class CraftProcess {
         produced = 0;
         rounds = 0;
         retries = 0;
+        fillSlot = 0;
+        topUps = 0;
         retryAfterCleanup = false;
         timer = 0;
         LocalPlayer pl = Minecraft.getInstance().player;
@@ -191,22 +198,29 @@ final class CraftProcess {
                 AbstractContainerMenu m = menu(p);
                 if (m == null) { reopenOrFail(p); return; }
                 if (table == null && HeadlessContainers.userCarrying()) return;   // the user is moving an item in their inventory: after that
-                if (timer == 0) {
+                if (timer == 0 && fillSlot == 0 && topUps == 0) {
                     planRound(p);
                     if (perSlot <= 0) { state = State.CLEANUP; timer = 0; return; }
-                    fillSlot = 0;
                     outputBefore = countOf(p, output);
                 }
                 timer++;
                 int[] grid = gridSlots();
-                if (fillSlot < grid.length) {
-                    if (!placeExact(mc, p, m, grid[fillSlot], perSlot)) {
-                        finish("Ran out of " + ChestOp.name(input) + " while filling the crafting grid.");
+                int budget = CLICKS_PER_TICK;
+                while (fillSlot < grid.length && budget > 2) {
+                    int need = perSlot - countIn(m, grid[fillSlot]);
+                    if (need <= 0) { fillSlot++; continue; }
+                    int placed = placeExact(mc, p, m, grid[fillSlot], Math.min(need, budget - 2));
+                    if (placed < 0) {   // no more input in the inventory
+                        if (gridComplete(m)) { fillSlot = grid.length; break; }   // every slot has some: craft what is there
+                        failure = "Ran out of " + ChestOp.name(input) + " while filling the crafting grid.";
+                        state = State.CLEANUP;
+                        timer = 0;
                         return;
                     }
-                    fillSlot++;
-                    return;   // one grid slot per tick
+                    budget -= placed + 2;   // the pick-up and the put-back
+                    if (placed >= need) fillSlot++;
                 }
+                if (fillSlot < grid.length) return;   // click budget used up: go on next tick
                 state = State.WAIT_RESULT;
                 timer = 0;
             }
@@ -219,7 +233,15 @@ final class CraftProcess {
                     timer = 0;
                     return;
                 }
-                if (++timer > RESULT_TIMEOUT) {
+                timer++;
+                if (timer == VERIFY_TICKS && topUps < TOP_UPS && gridShort(m)) {
+                    topUps++;   // clicks got lost on the way: refill the short slots and wait again
+                    fillSlot = 0;
+                    state = State.FILL;
+                    timer = 1;
+                    return;
+                }
+                if (timer > RESULT_TIMEOUT) {
                     state = State.CLEANUP;   // no answer (lag, the grid changed under us): take the grid back ...
                     timer = 0;
                     if (++retries <= RETRIES) {
@@ -239,6 +261,8 @@ final class CraftProcess {
                         && made > 0 && rounds < 64;
                 state = more ? State.FILL : State.CLEANUP;
                 timer = 0;
+                fillSlot = 0;
+                topUps = 0;
             }
             case CLEANUP -> {
                 AbstractContainerMenu m = menu(p);
@@ -251,6 +275,8 @@ final class CraftProcess {
                 if (++timer < 3) return;
                 if (retryAfterCleanup) {
                     retryAfterCleanup = false;
+                    fillSlot = 0;
+                    topUps = 0;
                     if (table != null && p.containerMenu instanceof CraftingMenu) p.closeContainer();   // open it fresh
                     state = table != null ? State.OPENING : State.FILL;
                     timer = 0;
@@ -311,31 +337,50 @@ final class CraftProcess {
         finish("The crafting grid closed unexpectedly.");
     }
 
-    /** Puts exactly {@code k} of the input into grid slot {@code target}, one right-click per item. */
-    private boolean placeExact(Minecraft mc, LocalPlayer p, AbstractContainerMenu m, int target, int k) {
-        int placed = 0;
-        int origin = -1;
-        while (placed < k) {
-            ItemStack carried = m.getCarried();
-            if (carried.isEmpty()) {
-                origin = findInput(p, m);
-                if (origin < 0) return false;
-                mc.gameMode.handleContainerInput(m.containerId, origin, 0, ContainerInput.PICKUP, p);
-                carried = m.getCarried();
-                if (carried.isEmpty()) return false;
-            }
-            int n = Math.min(k - placed, carried.getCount());
-            for (int i = 0; i < n; i++) mc.gameMode.handleContainerInput(m.containerId, target, 1, ContainerInput.PICKUP, p);
-            placed += n;
+    /** Items of the input in grid slot {@code g} as the client sees it (the server corrects it when a click got lost). */
+    private int countIn(AbstractContainerMenu m, int g) {
+        ItemStack st = m.slots.get(g).getItem();
+        return st.is(input) ? st.getCount() : 0;
+    }
+
+    /** True when every grid slot holds some of the input (enough for at least one craft). */
+    private boolean gridComplete(AbstractContainerMenu m) {
+        for (int g : gridSlots()) if (countIn(m, g) == 0) return false;
+        return true;
+    }
+
+    /** True when a grid slot holds less than planned and the inventory still has input to top it up. */
+    private boolean gridShort(AbstractContainerMenu m) {
+        LocalPlayer p = Minecraft.getInstance().player;
+        if (p == null || countOf(p, input) == 0) return false;
+        for (int g : gridSlots()) if (countIn(m, g) < perSlot) return true;
+        return false;
+    }
+
+    /**
+     * Puts up to {@code k} of the input into grid slot {@code target}, one right-click per item, from a single
+     * inventory stack. Returns how many were placed, or -1 when the inventory has none of the input.
+     */
+    private int placeExact(Minecraft mc, LocalPlayer p, AbstractContainerMenu m, int target, int k) {
+        if (!m.getCarried().isEmpty()) putCarriedBack(mc, p, m);
+        int origin = findInput(p, m);
+        if (origin < 0) return -1;
+        mc.gameMode.handleContainerInput(m.containerId, origin, 0, ContainerInput.PICKUP, p);
+        ItemStack carried = m.getCarried();
+        if (carried.isEmpty() || !carried.is(input)) {
+            if (!carried.isEmpty()) putCarriedBack(mc, p, m);
+            return -1;
         }
+        int n = Math.min(k, carried.getCount());
+        for (int i = 0; i < n; i++) mc.gameMode.handleContainerInput(m.containerId, target, 1, ContainerInput.PICKUP, p);
         if (!m.getCarried().isEmpty()) {
-            if (origin >= 0 && (m.slots.get(origin).getItem().isEmpty() || m.slots.get(origin).getItem().is(input))) {
+            if (m.slots.get(origin).getItem().isEmpty() || m.slots.get(origin).getItem().is(input)) {
                 mc.gameMode.handleContainerInput(m.containerId, origin, 0, ContainerInput.PICKUP, p);
             } else {
                 putCarriedBack(mc, p, m);
             }
         }
-        return true;
+        return n;
     }
 
     /** The menu slot of an inventory stack of the input (the fullest first, so fewer pick-ups). */
