@@ -886,7 +886,11 @@ final class GameBuiltins {
         return out;
     }
 
-    /** What the storage chests hold as far as the chest index (or the fleet, without what other bots reserved) knows. */
+    /**
+     * What the storage chests hold as far as this bot's chest index knows, less what other fleet bots hold reserved.
+     * The fleet's own stock record is not used for the count: it can be older than what this bot just saw (a chest
+     * the fleet saw before it was filled would count as empty).
+     */
     private static Map<String, Integer> westsideStock() {
         Map<String, Integer> m = new java.util.HashMap<>();
         var fc = dev.manhattan.fleet.FleetClient.instance();
@@ -897,8 +901,7 @@ final class GameBuiltins {
             if (c == null) continue;
             for (var e : c.entrySet()) {
                 int n = e.getValue();
-                int free = fc.isConnected() ? fc.fleetUnreserved(dim, b, e.getKey()) : -1;
-                if (free >= 0) n = Math.min(n, free);
+                if (fc.isConnected()) n -= fc.fleetReservedByOthers(dim, b, e.getKey());
                 if (n > 0) m.merge(e.getKey(), n, Integer::sum);
             }
         }

@@ -249,6 +249,20 @@ public final class FleetProtocol {
             return Math.max(0, have - reserved);
         }
 
+        /** How many of {@code item} in this chest bots other than {@code selfUuid} hold reserved right now. */
+        public int reservedByOthers(String item, String selfUuid) {
+            int reserved = 0;
+            long now = System.currentTimeMillis();
+            if (reservations != null) {
+                for (Reservation r : reservations) {
+                    if (r == null || !item.equals(r.item) || r.expiresAtMs < now) continue;
+                    if (selfUuid != null && selfUuid.equals(r.botUuid)) continue;
+                    reserved += r.count;
+                }
+            }
+            return reserved;
+        }
+
         /** Count of {@code item} last seen in this chest by any fleet bot (reservations ignored); -1 when nobody looked. */
         public int seen(String item) {
             if (stockAtMs <= 0) return -1;

@@ -2,6 +2,11 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## 2.22.1 – Crafting counts the supply chests it just looked into (2026-12-02)
+- Fixed: on a server with the fleet, a Crafting job said "Out of ingredients" with full supply chests. The stock
+  count was capped at the fleet's own record of each chest, which can be older than what the bot just saw (a chest
+  the fleet saw before it was filled counted as empty). It now counts what the bot saw, less what other bots reserved.
+
 ## 2.22.0 – Westside: crafting plans the whole tree, fetches and stores (2026-12-02)
 - New: **Westside** (`dev.westside`), Manhattan's inventory engine, starting with crafting. `craft()` now plans every
   step on the way (logs -> planks -> sticks -> bows -> dispensers; gold blocks -> ingots -> netherite ingots ->

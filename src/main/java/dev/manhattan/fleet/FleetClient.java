@@ -840,6 +840,13 @@ public final class FleetClient {
         return cs.unreserved(itemId, selfUuid());
     }
 
+    /** Items of {@code itemId} in that chest that other fleet bots hold reserved; 0 outside a fleet. */
+    public int fleetReservedByOthers(String dimension, BlockPos pos, String itemId) {
+        if (!serverConnected || pos == null || itemId == null) return 0;
+        ChestSync cs = syncedChests.get(chestKey(dimension, pos.getX(), pos.getY(), pos.getZ()));
+        return cs == null ? 0 : cs.reservedByOthers(itemId, selfUuid());
+    }
+
     /** The fleet's last stock record of that chest, or null when it has none (or this client is not in a fleet). */
     public ChestSync fleetChest(String dimension, BlockPos pos) {
         if (!serverConnected || pos == null) return null;

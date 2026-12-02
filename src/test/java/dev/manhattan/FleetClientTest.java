@@ -142,7 +142,11 @@ public final class FleetClientTest {
         cs.reservations.add(r);
         assertTrue(cs.unreserved("minecraft:dirt", "me") == 24, "others' reservations are subtracted");
         assertTrue(cs.unreserved("minecraft:dirt", "other") == 64, "own reservation is not");
+        assertTrue(cs.reservedByOthers("minecraft:dirt", "me") == 40 && cs.reservedByOthers("minecraft:dirt", "other") == 0,
+                "reservedByOthers counts only other bots");
+        assertTrue(cs.reservedByOthers("minecraft:redstone_block", "me") == 0, "an item the fleet never saw has nothing reserved");
         r.expiresAtMs = 0L;
+        assertTrue(cs.reservedByOthers("minecraft:dirt", "me") == 0, "lapsed reservations are not held");
         assertTrue(cs.unreserved("minecraft:dirt", "me") == 64, "lapsed reservations do not count");
         assertTrue(cs.seen("minecraft:dirt") == 64 && cs.seen("minecraft:stone") == 0, "seen ignores reservations");
         passed++;
