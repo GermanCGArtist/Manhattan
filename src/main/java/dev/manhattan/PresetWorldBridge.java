@@ -235,6 +235,7 @@ public final class PresetWorldBridge {
             case AREA_MINE -> evalAreaMine(preset, level, items);
             case FILL_WATER -> evalFillWater(preset, level, items);
             case CLEAR_TREES -> evalClearTrees(preset, level, items);
+            case CRAFT -> evalCraft(preset, level, items);
         }
 
         // Common safety checks
@@ -363,6 +364,31 @@ public final class PresetWorldBridge {
         }
     }
 
+    private static void evalCraft(JobPreset preset, Level level, List<CheckItem> items) {
+        JobPreset.CraftConfig c = preset.craft;
+        if (c.target == null || c.target.isBlank()) {
+            items.add(new CheckItem("Target", "Not set", CheckSeverity.ERROR));
+        } else {
+            items.add(new CheckItem("Target", c.target + " (" + c.chain.size() + " items in the chain)", CheckSeverity.OK));
+        }
+        evalChestArea("Supply Chests", c.supplyChests, level, false, items);
+        evalChestArea("Output Chests", c.outputChests, level, c.goal != JobPreset.CraftConfig.Goal.COUNT, items);
+        if (!c.craftingTable.set) {
+            items.add(new CheckItem("Crafting Table", "Not set: only 2x2 recipes", CheckSeverity.WARN));
+        } else if (level != null) {
+            BlockPos tp = new BlockPos(c.craftingTable.x, c.craftingTable.y, c.craftingTable.z);
+            if (!level.isLoaded(tp)) {
+                items.add(new CheckItem("Crafting Table", "Chunk not loaded", CheckSeverity.WARN));
+            } else if (!(level.getBlockState(tp).getBlock() instanceof CraftingTableBlock)) {
+                items.add(new CheckItem("Crafting Table", "Block at " + c.craftingTable.summary() + " is not a crafting table", CheckSeverity.WARN));
+            } else {
+                items.add(new CheckItem("Crafting Table", "Verified at " + c.craftingTable.summary(), CheckSeverity.OK));
+            }
+        } else {
+            items.add(new CheckItem("Crafting Table", c.craftingTable.summary(), CheckSeverity.OK));
+        }
+    }
+
     private static void evalChestArea(String label, JobPreset.AreaRef area, Level level, boolean required, List<CheckItem> items) {
         if (area == null || !area.isSet()) {
             items.add(new CheckItem(label, "Not set", required ? CheckSeverity.ERROR : CheckSeverity.WARN));
@@ -452,6 +478,11 @@ public final class PresetWorldBridge {
                     case CLEAR_TREES -> {
                         drawArea(preset.clearTrees.workArea, "Tree Area", 0xFF4ADE80, me);
                         drawPoint(preset.clearTrees.woodChest, "Wood Chest", 0xFFFF8A33, me);
+                    }
+                    case CRAFT -> {
+                        drawArea(preset.craft.supplyChests, "Supply Chests", 0xFFFFC107, me);
+                        drawArea(preset.craft.outputChests, "Output Chests", 0xFFFF8A33, me);
+                        drawPoint(preset.craft.craftingTable, "Crafting Table", 0xFFA78BFA, me);
                     }
                 }
             }

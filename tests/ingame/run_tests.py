@@ -886,6 +886,7 @@ def test_craft_pistons(t):
           "/item replace entity @s inventory.8 with minecraft:iron_block 8",
           "/item replace entity @s inventory.9 with minecraft:redstone_block 8")
     t.b.wait(lambda: t.count("redstone_block") == 8, 5, step=0.2, what="the piston materials in the inventory")
+    t.b("own_all")   # Westside only uses owned items: these came from /item
     t.run("craft-pistons.txt")
     t.wait_chat("TEST piston armed", 15)
     line = t.b.wait(lambda: next((l for l in t.lines() if "TEST done" in l), None), 120, step=0.25, what="chat 'TEST done'")
@@ -904,6 +905,7 @@ def test_craft_note_blocks(t):
           "/item replace entity @s inventory.2 with minecraft:oak_log 15",
           "/item replace entity @s inventory.3 with minecraft:redstone_block 3")
     t.b.wait(lambda: t.count("redstone_block") == 3, 5, step=0.2, what="the note block materials in the inventory")
+    t.b("own_all")   # Westside only uses owned items: these came from /item
     t.run("craft-note-blocks.txt")
     t.wait_chat("TEST noteblock armed", 15)
     line = t.b.wait(lambda: next((l for l in t.lines() if "TEST done" in l), None), 120, step=0.25, what="chat 'TEST done'")
@@ -925,6 +927,7 @@ def test_craft_observers(t):
           "/item replace entity @s inventory.4 with minecraft:redstone_block 9",
           "/item replace entity @s inventory.5 with minecraft:quartz 40")
     t.b.wait(lambda: t.count("quartz") == 40, 5, step=0.2, what="the observer materials in the inventory")
+    t.b("own_all")   # Westside only uses owned items: these came from /item
     t.run("craft-observers.txt")
     t.wait_chat("TEST observer armed", 15)
     line = t.b.wait(lambda: next((l for l in t.lines() if "TEST done" in l), None), 120, step=0.25, what="chat 'TEST done'")
@@ -934,6 +937,41 @@ def test_craft_observers(t):
             raise Fail("crafting observers went wrong (%s expected): %s" % (want, line))
     return line.split("TEST ", 1)[1]
 
+
+def test_westside_dispensers(t):
+    """craft("dispenser", 16, table) with craft_storage/craft_output: fetches logs, string, cobblestone and redstone,
+    crafts planks, sticks and bows on the way, puts 16 dispensers into the output chest; the player's own bow stays."""
+    reset_area(t)
+    t.cmd("/clear @s", "/setblock 98 -60 96 crafting_table", "/setblock 100 -60 96 chest",
+          '/setblock 96 -60 96 chest{Items:[{Slot:0b,id:"minecraft:cobblestone",count:64},'
+          '{Slot:1b,id:"minecraft:cobblestone",count:64},{Slot:2b,id:"minecraft:redstone",count:16},'
+          '{Slot:3b,id:"minecraft:string",count:64},{Slot:4b,id:"minecraft:oak_log",count:16}]}',
+          "/item replace entity @s inventory.0 with minecraft:bow 1")
+    t.b.wait(lambda: t.count("bow") == 1, 5, step=0.2, what="the player's own bow")
+    t.run("westside-dispensers.txt")
+    t.wait_chat("TEST dispenser armed", 15)
+    line = t.b.wait(lambda: next((l for l in t.lines() if "TEST done" in l), None), 180, step=0.25, what="chat 'TEST done'")
+    for want in ("made=16", "out=16", "inv=0", "bows=1", "missing=0"):
+        if want not in line:
+            raise Fail("Westside dispensers went wrong (%s expected): %s" % (want, line))
+    return line.split("TEST ", 1)[1]
+
+def test_westside_chain(t):
+    """A drawn chain (craft_chain) crafts 9 sticky pistons from iron and redstone blocks in rounds of 4, storing each
+    round; the iron nuggets in the supply chest are not in the chain and stay there."""
+    reset_area(t)
+    t.cmd("/clear @s", "/setblock 98 -60 96 crafting_table", "/setblock 100 -60 96 chest",
+          '/setblock 96 -60 96 chest{Items:[{Slot:0b,id:"minecraft:iron_block",count:2},'
+          '{Slot:1b,id:"minecraft:redstone_block",count:2},{Slot:2b,id:"minecraft:oak_planks",count:64},'
+          '{Slot:3b,id:"minecraft:cobblestone",count:64},{Slot:4b,id:"minecraft:slime_ball",count:16},'
+          '{Slot:5b,id:"minecraft:iron_nugget",count:64}]}')
+    t.run("westside-chain.txt")
+    t.wait_chat("TEST chain armed", 15)
+    line = t.b.wait(lambda: next((l for l in t.lines() if "TEST done" in l), None), 240, step=0.25, what="chat 'TEST done'")
+    for want in ("made=9", "out=9", "nuggets=64", "inv=0", "missing=0"):
+        if want not in line:
+            raise Fail("Westside chain went wrong (%s expected): %s" % (want, line))
+    return line.split("TEST ", 1)[1]
 
 def test_task_progress(t):
     """progress(25, 100, "widgets"): the bar shows 25 % and "25 / 100 widgets", not how far the script lines are."""
@@ -2729,7 +2767,7 @@ print("TEST far done secs={secs} left={left} dirt_carried={dirt_carried} blocks=
 FAR_TESTS = [("trees_far_%d" % k, (lambda k: lambda t: run_far(t, k))(k)) for k in range(1, 17)]
 
 
-TESTS = [("smoke", test_smoke), ("workspace", test_workspace), ("viewport", test_viewport), ("monitor", test_monitor), ("panels", test_panels), ("ui_screens", test_ui_screens), ("fill_water", test_fill_water), ("fill_water_deep", test_fill_water_deep), ("fill_water_shaft", test_fill_water_shaft), ("fill_water_submerged_shaft", test_fill_water_submerged_shaft), ("fill_water_submerged_pocket", test_fill_water_submerged_pocket), ("eat", test_eat), ("trade_iron", test_trade_iron), ("trade_iron_inventory", test_trade_iron_inventory), ("trade_iron_menu", test_trade_iron_menu), ("compact_many", test_compact_many), ("unpack_many", test_unpack_many), ("compact_rounds", test_compact_rounds), ("craft_pistons", test_craft_pistons), ("craft_note_blocks", test_craft_note_blocks), ("craft_observers", test_craft_observers), ("task_progress", test_task_progress), ("take_food", test_take_food), ("bot_chat", test_bot_chat), ("defend", test_defend), ("death_recover", test_death_recover), ("death_unlimited", test_death_unlimited),("clear_resume", test_clear_resume), ("clear_shaft", test_clear_shaft), ("clear_overnight_stress", test_clear_overnight_stress), ("dump", test_dump), ("chest_index", test_chest_index), ("hotbar_tools", test_hotbar_tools), ("air", test_air), ("clear_wet", test_clear_wet),
+TESTS = [("smoke", test_smoke), ("workspace", test_workspace), ("viewport", test_viewport), ("monitor", test_monitor), ("panels", test_panels), ("ui_screens", test_ui_screens), ("fill_water", test_fill_water), ("fill_water_deep", test_fill_water_deep), ("fill_water_shaft", test_fill_water_shaft), ("fill_water_submerged_shaft", test_fill_water_submerged_shaft), ("fill_water_submerged_pocket", test_fill_water_submerged_pocket), ("eat", test_eat), ("trade_iron", test_trade_iron), ("trade_iron_inventory", test_trade_iron_inventory), ("trade_iron_menu", test_trade_iron_menu), ("compact_many", test_compact_many), ("unpack_many", test_unpack_many), ("compact_rounds", test_compact_rounds), ("craft_pistons", test_craft_pistons), ("craft_note_blocks", test_craft_note_blocks), ("craft_observers", test_craft_observers), ("westside_dispensers", test_westside_dispensers), ("westside_chain", test_westside_chain), ("task_progress", test_task_progress), ("take_food", test_take_food), ("bot_chat", test_bot_chat), ("defend", test_defend), ("death_recover", test_death_recover), ("death_unlimited", test_death_unlimited),("clear_resume", test_clear_resume), ("clear_shaft", test_clear_shaft), ("clear_overnight_stress", test_clear_overnight_stress), ("dump", test_dump), ("chest_index", test_chest_index), ("hotbar_tools", test_hotbar_tools), ("air", test_air), ("clear_wet", test_clear_wet),
          ("schem_list", test_schem_list), ("schem_add", test_schem_add), ("schem_fix", test_schem_fix), ("schem_fix_wrong", test_schem_fix_wrong), ("schem_exact", test_schem_exact),
          ("colossal_schem", test_colossal_schem)]
 

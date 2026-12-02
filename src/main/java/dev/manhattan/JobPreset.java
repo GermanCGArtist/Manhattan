@@ -18,7 +18,8 @@ public final class JobPreset {
         VILLAGER_TRADE("Villager Trading", "TRADE"),
         AREA_MINE("Area Mining", "MINE"),
         FILL_WATER("Fill Water", "FILL"),
-        CLEAR_TREES("Clear Trees", "TREES");
+        CLEAR_TREES("Clear Trees", "TREES"),
+        CRAFT("Crafting", "CRAFT");
 
         public final String displayName;
         public final String shortTag;
@@ -42,6 +43,7 @@ public final class JobPreset {
     public AreaMineConfig areaMine = new AreaMineConfig();
     public FillWaterConfig fillWater = new FillWaterConfig();
     public ClearTreesConfig clearTrees = new ClearTreesConfig();
+    public CraftConfig craft = new CraftConfig();
 
     public transient String driveId = "local";
     public transient String serverFolderId = "shared";
@@ -323,6 +325,60 @@ public final class JobPreset {
         }
     }
 
+    /**
+     * A Westside craft job: the chain the user drew (items, the target among them), what the job aims for and where
+     * it fetches from and stores into.
+     */
+    public static final class CraftConfig {
+        public enum Goal {
+            COUNT("Make a number", "Make the goal count, then stop."),
+            FILL("Fill the output storage", "Craft until the output chests are full."),
+            KEEP("Keep in stock", "Keep the goal count in the output chests: craft when below, wait when there.");
+
+            public final String label;
+            public final String help;
+
+            Goal(String label, String help) {
+                this.label = label;
+                this.help = help;
+            }
+        }
+
+        /** What the job makes (an item id without "minecraft:"), the bottom node of the chain. */
+        public String target = "piston";
+        /** Every item of the drawn chain, the target included (ids without "minecraft:"). */
+        public List<String> chain = new ArrayList<>(List.of("piston"));
+        public Goal goal = Goal.COUNT;
+        public int goalCount = 5000;
+        /** Most to make per craft() call (0 = as the inventory allows): smaller rounds store more often. */
+        public int batchCap = 0;
+        /** No ingredients left: wait for the supply chests to be refilled instead of stopping. */
+        public boolean waitForSupply = false;
+        /** Minutes between checks while waiting (supply, stock). */
+        public int waitMinutes = 1;
+        /** What the bot picks up while the job runs may be crafted with. */
+        public boolean ownPickups = false;
+        public AreaRef supplyChests = new AreaRef();
+        public AreaRef outputChests = new AreaRef();
+        public PosRef craftingTable = new PosRef();
+
+        public CraftConfig copy() {
+            CraftConfig c = new CraftConfig();
+            c.target = nonNull(this.target, "piston");
+            c.chain = this.chain != null ? new ArrayList<>(this.chain) : new ArrayList<>();
+            c.goal = this.goal != null ? this.goal : Goal.COUNT;
+            c.goalCount = this.goalCount;
+            c.batchCap = this.batchCap;
+            c.waitForSupply = this.waitForSupply;
+            c.waitMinutes = this.waitMinutes;
+            c.ownPickups = this.ownPickups;
+            c.supplyChests = this.supplyChests != null ? this.supplyChests.copy() : new AreaRef();
+            c.outputChests = this.outputChests != null ? this.outputChests.copy() : new AreaRef();
+            c.craftingTable = this.craftingTable != null ? this.craftingTable.copy() : new PosRef();
+            return c;
+        }
+    }
+
     public static JobPreset newDefault(Template template, String name) {
         JobPreset p = new JobPreset();
         p.template = template != null ? template : Template.VILLAGER_TRADE;
@@ -393,6 +449,20 @@ public final class JobPreset {
         if (clearTrees.workArea.boxes == null) clearTrees.workArea.boxes = new ArrayList<>();
         if (clearTrees.woodChest == null) clearTrees.woodChest = new PosRef();
         clearTrees.scaffoldBlock = nonNull(clearTrees.scaffoldBlock, "dirt");
+
+        if (craft == null) craft = new CraftConfig();
+        craft.target = nonNull(craft.target, "piston");
+        if (craft.chain == null) craft.chain = new ArrayList<>();
+        if (!craft.target.isBlank() && !craft.chain.contains(craft.target)) craft.chain.add(craft.target);
+        if (craft.goal == null) craft.goal = CraftConfig.Goal.COUNT;
+        if (craft.goalCount < 1) craft.goalCount = 1;
+        if (craft.batchCap < 0) craft.batchCap = 0;
+        if (craft.waitMinutes < 1) craft.waitMinutes = 1;
+        if (craft.supplyChests == null) craft.supplyChests = new AreaRef();
+        if (craft.supplyChests.boxes == null) craft.supplyChests.boxes = new ArrayList<>();
+        if (craft.outputChests == null) craft.outputChests = new AreaRef();
+        if (craft.outputChests.boxes == null) craft.outputChests.boxes = new ArrayList<>();
+        if (craft.craftingTable == null) craft.craftingTable = new PosRef();
     }
 
     public JobPreset deepCopy(String newId, String newName) {
@@ -410,6 +480,7 @@ public final class JobPreset {
         c.areaMine = this.areaMine.copy();
         c.fillWater = this.fillWater.copy();
         c.clearTrees = this.clearTrees.copy();
+        c.craft = this.craft.copy();
         c.driveId = "local";
         c.serverFolderId = this.serverFolderId;
         c.relativePath = "";
@@ -440,6 +511,10 @@ public final class JobPreset {
 
         this.clearTrees.workArea = other.clearTrees.workArea.copy();
         this.clearTrees.woodChest = other.clearTrees.woodChest.copy();
+
+        this.craft.supplyChests = other.craft.supplyChests.copy();
+        this.craft.outputChests = other.craft.outputChests.copy();
+        this.craft.craftingTable = other.craft.craftingTable.copy();
     }
 
     public boolean isServerDrive() {
@@ -459,6 +534,7 @@ public final class JobPreset {
             case AREA_MINE -> "diamond_pickaxe";
             case FILL_WATER -> "water_bucket";
             case CLEAR_TREES -> "oak_log";
+            case CRAFT -> craft != null && craft.target != null && !craft.target.isBlank() ? craft.target : "crafting_table";
         };
     }
 

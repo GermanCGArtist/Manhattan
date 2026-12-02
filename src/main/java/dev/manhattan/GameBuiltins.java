@@ -785,6 +785,175 @@ final class GameBuiltins {
         return (double) total;
     }
 
+    // ------------------------------------------------------------------ Westside craft jobs
+
+    /**
+     * craft(): a Westside craft job. Plans the whole recipe tree from what the script owns and what the storage
+     * chests ({@code craft_storage}) hold, then works in batches that fit the free inventory slots: fetch exactly the
+     * batch's ingredients, craft each step (2x2 recipes in the inventory, the rest on the table), put the products
+     * into the output chest ({@code craft_output}). Makes as many as it can; what was missing is in craft_missing().
+     */
+    private static Object westsideCraft(Interp in, Item target, int n, BlockPos table, int l) {
+        String tid = itemId(target), name = ChestOp.name(target);
+        if (dev.westside.recipe.Recipes.byOutput().get(tid) == null) throw error("Westside knows no recipe for " + name + ".", l);
+        var chainNow = dev.westside.Westside.chain();
+        if (!chainNow.isEmpty() && !dev.westside.plan.Chain.crafted(dev.westside.recipe.Recipes.byOutput(), chainNow, tid).contains(tid)) {
+            throw error("The crafting chain (craft_chain) does not make " + name + ": add it and what it is made of.", l);
+        }
+        int limit = n < 0 ? 100_000 : n;
+        int made = 0, idle = 0;
+        java.util.Set<String> products = new java.util.LinkedHashSet<>();
+        dev.westside.Westside.jobStarted();
+        try {
+            // storage chests never seen (or seen long ago) are looked into once, so the plan knows what they hold
+            boolean[] stopped = {false};
+            for (Object[] c : westsideChests()) {
+                if (stopped[0]) break;
+                var info = dev.survivalkit.Api.chestInfo((BlockPos) c[0], "minecraft:air");
+                if (info.known() && info.fresh()) continue;
+                ChestOp look = new ChestOp((String) c[1], ChestOp.Kind.GET, net.minecraft.world.item.Items.STONE, 0, true, true);
+                softAwait(in, look, (BlockPos) c[0], "look into storage", l, stopped);
+            }
+            for (int batch = 0; made < limit && batch < 500 && idle < 3; batch++) {
+                LocalPlayer p = player(l);
+                dev.westside.Westside.sync();
+                var pl = dev.westside.Westside.planner(tid, java.util.Set.of());
+                Map<String, Integer> owned = dev.westside.Westside.ledger().all();
+                Map<String, Integer> stock = n < 0 ? Map.of() : westsideStock();   // "all": what the inventory allows, never the whole storage
+                var b = pl.batch(tid, limit - made, owned, stock, dev.westside.Westside.freeSlots(p, pl));
+                if (b == null) {
+                    if (batch == 0 && pl.maxPossible(tid, 1, owned, stock) > 0) throw error("Not even one " + name + " fits the free inventory slots.", l);
+                    break;
+                }
+                CraftProcess.trace("westside batch " + batch + ": " + b.count() + " " + name + ", fetch " + dev.westside.Westside.describe(b.fetch())
+                        + ", steps " + b.steps().size() + ", peak " + b.peakSlots() + " slots");
+                // fetch: a chest that held less than the index said ends the batch, and it is planned again
+                boolean short_ = false;
+                int fetched = 0;
+                for (var e : b.fetch().entrySet()) {
+                    Item it = dev.westside.recipe.Recipes.item(e.getKey());
+                    reserveFleet(e.getKey(), e.getValue());
+                    Object got = listTake(in, westsideChests(), it, e.getValue(), false, 0, l);
+                    int g = got instanceof Double d ? d.intValue() : 0;
+                    fetched += g;
+                    if (g < e.getValue()) short_ = true;
+                }
+                if (short_) {
+                    idle = fetched == 0 ? idle + 1 : 0;
+                    continue;
+                }
+                int madeNow = 0;
+                for (var s : b.steps()) {
+                    BlockPos at = s.recipe().needsTable() ? table : null;
+                    if (at == null && s.recipe().needsTable()) throw error("Making " + s.recipe().output().replace("minecraft:", "") + " needs a crafting table: craft(\"" + name + "\", n, table).", l);
+                    Object r = in.await(() -> new Actions.Craft(s.recipe(), s.made(), at), "craft " + s.recipe().output().replace("minecraft:", ""), l);
+                    products.add(s.recipe().output());
+                    products.addAll(s.recipe().remainders().values());
+                    if (s.recipe().output().equals(tid) && r instanceof Double d) madeNow += d.intValue();
+                }
+                made += madeNow;
+                idle = madeNow == 0 ? idle + 1 : 0;
+                if (!dev.westside.Westside.output().isEmpty()) {
+                    dev.westside.Westside.setOutputFull(storeOwned(in, java.util.List.of(tid), dev.westside.Westside.output(), l));
+                    if (dev.westside.Westside.outputFull()) break;   // nowhere to put more
+                }
+            }
+            // leftovers (spare ingots, sticks, buckets) go back to the supply chests, where the next craft() finds them
+            products.remove(tid);
+            List<BlockPos> back = !dev.westside.Westside.storage().isEmpty() ? dev.westside.Westside.storage() : dev.westside.Westside.output();
+            if (!back.isEmpty()) storeOwned(in, new ArrayList<>(products), back, l);
+            if (!dev.westside.Westside.output().isEmpty() && !dev.westside.Westside.outputFull()) {
+                dev.westside.Westside.setOutputFull(storeOwned(in, java.util.List.of(tid), dev.westside.Westside.output(), l));
+            }
+        } finally {
+            dev.westside.Westside.jobEnded();
+        }
+        if (n > 0 && made < n) {
+            var pl = dev.westside.Westside.planner(tid, java.util.Set.of());
+            var rest = pl.plan(tid, n - made, dev.westside.Westside.ledger().all(), westsideStock());
+            dev.westside.Westside.setLastMissing(rest.missing());
+            if (!rest.missing().isEmpty()) Util.msg("Crafted " + made + " of " + n + " " + name + "; missing " + dev.westside.Westside.describe(rest.missing()) + ".");
+        } else {
+            dev.westside.Westside.setLastMissing(Map.of());
+        }
+        return (double) made;
+    }
+
+    /** The storage chests of craft jobs, as take() wants them. */
+    private static List<Object[]> westsideChests() {
+        List<Object[]> out = new ArrayList<>();
+        for (BlockPos b : dev.westside.Westside.storage()) out.add(new Object[]{b, "at " + b.toShortString()});
+        return out;
+    }
+
+    /** What the storage chests hold as far as the chest index (or the fleet, without what other bots reserved) knows. */
+    private static Map<String, Integer> westsideStock() {
+        Map<String, Integer> m = new java.util.HashMap<>();
+        var fc = dev.manhattan.fleet.FleetClient.instance();
+        Minecraft mc = Minecraft.getInstance();
+        String dim = mc.level != null ? mc.level.dimension().identifier().toString() : "minecraft:overworld";
+        for (BlockPos b : dev.westside.Westside.storage()) {
+            Map<String, Integer> c = dev.survivalkit.Api.chestContents(b);
+            if (c == null) continue;
+            for (var e : c.entrySet()) {
+                int n = e.getValue();
+                int free = fc.isConnected() ? fc.fleetUnreserved(dim, b, e.getKey()) : -1;
+                if (free >= 0) n = Math.min(n, free);
+                if (n > 0) m.merge(e.getKey(), n, Integer::sum);
+            }
+        }
+        return m;
+    }
+
+    /** Asks the fleet to hold the items for this bot in the nearest storage chests that have them. */
+    private static void reserveFleet(String id, int count) {
+        var fc = dev.manhattan.fleet.FleetClient.instance();
+        if (!fc.isConnected()) return;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null) return;
+        BlockPos me = mc.player.blockPosition();
+        List<BlockPos> cs = new ArrayList<>(dev.westside.Westside.storage());
+        cs.sort(java.util.Comparator.comparingDouble(b -> b.distSqr(me)));
+        int left = count;
+        for (BlockPos b : cs) {
+            if (left <= 0) break;
+            int have = dev.survivalkit.Api.chestInfo(b, id).count();
+            if (have <= 0) continue;
+            int take = Math.min(left, have);
+            fc.reserveItems(b, id, take);
+            left -= take;
+        }
+    }
+
+    /**
+     * Puts what the job owns of these items into the output chests (never the player's own ones): the nearest
+     * first, the next one when it is full. Sets craft_output_full() when something stayed in the inventory.
+     */
+    /** Puts the owned items into the chests, nearest first, skipping full ones; true when some had no room. */
+    private static boolean storeOwned(Interp in, List<String> ids, List<BlockPos> chests, int l) {
+        List<BlockPos> outs = new ArrayList<>(chests);
+        BlockPos me = player(l).blockPosition();
+        outs.sort(java.util.Comparator.comparingDouble(b -> b.distSqr(me)));
+        boolean[] stopped = {false};
+        boolean left = false;
+        for (String id : ids) {
+            Item it = dev.westside.recipe.Recipes.item(id);
+            for (BlockPos out : outs) {
+                if (stopped[0]) return true;
+                dev.westside.Westside.sync();
+                int n = dev.westside.Westside.usable(player(l), it);
+                if (n <= 0) break;
+                if (dev.manhattan.fleet.FleetClient.instance().isChestKnownFull(
+                        Minecraft.getInstance().level.dimension().identifier().toString(), out)) continue;
+                ChestOp op = new ChestOp("craft store at " + out.toShortString(), ChestOp.Kind.PUT, it, n, false, true);
+                softAwait(in, op, out, "put " + id.replace("minecraft:", ""), l, stopped);
+            }
+            dev.westside.Westside.sync();
+            if (dev.westside.Westside.usable(player(l), it) > 0) left = true;
+        }
+        return left;
+    }
+
     private static void chests() {
         String g = "chests";
         def(g, "take", 2, 3, "take(chest | chests, \"item\" [, count | \"all\"])", "walk to the chest and take items (default one stack); returns how many. Given a list of chests it uses the chest index: only chests known to hold the item, nearest first, until it has that many; unknown or stale chests are opened once to look", (in, a, l) -> {
@@ -965,14 +1134,67 @@ final class GameBuiltins {
             int n = "all".equals(a.get(1)) ? -1 : Math.max(0, toInt(a.get(1), "The count", l));
             BlockPos table = a.size() > 2 && a.get(2) != null ? toPos(a, 2, "craft()", l).block() : null;
             if (n == 0) return 0.0;
-            return in.await(() -> new Actions.Craft(it, n, table), "craft " + ChestOp.name(it), l);
+            return westsideCraft(in, it, n, table, l);
         });
         def(g, "compact", 2, 2, "compact(\"item\", table)", "turn every 9 of the item into its block on the crafting table at table (\"emerald\" -> emerald blocks); returns how many blocks", (in, a, l) -> {
             Item it = item(a.get(0), "compact()", l);
-            CraftProcess.Pair pair = CraftProcess.pairs().get(it);
-            if (pair == null || pair.item() != it) throw error("compact() works on items that have a storage block (emerald, iron_ingot, diamond ...), not '" + ChestOp.name(it) + "'.", l);
+            String block = null;
+            for (var e : dev.westside.recipe.Recipes.storageBlocks().entrySet()) if (e.getValue().equals(itemId(it))) block = e.getKey();
+            if (block == null) throw error("compact() works on items that have a storage block (emerald, iron_ingot, diamond ...), not '" + ChestOp.name(it) + "'.", l);
             BlockPos table = toPos(a, 1, "compact()", l).block();
-            return in.await(() -> new Actions.Craft(pair.block(), -1, table), "compact " + ChestOp.name(it), l);
+            return westsideCraft(in, dev.westside.recipe.Recipes.item(block), -1, table, l);
+        });
+        def(g, "craft_storage", 1, 1, "craft_storage(chests)", "the chests craft() fetches missing ingredients from (a list of positions or saved chest names; [] = none, craft only from the inventory)", (in, a, l) -> {
+            List<Object[]> cs = chestList(a.get(0), "craft_storage()", l);
+            if (cs == null) cs = List.<Object[]>of(chest(a.get(0), "craft_storage()", l));
+            List<BlockPos> out = new ArrayList<>();
+            for (Object[] c : cs) out.add((BlockPos) c[0]);
+            dev.westside.Westside.setStorage(out);
+            return (double) out.size();
+        });
+        def(g, "craft_output", 1, 1, "craft_output(chest | chests | null)", "where craft() puts what it made and what is left over, after each batch: a chest or a list of them (nearest with room first); null = keep it in the inventory", (in, a, l) -> {
+            List<BlockPos> out = new ArrayList<>();
+            if (a.get(0) != null) {
+                List<Object[]> cs = chestList(a.get(0), "craft_output()", l);
+                if (cs == null) cs = List.<Object[]>of(chest(a.get(0), "craft_output()", l));
+                for (Object[] c : cs) out.add((BlockPos) c[0]);
+            }
+            dev.westside.Westside.setOutput(out);
+            return (double) out.size();
+        });
+        def(g, "craft_output_full", 0, 0, "craft_output_full()", "true when the last craft() could not put everything it made into the craft_output chests (they are full)", (in, a, l) ->
+                dev.westside.Westside.outputFull());
+        def(g, "craft_chain", 1, 1, "craft_chain([\"item\", ...] | null)", "limit craft() to a crafting chain: items of the list that one of their recipes makes from list items are crafted (iron_ingot with iron_block in the list), the others only fetched; other recipes are not used. null = no limit", (in, a, l) -> {
+            java.util.Set<String> ids = new java.util.LinkedHashSet<>();
+            if (a.get(0) != null) {
+                if (!(a.get(0) instanceof List<?> list)) throw error("craft_chain() needs a list of items, for example [\"iron_block\", \"iron_ingot\", \"piston\"].", l);
+                for (Object o : list) ids.add(itemId(item(o, "craft_chain()", l)));
+            }
+            dev.westside.Westside.setChain(ids);
+            return (double) ids.size();
+        });
+        def(g, "stored", 2, 2, "stored(chests, \"item\")", "how many of the item the chests hold as far as the chest index knows (never walks anywhere)", (in, a, l) -> {
+            List<Object[]> cs = chestList(a.get(0), "stored()", l);
+            if (cs == null) cs = List.<Object[]>of(chest(a.get(0), "stored()", l));
+            String id = itemId(item(a.get(1), "stored()", l));
+            int n = 0;
+            for (Object[] c : cs) n += dev.survivalkit.Api.chestInfo((BlockPos) c[0], id).count();
+            return (double) n;
+        });
+        def(g, "own_pickups", 0, 1, "own_pickups([on])", "whether what the script picks up (mining, chopping, drops) may be used by craft(); items crafted or taken from a chest always may, what was in the inventory before never. Default on; returns the setting", (in, a, l) -> {
+            if (!a.isEmpty()) dev.westside.Westside.setOwnPickups(Values.truthy(a.get(0)));
+            return dev.westside.Westside.ownPickups();
+        });
+        def(g, "owned", 0, 1, "owned([\"item\"])", "how many of the item craft() may use (owned by the script and plain), or a map item -> count of all of them", (in, a, l) -> {
+            if (!a.isEmpty()) return (double) dev.westside.Westside.ledger().owned(itemId(item(a.get(0), "owned()", l)));
+            Map<Object, Object> out = Values.newMap();
+            dev.westside.Westside.ledger().all().forEach((k, v) -> out.put(k.replace("minecraft:", ""), (double) v));
+            return out;
+        });
+        def(g, "craft_missing", 0, 0, "craft_missing()", "what the last craft() lacked to make all it was asked for: a map item -> count (empty when nothing was missing)", (in, a, l) -> {
+            Map<Object, Object> out = Values.newMap();
+            dev.westside.Westside.lastMissing().forEach((k, v) -> out.put(k.replace("minecraft:", ""), (double) v));
+            return out;
         });
         def(g, "villagers", 1, 5, "villagers(\"area\" [, \"item\" [, \"result\" [, \"costB\" [, \"enchant\"]]]])", "the villagers in the area, nearest first, as maps {id, pos, profession, level}. With an item (and optional result, secondary item, enchantment): only those worth visiting for that trade (not known to lack it, not seen sold out in the last 2 minutes)", (in, a, l) -> {
             List<int[]> boxes = areaBoxes(a.get(0), "villagers()", l);

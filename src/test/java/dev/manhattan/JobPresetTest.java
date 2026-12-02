@@ -207,6 +207,36 @@ public class JobPresetTest {
         assertTrue("trees compile ok: " + r6.errors(), r6.ok());
         Parser.parse(r6.text());
         passes++;
+
+        // 7. Crafting: the drawn piston chain, 5000 into the output chests
+        JobPreset craft = JobPreset.newDefault(JobPreset.Template.CRAFT, "Sticky Pistons");
+        craft.craft.target = "sticky_piston";
+        craft.craft.chain = new java.util.ArrayList<>(List.of("iron_block", "redstone_block", "iron_ingot", "redstone",
+                "oak_planks", "cobblestone", "piston", "slime_ball"));
+        craft.craft.supplyChests.setSingleBox(0, 64, 0, 4, 65, 0, "supply");
+        craft.craft.outputChests.setSingleBox(0, 64, 4, 4, 65, 4, "out");
+        craft.craft.craftingTable.setPos(2, 64, 2, "crafting_table");
+        craft.ensureInitialized();
+        assertTrue("target joins the chain", craft.craft.chain.contains("sticky_piston"));
+        JobPresetCompiler.CompileResult r7 = JobPresetCompiler.compile(craft);
+        assertTrue("craft compile ok: " + r7.errors(), r7.ok());
+        assertTrue("craft chain emitted", r7.text().contains("craft_chain([\"iron_block\""));
+        assertTrue("craft goal", r7.text().contains("if made >= 5000"));
+        Parser.parse(r7.text());
+        passes++;
+        for (JobPreset.CraftConfig.Goal g : JobPreset.CraftConfig.Goal.values()) {
+            craft.craft.goal = g;
+            craft.craft.waitForSupply = g == JobPreset.CraftConfig.Goal.FILL;
+            JobPresetCompiler.CompileResult rg = JobPresetCompiler.compile(craft);
+            assertTrue("craft " + g + " ok: " + rg.errors(), rg.ok());
+            Parser.parse(rg.text());
+            passes++;
+        }
+        JobPreset copy = craft.deepCopy("c2", "Copy");
+        assertEquals("craft deep copy chain", copy.craft.chain, craft.craft.chain);
+        craft.craft.outputChests.clear();
+        craft.craft.goal = JobPreset.CraftConfig.Goal.FILL;
+        assertTrue("fill needs an output", !JobPresetCompiler.compile(craft).ok());
     }
 
     public static void main(String[] args) throws Exception {

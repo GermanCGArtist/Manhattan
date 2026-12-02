@@ -248,6 +248,13 @@ public class TestBridge implements ClientModInitializer {
                 }).get(20, TimeUnit.SECONDS);
                 return ok("\"ylo\":" + lo + ",\"solid\":[" + res[0] + "],\"water\":[" + res[1] + "]");
             }
+            case "own_all": return onGame(() -> {   // Westside may use everything in the inventory (items given by /item)
+                if (mc.player == null) return err("not in a world");
+                dev.westside.Westside.sync();
+                var led = dev.westside.Westside.ledger();
+                dev.westside.Westside.plainCounts(mc.player).forEach((k, v) -> led.credit(k, v - led.owned(k)));
+                return ok("");
+            });
             case "held": return onGame(() -> {
                 if (mc.player == null) return err("not in a world");
                 return ok("\"item\":" + q(BuiltInRegistries.ITEM.getKey(mc.player.getMainHandItem().getItem()).toString()));

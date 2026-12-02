@@ -1,0 +1,28 @@
+// westside-chain: the loop a Crafting preset compiles to. The drawn chain iron/redstone blocks -> iron/redstone ->
+// pistons -> sticky pistons is crafted in rounds of 4 until 9 are made; the iron nuggets in the supply chest are
+// never used (they are not in the chain)
+let supply = [pos(96, -60, 96)]
+let out = [pos(100, -60, 96)]
+let table = pos(98, -60, 96)
+craft_storage(supply)
+craft_output(out)
+craft_chain(["iron_block", "redstone_block", "iron_ingot", "redstone", "oak_planks", "cobblestone", "piston", "slime_ball", "sticky_piston"])
+own_pickups(false)
+let made = 0
+let rounds = 0
+print("TEST chain armed")
+loop
+  if made >= 9 then break end
+  let want = min(4, 9 - made)
+  let n = craft("sticky_piston", want, table)
+  made += n
+  rounds += 1
+  progress(made, 9, "sticky_piston")
+  if craft_output_full() then break end
+  if n == 0 then break end
+end
+let stored_n = stored(out, "sticky_piston")
+let nuggets = stored(supply, "iron_nugget")
+let inv = count("sticky_piston")
+let missing = len(keys(craft_missing()))
+print("TEST done made={made} rounds={rounds} out={stored_n} nuggets={nuggets} inv={inv} missing={missing}")

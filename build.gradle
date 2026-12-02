@@ -156,7 +156,13 @@ tasks.register('craftRecipeTest', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'dev.manhattan.CraftRecipeTest'
 }
-tasks.named('check') { dependsOn 'langTest', 'parseScripts', 'midtownTest', 'midtownBodyTest', 'midtownPeerTest', 'projectQueueTest', 'telemetryIncidentTest', 'chunkGridTest', 'chunkRunnerTest', 'fleetClientTest', 'worldOverlayTest', 'safetyGuardTest', 'replayRecorderTest', 'jobPresetTest', 'tradeSpecTest', 'craftRecipeTest' }
+tasks.register('westsideTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs the Westside craft planner and ledger offline unit tests.'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.westside.WestsidePlannerTest'
+}
+tasks.named('check') { dependsOn 'langTest', 'parseScripts', 'midtownTest', 'midtownBodyTest', 'midtownPeerTest', 'projectQueueTest', 'telemetryIncidentTest', 'chunkGridTest', 'chunkRunnerTest', 'fleetClientTest', 'worldOverlayTest', 'safetyGuardTest', 'replayRecorderTest', 'jobPresetTest', 'tradeSpecTest', 'craftRecipeTest', 'westsideTest' }
 tasks.named('test') { failOnNoDiscoveredTests = false }   // the tests above are plain programs, not JUnit
 
 java {

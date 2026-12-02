@@ -175,7 +175,93 @@ public final class FleetClient {
         this.outbox = box;
     }
 
+    // ------------------------------------------------------------------ Westside companion
+
+    private volatile boolean westsideShiftActive;
+    private final List<dev.westside.recipe.Recipe> westsideParts = new java.util.ArrayList<>();
+    private String westsideRecipeHash = "";
+
+    /** The fleet server's Westside companion has this player opted in to shift-click into crafting grids. */
+    public boolean westsideShiftActive() {
+        return serverConnected && westsideShiftActive;
+    }
+
+    /** Tells the companion which empty grid slots (menu slot indices) a shift-click of the item may fill. */
+    public void sendWestsidePattern(int containerId, String itemId, int[] slots) {
+        if (!westsideShiftActive()) return;
+        JsonObject body = new JsonObject();
+        body.addProperty("containerId", containerId);
+        body.addProperty("item", itemId);
+        com.google.gson.JsonArray a = new com.google.gson.JsonArray();
+        for (int s : slots) a.add(s);
+        body.add("slots", a);
+        send("westside_pattern", body);
+    }
+
+    private void westsideWelcome(JsonObject ws) {
+        westsideShiftActive = ws.has("shiftToGridActive") && ws.get("shiftToGridActive").getAsBoolean();
+        if (ws.has("shiftToGrid") && ws.get("shiftToGrid").getAsBoolean() && !westsideShiftActive) {
+            JsonObject hello = new JsonObject();
+            hello.addProperty("shiftToGrid", true);
+            send("westside_hello", hello);
+        }
+        if (ws.has("recipes") && ws.get("recipes").getAsBoolean()) {
+            JsonObject req = new JsonObject();
+            req.addProperty("requestId", "r" + System.currentTimeMillis());
+            req.addProperty("knownHash", dev.westside.recipe.Recipes.fromServer() ? westsideRecipeHash : "");
+            send("westside_recipes_req", req);
+        }
+    }
+
+    /** One part of the server's recipe list; the last part replaces Westside's recipes. */
+    private void westsideRecipes(JsonObject body) {
+        if (body.has("unchanged") && body.get("unchanged").getAsBoolean()) return;
+        int part = body.has("part") ? body.get("part").getAsInt() : 0;
+        int parts = body.has("parts") ? body.get("parts").getAsInt() : 1;
+        if (part == 0) westsideParts.clear();
+        if (body.has("recipes") && body.get("recipes").isJsonArray()) {
+            for (JsonElement el : body.getAsJsonArray("recipes")) {
+                dev.westside.recipe.Recipe r = westsideRecipe(el.getAsJsonObject());
+                if (r != null) westsideParts.add(r);
+            }
+        }
+        if (part == parts - 1) {
+            westsideRecipeHash = body.has("hash") ? body.get("hash").getAsString() : "";
+            dev.westside.recipe.Recipes.setServerRecipes(new java.util.ArrayList<>(westsideParts));
+            LOG.info("[Fleet] Westside: {} recipes from the server", westsideParts.size());
+            westsideParts.clear();
+        }
+    }
+
+    static dev.westside.recipe.Recipe westsideRecipe(JsonObject o) {
+        try {
+            String out = o.get("output").getAsString();
+            int count = o.get("count").getAsInt();
+            boolean shaped = o.get("shaped").getAsBoolean();
+            List<java.util.Set<String>> cells = new java.util.ArrayList<>();
+            for (JsonElement c : o.getAsJsonArray("cells")) {
+                if (c == null || c.isJsonNull()) { cells.add(null); continue; }
+                java.util.Set<String> s = new java.util.LinkedHashSet<>();
+                for (JsonElement id : c.getAsJsonArray()) s.add(id.getAsString());
+                if (s.isEmpty()) return null;
+                cells.add(s);
+            }
+            Map<String, String> rem = new LinkedHashMap<>();
+            if (o.has("remainders") && o.get("remainders").isJsonObject()) {
+                for (var e : o.getAsJsonObject("remainders").entrySet()) rem.put(e.getKey(), e.getValue().getAsString());
+            }
+            dev.westside.recipe.Recipe r = shaped
+                    ? dev.westside.recipe.Recipe.shaped(out, count, o.get("width").getAsInt(), cells, "server")
+                    : dev.westside.recipe.Recipe.shapeless(out, count, cells, "server");
+            return rem.isEmpty() ? r : r.withRemainders(rem);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
     private void resetSession() {
+        westsideShiftActive = false;
+        dev.westside.recipe.Recipes.setServerRecipes(null);   // another server may have other recipes
         serverConnected = false;
         editorAllowed = false;
         worldId = "";
@@ -949,6 +1035,7 @@ public final class FleetClient {
                     }
                 }
                 importHazards(body.get("hazards"));
+                if (body.has("westside") && body.get("westside").isJsonObject()) westsideWelcome(body.getAsJsonObject("westside"));
                 for (JsonObject h : pendingHazards) send(FleetWire.HAZARD_REPORT, h);
                 pendingHazards.clear();
                 registerMapLayer();
@@ -1072,6 +1159,9 @@ public final class FleetClient {
                 RecordingOrder order = FleetProtocol.GSON.fromJson(body, RecordingOrder.class);
                 ReplayRecorderService.instance().handleOrder(order);
             }
+
+            case "westside_welcome" -> westsideShiftActive = body.has("shiftToGridActive") && body.get("shiftToGridActive").getAsBoolean();
+            case "westside_recipes" -> westsideRecipes(body);
 
             default -> {}
         }

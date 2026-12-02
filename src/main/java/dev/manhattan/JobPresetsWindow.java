@@ -60,6 +60,11 @@ public final class JobPresetsWindow implements UiLayer {
     private final ImString fillBlockBuf = new ImString(128);
     private final ImString scaffoldBlockBuf = new ImString(128);
     private final ImString foodItemBuf = new ImString(128);
+    private final ImString craftTargetBuf = new ImString(128);
+    private final ImString craftAddBuf = new ImString(128);
+    private final ImInt craftGoalInt = new ImInt(5000);
+    private final ImInt craftBatchInt = new ImInt(0);
+    private final ImInt craftWaitInt = new ImInt(1);
 
     private final ImInt lowPayInt = new ImInt(64);
     private final ImInt minPayInt = new ImInt(1);
@@ -391,6 +396,8 @@ public final class JobPresetsWindow implements UiLayer {
         drawFilterChip("FILL", JobPreset.Template.FILL_WATER, s);
         ImGui.sameLine(0f, 3f * s);
         drawFilterChip("TREES", JobPreset.Template.CLEAR_TREES, s);
+        ImGui.sameLine(0f, 3f * s);
+        drawFilterChip("CRAFT", JobPreset.Template.CRAFT, s);
 
         ImGui.separator();
 
@@ -784,6 +791,7 @@ public final class JobPresetsWindow implements UiLayer {
             case AREA_MINE -> drawAreaMineJobForm(s);
             case FILL_WATER -> drawFillWaterJobForm(s);
             case CLEAR_TREES -> drawClearTreesJobForm(s);
+            case CRAFT -> drawCraftJobForm(s);
         }
     }
 
@@ -1079,6 +1087,418 @@ public final class JobPresetsWindow implements UiLayer {
         }
     }
 
+    // ------------------------------------------------------------------ Crafting: chain graph
+
+    private String craftNodeMenu = null;          // the node whose menu is open
+    private String craftAmountsKey = null;        // what the cached amounts were planned for
+    private java.util.Map<String, Integer> craftAmounts = java.util.Map.of();
+    private String craftAmountsNote = "";
+    private String craftUsesFor = null;
+    private List<String[]> craftUses = List.of();   // {output, label} of recipes that use craftUsesFor
+
+    private static String fullId(String id) {
+        String t = id == null ? "" : id.trim().toLowerCase(Locale.ROOT);
+        return t.isEmpty() || t.contains(":") ? t : "minecraft:" + t;
+    }
+
+    private static String bareId(String id) {
+        if (id == null) return "";
+        return id.startsWith("minecraft:") ? id.substring("minecraft:".length()) : id;
+    }
+
+    private java.util.Set<String> craftChainFull(JobPreset.CraftConfig c) {
+        java.util.Set<String> out = new java.util.LinkedHashSet<>();
+        for (String id : c.chain) if (id != null && !id.isBlank()) out.add(fullId(id));
+        if (c.target != null && !c.target.isBlank()) out.add(fullId(c.target));
+        return out;
+    }
+
+    private void setCraftChain(JobPreset.CraftConfig c, java.util.Collection<String> full) {
+        c.chain = new ArrayList<>();
+        for (String id : full) c.chain.add(bareId(id));
+        markDirty();
+    }
+
+    private void setCraftTarget(JobPreset.CraftConfig c, String target) {
+        String t = bareId(fullId(target));
+        if (t.equals(c.target)) return;
+        c.target = t;
+        if (!c.chain.contains(t)) c.chain = new ArrayList<>(List.of(t));
+        craftTargetBuf.set(t);
+        markDirty();
+    }
+
+    private void drawCraftJobForm(float s) {
+        JobPreset.CraftConfig c = workingCopy.craft;
+        java.util.Map<String, List<dev.westside.recipe.Recipe>> recipes = dev.westside.recipe.Recipes.byOutput();
+
+        MubWidgets.sectionHeader("WHAT TO MAKE");
+        drawItemInputRow("Target", "##craft_target", craftTargetBuf, val -> {
+            String t = bareId(fullId(val));
+            c.target = t;
+            if (!t.isEmpty() && !c.chain.contains(t)) c.chain = new ArrayList<>(List.of(t));
+        }, s);
+        ImGui.textUnformatted("Quick pick:");
+        for (String q : new String[]{"piston", "sticky_piston", "dispenser", "observer", "hopper", "torch"}) {
+            ImGui.sameLine(0f, 4f * s);
+            if (MubWidgets.termButton(q + "##qcraft_" + q, q.equals(c.target) ? SemanticColor.FOCUS : SemanticColor.INK_MUTED)) {
+                setCraftTarget(c, q);
+            }
+        }
+
+        ImGui.dummy(1f, 6f * s);
+        MubWidgets.sectionHeader("CRAFTING CHAIN");
+        UiTheme.textColored(UiTheme.DIM, "Top: what is fetched. Bottom: the target. Click a node to expand, swap or remove it.");
+        drawCraftGraph(c, recipes, s);
+
+        // add an item by hand
+        ImGui.setNextItemWidth(200f * s);
+        ImGui.inputTextWithHint("##craft_add", "item id, e.g. iron_block", craftAddBuf);
+        ImGui.sameLine(0f, 4f * s);
+        if (MubWidgets.termButton("+ ADD##craft_add_btn", SemanticColor.MR)) {
+            String id = bareId(fullId(craftAddBuf.get()));
+            if (!id.isEmpty() && !c.chain.contains(id)) {
+                c.chain.add(id);
+                markDirty();
+            }
+            craftAddBuf.set("");
+        }
+        ImGui.sameLine(0f, 4f * s);
+        if (MubWidgets.termButton("AUTO##craft_auto", SemanticColor.PLAYER)) {
+            // expand every crafted-capable node once with its first recipe, a few levels deep
+            java.util.Set<String> chain = craftChainFull(c);
+            String t = fullId(c.target);
+            if (recipes.containsKey(t) && !dev.westside.plan.Chain.crafted(recipes, chain, t).contains(t)) {
+                chain.addAll(dev.westside.plan.Chain.expand(recipes.get(t).get(0), chain, dev.westside.plan.Chain::preferred));
+                setCraftChain(c, chain);
+            }
+        }
+        if (ImGui.isItemHovered()) ImGui.setTooltip("Fill in what the target is made of (one level).");
+        ImGui.sameLine(0f, 4f * s);
+        if (MubWidgets.termButton("RESET##craft_reset", SemanticColor.DANGER)) {
+            c.chain = new ArrayList<>(List.of(c.target));
+            markDirty();
+        }
+
+        ImGui.dummy(1f, 6f * s);
+        MubWidgets.sectionHeader("GOAL");
+        for (JobPreset.CraftConfig.Goal g : JobPreset.CraftConfig.Goal.values()) {
+            if (MubWidgets.termButton(g.label + "##craft_goal_" + g.name(), c.goal == g ? SemanticColor.FOCUS : SemanticColor.INK_MUTED)) {
+                c.goal = g;
+                markDirty();
+            }
+            ImGui.sameLine(0f, 4f * s);
+        }
+        ImGui.newLine();
+        UiTheme.textColored(UiTheme.DIM, c.goal.help);
+        if (c.goal != JobPreset.CraftConfig.Goal.FILL) {
+            ImGui.textUnformatted(c.goal == JobPreset.CraftConfig.Goal.KEEP ? "Keep in stock" : "Make");
+            ImGui.sameLine(160f * s);
+            ImGui.setNextItemWidth(110f * s);
+            if (ImGui.inputInt("##craft_goal_n", craftGoalInt, 64, 576)) {
+                craftGoalInt.set(Math.max(1, craftGoalInt.get()));
+                c.goalCount = craftGoalInt.get();
+                markDirty();
+            }
+            for (int q : new int[]{64, 576, 1000, 5000}) {
+                ImGui.sameLine(0f, 4f * s);
+                if (MubWidgets.termButton(q + "##craft_q" + q, c.goalCount == q ? SemanticColor.PLAYER : SemanticColor.INK_MUTED)) {
+                    c.goalCount = q;
+                    craftGoalInt.set(q);
+                    markDirty();
+                }
+            }
+        }
+
+        ImGui.dummy(1f, 6f * s);
+        MubWidgets.sectionHeader("OPTIONS");
+        ImGui.textUnformatted("Batch cap");
+        ImGui.sameLine(160f * s);
+        ImGui.setNextItemWidth(110f * s);
+        if (ImGui.inputInt("##craft_batch", craftBatchInt, 16, 64)) {
+            craftBatchInt.set(Math.max(0, craftBatchInt.get()));
+            c.batchCap = craftBatchInt.get();
+            markDirty();
+        }
+        ImGui.sameLine(0f, 6f * s);
+        UiTheme.textColored(UiTheme.DIM, c.batchCap == 0 ? "0 = as much as fits" : "most per round, stores after each");
+
+        if (MubWidgets.termToggle("craft_wait", "Out of ingredients: wait for the supply chests instead of stopping", c.waitForSupply, SemanticColor.MR)) {
+            c.waitForSupply = !c.waitForSupply;
+            markDirty();
+        }
+        if (c.waitForSupply || c.goal == JobPreset.CraftConfig.Goal.KEEP) {
+            ImGui.textUnformatted("Check every (min)");
+            ImGui.sameLine(160f * s);
+            ImGui.setNextItemWidth(110f * s);
+            if (ImGui.inputInt("##craft_waitmin", craftWaitInt)) {
+                craftWaitInt.set(Math.max(1, Math.min(60, craftWaitInt.get())));
+                c.waitMinutes = craftWaitInt.get();
+                markDirty();
+            }
+        }
+        if (MubWidgets.termToggle("craft_pickups", "Use what the bot picks up while the job runs", c.ownPickups, SemanticColor.MR)) {
+            c.ownPickups = !c.ownPickups;
+            markDirty();
+        }
+        UiTheme.textColored(UiTheme.GUTTER, "Items the bot had before the job are never used; fetched and crafted ones always are.");
+    }
+
+    /** Raw needs and crafts for the goal, planned as if the supply had everything (cached per chain and goal). */
+    private void refreshCraftAmounts(JobPreset.CraftConfig c, java.util.Map<String, List<dev.westside.recipe.Recipe>> recipes,
+                                     java.util.Set<String> chain) {
+        int n = c.goal == JobPreset.CraftConfig.Goal.FILL ? 1 : Math.max(1, c.goalCount);
+        String key = chain + "|" + c.target + "|" + n + "|" + recipes.size();
+        if (key.equals(craftAmountsKey)) return;
+        craftAmountsKey = key;
+        craftAmounts = java.util.Map.of();
+        craftAmountsNote = "";
+        String t = fullId(c.target);
+        java.util.Set<String> crafted = dev.westside.plan.Chain.crafted(recipes, chain, t);
+        if (!crafted.contains(t)) return;
+        try {
+            java.util.Map<String, Integer> supply = new java.util.HashMap<>();
+            for (String id : chain) if (!crafted.contains(id)) supply.put(id, 1 << 28);
+            var pl = new dev.westside.plan.CraftPlanner(dev.westside.plan.Chain.restrict(recipes, chain, t), id -> {
+                var it = dev.westside.recipe.Recipes.item(id);
+                return it == null ? 64 : new net.minecraft.world.item.ItemStack(it).getMaxStackSize();
+            }, java.util.Set.of());
+            var plan = pl.plan(t, n, java.util.Map.of(), supply);
+            java.util.Map<String, Integer> m = new java.util.HashMap<>(plan.fetch());
+            for (var st : plan.steps()) m.merge(st.recipe().output(), st.made(), Integer::sum);
+            craftAmounts = m;
+            if (!plan.missing().isEmpty()) craftAmountsNote = "Cannot be made from this chain: " + dev.westside.Westside.describe(plan.missing());
+        } catch (Exception e) {
+            craftAmountsNote = "Could not plan: " + e.getMessage();
+        }
+    }
+
+    private void drawCraftGraph(JobPreset.CraftConfig c, java.util.Map<String, List<dev.westside.recipe.Recipe>> recipes, float s) {
+        java.util.Set<String> chain = craftChainFull(c);
+        String target = fullId(c.target);
+        if (chain.isEmpty()) {
+            UiTheme.textColored(UiTheme.WARN, "Pick a target first.");
+            return;
+        }
+        refreshCraftAmounts(c, recipes, chain);
+        java.util.Set<String> crafted = dev.westside.plan.Chain.crafted(recipes, chain, target);
+        List<List<String>> rows = dev.westside.plan.Chain.rows(recipes, chain, target);
+        List<dev.westside.plan.Chain.Edge> edges = dev.westside.plan.Chain.edges(recipes, chain, target);
+
+        float fs = ImGui.getFontSize();
+        float nodeH = fs * 2f + 12f * s;
+        float vgap = 30f * s;
+        float hgap = 12f * s;
+        float pad = 10f * s;
+        float graphH = pad * 2f + rows.size() * nodeH + Math.max(0, rows.size() - 1) * vgap + ImGui.getStyle().getWindowPaddingY() * 2f;
+
+        ImGui.pushStyleColor(ImGuiCol.ChildBg, UiTheme.r(UiTheme.BG), UiTheme.g(UiTheme.BG), UiTheme.b(UiTheme.BG), 1f);
+        if (ImGui.beginChild("##craft_graph", 0f, graphH, true, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse)) {
+            ImDrawList dl = ImGui.getWindowDrawList();
+            float ox = ImGui.getCursorScreenPosX();
+            float oy = ImGui.getCursorScreenPosY();
+            float availW = ImGui.getContentRegionAvailX();
+
+            java.util.Map<String, float[]> box = new java.util.HashMap<>();   // id -> x0, y0, x1, y1
+            for (int r = 0; r < rows.size(); r++) {
+                List<String> row = rows.get(r);
+                float nodeW = Math.min(150f * s, (availW - hgap * (row.size() - 1) - pad * 2f) / row.size());
+                float rowW = nodeW * row.size() + hgap * (row.size() - 1);
+                float x = ox + Math.max(pad, (availW - rowW) / 2f);
+                float y = oy + pad + r * (nodeH + vgap);
+                for (String id : row) {
+                    box.put(id, new float[]{x, y, x + nodeW, y + nodeH});
+                    x += nodeW + hgap;
+                }
+            }
+
+            // arrows first, under the nodes: down from the source, across, down into the product
+            int arrowCol = UiTheme.u32(UiTheme.DIM, 0.85f);
+            for (dev.westside.plan.Chain.Edge e : edges) {
+                float[] a = box.get(e.from()), b = box.get(e.to());
+                if (a == null || b == null) continue;
+                float sx = (a[0] + a[2]) / 2f, sy = a[3];
+                float tx = (b[0] + b[2]) / 2f, ty = b[1];
+                if (ty <= sy) {   // same or higher row (a loop): a short side hook
+                    dl.addLine(a[2], (a[1] + a[3]) / 2f, b[0], (b[1] + b[3]) / 2f, arrowCol, 1.5f * s);
+                    continue;
+                }
+                float midY = ty - vgap / 2f;
+                dl.addLine(sx, sy, sx, midY, arrowCol, 1.5f * s);
+                dl.addLine(sx, midY, tx, midY, arrowCol, 1.5f * s);
+                dl.addLine(tx, midY, tx, ty - 5f * s, arrowCol, 1.5f * s);
+                dl.addTriangleFilled(tx - 4f * s, ty - 6f * s, tx + 4f * s, ty - 6f * s, tx, ty, arrowCol);
+            }
+
+            for (var en : box.entrySet()) {
+                String id = en.getKey();
+                float[] b = en.getValue();
+                boolean isTarget = id.equals(target);
+                boolean isCrafted = crafted.contains(id);
+                int border = isTarget ? UiTheme.PLAYER : isCrafted ? UiTheme.ACCENT : UiTheme.LINE2;
+                ImGui.setCursorScreenPos(b[0], b[1]);
+                ImGui.invisibleButton("##node_" + id, b[2] - b[0], b[3] - b[1]);
+                boolean hover = ImGui.isItemHovered();
+                if (ImGui.isItemClicked()) {
+                    craftNodeMenu = id;
+                    ImGui.openPopup("##craft_node_menu");
+                }
+                if (hover) ImGui.setTooltip(isTarget ? "The target" : isCrafted ? "Crafted in the chain" : "Fetched from the supply chests");
+                dl.addRectFilled(b[0], b[1], b[2], b[3], UiTheme.u32(hover ? UiTheme.SEL : UiTheme.SURFACE), 4f * s);
+                dl.addRect(b[0], b[1], b[2], b[3], UiTheme.u32(border), 4f * s, 0, isTarget ? 2.2f * s : 1.3f * s);
+                float isz = fs + 6f * s;
+                drawItemIconOrBox(dl, bareId(id), b[0] + 5f * s, (b[1] + b[3] - isz) / 2f, isz);
+                float tx = b[0] + 10f * s + isz;
+                String name = clip(prettyItem(id), b[2] - tx - 4f * s);
+                dl.addText(tx, b[1] + 5f * s, UiTheme.u32(UiTheme.FG), name);
+                Integer amt = craftAmounts.get(id);
+                String sub = (isCrafted ? "craft" : "fetch") + (amt != null && c.goal != JobPreset.CraftConfig.Goal.FILL ? " " + String.format(Locale.ROOT, "%,d", amt) : "");
+                dl.addText(tx, b[1] + 7f * s + fs, UiTheme.u32(isCrafted ? UiTheme.ACCENT : UiTheme.DIM), clip(sub, b[2] - tx - 4f * s));
+            }
+
+            if (ImGui.beginPopup("##craft_node_menu")) {
+                if (craftNodeMenu != null && chain.contains(craftNodeMenu)) drawCraftNodeMenu(c, recipes, chain, craftNodeMenu, s);
+                ImGui.endPopup();
+            }
+        }
+        ImGui.endChild();
+        ImGui.popStyleColor();
+        if (!crafted.contains(target)) {
+            UiTheme.textColored(UiTheme.WARN, "Nothing makes " + prettyItem(target) + " yet: click it and pick what it is made from.");
+        } else if (!craftAmountsNote.isEmpty()) {
+            UiTheme.textColored(UiTheme.WARN, craftAmountsNote);
+        }
+    }
+
+    private void drawCraftNodeMenu(JobPreset.CraftConfig c, java.util.Map<String, List<dev.westside.recipe.Recipe>> recipes,
+                                   java.util.Set<String> chain, String id, float s) {
+        String target = fullId(c.target);
+        java.util.Set<String> crafted = dev.westside.plan.Chain.crafted(recipes, chain, target);
+        MubWidgets.sectionHeader(prettyItem(id).toUpperCase(Locale.ROOT));
+
+        // made from: one entry per distinct way to make it
+        List<dev.westside.recipe.Recipe> rs = recipes.getOrDefault(id, List.of());
+        if (!rs.isEmpty()) {
+            UiTheme.textColored(UiTheme.DIM, "Made from");
+            java.util.Set<String> seen = new java.util.HashSet<>();
+            int shown = 0;
+            for (dev.westside.recipe.Recipe r : rs) {
+                List<String> add = dev.westside.plan.Chain.expand(r, chain, dev.westside.plan.Chain::preferred);
+                add.remove(id);
+                if (add.isEmpty()) continue;
+                String label = String.join(" + ", add.stream().map(JobPresetsWindow::prettyItem).toList());
+                if (!seen.add(label) || shown >= 12) continue;
+                shown++;
+                boolean inUse = chain.containsAll(add);
+                if (ImGui.selectable((inUse ? "[x] " : "      ") + label + "##mk_" + shown)) {
+                    java.util.Set<String> next = new java.util.LinkedHashSet<>(chain);
+                    if (inUse) next.removeAll(add);
+                    else next.addAll(add);
+                    next = dev.westside.plan.Chain.prune(recipes, next, target);
+                    setCraftChain(c, next);
+                    ImGui.closeCurrentPopup();
+                }
+            }
+        } else {
+            UiTheme.textColored(UiTheme.DIM, "No recipe: always fetched.");
+        }
+
+        // stand-ins: spruce planks for oak planks
+        List<String> alts = dev.westside.plan.Chain.alternatives(recipes, chain, target, id);
+        if (!alts.isEmpty() && !id.equals(target)) {
+            ImGui.separator();
+            UiTheme.textColored(UiTheme.DIM, "Use instead");
+            int n = 0;
+            for (String alt : alts) {
+                if (n++ >= 16) break;
+                if (ImGui.selectable(prettyItem(alt) + "##alt_" + alt)) {
+                    List<String> next = new ArrayList<>();
+                    for (String x : chain) next.add(x.equals(id) ? alt : x);
+                    setCraftChain(c, dev.westside.plan.Chain.prune(recipes, new java.util.LinkedHashSet<>(next), target));
+                    ImGui.closeCurrentPopup();
+                }
+            }
+        }
+
+        // going further down: what the target can be crafted into (pistons -> sticky pistons)
+        if (id.equals(target)) {
+            if (!id.equals(craftUsesFor)) {
+                craftUsesFor = id;
+                List<String[]> uses = new ArrayList<>();
+                java.util.Set<String> seenOut = new java.util.HashSet<>();
+                for (var e : recipes.entrySet()) {
+                    for (dev.westside.recipe.Recipe r : e.getValue()) {
+                        boolean uses1 = false;
+                        for (java.util.Set<String> cell : r.ingredients().keySet()) if (cell.contains(id)) uses1 = true;
+                        if (uses1 && seenOut.add(e.getKey())) uses.add(new String[]{e.getKey(), prettyItem(e.getKey())});
+                    }
+                }
+                uses.sort(java.util.Comparator.comparing(a -> a[1]));
+                craftUses = uses;
+            }
+            if (!craftUses.isEmpty()) {
+                ImGui.separator();
+                UiTheme.textColored(UiTheme.DIM, "Craft further into");
+                if (ImGui.beginChild("##craft_uses", 240f * s, Math.min(craftUses.size(), 8) * (ImGui.getFontSize() + 6f * s) + 4f * s, false)) {
+                    for (String[] u : craftUses) {
+                        if (ImGui.selectable(u[1] + "##use_" + u[0])) {
+                            java.util.Set<String> next = new java.util.LinkedHashSet<>(chain);
+                            next.add(u[0]);
+                            for (dev.westside.recipe.Recipe r : recipes.getOrDefault(u[0], List.of())) {
+                                boolean uses1 = false;
+                                for (java.util.Set<String> cell : r.ingredients().keySet()) if (cell.contains(id)) uses1 = true;
+                                if (!uses1) continue;
+                                next.addAll(dev.westside.plan.Chain.expand(r, next, dev.westside.plan.Chain::preferred));
+                                break;
+                            }
+                            c.target = bareId(u[0]);
+                            craftTargetBuf.set(c.target);
+                            setCraftChain(c, next);
+                            ImGui.closeCurrentPopup();
+                        }
+                    }
+                }
+                ImGui.endChild();
+            }
+        }
+
+        ImGui.separator();
+        if (!id.equals(target)) {
+            if (crafted.contains(id) && ImGui.selectable("Fetch it, do not craft it##node_fetch")) {
+                java.util.Set<String> next = new java.util.LinkedHashSet<>(chain);
+                List<dev.westside.plan.Chain.Edge> edges = dev.westside.plan.Chain.edges(recipes, chain, target);
+                for (dev.westside.plan.Chain.Edge e : edges) {
+                    if (!e.to().equals(id)) continue;
+                    boolean elsewhere = false;
+                    for (dev.westside.plan.Chain.Edge o : edges) if (o.from().equals(e.from()) && !o.to().equals(id)) elsewhere = true;
+                    if (!elsewhere) next.remove(e.from());
+                }
+                setCraftChain(c, dev.westside.plan.Chain.prune(recipes, next, target));
+                ImGui.closeCurrentPopup();
+            }
+            if (ImGui.selectable("Make this the target##node_target")) {
+                c.target = bareId(id);
+                craftTargetBuf.set(c.target);
+                setCraftChain(c, dev.westside.plan.Chain.prune(recipes, chain, id));
+                ImGui.closeCurrentPopup();
+            }
+            if (ImGui.selectable("Remove##node_remove")) {
+                java.util.Set<String> next = new java.util.LinkedHashSet<>(chain);
+                next.remove(id);
+                setCraftChain(c, dev.westside.plan.Chain.prune(recipes, next, target));
+                ImGui.closeCurrentPopup();
+            }
+        }
+    }
+
+    /** {@code text} cut with ".." to fit {@code w} pixels. */
+    private static String clip(String text, float w) {
+        if (ImGui.calcTextSizeX(text) <= w) return text;
+        String t = text;
+        while (t.length() > 1 && ImGui.calcTextSizeX(t + "..") > w) t = t.substring(0, t.length() - 1);
+        return t + "..";
+    }
+
     // ------------------------------------------------------------------ Tab 2: LOCATIONS
 
     private void drawLocationsTab(float s) {
@@ -1118,6 +1538,13 @@ public final class JobPresetsWindow implements UiLayer {
                 MubWidgets.sectionHeader("TREE CLEARING AREA & CHEST");
                 drawAreaRow("c_area", "Work Area", c.workArea, s);
                 drawPosRow("c_wood", "Wood Chest", c.woodChest, s);
+            }
+            case CRAFT -> {
+                JobPreset.CraftConfig c = workingCopy.craft;
+                MubWidgets.sectionHeader("CRAFTING TABLE & CHESTS");
+                drawPosRow("cr_table", "Crafting Table", c.craftingTable, s);
+                drawAreaRow("cr_supply", "Supply Chests", c.supplyChests, s);
+                drawAreaRow("cr_out", "Output Chests (" + prettyItem(c.target) + ")", c.outputChests, s);
             }
         }
     }
@@ -1593,6 +2020,12 @@ public final class JobPresetsWindow implements UiLayer {
 
         scaffoldBlockBuf.set(nonNull(workingCopy.clearTrees.scaffoldBlock));
 
+        craftTargetBuf.set(nonNull(workingCopy.craft.target));
+        craftGoalInt.set(workingCopy.craft.goalCount);
+        craftBatchInt.set(workingCopy.craft.batchCap);
+        craftWaitInt.set(workingCopy.craft.waitMinutes);
+        craftNodeMenu = null;
+
         eatBelowInt.set(workingCopy.safety.eatBelow);
         foodItemBuf.set(nonNull(workingCopy.safety.foodItem));
         foodTakeInt.set(workingCopy.safety.foodTakeCount);
@@ -1622,6 +2055,10 @@ public final class JobPresetsWindow implements UiLayer {
         workingCopy.fillWater.expandHorizontal = expandHorizInt.get();
 
         workingCopy.clearTrees.scaffoldBlock = scaffoldBlockBuf.get().trim();
+
+        workingCopy.craft.goalCount = Math.max(1, craftGoalInt.get());
+        workingCopy.craft.batchCap = Math.max(0, craftBatchInt.get());
+        workingCopy.craft.waitMinutes = Math.max(1, craftWaitInt.get());
 
         workingCopy.safety.eatBelow = eatBelowInt.get();
         workingCopy.safety.foodItem = foodItemBuf.get().trim();
@@ -1679,6 +2116,9 @@ public final class JobPresetsWindow implements UiLayer {
         if (p.template == JobPreset.Template.VILLAGER_TRADE && p.villager != null) {
             return prettyItem(p.villager.payItem) + " -> " + prettyItem(p.villager.receiveItem);
         }
+        if (p.template == JobPreset.Template.CRAFT && p.craft != null) {
+            return prettyItem(p.craft.target) + " x" + p.craft.goalCount;
+        }
         return templateDisplayName(p.template);
     }
 
@@ -1689,6 +2129,7 @@ public final class JobPresetsWindow implements UiLayer {
             case AREA_MINE -> "Area Mining";
             case FILL_WATER -> "Fill Water";
             case CLEAR_TREES -> "Clear Trees";
+            case CRAFT -> "Crafting";
         };
     }
 
@@ -1699,6 +2140,7 @@ public final class JobPresetsWindow implements UiLayer {
             case AREA_MINE -> "MINE";
             case FILL_WATER -> "FILL";
             case CLEAR_TREES -> "TREES";
+            case CRAFT -> "CRAFT";
         };
     }
 
@@ -1709,6 +2151,7 @@ public final class JobPresetsWindow implements UiLayer {
             case AREA_MINE -> SemanticColor.CF;
             case FILL_WATER -> SemanticColor.PLAYER;
             case CLEAR_TREES -> SemanticColor.META;
+            case CRAFT -> SemanticColor.FOCUS;
         };
     }
 

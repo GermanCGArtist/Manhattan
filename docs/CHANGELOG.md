@@ -2,6 +2,33 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## 2.22.0 – Westside: crafting plans the whole tree, fetches and stores (2026-12-02)
+- New: **Westside** (`dev.westside`), Manhattan's inventory engine, starting with crafting. `craft()` now plans every
+  step on the way (logs -> planks -> sticks -> bows -> dispensers; gold blocks -> ingots -> netherite ingots ->
+  netherite block). Storage blocks are ordinary recipes both ways, and an item is never broken up to make itself.
+- New: `craft_storage(chests)` and `craft_output(chest)`. `craft()` fetches exactly what a batch needs, crafts it and
+  puts the products into the output chest. In a fleet it reserves what it fetches.
+- Batches fit the inventory: the planner counts the slots at the fullest moment of a batch (unstackable bows, 4
+  torches per coal, buckets left by recipes) and makes the batch as big as fits, so nothing is dropped.
+- Makes as many as it can and says what was missing (`craft_missing()`).
+- New: only owned items are used. Westside keeps a ledger of what the script crafted, took from a chest, traded or
+  (`own_pickups()`, default on) picked up, and never uses what was in the inventory before the script, nor anything
+  enchanted, named or damaged. `owned()` shows it. Kept per world and player in `config/manhattan-westside/`.
+  Scripts that relied on items put into the inventory by hand now need to take them from a chest.
+- Faster grid filling: a held stack is drag-split over all grid slots of its ingredient at once (one packet per
+  slot) instead of one right-click per item.
+- Many more built-in recipes (torches, chests, hoppers, dispensers, droppers, rails, repeaters, comparators ...).
+- New: **Crafting preset** in the G window. Pick a target and draw its crafting chain as a graph of item nodes, top
+  to bottom: iron blocks and redstone blocks -> iron ingots and redstone -> pistons -> sticky pistons. Click a node to
+  choose what it is made from, swap it for another wood or stone, fetch it instead of crafting it, remove it, or
+  (on the target) craft it further. Each node shows how many are fetched or crafted for the goal.
+- Goals: make a number (5000 pistons), fill the output chests, or keep a number in stock (craft when below, wait
+  when there). Options: batch size per round, wait for the supply chests to be refilled instead of stopping, use what
+  the bot picks up. Locations: crafting table, supply chests and output chests (areas, every chest inside is used).
+- New: `craft_chain([...])`, `craft_output_full()`, `stored(chests, item)`; `craft_output()` takes a list of chests.
+- Leftovers of a craft (spare ingots, redstone) go back to the supply chests, so the next round uses them instead of
+  breaking up another block.
+- New in-game tests `westside_dispensers` and `westside_chain`; new offline tests `gradlew westsideTest`.
 ## 2.21.0 – Crafting runs to the end; the bar shows the task (2026-12-01)
 - Fixed: the piston script stopped at 642 of 5000 with "The crafting table made no pistons". The server sometimes
   drops the shift-click that takes the result. A round that made nothing is now taken back and tried again (up to 4

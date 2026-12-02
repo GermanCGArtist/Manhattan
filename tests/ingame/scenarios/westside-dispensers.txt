@@ -1,0 +1,15 @@
+// westside-dispensers: craft() plans logs -> planks -> sticks -> bows -> dispensers, fetches exactly that from the
+// storage chest and puts the dispensers into the output chest; the player's own bow is never used
+let store = pos(96, -60, 96)
+let out = pos(100, -60, 96)
+let table = pos(98, -60, 96)
+craft_storage([store])
+craft_output(out)
+print("TEST dispenser armed")
+let made = craft("dispenser", 16, table)
+let c = chest_contents(out)
+let stored = c.dispenser
+let inv = count("dispenser")
+let bows = count("bow")
+let missing = len(keys(craft_missing()))
+print("TEST done made={made} out={stored} inv={inv} bows={bows} missing={missing}")

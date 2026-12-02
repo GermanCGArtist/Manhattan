@@ -43,6 +43,7 @@ public final class JobPresetCompiler {
             case AREA_MINE -> compileAreaMine(preset, lines, errors, warnings);
             case FILL_WATER -> compileFillWater(preset, lines, errors, warnings);
             case CLEAR_TREES -> compileClearTrees(preset, lines, errors, warnings);
+            case CRAFT -> compileCraft(preset, lines, errors, warnings);
         }
 
         return new CompileResult(List.copyOf(lines), List.copyOf(errors), List.copyOf(warnings));
@@ -458,6 +459,106 @@ public final class JobPresetCompiler {
         } else {
             lines.add("  clear_trees()");
         }
+        lines.add("end");
+    }
+
+    /**
+     * A Westside craft job: limit craft() to the drawn chain, fetch from the supply chests, store into the output
+     * chests and go round until the goal is met (a count, full output chests, or a stock level kept up).
+     */
+    private static void compileCraft(JobPreset preset, List<String> lines, List<String> errors, List<String> warnings) {
+        JobPreset.CraftConfig c = preset.craft;
+        String target = cleanItem(c.target, "");
+        if (target.isEmpty()) errors.add("Pick what to craft (the target item).");
+        if (!c.supplyChests.isSet()) warnings.add("No supply area: only what the bot already owns is crafted.");
+        boolean hasOut = c.outputChests.isSet();
+        if (!hasOut && c.goal != JobPreset.CraftConfig.Goal.COUNT) {
+            errors.add("\"" + c.goal.label + "\" needs an output area.");
+        }
+        if (!hasOut) warnings.add("No output area: what is made stays in the inventory.");
+        if (!c.craftingTable.set) warnings.add("No crafting table: only 2x2 recipes can be made.");
+
+        List<String> chain = new ArrayList<>();
+        for (String s : c.chain) {
+            String id = cleanItem(s, "");
+            if (!id.isEmpty() && !chain.contains(id)) chain.add(id);
+        }
+        if (!target.isEmpty() && !chain.contains(target)) chain.add(target);
+        if (!errors.isEmpty()) return;
+
+        if (c.supplyChests.isSet()) emitBoxes("area_box", "craft_supply", c.supplyChests, lines);
+        if (hasOut) emitBoxes("area_box", "craft_output", c.outputChests, lines);
+        lines.add("");
+        emitCommonHeader(preset, null, lines, warnings);
+
+        lines.add("craft_storage(" + (c.supplyChests.isSet() ? "storage(\"craft_supply\")" : "[]") + ")");
+        if (hasOut) {
+            lines.add("let out = storage(\"craft_output\")");
+            lines.add("craft_output(out)");
+        }
+        List<String> quoted = new ArrayList<>();
+        for (String id : chain) quoted.add(q(id));
+        lines.add("craft_chain([" + String.join(", ", quoted) + "])");
+        lines.add("own_pickups(" + c.ownPickups + ")");
+        String table = c.craftingTable.set ? posExpr(c.craftingTable) : "null";
+        lines.add("let table = " + table);
+        int goal = Math.max(1, c.goalCount);
+        // one craft() call: it batches by inventory room and stores after each batch, so a round can be big
+        int round = c.batchCap > 0 ? c.batchCap : 2304;
+        int waitSec = Math.max(1, c.waitMinutes) * 60;
+        lines.add("let made = 0");
+        lines.add("let waiting = false");
+        lines.add("");
+
+        lines.add("loop");
+        switch (c.goal) {
+            case COUNT -> {
+                lines.add("  if made >= " + goal + " then stop(" + q("Made " + goal + " " + target + ".") + ") end");
+                lines.add("  let want = min(" + round + ", " + goal + " - made)");
+            }
+            case FILL -> lines.add("  let want = " + round);
+            case KEEP -> {
+                lines.add("  let have = stored(out, " + q(target) + ")");
+                lines.add("  progress(min(have, " + goal + "), " + goal + ", " + q(target + " in stock") + ")");
+                lines.add("  if have >= " + goal + " then");
+                lines.add("    wait " + waitSec);
+                lines.add("    continue");
+                lines.add("  end");
+                lines.add("  let want = min(" + round + ", " + goal + " - have)");
+            }
+        }
+        lines.add("  let n = craft(" + q(target) + ", want, table)");
+        lines.add("  made += n");
+        if (c.goal == JobPreset.CraftConfig.Goal.COUNT) {
+            lines.add("  progress(made, " + goal + ", " + q(target) + ")");
+        } else if (c.goal == JobPreset.CraftConfig.Goal.FILL) {
+            lines.add("  print(\"Made {made} so far.\")");
+        }
+        if (hasOut) {
+            lines.add("  if craft_output_full() then");
+            if (c.goal == JobPreset.CraftConfig.Goal.FILL) {
+                lines.add("    stop(\"The output chests are full: made {made}.\")");
+            } else if (c.goal == JobPreset.CraftConfig.Goal.KEEP) {
+                lines.add("    print(\"The output chests are full: waiting.\")");
+                lines.add("    wait " + waitSec);
+                lines.add("    continue");
+            } else {
+                lines.add("    stop(\"The output chests are full: made {made}.\")");
+            }
+            lines.add("  end");
+        }
+        lines.add("  if n == 0 then");
+        lines.add("    let miss = craft_missing()");
+        if (c.waitForSupply || c.goal == JobPreset.CraftConfig.Goal.KEEP) {
+            lines.add("    if not waiting then print(\"Out of ingredients, waiting for the supply chests: {miss}\") end");
+            lines.add("    waiting = true");
+            lines.add("    wait " + waitSec);
+            lines.add("    continue");
+        } else {
+            lines.add("    stop(\"Out of ingredients after {made}: {miss}\")");
+        }
+        lines.add("  end");
+        lines.add("  waiting = false");
         lines.add("end");
     }
 

@@ -472,20 +472,20 @@ final class Actions {
         }
     }
 
-    /** craft(): packs or unpacks storage blocks with {@link CraftProcess}; the result is how many were made. */
+    /** One crafting step of a Westside craft job, done by {@link CraftProcess}; the result is how many were made. */
     static final class Craft extends Action {
-        private final net.minecraft.world.item.Item out;
+        private final dev.westside.recipe.Recipe recipe;
         private final int count;
         private final BlockPos table;
 
-        Craft(net.minecraft.world.item.Item out, int count, BlockPos table) {
-            this.out = out;
+        Craft(dev.westside.recipe.Recipe recipe, int count, BlockPos table) {
+            this.recipe = recipe;
             this.count = count;
             this.table = table;
         }
 
         void start() {
-            String err = QueueMod.craft.begin(out, count, table);
+            String err = QueueMod.craft.begin(recipe, count, table);
             if (err != null) fail(err);
             else if (!QueueMod.craft.working()) finish((double) QueueMod.craft.produced());
         }

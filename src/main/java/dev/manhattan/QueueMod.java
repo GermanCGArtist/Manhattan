@@ -606,6 +606,7 @@ public class QueueMod implements ClientModInitializer {
         }
         Capture.tick(mc);
         ChestIndexView.tickHighlight();
+        dev.westside.Westside.tick(mc, runner.running(), chest.working() || craft.working() || trade.working());
         chest.tick();
         craft.tick();
         trade.tick();
