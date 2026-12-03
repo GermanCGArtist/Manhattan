@@ -16,6 +16,9 @@ public final class SafetyGuardTest {
         testRespawnNoBedNearBaseIsSafe();
         testRespawnNoBedFarAwayHalts();
         testFleetSafetyHaltLatch();
+        testBedWatchNeedsSeveralLooks();
+        testBedWatchResetsWhenBedSeen();
+        testBedWatchResetsAfterGap();
         System.out.println("SafetyGuardTest: ALL " + passed + " tests passed.");
     }
 
@@ -88,5 +91,38 @@ public final class SafetyGuardTest {
 
     private static void assertTrue(boolean cond, String msg) {
         if (!cond) throw new AssertionError("Assertion failed: " + msg);
+    }
+
+    private static void testBedWatchNeedsSeveralLooks() {
+        BedWatch.clear();
+        long k = new BlockPos(720, 69, 1317).asLong();
+        assertTrue(!BedWatch.record(k, true, 0), "First miss is not believed");
+        assertTrue(!BedWatch.record(k, true, 1_000), "Second miss is not believed");
+        assertTrue(!BedWatch.record(k, true, 2_000), "Three misses in 2 s are not believed");
+        assertTrue(!BedWatch.record(k, true, 4_000), "Still under 5 s");
+        assertTrue(BedWatch.record(k, true, 5_000), "Missing on every look for 5 s is believed");
+        passed++;
+    }
+
+    private static void testBedWatchResetsWhenBedSeen() {
+        BedWatch.clear();
+        long k = new BlockPos(716, 69, 1321).asLong();
+        BedWatch.record(k, true, 0);
+        BedWatch.record(k, true, 2_000);
+        BedWatch.record(k, false, 3_000);
+        assertTrue(!BedWatch.record(k, true, 5_000), "Seeing the bed starts the count again");
+        assertTrue(!BedWatch.record(k, true, 7_000), "2 s since the restart is not enough");
+        assertTrue(!BedWatch.record(k, true, 9_000), "4 s since the restart is not enough");
+        assertTrue(BedWatch.record(k, true, 10_000), "5 s since the restart is believed");
+        passed++;
+    }
+
+    private static void testBedWatchResetsAfterGap() {
+        BedWatch.clear();
+        long k = new BlockPos(1, 2, 3).asLong();
+        BedWatch.record(k, true, 0);
+        BedWatch.record(k, true, 1_000);
+        assertTrue(!BedWatch.record(k, true, 600_000), "An old miss long ago does not count toward a new one");
+        passed++;
     }
 }

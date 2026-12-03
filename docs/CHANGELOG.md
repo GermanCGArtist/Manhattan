@@ -2,6 +2,13 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## 2.23.2 – Bots no longer think their beds are gone (2026-12-03)
+- Fixed: bots switched to a backup bed, or stopped the project with "All 8 configured beds are missing", while the
+  beds stood there. It happened 2–3 s after a respawn and sometimes on the way back to base: the bed check believed
+  a single look at chunks that were still arriving. A bed now counts as gone only when it reads as missing on every
+  look for 5 s, never in the first 10 s after a respawn, and all configured beds are looked at together. Applies to
+  the project's bed guard and to the bed trip.
+
 ## 2.23.1 – Fleet panel no longer crashes the game (2026-12-03)
 - Fixed: pressing the mouse on or near a job's `#n` drag handle in the Fleet panel (for example on the way to
   "Assign bot...") crashed Minecraft with an ImGui assertion. The handle is now a proper button.

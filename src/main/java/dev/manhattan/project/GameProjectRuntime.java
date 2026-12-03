@@ -63,7 +63,6 @@ public final class GameProjectRuntime implements PriorityScheduler.Env {
     private boolean reloadPendingAfterRun;
 
     private static final int BED_CHECK_INTERVAL_TICKS = 20;
-    private static final int BED_TRUST_RADIUS = 48;
     /** Minutes a supply chest seen without an item is skipped when fetching that item. */
     private static final double EMPTY_CHEST_RECHECK_MIN = 10.0;
 
@@ -225,18 +224,23 @@ public final class GameProjectRuntime implements PriorityScheduler.Env {
         int[] bed = resolveActiveBedPos();
         if (bed == null || bed.length < 3) return false;
         BlockPos bedPos = new BlockPos(bed[0], bed[1], bed[2]);
-        if (!mc.level.hasChunkAt(bedPos)) return false;
-        if (bedPos.distSqr(mc.player.blockPosition()) > (long) BED_TRUST_RADIUS * BED_TRUST_RADIUS) return false;
-        if (mc.level.getBlockState(bedPos).getBlock() instanceof net.minecraft.world.level.block.BedBlock) return false;
+        // One look is not enough (just respawned, chunks still arriving): BedWatch wants several looks over 5 s.
+        // Look at every configured bed each time, so a real loss of all of them is confirmed together, not one by one.
+        List<int[]> allBeds = resolveAllBedPositions();
+        List<int[]> toLook = new ArrayList<>(allBeds);
+        addUniqueBed(toLook, bed);
+        java.util.Set<Long> gone = new java.util.HashSet<>();
+        for (int[] b : toLook) {
+            BlockPos bp = new BlockPos(b[0], b[1], b[2]);
+            if (dev.survivalkit.BedWatch.gone(mc, mc.player, bp)) gone.add(bp.asLong());
+        }
+        if (!gone.contains(bedPos.asLong())) return false;
 
         // Check backup beds before halting: if another configured bed is present (or unloaded), fail over to it.
-        List<int[]> allBeds = resolveAllBedPositions();
         for (int[] cand : allBeds) {
             if (cand[0] == bed[0] && cand[1] == bed[1] && cand[2] == bed[2]) continue;
             BlockPos candPos = new BlockPos(cand[0], cand[1], cand[2]);
-            boolean candLoadedNearby = mc.level.hasChunkAt(candPos)
-                    && candPos.distSqr(mc.player.blockPosition()) <= (long) BED_TRUST_RADIUS * BED_TRUST_RADIUS;
-            if (!candLoadedNearby || mc.level.getBlockState(candPos).getBlock() instanceof net.minecraft.world.level.block.BedBlock) {
+            if (!gone.contains(candPos.asLong())) {
                 Project exec = currentExecutionProject();
                 if (exec != null && exec.places != null) {
                     exec.places.bed = cand.clone();
