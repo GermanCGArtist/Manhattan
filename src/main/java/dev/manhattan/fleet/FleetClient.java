@@ -561,6 +561,56 @@ public final class FleetClient {
         send(FleetWire.JOB_CONTROL, body);
     }
 
+    /** Moves a job in the server queue: "up", "down", "top" or "bottom" (fleet server 0.3.0+). */
+    public void moveJob(String jobId, String where) {
+        if (!isEditorAllowed() || jobId == null || jobId.isBlank()) return;
+        JsonObject body = new JsonObject();
+        body.addProperty("jobId", jobId);
+        body.addProperty("action", "move");
+        body.addProperty("where", where);
+        send(FleetWire.JOB_CONTROL, body);
+    }
+
+    /** Sets the whole queue order, first = worked on first (fleet server 0.3.0+). */
+    public void reorderJobs(List<String> jobIds) {
+        if (!isEditorAllowed() || jobIds == null || jobIds.isEmpty()) return;
+        JsonObject body = new JsonObject();
+        body.addProperty("jobId", jobIds.get(0));
+        body.addProperty("action", "reorder");
+        body.add("order", FleetProtocol.GSON.toJsonTree(jobIds));
+        send(FleetWire.JOB_CONTROL, body);
+    }
+
+    /** Lets a job start only once every job above it is finished (fleet server 0.3.0+). */
+    public void setJobWaitForPrevious(String jobId, boolean wait) {
+        if (!isEditorAllowed() || jobId == null || jobId.isBlank()) return;
+        JsonObject body = new JsonObject();
+        body.addProperty("jobId", jobId);
+        body.addProperty("action", "set_wait");
+        body.addProperty("wait", wait);
+        send(FleetWire.JOB_CONTROL, body);
+    }
+
+    /** How far (blocks) bots may be from a job's chunks; 0 = any distance (fleet server 0.3.0+). */
+    public void setJobRange(String jobId, int maxDistance) {
+        if (!isEditorAllowed() || jobId == null || jobId.isBlank() || maxDistance < 0) return;
+        JsonObject body = new JsonObject();
+        body.addProperty("jobId", jobId);
+        body.addProperty("action", "set_range");
+        body.addProperty("maxDistance", maxDistance);
+        send(FleetWire.JOB_CONTROL, body);
+    }
+
+    /** Pins a worker to a job: it works only there until the job ends (fleet server 0.3.0+; before: a preference). */
+    public void pinWorker(String botUuid, String jobId) {
+        controlWorker(botUuid, "reassign", jobId);
+    }
+
+    /** Sends a pinned worker back to the queue (fleet server 0.3.0+). */
+    public void unpinWorker(String botUuid) {
+        controlWorker(botUuid, "unpin", null);
+    }
+
     public void reassignJob(String jobId, AssignmentPolicy policy) {
         if (!isEditorAllowed() || jobId == null || jobId.isBlank() || policy == null) return;
         JsonObject body = new JsonObject();
@@ -984,6 +1034,7 @@ public final class FleetClient {
         if (localBed != null && localBed.length == 3) {
             body.add("localBed", FleetProtocol.GSON.toJsonTree(localBed));
         }
+        body.addProperty("step", FleetWorker.instance().stepForHeartbeat());
         addRecordingFields(body);
         send(FleetWire.HEARTBEAT, body);
     }

@@ -81,9 +81,53 @@ public class ProjectQueueTest {
         testProjectLayerPreemptionWaitsForCombat();
         testProjectLayerErrorPolicies();
         testMultiBedAndStorageAreas();
+        testProjectLibrary();
 
         System.out.println("ProjectQueueTest: " + passes + " passed, " + fails + " failed.");
         if (fails > 0) System.exit(1);
+    }
+
+    // ------------------------------------------------------------------ Job Library (2.23.0)
+
+    private static void testProjectLibrary() throws IOException {
+        Path tmp = Files.createTempDirectory("manhattan-library-test-");
+        String world = "srv";
+        Project a = ProjectStore.createDefault(world, "a", "A");
+        Project b = ProjectStore.createDefault(world, "b", "B");
+        ProjectStore.save(tmp, a);
+        ProjectStore.save(tmp, b);
+
+        dev.manhattan.project.ProjectLibrary lib = dev.manhattan.project.ProjectLibrary.load(tmp, world);
+        var mines = lib.createFolder("Mines", null);
+        var deep = lib.createFolder("Deep tunnels", mines.id);
+        check("nested folder", deep.parent.equals(mines.id));
+        check("path top-down", lib.path(deep.id).size() == 2 && lib.path(deep.id).get(0) == mines);
+        check("no folder into its own child", !lib.moveFolder(mines.id, deep.id));
+        lib.moveProject("a", deep.id);
+        lib.setArchived("b", true);
+        lib.noteQueued("a", "job_170");
+        lib.save();
+        check("library file is not a project", ProjectStore.list(tmp, world).equals(List.of("a", "b")));
+
+        var again = dev.manhattan.project.ProjectLibrary.load(tmp, world);
+        check("folder survives reload", deep.id.equals(again.folderOf("a")));
+        check("archive survives reload", again.isArchived("b") && !again.isArchived("a"));
+        check("last job survives reload", "job_170".equals(again.item("a").lastJobId));
+        check("deep count", again.countDeep(mines.id, List.of("a", "b"), false) == 1);
+
+        check("delete folder", again.deleteFolder(mines.id));
+        check("sub-folder moves up", again.folder(deep.id).parent.isEmpty());
+        check("project keeps its folder", deep.id.equals(again.folderOf("a")));
+        again.deleteFolder(deep.id);
+        check("project moves up to the root", again.folderOf("a").isEmpty());
+        check("prune forgets deleted projects", again.prune(List.of("a")) == 1 && again.peek("b") == null);
+
+        Files.writeString(again.file(), "{ not json", java.nio.charset.StandardCharsets.UTF_8);
+        var broken = dev.manhattan.project.ProjectLibrary.load(tmp, world);
+        check("broken file loads empty", broken.allFolders().isEmpty());
+        try (var st = Files.list(again.file().getParent())) {
+            check("broken file kept aside", st.anyMatch(f -> f.getFileName().toString().startsWith("_library.json.broken-")));
+        }
     }
 
     // ------------------------------------------------------------------ 1. ScopedOverrides

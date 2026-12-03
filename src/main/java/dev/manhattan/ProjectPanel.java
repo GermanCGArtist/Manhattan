@@ -70,7 +70,7 @@ final class ProjectPanel {
     private static final java.util.Set<String> fleetSelectedBots = new java.util.LinkedHashSet<>();
     private static final ImString fleetPoolTag = new ImString("", 64);
     private static final ImInt fleetMaxBots = new ImInt(2);
-    private static final ImInt fleetMaxDist = new ImInt(500);
+    private static final ImInt fleetMaxDist = new ImInt(0);
     private static final ImInt fleetPriority = new ImInt(0);
     private static final ImBoolean fleetRecordReplay = new ImBoolean(false);
     private static final ImInt fleetRecordSegmentMin = new ImInt(10);
@@ -136,20 +136,12 @@ final class ProjectPanel {
                     ? active.name + " (" + active.id + ")"
                     : active.id);
 
-        ImGui.setNextItemWidth(170f * s);
-        if (ImGui.beginCombo("##ProjSelect", preview)) {
-            if (ids.isEmpty()) {
-                ImGui.textDisabled("No saved projects.");
-            } else {
-                for (String id : ids) {
-                    boolean selected = active != null && id.equals(active.id);
-                    if (ImGui.selectable(id + "##projsel_" + id, selected)) {
-                        rt.selectProject(id);
-                        setNotice("Selected project '" + id + "'.", false);
-                    }
-                }
-            }
-            ImGui.endCombo();
+        // Projects are picked in the Job Library (folders, archive, search) instead of a flat dropdown.
+        if (Widgets.button(Widgets.fit(preview, 150f * s) + " ...##ProjSelect", 0, 170f * s)) {
+            JobLibraryWindow.open();
+        }
+        if (ImGui.isItemHovered()) {
+            ImGui.setTooltip("Open the Job Library to pick, organise and archive projects (" + ids.size() + " saved).");
         }
 
         ImGui.sameLine(0f, 6f * s);
@@ -1432,9 +1424,6 @@ final class ProjectPanel {
             if (fleetMaxDist.get() < 0) fleetMaxDist.set(0);
         }
 
-        ImGui.setNextItemWidth(90f * s);
-        ImGui.inputInt("Priority##fleetPrio", fleetPriority);
-        ImGui.sameLine(0f, 12f * s);
         ImInt chunkSizeBox = new ImInt(active.chunkSize > 0 ? active.chunkSize : Config.cfg.chunkSize);
         ImGui.setNextItemWidth(90f * s);
         if (ImGui.inputInt("Chunk Size##fleetChunkSize", chunkSizeBox)) {
@@ -1482,38 +1471,58 @@ final class ProjectPanel {
             ImGui.popStyleColor();
         }
 
-        if (Widgets.button("Submit Project to Fleet##fleetSubmitBtn", 1)) {
-            if (chunks.isEmpty()) {
-                String reason = chunkDiags.isEmpty()
-                        ? "Project produced 0 chunks (enable a task with a valid area or schematic placement first)."
-                        : String.join(" | ", chunkDiags);
-                setNotice("Cannot submit 0 chunks: " + reason, true);
-                return;
-            }
-            dev.manhattan.fleet.FleetProtocol.AssignmentPolicy pol = new dev.manhattan.fleet.FleetProtocol.AssignmentPolicy();
-            pol.mode = fleetAssignMode;
-            pol.explicitBots = new ArrayList<>(fleetSelectedBots);
-            pol.poolTag = fleetPoolTag.get().trim();
-            pol.maxBots = Math.max(1, fleetMaxBots.get());
-            pol.maxDistance = Math.max(0, fleetMaxDist.get());
-            pol.priority = fleetPriority.get();
-
-            net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
-            String dim = (mc != null && mc.level != null)
-                    ? mc.level.dimension().identifier().toString()
-                    : "minecraft:overworld";
-            Project prepared = QueueMod.prepareProjectForFleetSubmit(active);
-            dev.manhattan.fleet.FleetProtocol.RecordingPolicy recPol = new dev.manhattan.fleet.FleetProtocol.RecordingPolicy();
-            recPol.enabled = fleetRecordReplay.get();
-            recPol.segmentSeconds = Math.max(1, Math.min(60, fleetRecordSegmentMin.get())) * 60;
-            if (fc.submitProject(prepared, dim, pol, chunks, recPol)) {
-                int schemCount = prepared != null && prepared.embeddedSchematics != null ? prepared.embeddedSchematics.size() : 0;
-                String schemNote = schemCount > 0 ? ", " + schemCount + " embedded schematic(s)" : "";
-                setNotice("Submitted '" + active.name + "' to Fleet Server (" + chunks.size() + " chunks" + schemNote + ").", false);
-            } else {
-                setNotice(fc.lastNotice(), true);
-            }
+        if (Widgets.button("Add to the end of the fleet queue##fleetSubmitBtn", 1)) {
+            String err = submitToFleet(active);
+            setNotice(err != null ? err : "Queued '" + active.name + "' on the fleet (" + chunks.size() + " chunks).", err != null);
         }
+        if (ImGui.isItemHovered()) ImGui.setTooltip("Bots work the queue from the top; reorder it in the Fleet drawer.");
+    }
+
+    /**
+     * Sends a project to the end of the fleet queue with the assignment set in the Fleet Submit tab (pool, max bots,
+     * range, recording). Used by that tab and by the Job Library. Returns an error, or null.
+     */
+    static String submitToFleet(Project project) {
+        dev.manhattan.fleet.FleetClient fc = dev.manhattan.fleet.FleetClient.instance();
+        if (project == null) return "No project.";
+        if (!fc.isConnected()) return "Not connected to a fleet server.";
+        if (!fc.isEditorAllowed()) return "This client may not edit the fleet (Editor mode and op level 2 needed).";
+        project.ensureInitialized();
+        List<String> chunkDiags = new ArrayList<>();
+        List<dev.manhattan.fleet.FleetProtocol.ChunkSpec> chunks = QueueMod.collectProjectChunkSpecs(project, chunkDiags);
+        if (chunks.isEmpty()) {
+            return "'" + project.name + "' has 0 chunks: " + (chunkDiags.isEmpty()
+                    ? "enable a task with a valid area or schematic placement first."
+                    : String.join(" | ", chunkDiags));
+        }
+        dev.manhattan.fleet.FleetProtocol.AssignmentPolicy pol = new dev.manhattan.fleet.FleetProtocol.AssignmentPolicy();
+        pol.mode = fleetAssignMode;
+        pol.explicitBots = new ArrayList<>(fleetSelectedBots);
+        pol.poolTag = fleetPoolTag.get().trim();
+        pol.maxBots = Math.max(1, fleetMaxBots.get());
+        pol.maxDistance = Math.max(0, fleetMaxDist.get());
+        pol.priority = fleetPriority.get();
+
+        net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+        String dim = (mc != null && mc.level != null)
+                ? mc.level.dimension().identifier().toString()
+                : "minecraft:overworld";
+        Project prepared = QueueMod.prepareProjectForFleetSubmit(project);
+        dev.manhattan.fleet.FleetProtocol.RecordingPolicy recPol = new dev.manhattan.fleet.FleetProtocol.RecordingPolicy();
+        recPol.enabled = fleetRecordReplay.get();
+        recPol.segmentSeconds = Math.max(1, Math.min(60, fleetRecordSegmentMin.get())) * 60;
+        if (!fc.submitProject(prepared, dim, pol, chunks, recPol)) return fc.lastNotice();
+        return null;
+    }
+
+    /** One line on what {@link #submitToFleet} will use, for the Job Library. */
+    static String fleetSubmitSummary() {
+        boolean explicit = fleetAssignMode == dev.manhattan.fleet.FleetProtocol.AssignmentMode.EXPLICIT;
+        if (explicit) return "bots: " + (fleetSelectedBots.isEmpty() ? "(none picked)" : String.join(", ", fleetSelectedBots));
+        String tag = fleetPoolTag.get().trim();
+        return "up to " + Math.max(1, fleetMaxBots.get()) + " bots" + (tag.isEmpty() ? "" : " tagged '" + tag + "'")
+                + (fleetMaxDist.get() > 0 ? ", within " + fleetMaxDist.get() + " blocks" : ", any distance")
+                + (fleetRecordReplay.get() ? ", Flashback recording" : "");
     }
 
     private static void setNotice(String msg, boolean error) {

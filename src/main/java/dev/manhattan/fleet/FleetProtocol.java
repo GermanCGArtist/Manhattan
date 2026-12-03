@@ -75,7 +75,8 @@ public final class FleetProtocol {
         public List<String> explicitBots = new ArrayList<>();
         public String poolTag = "";
         public int maxBots = 2;
-        public int maxDistance = 500;
+        /** 0 = bots come from any distance (the default since 2.23.0 / fleet server 0.3.0). */
+        public int maxDistance = 0;
         public int priority = 0;
         /** AUTO_POOL: bots (name or uuid) allowed on the job even without the pool tag (server 0.2.2+). */
         public List<String> extraBots = new ArrayList<>();
@@ -145,6 +146,12 @@ public final class FleetProtocol {
         public String recordingJobId;
         public String recordingSlotId;
         public int recordingElapsedSec;
+        /** Job an editor pinned this bot to (fleet server 0.3.0+). */
+        public String pinnedJobId;
+        /** What the bot's client says it does right now. */
+        public String step;
+        /** Why the server had no chunk for this bot at its last claim. */
+        public String idleReason;
     }
 
     public static final class RecordingPolicy {
@@ -196,6 +203,15 @@ public final class FleetProtocol {
         public int segmentSeconds;
         public String recordingSessionId;
         public List<ActiveRecorderSummary> activeRecorders = new ArrayList<>();
+        /** 1-based place in the server's queue; 0 from servers before 0.3.0 (then the list order is the order). */
+        public int queueIndex;
+        public boolean waitForPrevious;
+        public int pendingChunks;
+        /** Why no bot works on this job right now. */
+        public String waitingReason;
+        public List<String> pinnedWorkers = new ArrayList<>();
+        public String createdBy;
+        public long createdAtMs;
     }
 
     public static final class PeerClaim {

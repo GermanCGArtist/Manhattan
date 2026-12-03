@@ -325,19 +325,94 @@ public final class GameProjectRuntime implements PriorityScheduler.Env {
             stopQueue("Deleted active project '" + cleanId + "'.");
         }
         boolean deleted = ProjectStore.delete(projectsDir(), world, cleanId);
-        if (deleted) {
-            projectCache.remove(cleanId);
-            ledgerCache.remove(cleanId);
-            if (projectQueue != null) {
-                projectQueue.remove(cleanId);
-            }
-            if (activeProject != null && cleanId.equals(activeProject.id)) {
-                activeProject = null;
-                activeLedger = null;
-                ensureLoaded();
-            }
-        }
+        if (deleted) forgetProject(cleanId);
         return deleted;
+    }
+
+    private void forgetProject(String cleanId) {
+        projectCache.remove(cleanId);
+        ledgerCache.remove(cleanId);
+        if (projectQueue != null) {
+            projectQueue.remove(cleanId);
+        }
+        if (activeProject != null && cleanId.equals(activeProject.id)) {
+            activeProject = null;
+            activeLedger = null;
+            ensureLoaded();
+        }
+    }
+
+    /**
+     * Moves a project file into Liskov's trash (restorable from the Liskov explorer), or deletes it when Liskov is not
+     * running. Returns an error, or null.
+     */
+    public String trashProject(String id) {
+        if (id == null || id.isBlank()) return "no project";
+        ensureLoaded();
+        String world = currentWorld();
+        String cleanId = ProjectStore.sanitizeId(id);
+        Path file = ProjectStore.projectFile(projectsDir(), world, cleanId);
+        if (!java.nio.file.Files.isRegularFile(file)) return "project '" + cleanId + "' has no file";
+        if (!layerScheduler.isRunning() && activeProject != null && cleanId.equals(activeProject.id) && scheduler.isRunning()) {
+            stopQueue("Deleted active project '" + cleanId + "'.");
+        }
+        try {
+            if (dev.liskov.core.LiskovFs.isInitialized()) {
+                new dev.liskov.core.TrashManager(dev.liskov.core.LiskovFs.get().trashDir())
+                        .moveToTrash(file, dev.liskov.core.FileTypeRegistry.MPROJ.id());
+                // the store's own cleanup (_active.txt, layer queue): the file is gone, so this only tidies up
+                ProjectStore.delete(projectsDir(), world, cleanId);
+            } else if (!ProjectStore.delete(projectsDir(), world, cleanId)) {
+                return "could not delete '" + cleanId + "'";
+            }
+        } catch (Exception e) {
+            return "could not delete '" + cleanId + "': " + e.getMessage();
+        }
+        if (cleanId.equals(ProjectStore.activeId(projectsDir(), world))) ProjectStore.setActiveId(projectsDir(), world, null);
+        ProjectQueue q = ProjectStore.loadQueue(projectsDir(), world);
+        if (q.remove(cleanId)) ProjectStore.saveQueue(projectsDir(), world, q);
+        forgetProject(cleanId);
+        return null;
+    }
+
+    /** Copies a project under a new id and name (not selected). Returns the copy, or null. */
+    public Project duplicateProject(String id, String newName) {
+        Project src = loadProjectCached(ProjectStore.sanitizeId(id));
+        if (src == null) return null;
+        Project copy = ProjectStore.GSON.fromJson(ProjectStore.GSON.toJson(src), Project.class);
+        String name = newName == null || newName.isBlank() ? src.name + " copy" : newName.trim();
+        String base = ProjectStore.sanitizeId(name);
+        String cleanId = base;
+        List<String> existing = projectIds();
+        for (int n = 2; existing.contains(cleanId); n++) cleanId = base + "_" + n;
+        copy.id = cleanId;
+        copy.name = name;
+        copy.world = currentWorld();
+        copy.ensureInitialized();
+        ProjectStore.save(projectsDir(), copy);
+        projectCache.put(copy.id, copy);
+        return copy;
+    }
+
+    /** Changes a project's display name (its id and file stay). */
+    public boolean renameProject(String id, String newName) {
+        if (newName == null || newName.isBlank()) return false;
+        Project p = loadProjectCached(ProjectStore.sanitizeId(id));
+        if (p == null) return false;
+        p.name = newName.trim();
+        ProjectStore.save(projectsDir(), p);
+        projectCache.put(p.id, p);
+        return true;
+    }
+
+    /** The folder all worlds' projects live in. */
+    public static Path projectsRoot() {
+        return projectsDir();
+    }
+
+    /** The world (or server) whose projects are listed now. */
+    public static String world() {
+        return currentWorld();
     }
 
     public void saveActive() {

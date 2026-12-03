@@ -44,6 +44,11 @@ import static dev.manhattan.Config.cfg;
  * Edit it on screen (key J, changeable in the controls); start it with Run or /queue run.
  */
 public class QueueMod implements ClientModInitializer {
+    /** Minutes without progress before a fleet chunk is handed back (0 = never); read by FleetWorker. */
+    public static int fleetStallMinutes() {
+        return cfg.fleetStallMinutes;
+    }
+
     static final Runner runner = new Runner();
     static final ChestProcess chest = new ChestProcess();
     static final CraftProcess craft = new CraftProcess();
@@ -74,6 +79,7 @@ public class QueueMod implements ClientModInitializer {
         ImGuiManager.registerLayers();
         JobPresetStore.init();
         JobPresetsWindow.register();
+        JobLibraryWindow.register();
         registerLiskovIntegrations();
         LevelRenderEvents.BEFORE_GIZMOS.register(ctx -> {
             Areas.renderWireframe();
@@ -1004,6 +1010,9 @@ public class QueueMod implements ClientModInitializer {
         dev.liskov.ui.theme.MubWidgets.CommandPalette.register(new dev.liskov.ui.theme.MubWidgets.CommandPalette.Entry(
                 "manhattan.presets.open", "Manhattan: Open Job Presets (G)", "Jp",
                 dev.liskov.core.SemanticColor.MR, JobPresetsWindow::toggle));
+        dev.liskov.ui.theme.MubWidgets.CommandPalette.register(new dev.liskov.ui.theme.MubWidgets.CommandPalette.Entry(
+                "manhattan.library.open", "Manhattan: Open Job Library", "Jl",
+                dev.liskov.core.SemanticColor.MR, JobLibraryWindow::toggle));
         dev.liskov.ui.theme.MubWidgets.CommandPalette.register(new dev.liskov.ui.theme.MubWidgets.CommandPalette.Entry(
                 "manhattan.script.run", "Manhattan: Run Active Script", "Mp",
                 dev.liskov.core.SemanticColor.CTA, DockedPanels::runCurrent));

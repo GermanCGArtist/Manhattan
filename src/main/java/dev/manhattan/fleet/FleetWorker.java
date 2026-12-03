@@ -38,6 +38,12 @@ public final class FleetWorker {
 
     private State state = State.DISABLED;
     private int cooldownTicks;
+    /** Watchdog: the leased chunk the progress below belongs to. */
+    private String watchedChunk;
+    private long progressAtMs;
+    private double anchorX, anchorY, anchorZ;
+    private String lastStep = "";
+    private long stalls;
     private String lastError = "";
     private long starts;
     private long failures;
@@ -70,8 +76,10 @@ public final class FleetWorker {
         }
         if (queueRunning) {
             state = State.WORKING;
+            watchProgress(rt, fc);
             return;
         }
+        watchedChunk = null;
         if (cooldownTicks > 0) {
             state = State.COOLDOWN;
             return;
@@ -176,6 +184,68 @@ public final class FleetWorker {
         GameProjectRuntime rt = GameProjectRuntime.instance();
         if (rt.running()) rt.stopQueue(reason);
         state = State.IDLE;
+    }
+
+    /**
+     * Hands a leased chunk back when the bot makes no progress on it for {@code cfg.fleetStallMinutes}: it has not
+     * moved 3 blocks and the runner's step text has not changed (a bot that waits for a restock that never comes,
+     * stuck in a hole, ...). Its heartbeat would otherwise keep the lease alive forever while nobody works the chunk.
+     * Sleeping counts as progress, so a bot never gives up a chunk because of the night.
+     */
+    private void watchProgress(GameProjectRuntime rt, FleetClient fc) {
+        FleetProtocol.WorkGrant grant = fc.activeGrant();
+        net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+        if (grant == null || grant.idle || grant.chunkKey == null || mc.player == null) {
+            watchedChunk = null;
+            return;
+        }
+        long now = System.currentTimeMillis();
+        String key = grant.jobId + "|" + grant.chunkKey + "#" + grant.leaseEpoch;
+        String step = dev.midtown.api.RuntimeBus.currentStep();
+        step = step == null ? "" : step;
+        var p = mc.player;
+        boolean moved = Math.abs(p.getX() - anchorX) + Math.abs(p.getY() - anchorY) + Math.abs(p.getZ() - anchorZ) >= 3.0;
+        if (!key.equals(watchedChunk) || moved || !step.equals(lastStep) || p.isSleeping()) {
+            watchedChunk = key;
+            progressAtMs = now;
+            anchorX = p.getX();
+            anchorY = p.getY();
+            anchorZ = p.getZ();
+            lastStep = step;
+            return;
+        }
+        int minutes = dev.manhattan.QueueMod.fleetStallMinutes();
+        if (minutes <= 0 || now - progressAtMs < minutes * 60_000L) return;
+        stalls++;
+        String reason = "no progress for " + minutes + " min" + (step.isBlank() ? "" : " (" + step + ")");
+        lastError = reason;
+        LOG.warn("[Fleet] Handing {} back: {}", grant.chunkKey, reason);
+        watchedChunk = null;
+        // report first: that clears the lease, so the run's own end does not report the chunk a second time
+        fc.reportChunk(grant.jobId, grant.chunkKey, dev.manhattan.fleet.wire.FleetWire.OUTCOME_DEFERRED, reason, false);
+        rt.stopQueue("Fleet: " + reason);
+        cooldownTicks = FAILURE_COOLDOWN_TICKS;
+        state = State.COOLDOWN;
+    }
+
+    public long stalls() {
+        return stalls;
+    }
+
+    /** What this bot does right now, for the fleet roster (sent with every heartbeat). */
+    public String stepForHeartbeat() {
+        net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+        if (mc.player != null && mc.player.isSleeping()) return "sleeping";
+        return switch (state) {
+            case DISABLED -> FleetClient.instance().isSafetyHalted() ? "halted: " + FleetClient.instance().safetyHaltReason() : "";
+            case IDLE -> "waiting for work";
+            case STARTING -> "starting the leased project";
+            case COOLDOWN -> "cooling down" + (lastError.isBlank() ? "" : ": " + lastError);
+            case WORKING -> {
+                String step = dev.midtown.api.RuntimeBus.currentStep();
+                yield step == null || step.isBlank() ? "working" : step;
+            }
+        };
     }
 
     /** Short status for the Fleet panel. */

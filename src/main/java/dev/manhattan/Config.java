@@ -74,6 +74,8 @@ final class Config {
     /** Fleet multi-bot client mode ("LOCAL", "EDITOR", "WORKER", "BOTH") and worker pool tags. */
     public String fleetMode = "LOCAL";
     public List<String> fleetTags = new ArrayList<>();
+    /** A fleet worker hands its chunk back after this many minutes without progress (0 = never). */
+    public int fleetStallMinutes = 10;
 
     /** Spatial chunking settings for large area/schematic tasks. */
     public boolean chunkEnabled = true;

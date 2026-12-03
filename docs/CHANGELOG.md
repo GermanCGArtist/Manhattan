@@ -2,6 +2,27 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## 2.23.0 – The fleet queue runs in order; Job Library (2026-12-03)
+Needs manhattan-fleet-server 0.3.0 for the queue changes (older servers still work, without order and pins).
+- Fixed: the fleet queue did not run in order. A bot kept going back to the last job it worked on, and jobs were
+  sorted by a hidden priority. Now the top job takes the bots it can use and the rest go to the next one; when a
+  chunk is done the bot takes the topmost job that has work for it.
+- Fixed: assigning a bot to a job did not last. After its next death or reconnect the bot went back to its old
+  job. **Assign** now pins the bot to the job until the job is finished, cancelled or cleared, or you unpin it, and
+  a pinned bot ignores queue order, range, tags and max bots.
+- Fixed: jobs far from the bots got no bot and showed no reason (a hidden 500-block range). The range now defaults
+  to any distance and can be set per job; a job no bot works on says why.
+- Fixed: a bot that stood still on a chunk (no gear, stuck) held the chunk for good. It now hands the chunk back
+  after 10 minutes without progress (Settings tab, 0 = never).
+- New Fleet panel: Queue, Workers and Settings tabs. Jobs are cards you drag to reorder, with ^ / v, pause,
+  assign a bot, max bots, range, "Start only after the jobs above", recording and cancel. Every bot shows what it is
+  doing or why it is idle, and whether it is assigned. Finished jobs fold away under "Finished".
+- New: **Job Library** in place of the project dropdown: nested coloured folders with drag and drop, an Archive,
+  search, notes, stars, duplicate, rename, delete to the Liskov trash, and queueing one or many projects on the
+  fleet. Also in Ctrl+P ("Manhattan: Open Job Library") and the Fleet panel.
+- The Priority field is gone: the place in the queue decides. "Submit to fleet" is now "Add to the end of the fleet
+  queue".
+
 ## 2.22.1 – Crafting counts the supply chests it just looked into (2026-12-02)
 - Fixed: on a server with the fleet, a Crafting job said "Out of ingredients" with full supply chests. The stock
   count was capped at the fleet's own record of each chest, which can be older than what the bot just saw (a chest

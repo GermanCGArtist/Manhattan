@@ -13,31 +13,77 @@ Manhattan stays a solo bot and nothing here applies.
    - **Worker** claims chunks and works on them, also while no editor is online;
    - **Editor** submits and steers jobs (needs op level 2, or an entry in `editors` of `config/manhattan-fleet.json`);
    - **Editor + Worker** does both; **Local** ignores the fleet.
-3. As editor, open a project, set the assignment (explicit bots, or a pool tag with *max bots* and *max distance*)
-   and press **Submit Project to Fleet**. The project is cut into chunks (16 x 16 by default, embedded in the job
-   so every worker cuts the same way) and the workers start at once.
+3. As editor, open the **Job Library** (the project button in the workspace's top bar, the JOB LIBRARY button in the
+   Fleet panel, or "Manhattan: Open Job Library" in Ctrl+P) and press **Queue on fleet** on a project, or check
+   several and queue them at once. Each goes to the end of the queue. The project is cut into chunks (16 x 16 by
+   default, embedded in the job so every worker cuts the same way) and the workers start at once.
 
 The Fleet panel shows what each worker does, the chunks on the map, and on a worker how many reports are still
 waiting for the server.
 
-## Adding and removing workers while a job runs
+## The queue (fleet server 0.3.0+, Manhattan 2.23.0+)
 
-The queue scales on the fly; nothing has to be resubmitted (needs fleet server 0.2.2+ and Manhattan 2.16.9+).
+Jobs run **in order, top first**. The top job takes every bot it can use (up to its *max bots*, and only as long
+as it has a free chunk for that bot); the bots left over go to the next job, and so on. When a chunk is done the bot
+asks again and gets the topmost job that has work for it, so the queue moves down on its own as jobs finish.
 
-- **New bots join by themselves.** A bot that connects in Worker mode picks up chunks of every job it is allowed
-  on, as long as the job has room (pool jobs: fewer than *max bots* working on it).
-- **Max bots `-` / `+`** under a pool job in the Server Job Queue changes how many bots may work on it at once.
-  Raising it lets waiting bots start at once. Lowering it is graceful: the extra bots finish the chunk they are on
-  and then get no new one from that job.
-- **Add worker...** puts a bot on the job: explicit jobs add it to their list; pool jobs let it in even without the
-  pool tag and raise *max bots* when the pool is full. A held bot is released. A bot busy on another job finishes
-  its chunk there first.
-- **Remove worker...** takes a bot off the job at once: its chunk goes back to the queue for the others and it gets
-  no more chunks of that job (it stays free for other jobs).
-- Per bot in the roster: **Stop / Hold** takes a bot off all work until **Resume**; **Assign to job...** moves it.
+- **Reorder** by dragging a job by its `#n` handle onto another job, or with `^` / `v` and *Move to top / bottom*
+  in the job's `...` menu. New jobs go to the end.
+- **Start only after the jobs above** (in `...`) makes a job wait until every job above it is finished, for steps
+  that need the one before (clear the area, then build).
+- **Pause** keeps a job in its place; its bots move on to the next job.
+- **Range** (in `...`): the farthest a bot may be from the job to get a chunk. 0, the default, means any distance.
+  Older jobs had a hidden 500-block limit, which kept far bots off them without saying so.
+- A job no bot works on says why, for example `waiting for a free bot: 3 busy on jobs above`,
+  `waits until job_168 (and every job above) is finished` or `manhat_02: too far (812 > 500 blocks)`.
 
-Server admins can do the same from the console: `/fleet workers`, `/fleet scale <jobId> <maxBots>`,
-`/fleet add <jobId> <bot>`, `/fleet remove <jobId> <bot>`, `/fleet hold <bot>`, `/fleet unhold <bot>`.
+### Assigning a bot
+
+**Assign bot...** on a job (or the job picker on a bot in the Workers tab) pins the bot to that job. A pinned bot
+works only on that job, whatever its place in the queue, its range, tags or *max bots*, and stays on it through
+deaths, reconnects and server restarts. The pin ends when the job is finished, cancelled or cleared, or when you
+pick **Queue (top job first)** for the bot again. Pinned bots show as *(assigned)* on the job and **ASSIGNED** on
+the bot. A bot busy on another job finishes its chunk there first.
+
+Before 0.3.0 assigning only moved the bot once: after its next death or reconnect it went back to its old job,
+which is why an assigned bot could look like it ignored the assignment.
+
+### Why a bot is idle
+
+Every bot in the Workers tab shows what it is doing (`Doing: ...`) or why it is idle (`Why idle: ...`), for
+example `pinned to job_170, which is paused` or `job_169: needs pool tag 'mine'; job_170: no chunk left to
+hand out`.
+
+A bot that makes no progress on a chunk (it moved less than 3 blocks and its step did not change) for
+**Hand a chunk back after N min** (Settings tab, default 10, 0 = never) gives the chunk back to the queue so
+another bot can take it. Sleeping counts as progress.
+
+### Changing workers while a job runs
+
+- **Max bots `-` / `+`** changes how many bots may work on a pool job at once. Lowering it is graceful: the extra
+  bots finish the chunk they are on first. Assigned bots do not count against it.
+- **Take a bot off this job** (in `...`) takes a bot off at once: its chunk goes back to the queue and its pin ends.
+- **Hold / Resume** per bot takes it off all work until resumed; **Release chunk** hands its current chunk back.
+
+Server admins can do the same from the console: `/fleet queue`, `/fleet move <jobId> <up|down|top|bottom>`,
+`/fleet pin <bot> <jobId>`, `/fleet unpin <bot>`, `/fleet workers` (with pins and idle reasons),
+`/fleet scale <jobId> <maxBots>`, `/fleet add <jobId> <bot>`, `/fleet remove <jobId> <bot>`,
+`/fleet hold <bot>`, `/fleet unhold <bot>`.
+
+## The Job Library
+
+The Job Library is a file manager for the world's projects, opened instead of the old project dropdown:
+
+- **Folders** on the left, nested, with colours. Drag projects (or all checked ones) onto a folder to move them,
+  drag a folder onto another to nest it. Right-click a folder to rename, colour, archive what is inside or delete
+  it (its projects move up, nothing is lost).
+- **Archive**: archived projects leave every list but the Archive (drag onto *Archive*, or ARCHIVE / RESTORE).
+- **Search** looks through all names, ids and notes.
+- Per project: open in the workspace (double-click), queue on the fleet, duplicate, star (keeps it on top),
+  rename, a note, and delete. Deleted projects go to the Liskov trash (F8) and can be restored there.
+- The Fleet column shows where a project is in the queue (`#2 in queue · 4/11`) or when it was last queued.
+
+The organisation is kept in `_library.json` next to the project files; the project files stay where they are.
 
 ## When chunks fail
 

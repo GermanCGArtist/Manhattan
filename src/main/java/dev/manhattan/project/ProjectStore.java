@@ -27,7 +27,7 @@ import java.util.regex.Pattern;
  * Pure Java + Gson (no Minecraft imports).
  */
 public final class ProjectStore {
-    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+    static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final String ACTIVE_FILE = "_active.txt";
     private static final String QUEUE_FILE = "_queue.json";
     private static final String JSON_EXT = ".json";
