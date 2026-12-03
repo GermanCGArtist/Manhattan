@@ -28,12 +28,15 @@ public final class HarlemConfig {
     /** In auto, the road must save this share of the cost (0.15 = 15 %). */
     public double minSaving = 0.15;
     /** Cost per block of open ground, against 1.0 for a perfect road. */
-    public double offroadFactor = 1.6;
+    public double offroadFactor = 2.5;
     public double autobahnFactor = 0.55;
     public double bundesFactor = 0.70;
     public double strasseFactor = 0.85;
     /** Show the roads in the world. */
     public boolean showRoads = true;
+
+    /** 0 for files written before 2.24.1. */
+    public int schema;
 
     private transient Path file;
 
@@ -45,6 +48,8 @@ public final class HarlemConfig {
         }
         if (c == null) c = new HarlemConfig();
         c.file = file;
+        if (c.schema < 2 && c.offroadFactor == 1.6) c.offroadFactor = 2.5; // the old default: roads were too rarely worth it
+        c.schema = 2;
         c.mode = HarlemRouter.Mode.parse(c.mode).name().toLowerCase(Locale.ROOT);
         return c;
     }

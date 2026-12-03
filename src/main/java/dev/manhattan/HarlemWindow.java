@@ -328,6 +328,9 @@ public final class HarlemWindow implements UiLayer {
         ImGui.popFont();
         UiTheme.textColored(UiTheme.DIM, Math.round(road.length()) + " blocks, " + road.carriageways.size()
                 + (road.carriageways.size() == 1 ? " carriageway" : " carriageways") + ", " + road.access.size() + " access points");
+        if (road.access.isEmpty() && road.roadClass != RoadDb.RoadClass.STRASSE) {
+            UiTheme.textColored(UiTheme.WARN, "Only its two ends lead on and off. Add access points (select a vertex, ACCESS HERE) for more.");
+        }
 
         ImGui.setNextItemWidth(90f * s);
         ImGui.inputText("##harlem_name", nameBuf);
@@ -554,6 +557,13 @@ public final class HarlemWindow implements UiLayer {
         if (best == null) {
             say("No vertex of another road within 4 blocks: put one at the crossing first.", true);
             return;
+        }
+        RoadDb.Ref mine = new RoadDb.Ref(cw.id, vi);
+        for (RoadDb.Junction old : Harlem.db().junctions) {
+            if (old.members.contains(mine) && old.members.contains(best)) {
+                say("These two roads are already joined here.", true);
+                return;
+            }
         }
         RoadDb.Junction j = new RoadDb.Junction();
         j.id = RoadDb.newId("j");

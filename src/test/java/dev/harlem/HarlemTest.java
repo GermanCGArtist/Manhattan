@@ -34,6 +34,9 @@ public final class HarlemTest {
         testJunctionTurn();
         testNeverAndClassFilter();
         testAlwaysTakesRoadEvenIfDearer();
+        testRoadEndsAreAccess();
+        testDuplicateJunctionDropped();
+        testTouchingRoadsConnect();
         testRecorderSimplifies();
         testRecorderBuildsAccessPoints();
         System.out.println("HarlemTest summary: " + passes + " passed, " + fails + " failed.");
@@ -179,6 +182,92 @@ public final class HarlemTest {
         RoutePlan p = new HarlemRouter(db).route(new P(0, 64, -5), new P(1005, 64, 1000), auto());
         long rides = p.legs().stream().filter(l -> l instanceof RoutePlan.Ride).count();
         check("junction: turns from B1 onto B2", p.useRoad() && rides == 2);
+    }
+
+    private static void testRoadEndsAreAccess() {
+        // B1 without any access point, x 0 → 1000, two-way. Its ends lead on and off.
+        RoadDb db = new RoadDb();
+        Road b1 = RoadDb.newRoad("B1", RoadClass.BUNDESSTRASSE);
+        Carriageway c = b1.carriageways.get(0);
+        c.vertices.addAll(List.of(new P(0, 64, 0), new P(500, 64, 0), new P(1000, 64, 0)));
+        c.normalize();
+        db.roads.add(b1);
+        db.normalize();
+        HarlemRouter r = new HarlemRouter(db);
+        RoutePlan p = r.route(new P(-80, 64, 0), new P(1080, 64, 0), auto());
+        check("ends: a road without access points is used", p.useRoad());
+        check("ends: two-way, also backwards", r.route(new P(1080, 64, 0), new P(-80, 64, 0), auto()).useRoad());
+        RoutePlan mid = r.route(new P(500, 64, 300), new P(1080, 64, 0), auto());
+        RoutePlan.Ride ride = firstRide(mid);
+        check("ends: no getting on in the middle of a B", ride == null || ride.points().get(0).x() == 0 || ride.points().get(0).x() == 1000);
+        // A detour of about 1.7 times the straight distance is still worth it with the default off-road cost.
+        RoadDb bow = new RoadDb();
+        Road b2 = RoadDb.newRoad("B2", RoadClass.BUNDESSTRASSE);
+        Carriageway c2 = b2.carriageways.get(0);
+        c2.vertices.addAll(List.of(new P(0, 64, 0), new P(500, 64, 700), new P(1000, 64, 0)));
+        c2.normalize();
+        bow.roads.add(b2);
+        bow.normalize();
+        check("ends: a long bow beats swimming straight", new HarlemRouter(bow).route(new P(0, 64, -20), new P(1000, 64, -20), auto()).useRoad());
+        // A one-way Autobahn carriageway without ramps: on at its start, off at its end only.
+        RoadDb a = new RoadDb();
+        Road a1 = RoadDb.newRoad("A1", RoadClass.AUTOBAHN);
+        Carriageway e = a1.carriageways.get(0);
+        e.vertices.addAll(List.of(new P(0, 64, 0), new P(1000, 64, 0)));
+        e.normalize();
+        a.roads.add(a1);
+        a.normalize();
+        HarlemRouter ra = new HarlemRouter(a);
+        check("ends: one-way rides its direction", ra.route(new P(-20, 64, 0), new P(1020, 64, 0), auto()).useRoad());
+        check("ends: one-way is not ridden backwards", !ra.route(new P(1020, 64, 0), new P(-20, 64, 0), auto()).useRoad());
+    }
+
+    /** B2 is one long straight piece; a Strasse starts on it halfway, with no vertex of B2 there. */
+    private static void testTouchingRoadsConnect() {
+        RoadDb db = new RoadDb();
+        Road b2 = RoadDb.newRoad("B2", RoadClass.BUNDESSTRASSE);
+        Carriageway cb = b2.carriageways.get(0);
+        cb.vertices.addAll(List.of(new P(1802, 75, 1278), new P(358, 75, 1278)));
+        cb.normalize();
+        b2.access.add(ap(cb, 0, AccessKind.BOTH));
+        b2.access.add(ap(cb, 1, AccessKind.BOTH));
+        Road s1 = RoadDb.newRoad("S1", RoadClass.STRASSE);
+        Carriageway cs = s1.carriageways.get(0);
+        cs.vertices.addAll(List.of(new P(1411, 75, 1278), new P(1411, 74, 1225), new P(1411, 71, 1163)));
+        cs.normalize();
+        db.roads.add(b2);
+        db.roads.add(s1);
+        db.normalize();
+        HarlemRouter r = new HarlemRouter(db);
+        RoutePlan p = r.route(new P(1872, 74, 1214), new P(1424, 66, 1137), auto());
+        List<String> roads = new ArrayList<>();
+        for (RoutePlan.Leg l : p.legs()) if (l instanceof RoutePlan.Ride ride) roads.add(ride.roadName());
+        check("touch: B2 then the Strasse that starts on it", p.useRoad() && roads.equals(List.of("B2", "S1")));
+        RoutePlan.Ride first = firstRide(p);
+        check("touch: leaves B2 where the Strasse starts", first != null && first.points().get(first.points().size() - 1).x() == 1411);
+        RoutePlan back = r.route(new P(1424, 66, 1137), new P(1872, 74, 1214), auto());
+        check("touch: and back", back.useRoad());
+        // The same Strasse 5 blocks higher (on a bridge) does not touch B2.
+        for (int i = 0; i < cs.vertices.size(); i++) {
+            P v = cs.vertices.get(i);
+            cs.vertices.set(i, new P(v.x(), v.y() + 5, v.z()));
+        }
+        RoutePlan high = new HarlemRouter(db).route(new P(1872, 74, 1214), new P(1424, 66, 1137), auto());
+        long rides = high.legs().stream().filter(l -> l instanceof RoutePlan.Ride).count();
+        check("touch: a bridge above is not a crossing", rides <= 1);
+    }
+
+    private static void testDuplicateJunctionDropped() {
+        RoadDb db = new RoadDb();
+        for (String id : List.of("j-1", "j-2")) {
+            Junction j = new Junction();
+            j.id = id;
+            j.members.add(new Ref("x/0", 1));
+            j.members.add(new Ref("y/0", 0));
+            db.junctions.add(j);
+        }
+        db.normalize();
+        check("duplicate junction dropped", db.junctions.size() == 1 && db.junctions.get(0).id.equals("j-1"));
     }
 
     private static void testNeverAndClassFilter() {

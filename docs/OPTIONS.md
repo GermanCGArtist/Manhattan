@@ -100,7 +100,7 @@ The want-list and work items are set with `want()` and `work_item()` (or `/survi
 | `roads.minTripLength` | 128 | in auto, shorter trips walk straight |
 | `roads.maxApproach` | 256 | entries and exits farther than this from the start or goal are ignored |
 | `roads.minSaving` | 0.15 | in auto, the road route must be this much cheaper (0.15 = 15 %) |
-| `roads.offroadFactor` | 1.6 | cost per block of open ground |
+| `roads.offroadFactor` | 2.5 | cost per block of open ground |
 | `roads.autobahnFactor` / `roads.bundesFactor` / `roads.strasseFactor` | 0.55 / 0.70 / 0.85 | cost per block on each class |
 | `roads.showRoads` | true | draw roads in the world |
 

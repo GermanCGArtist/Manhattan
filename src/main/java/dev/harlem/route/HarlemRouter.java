@@ -54,7 +54,7 @@ public final class HarlemRouter {
     /** How to decide; one per query (the job's option plus the editor's factors). */
     public static final class Settings {
         public Mode mode = Mode.AUTO;
-        public double offroadFactor = 1.6;
+        public double offroadFactor = 2.5;
         public double autobahnFactor = RoadClass.AUTOBAHN.defaultFactor;
         public double bundesFactor = RoadClass.BUNDESSTRASSE.defaultFactor;
         public double strasseFactor = RoadClass.STRASSE.defaultFactor;
@@ -129,6 +129,14 @@ public final class HarlemRouter {
         return cw + "#" + idx;
     }
 
+    /** Roads closer than this (blocks, sideways) where one's vertex meets the other connect by themselves. */
+    static final double TOUCH = 2.0;
+    /** ... and at most this far apart in height (a bridge over a road is not a crossing). */
+    static final double TOUCH_Y = 2.0;
+
+    /** Where a vertex of another road meets a segment between its vertices: the segment is split there. */
+    private record Split(int segment, double t, P pos, int otherNode) {}
+
     private void build() {
         for (Road r : db.roads) {
             for (Carriageway c : r.carriageways) {
@@ -139,16 +147,41 @@ public final class HarlemRouter {
                 }
             }
         }
+        Map<String, List<Split>> splits = touches();
         for (Road r : db.roads) {
             if (!r.status.routable()) continue;
             for (Carriageway c : r.carriageways) {
+                List<Split> cs = splits.getOrDefault(c.id, List.of());
                 for (int i = 0; i + 1 < c.vertices.size() && i < c.segments.size(); i++) {
                     Segment s = c.segments.get(i);
                     if (!s.status.routable()) continue;
-                    int a = nodeIndex.get(key(c.id, i)), b = nodeIndex.get(key(c.id, i + 1));
-                    double len = c.vertices.get(i).dist(c.vertices.get(i + 1));
-                    adj.get(a).add(new Edge(b, Kind.RIDE, len, r, c.id, i, s.width, s.headroom, null, null));
-                    if (!c.oneWay) adj.get(b).add(new Edge(a, Kind.RIDE, len, r, c.id, i, s.width, s.headroom, null, null));
+                    // The segment's own run, through the points where another road meets it.
+                    int seg = i;
+                    List<Split> on = new ArrayList<>();
+                    for (Split sp : cs) if (sp.segment == seg) on.add(sp);
+                    on.sort(Comparator.comparingDouble(Split::t));
+                    int prev = nodeIndex.get(key(c.id, i));
+                    P prevPos = c.vertices.get(i);
+                    for (int k = 0; k <= on.size(); k++) {
+                        int b;
+                        P bPos;
+                        if (k < on.size()) {
+                            b = nodes.size();
+                            bPos = on.get(k).pos;
+                            nodes.add(new Node(bPos, r, c, -1));
+                            adj.add(new ArrayList<>());
+                            connect(b, on.get(k).otherNode);
+                            connect(on.get(k).otherNode, b);
+                        } else {
+                            b = nodeIndex.get(key(c.id, i + 1));
+                            bPos = c.vertices.get(i + 1);
+                        }
+                        double len = prevPos.dist(bPos);
+                        adj.get(prev).add(new Edge(b, Kind.RIDE, len, r, c.id, i, s.width, s.headroom, null, null));
+                        if (!c.oneWay) adj.get(b).add(new Edge(prev, Kind.RIDE, len, r, c.id, i, s.width, s.headroom, null, null));
+                        prev = b;
+                        prevPos = bPos;
+                    }
                 }
             }
         }
@@ -184,6 +217,64 @@ public final class HarlemRouter {
         }
     }
 
+    /**
+     * Roads that touch connect without a junction: a vertex of one lying on (or next to) the other, at the same
+     * height, is a crossing both ways. Autobahns never connect this way (only through links), so a bridge or a
+     * road under an Autobahn stays apart. Returns the segment splits; vertex-to-vertex touches are joined here.
+     */
+    private Map<String, List<Split>> touches() {
+        Map<String, List<Split>> splits = new HashMap<>();
+        java.util.Set<String> joined = new java.util.HashSet<>();
+        for (Road ra : db.roads) {
+            if (ra.roadClass == RoadClass.AUTOBAHN) continue;
+            for (Carriageway ca : ra.carriageways) {
+                for (int vi = 0; vi < ca.vertices.size(); vi++) {
+                    P v = ca.vertices.get(vi);
+                    int vn = nodeIndex.get(key(ca.id, vi));
+                    for (Road rb : db.roads) {
+                        if (rb == ra || rb.roadClass == RoadClass.AUTOBAHN || !rb.dimension.equals(ra.dimension)) continue;
+                        for (Carriageway cb : rb.carriageways) {
+                            for (int i = 0; i + 1 < cb.vertices.size(); i++) {
+                                P a = cb.vertices.get(i), b = cb.vertices.get(i + 1);
+                                double dx = b.x() - a.x(), dz = b.z() - a.z();
+                                double l2 = dx * dx + dz * dz;
+                                double t = l2 == 0 ? 0 : Math.max(0, Math.min(1, ((v.x() - a.x()) * dx + (v.z() - a.z()) * dz) / l2));
+                                double px = a.x() + t * dx, pz = a.z() + t * dz, py = a.y() + t * (b.y() - a.y());
+                                if (Math.hypot(v.x() - px, v.z() - pz) > TOUCH || Math.abs(v.y() - py) > TOUCH_Y) continue;
+                                double len = Math.sqrt(l2);
+                                int other;
+                                if (t * len <= 1.5) other = nodeIndex.get(key(cb.id, i));
+                                else if ((1 - t) * len <= 1.5) other = nodeIndex.get(key(cb.id, i + 1));
+                                else {
+                                    // Split points are made later; one per (vertex, segment).
+                                    String k = vn + ">" + cb.id + "#s" + i;
+                                    if (joined.add(k)) {
+                                        P at = new P((int) Math.round(px), (int) Math.round(py), (int) Math.round(pz));
+                                        splits.computeIfAbsent(cb.id, x -> new ArrayList<>()).add(new Split(i, t, at, vn));
+                                    }
+                                    continue;
+                                }
+                                String k = Math.min(vn, other) + "-" + Math.max(vn, other);
+                                if (vn != other && joined.add(k)) {
+                                    connect(vn, other);
+                                    connect(other, vn);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return splits;
+    }
+
+    /** A crossing from node {@code a} onto node {@code b}'s road (only between open roads). */
+    private void connect(int a, int b) {
+        Node na = nodes.get(a), nb = nodes.get(b);
+        if (!na.road.status.routable() || !nb.road.status.routable()) return;
+        adj.get(a).add(new Edge(b, Kind.JUNCTION, na.pos.dist(nb.pos), nb.road, "touch", -1, 3, 3, null, null));
+    }
+
     private Link link(String id) {
         for (Link l : db.links) if (l.id.equals(id)) return l;
         return null;
@@ -204,10 +295,14 @@ public final class HarlemRouter {
         }
         if (nodes.isEmpty()) return RoutePlan.direct(Double.POSITIVE_INFINITY, directCost, "no roads");
 
-        List<Cand> entries = candidates(start, s, true);
-        List<Cand> exits = candidates(goal, s, false);
-        if (entries.isEmpty()) return RoutePlan.direct(Double.POSITIVE_INFINITY, directCost, "no road entry within " + s.maxApproach + " blocks");
-        if (exits.isEmpty()) return RoutePlan.direct(Double.POSITIVE_INFINITY, directCost, "no road exit within " + s.maxApproach + " blocks of the goal");
+        List<Cand> entries = candidates(start, s, true, s.maxApproach);
+        List<Cand> exits = candidates(goal, s, false, s.maxApproach);
+        if (entries.isEmpty()) {
+            return RoutePlan.direct(Double.POSITIVE_INFINITY, directCost, "no road entry within " + s.maxApproach + " blocks" + nearest(start, s, true));
+        }
+        if (exits.isEmpty()) {
+            return RoutePlan.direct(Double.POSITIVE_INFINITY, directCost, "no road exit within " + s.maxApproach + " blocks of the goal" + nearest(goal, s, false));
+        }
 
         // Virtual nodes after the graph's own: start, goal, then one per projection onto a Straße.
         int n = nodes.size();
@@ -357,14 +452,35 @@ public final class HarlemRouter {
     }
 
     private boolean exitAt(Node node) {
+        if (endAccess(node.cw, node.index, false)) return true;
         for (AccessPoint a : node.road.access) {
             if (a.carriageway.equals(node.cw.id) && a.vertex == node.index && a.kind.exit()) return true;
         }
         return false;
     }
 
+    /**
+     * The ends of every road are places to get on and off without an access point: the first vertex is an entry
+     * and the last an exit (both ends both ways on a two-way carriageway). A road always leads somewhere.
+     */
+    static boolean endAccess(Carriageway c, int idx, boolean entry) {
+        int last = c.vertices.size() - 1;
+        if (last < 1) return false;
+        if (entry) return idx == 0 || (!c.oneWay && idx == last);
+        return idx == last || (!c.oneWay && idx == 0);
+    }
+
+    /** " (nearest: B2, 312 blocks away)" for the reason text, or "" without any road. */
+    private String nearest(P p, Settings s, boolean entry) {
+        Cand best = null;
+        for (Cand c : candidates(p, s, entry, Double.MAX_VALUE)) if (best == null || c.walk < best.walk) best = c;
+        if (best == null) return " (no usable road at all: check the road classes allowed and the road status)";
+        Road r = db.roadOf(best.cw.id);
+        return " (nearest: " + (r == null ? "?" : r.name) + ", " + Math.round(best.walk) + " blocks away; option roads.maxApproach)";
+    }
+
     /** Entries near {@code p} (or exits, for {@code entry} false): nearest few per carriageway. */
-    private List<Cand> candidates(P p, Settings s, boolean entry) {
+    private List<Cand> candidates(P p, Settings s, boolean entry, double limit) {
         Map<String, List<Cand>> perCw = new HashMap<>();
         for (Road r : db.roads) {
             if (!r.status.routable() || !s.allows(r.roadClass) || !s.dimension.equals(r.dimension)) continue;
@@ -374,10 +490,24 @@ public final class HarlemRouter {
                 if (c == null || a.vertex >= c.vertices.size()) continue;
                 P at = a.pos != null ? a.pos : c.vertices.get(a.vertex);
                 double walk = p.dist(at);
-                if (walk > s.maxApproach) continue;
+                if (walk > limit) continue;
                 int node = nodeIndex.get(key(c.id, a.vertex));
                 perCw.computeIfAbsent(c.id, k -> new ArrayList<>())
                         .add(new Cand(node, walk, at, a.pos, c, -1, 0, null));
+            }
+            for (Carriageway c : r.carriageways) {
+                int last = c.vertices.size() - 1;
+                for (int idx : last > 0 ? new int[]{0, last} : new int[0]) {
+                    if (!endAccess(c, idx, entry)) continue;
+                    boolean explicit = false;
+                    for (AccessPoint a : r.access) if (a.carriageway.equals(c.id) && a.vertex == idx) explicit = true;
+                    if (explicit) continue;
+                    P at = c.vertices.get(idx);
+                    double walk = p.dist(at);
+                    if (walk > limit) continue;
+                    perCw.computeIfAbsent(c.id, k -> new ArrayList<>())
+                            .add(new Cand(nodeIndex.get(key(c.id, idx)), walk, at, null, c, -1, 0, null));
+                }
             }
             if (r.roadClass != RoadClass.STRASSE) continue;
             for (Carriageway c : r.carriageways) {
@@ -388,7 +518,7 @@ public final class HarlemRouter {
                     double t = project(p, a, b);
                     P q = lerp(a, b, t);
                     double walk = p.dist(q);
-                    if (walk > s.maxApproach) continue;
+                    if (walk > limit) continue;
                     if (best == null || walk < best.walk) best = new Cand(-1, walk, q, null, c, i, t, q);
                 }
                 if (best != null) perCw.computeIfAbsent(c.id, k -> new ArrayList<>()).add(best);

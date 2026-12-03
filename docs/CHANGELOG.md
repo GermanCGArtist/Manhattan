@@ -2,6 +2,19 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## 2.24.1 – Harlem prefers roads (2026-12-04)
+- Roads that touch now connect by themselves: where a vertex of one road lies on another (within 2 blocks, same
+  height), bots may turn, also partway along a long straight piece. Autobahns still connect only through links.
+  Before, a Strasse that started on a Bundesstrasse between two of its vertices was not connected, and a trip that
+  needed both walked straight.
+- The ends of every road are now a way on and off. Before, an Autobahn or Bundesstrasse without access points
+  could not be used at all, and bots walked (or swam) straight.
+- Open ground costs 2.5 per block instead of 1.6 (`roads.offroadFactor`), so bots take a road much more often.
+  A saved `harlem.json` that still has the old 1.6 is moved to 2.5.
+- "Walks straight" messages name the nearest road and how far away it is.
+- The editor warns about an Autobahn or Bundesstrasse without access points, and does not join the same two roads
+  twice at one spot (duplicate junctions in a saved database are dropped).
+
 ## 2.24.0 – Harlem: bots travel on roads (2026-12-03)
 Needs manhattan-fleet-server 0.4.0 to share roads across the fleet (without it, roads are kept per client).
 - New: **Harlem**, the road engine ([HARLEM.md](HARLEM.md)). Named roads in three classes:

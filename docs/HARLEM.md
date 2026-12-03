@@ -12,7 +12,17 @@ still makes every step. Harlem only decides which roads to take, and it never se
 | **Bundesstrasse** (B) | at its access points (BOTH, or ON/OFF) and at-grade junctions with other roads | 0.70 | no breaking, no placing, no fighting |
 | **Strasse** (S) | anywhere: a bot joins at the point nearest to it and leaves at the point nearest to its goal | 0.85 | no breaking, no placing, fighting allowed |
 
-Open ground costs 1.6 per block (straight-line distance). A trip takes a road when the road route is at least 15 %
+**Roads that touch connect by themselves.** Where a vertex of one road lies on another road (within 2 blocks
+sideways and 2 in height), bots may turn there, also partway along a long straight piece: a Strasse that starts on
+a Bundesstrasse is joined to it without a junction. A road crossing above on a bridge does not touch. Autobahns
+never connect this way, only through links. Where two roads cross without a vertex at the crossing, add one there
+(or a junction).
+
+**Road ends** are always a way on and off: a road's first vertex is an entry and its last an exit (on a two-way
+road both ends are both), so a road without access points still leads somewhere.
+
+Open ground costs 2.5 per block (straight-line distance), so even a long detour to a road is worth it: a road
+that runs alongside the trip wins unless it is more than about 3 times as long as walking straight. A trip takes a road when the road route is at least 15 %
 cheaper and the trip is at least 128 blocks long (`roads.mode = "auto"`). All of these numbers are options.
 
 **The road decides.** While a bot rides a road, the road's flags apply: may break blocks, may place blocks, may fight

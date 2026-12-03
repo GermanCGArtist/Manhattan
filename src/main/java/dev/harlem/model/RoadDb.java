@@ -6,8 +6,10 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -330,6 +332,9 @@ public final class RoadDb {
             }
         }
         for (Junction j : junctions) if (j.members == null) j.members = new ArrayList<>();
+        // The same crossing joined twice: keep the first.
+        Set<Set<Ref>> seen = new HashSet<>();
+        junctions.removeIf(j -> !seen.add(new HashSet<>(j.members)));
         for (Link l : links) {
             if (l.path == null) l.path = new ArrayList<>();
             if (l.status == null) l.status = Status.OPEN;
