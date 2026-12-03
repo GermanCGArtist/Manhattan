@@ -217,8 +217,12 @@ final class FleetPanel {
 
         // number = drag handle
         int place = job.queueIndex > 0 ? job.queueIndex : index + 1;
-        UiTheme.textColored(index == 0 ? ACCENT : GUTTER, "#" + place);
         if (editor) {
+            // A drag source must be an item with an ID: plain text has none and makes ImGui assert (crash).
+            ImGui.pushStyleColor(ImGuiCol.Button, 0);
+            ImGui.pushStyleColor(ImGuiCol.Text, u32(index == 0 ? ACCENT : GUTTER));
+            ImGui.smallButton("#" + place + "##dragHandle");
+            ImGui.popStyleColor(2);
             if (ImGui.isItemHovered()) ImGui.setTooltip("Drag onto another job to move it there.");
             if (ImGui.beginDragDropSource()) {
                 ImGui.setDragDropPayload(JOB_DRAG_TYPE, job.jobId);
@@ -226,6 +230,8 @@ final class FleetPanel {
                 ImGui.endDragDropSource();
             }
             dropTarget(job);
+        } else {
+            UiTheme.textColored(index == 0 ? ACCENT : GUTTER, "#" + place);
         }
         ImGui.sameLine(0f, 6f * s);
         String title = (job.projectName == null || job.projectName.isBlank() ? job.projectId : job.projectName);

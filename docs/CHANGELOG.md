@@ -2,6 +2,10 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## 2.23.1 – Fleet panel no longer crashes the game (2026-12-03)
+- Fixed: pressing the mouse on or near a job's `#n` drag handle in the Fleet panel (for example on the way to
+  "Assign bot...") crashed Minecraft with an ImGui assertion. The handle is now a proper button.
+
 ## 2.23.0 – The fleet queue runs in order; Job Library (2026-12-03)
 Needs manhattan-fleet-server 0.3.0 for the queue changes (older servers still work, without order and pins).
 - Fixed: the fleet queue did not run in order. A bot kept going back to the last job it worked on, and jobs were
