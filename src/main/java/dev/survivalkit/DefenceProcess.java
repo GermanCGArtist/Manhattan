@@ -155,7 +155,10 @@ final class DefenceProcess extends Feature {
 
     @Override
     void tick() {
-        if (!isActive()) {
+        // On a road that does not allow fighting the bot keeps moving (a script's own defend() still fights).
+        boolean suppressed = dev.midtown.api.RuntimeBus.isFightingSuppressed() && !forced;
+        if (suppressed) target = null;
+        if (!isActive() || suppressed) {
             if (keysHeld) releaseKeys(Minecraft.getInstance());
             return;
         }

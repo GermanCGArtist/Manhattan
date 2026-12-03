@@ -127,6 +127,17 @@ public final class FleetClient {
         this.tags = initialTags != null ? new ArrayList<>(initialTags) : new ArrayList<>();
         if (initialized) return;
         initialized = true;
+        dev.harlem.Harlem.setUplink(new dev.harlem.Harlem.Uplink() {
+            @Override
+            public boolean connected() {
+                return serverConnected;
+            }
+
+            @Override
+            public void send(String type, JsonObject body) {
+                FleetClient.this.send(type, body);
+            }
+        });
 
         try {
             PayloadTypeRegistry.serverboundPlay().register(FleetPayload.TYPE, FleetPayload.CODEC);
@@ -1096,6 +1107,7 @@ public final class FleetClient {
                 if (body.has("westside") && body.get("westside").isJsonObject()) westsideWelcome(body.getAsJsonObject("westside"));
                 for (JsonObject h : pendingHazards) send(FleetWire.HAZARD_REPORT, h);
                 pendingHazards.clear();
+                dev.harlem.Harlem.onConnected();
                 registerMapLayer();
                 long now = System.currentTimeMillis();
                 outbox().rearm(serverKey, now);
@@ -1182,6 +1194,7 @@ public final class FleetClient {
             }
 
             case FleetWire.HAZARD_SYNC -> importHazards(body.get("hazards"));
+            case FleetWire.ROAD_SYNC -> dev.harlem.Harlem.applyServerSync(body);
 
             case FleetWire.WORKER_COMMAND -> {
                 String action = body.has("action") ? body.get("action").getAsString() : "";

@@ -20,6 +20,13 @@ public interface PathEngine {
     void goTo(GoalSpec goal);
 
     /**
+     * Like {@link #goTo}, but never handed to the {@link TravelHook} (the road engine uses it for its legs).
+     */
+    default void goToDirect(GoalSpec goal) {
+        goTo(goal);
+    }
+
+    /**
      * Starts mining blocks matching {@code filter}, optionally bounded to {@code box}.
      *
      * @param filter block filter to match
@@ -43,6 +50,11 @@ public interface PathEngine {
 
     /** Current lifecycle status of this engine. */
     EngineStatus status();
+
+    /** The status of the engine's own current goal, also while a {@link TravelHook} runs a trip. */
+    default EngineStatus rawStatus() {
+        return status();
+    }
 
     /** True while the engine is planning, moving, or stuck on an active task. */
     default boolean isBusy() {

@@ -197,6 +197,21 @@ public final class RuntimeBus {
 
     // ------------------------------------------------------------------ recovery & completion state
 
+    private static volatile long fightingSuppressedUntil;
+
+    /**
+     * Set by Harlem while the bot rides a road that does not allow fighting: defence keeps out of it. It is renewed
+     * every tick and runs out by itself 2 s after the last renewal, so a trip that ends without cleaning up (a
+     * disconnect) never leaves the bot unable to defend itself.
+     */
+    public static void setFightingSuppressed(boolean suppressed) {
+        fightingSuppressedUntil = suppressed ? System.currentTimeMillis() + 2_000L : 0L;
+    }
+
+    public static boolean isFightingSuppressed() {
+        return System.currentTimeMillis() < fightingSuppressedUntil;
+    }
+
     public static boolean isRecovering() {
         return recovering;
     }

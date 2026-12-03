@@ -67,6 +67,11 @@ public final class JobPresetCompiler {
         lines.add("set(\"collectXp\", " + s.collectXp + ")");
         lines.add("option(\"queue.logoffOnDone\", " + s.logoffOnDone + ")");
         lines.add("option(\"queue.logoffOnError\", " + s.logoffOnError + ")");
+        String roads = dev.harlem.route.HarlemRouter.Mode.parse(s.roads).name().toLowerCase(java.util.Locale.ROOT);
+        lines.add("option(\"roads.mode\", " + q(roads) + ")");
+        lines.add("option(\"roads.autobahn\", " + s.roadsAutobahn + ")");
+        lines.add("option(\"roads.bundesstrasse\", " + s.roadsBundesstrasse + ")");
+        lines.add("option(\"roads.strasse\", " + s.roadsStrasse + ")");
 
         if (s.autoEat) {
             lines.add("option(\"survival.eatBelow\", " + Math.max(1, Math.min(20, s.eatBelow)) + ")");

@@ -117,6 +117,9 @@ final class FleetPanel {
         ImGui.sameLine(0f, 8f * s);
         if (MubWidgets.termButton("JOB LIBRARY##fleetLib", SemanticColor.MR)) JobLibraryWindow.open();
         if (ImGui.isItemHovered()) ImGui.setTooltip("Browse, organise and archive projects, and queue them on the fleet.");
+        ImGui.sameLine(0f, 8f * s);
+        if (MubWidgets.termButton("ROADS##fleetRoads", SemanticColor.MR)) HarlemWindow.open();
+        if (ImGui.isItemHovered()) ImGui.setTooltip("Harlem: create, record and inspect the roads bots travel on.");
 
         if (connected && fc.mode().canEdit() && !fc.isEditorAllowed()) {
             Widgets.wrapped(WARN, "This server does not let you edit the fleet (needs op level 2 or an 'editors' entry).");

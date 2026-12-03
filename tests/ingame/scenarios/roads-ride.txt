@@ -1,0 +1,4 @@
+// Harlem: a 310-block trip along the A1 test road (see test_roads_ride / test_roads_blocked)
+option("roads.mode", "auto")
+let ok = goto(pos(410, -60, 96))
+print("TEST roads arrived ok={ok}")

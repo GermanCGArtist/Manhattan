@@ -207,6 +207,14 @@ public final class MidtownEngine implements PathEngine {
     @Override
     public void goTo(GoalSpec goal) {
         Objects.requireNonNull(goal, "goal");
+        dev.midtown.api.TravelHook hook = dev.midtown.api.TravelHook.current();
+        if (hook != null && hook.onGoTo(this, goal)) return;
+        goToDirect(goal);
+    }
+
+    @Override
+    public void goToDirect(GoalSpec goal) {
+        Objects.requireNonNull(goal, "goal");
         clearActiveMine();
         cancelInFlightPlan();
         stuckAnchor = bigSearchAnchor = null;
@@ -249,6 +257,7 @@ public final class MidtownEngine implements PathEngine {
     @Override
     public void mine(BlockFilter filter, Area box) {
         Objects.requireNonNull(filter, "filter");
+        endTravel();
         cancelInFlightPlan();
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer player = mc.player;
@@ -294,6 +303,7 @@ public final class MidtownEngine implements PathEngine {
     @Override
     public void cancel() {
         LOGGER.info("[MidtownEngine] cancel: status={}", coordinator.status());
+        endTravel();
         clearActiveMine();
         cancelInFlightPlan();
         coordinator.cancel();
@@ -303,7 +313,20 @@ public final class MidtownEngine implements PathEngine {
 
     @Override
     public EngineStatus status() {
+        dev.midtown.api.TravelHook hook = dev.midtown.api.TravelHook.current();
+        if (hook != null && hook.active()) return hook.status(coordinator.status());
         return coordinator.status();
+    }
+
+    @Override
+    public EngineStatus rawStatus() {
+        return coordinator.status();
+    }
+
+    /** Ends a road trip, if one runs (the hook gives back the flags and walk boundary it changed). */
+    private void endTravel() {
+        dev.midtown.api.TravelHook hook = dev.midtown.api.TravelHook.current();
+        if (hook != null && hook.active()) hook.onCancel(this);
     }
 
     @Override
@@ -314,6 +337,14 @@ public final class MidtownEngine implements PathEngine {
 
     @Override
     public void tick() {
+        tickEngine();
+        dev.midtown.api.TravelHook hook = dev.midtown.api.TravelHook.current();
+        if (hook != null && hook.active() && !coordinator.isPaused() && Minecraft.getInstance().player != null) {
+            hook.tick(this);
+        }
+    }
+
+    private void tickEngine() {
         checkStatusTransition();
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer player = mc.player;

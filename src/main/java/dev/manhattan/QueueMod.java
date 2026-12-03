@@ -70,6 +70,8 @@ public class QueueMod implements ClientModInitializer {
     public void onInitializeClient() {
         dev.midtown.api.EngineSelector.register("midtown", dev.midtown.exec.MidtownEngine::new);
         Config.load();
+        dev.harlem.Harlem.init(FabricLoader.getInstance().getConfigDir());
+        dev.midtown.api.TravelHook.install(dev.harlem.exec.HarlemTravel.instance());
         dev.manhattan.fleet.FleetClient.instance().initialize(
                 dev.manhattan.fleet.FleetMode.parse(cfg.fleetMode), cfg.fleetTags);
         Path deathDir = dev.liskov.core.LiskovFs.isInitialized()
@@ -80,11 +82,13 @@ public class QueueMod implements ClientModInitializer {
         JobPresetStore.init();
         JobPresetsWindow.register();
         JobLibraryWindow.register();
+        HarlemWindow.register();
         registerLiskovIntegrations();
         LevelRenderEvents.BEFORE_GIZMOS.register(ctx -> {
             Areas.renderWireframe();
             WorldOverlay.render();
             PathRender.render();
+            HarlemRender.render();
             PresetWorldBridge.renderPreview(JobPresetsWindow.selectedPreset(), JobPresetsWindow.showPreview());
         });
         KeyMapping.Category category = KeyMapping.Category.register(Identifier.fromNamespaceAndPath("baritonequeue", "main"));
@@ -94,6 +98,20 @@ public class QueueMod implements ClientModInitializer {
 
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> SchemCmd.register(dispatcher));
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> registerProjectCommands(dispatcher));
+        ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) ->
+                dispatcher.register(ClientCommands.literal("roads")
+                        .executes(ctx -> {
+                            Minecraft.getInstance().execute(HarlemWindow::open);
+                            return 1;
+                        })
+                        .then(ClientCommands.literal("stop").executes(ctx -> {
+                            Minecraft.getInstance().execute(() -> Util.msg(HarlemWindow.get().stopRecording()));
+                            return 1;
+                        }))
+                        .then(ClientCommands.literal("mark")
+                                .then(ClientCommands.literal("on").executes(ctx -> markRoad(dev.harlem.model.RoadDb.AccessKind.ON)))
+                                .then(ClientCommands.literal("off").executes(ctx -> markRoad(dev.harlem.model.RoadDb.AccessKind.OFF)))
+                                .then(ClientCommands.literal("both").executes(ctx -> markRoad(dev.harlem.model.RoadDb.AccessKind.BOTH))))));
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) ->
                 dispatcher.register(ClientCommands.literal("presets").executes(ctx -> {
                     Minecraft mc = Minecraft.getInstance();
@@ -538,8 +556,14 @@ public class QueueMod implements ClientModInitializer {
                 + "scaffolding, emptying, pickup). Call them from the script, or switch one on: option(\"survival.eat\", true).");
     }
 
+    private static int markRoad(dev.harlem.model.RoadDb.AccessKind kind) {
+        Minecraft.getInstance().execute(() -> Util.msg(HarlemWindow.get().mark(kind)));
+        return 1;
+    }
+
     private void tick(Minecraft mc) {
         Util.flush();
+        HarlemWindow.get().tick(mc);
         dev.manhattan.headless.HeadlessContainers.tick(mc);
         dev.manhattan.headless.ContainerPreviewHud.tick();
         dev.manhattan.headless.FreeLook.tick(mc);
@@ -1013,6 +1037,9 @@ public class QueueMod implements ClientModInitializer {
         dev.liskov.ui.theme.MubWidgets.CommandPalette.register(new dev.liskov.ui.theme.MubWidgets.CommandPalette.Entry(
                 "manhattan.library.open", "Manhattan: Open Job Library", "Jl",
                 dev.liskov.core.SemanticColor.MR, JobLibraryWindow::toggle));
+        dev.liskov.ui.theme.MubWidgets.CommandPalette.register(new dev.liskov.ui.theme.MubWidgets.CommandPalette.Entry(
+                "manhattan.roads.open", "Manhattan: Open Roads (Harlem)", "Rd",
+                dev.liskov.core.SemanticColor.MR, HarlemWindow::toggle));
         dev.liskov.ui.theme.MubWidgets.CommandPalette.register(new dev.liskov.ui.theme.MubWidgets.CommandPalette.Entry(
                 "manhattan.script.run", "Manhattan: Run Active Script", "Mp",
                 dev.liskov.core.SemanticColor.CTA, DockedPanels::runCurrent));

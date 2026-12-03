@@ -1742,6 +1742,37 @@ public final class JobPresetsWindow implements UiLayer {
         }
 
         ImGui.dummy(1f, 6f * s);
+        MubWidgets.sectionHeader("ROADS (HARLEM)");
+        ImGui.textUnformatted("Use roads");
+        ImGui.sameLine(170f * s);
+        ImGui.setNextItemWidth(120f * s);
+        String roadsMode = sf.roads == null ? "auto" : sf.roads;
+        if (ImGui.beginCombo("##sf_roads", roadsMode)) {
+            for (String m : new String[]{"auto", "always", "never"}) {
+                if (ImGui.selectable(m, m.equalsIgnoreCase(roadsMode))) {
+                    sf.roads = m;
+                    markDirty();
+                }
+            }
+            ImGui.endCombo();
+        }
+        UiTheme.textColored(UiTheme.DIM, "auto: a road when it is cheaper than walking straight. The road decides about breaking and fighting on it.");
+        if (!"never".equalsIgnoreCase(roadsMode)) {
+            if (MubWidgets.termToggle("sf_road_a", "Autobahn", sf.roadsAutobahn, SemanticColor.FOCUS)) {
+                sf.roadsAutobahn = !sf.roadsAutobahn;
+                markDirty();
+            }
+            if (MubWidgets.termToggle("sf_road_b", "Bundesstrasse", sf.roadsBundesstrasse, SemanticColor.FOCUS)) {
+                sf.roadsBundesstrasse = !sf.roadsBundesstrasse;
+                markDirty();
+            }
+            if (MubWidgets.termToggle("sf_road_s", "Strasse", sf.roadsStrasse, SemanticColor.FOCUS)) {
+                sf.roadsStrasse = !sf.roadsStrasse;
+                markDirty();
+            }
+        }
+
+        ImGui.dummy(1f, 6f * s);
         MubWidgets.sectionHeader("AUTO-SLEEP");
         if (MubWidgets.termToggle("sf_sleep", "Enable Auto-Sleep", sf.autoSleep, SemanticColor.PLAYER)) {
             sf.autoSleep = !sf.autoSleep;

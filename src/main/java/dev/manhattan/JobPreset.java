@@ -194,6 +194,11 @@ public final class JobPreset {
         public boolean collectXp = true;
         public boolean logoffOnDone = false;
         public boolean logoffOnError = false;
+        /** Harlem roads for trips: "auto" (when cheaper), "always" or "never". */
+        public String roads = "auto";
+        public boolean roadsAutobahn = true;
+        public boolean roadsBundesstrasse = true;
+        public boolean roadsStrasse = true;
 
         public SafetyConfig copy() {
             SafetyConfig c = new SafetyConfig();
@@ -216,6 +221,10 @@ public final class JobPreset {
             c.collectXp = this.collectXp;
             c.logoffOnDone = this.logoffOnDone;
             c.logoffOnError = this.logoffOnError;
+            c.roads = this.roads == null ? "auto" : this.roads;
+            c.roadsAutobahn = this.roadsAutobahn;
+            c.roadsBundesstrasse = this.roadsBundesstrasse;
+            c.roadsStrasse = this.roadsStrasse;
             return c;
         }
     }

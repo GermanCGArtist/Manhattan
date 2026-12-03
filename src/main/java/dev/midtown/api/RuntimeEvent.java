@@ -27,7 +27,15 @@ public final class RuntimeEvent {
         HALT,
         INCIDENT_DUMP,
         /** Waiting for another bot to clear the next step, or a detour around it. */
-        PEER_YIELD
+        PEER_YIELD,
+        /** Harlem chose a route (or chose to walk straight). */
+        ROAD_ROUTE,
+        /** The bot got on a road. */
+        ROAD_ENTER,
+        /** The bot left a road. */
+        ROAD_LEAVE,
+        /** A road piece could not be passed: reported, and the trip planned again. */
+        ROAD_BLOCKED
     }
 
     public enum Category {
@@ -101,6 +109,8 @@ public final class RuntimeEvent {
             case INTERRUPT_ENTER, INTERRUPT_EXIT, DEATH -> Category.SURVIVAL;
             case RUN_START, RUN_END, HALT, INCIDENT_DUMP -> Category.SYSTEM;
             case PEER_YIELD -> Category.WAIT;
+            case ROAD_ROUTE, ROAD_ENTER, ROAD_LEAVE -> Category.WALK;
+            case ROAD_BLOCKED -> Category.STUCK;
         };
     }
 

@@ -294,6 +294,26 @@ public class TestBridge implements ClientModInitializer {
                     return e == null ? ok("") : err(e);
                 });
             }
+            case "roads": {   // roads load <file.json> | roads state
+                if (a.length >= 2 && a[0].equals("load")) {
+                    String json = Files.readString(Path.of(rest.substring(5).strip()), StandardCharsets.UTF_8);
+                    return onGame(() -> {
+                        dev.harlem.Harlem.resetForTest(dev.harlem.model.RoadDb.fromJson(json));
+                        return ok("\"roads\":" + dev.harlem.Harlem.db().roads.size());
+                    });
+                }
+                return onGame(() -> {
+                    var t = dev.harlem.exec.HarlemTravel.instance();
+                    var db = dev.harlem.Harlem.db();
+                    int degraded = 0;
+                    for (var r : db.roads) for (var c : r.carriageways) for (var sg : c.segments)
+                        if (sg.status != dev.harlem.model.RoadDb.Status.OPEN) degraded++;
+                    var plan = t.plan();
+                    return ok("\"active\":" + t.active() + ",\"trips\":" + t.tripsStarted() + ",\"entries\":" + t.roadEntries()
+                            + ",\"blocked\":" + t.blockedPieces() + ",\"reports\":" + db.reports.size() + ",\"degraded\":" + degraded
+                            + ",\"leg\":" + t.legIndex() + ",\"plan\":" + q(plan == null ? "" : plan.summary()));
+                });
+            }
             case "script": return onGame(() -> ok("\"running\":" + QueueMod.runner.running() + ",\"status\":" + q(QueueMod.runner.status())));
             case "stopscript": return onGame(() -> { QueueMod.runner.halt("Stopped by the test bridge."); return ok(""); });
             case "editor": return onGame(() -> {

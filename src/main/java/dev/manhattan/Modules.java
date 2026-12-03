@@ -31,7 +31,8 @@ final class Modules {
                 new Group("survival", dev.survivalkit.Api::config, dev.survivalkit.Api::save),
                 new Group("buildtools", dev.buildtools.Api::config, dev.buildtools.Api::save),
                 new Group("loadchest", dev.loadchest.LoadChestMod::config, dev.loadchest.LoadChestMod::saveSettings),
-                new Group("queue", () -> Config.cfg, Config::save));
+                new Group("queue", () -> Config.cfg, Config::save),
+                new Group("roads", dev.harlem.Harlem::config, () -> dev.harlem.Harlem.config().save()));
     }
 
     private static boolean settable(Field f) {
@@ -98,7 +99,7 @@ final class Modules {
             }
         }
         int dot = k.indexOf('.');
-        if (dot < 0) throw Values.error("An option is named group.name, for example \"survival.eat\". Groups: survival, buildtools, loadchest, chunk. option_list() shows all.", line);
+        if (dot < 0) throw Values.error("An option is named group.name, for example \"survival.eat\". Groups: survival, buildtools, loadchest, chunk, roads. option_list() shows all.", line);
         String group = k.substring(0, dot).toLowerCase(), name = k.substring(dot + 1);
         if (group.equals("chunk")) {
             throw Values.error("'chunk' has no option '" + name + "'. It has: enabled, size, order", line);
@@ -117,7 +118,7 @@ final class Modules {
             for (Field f : cfg.getClass().getDeclaredFields()) if (settable(f)) names.add(f.getName());
             throw Values.error("'" + group + "' has no option '" + name + "'. It has: " + String.join(", ", names), line);
         }
-        throw Values.error("Unknown option group '" + group + "'. Groups: survival, buildtools, loadchest, chunk.", line);
+        throw Values.error("Unknown option group '" + group + "'. Groups: survival, buildtools, loadchest, chunk, roads.", line);
     }
 
     static Object get(String key, int line) {
@@ -171,6 +172,12 @@ final class Modules {
                 String s = value == null ? null : Values.str(value);
                 if (f.getName().equals("uiLastMode") && (s == null || (!s.equals("edit") && !s.equals("monitor")))) {
                     throw Values.error("ui.layout is \"edit\" or \"monitor\" (the layout key J opens; the old vanilla screens are gone).", line);
+                }
+                if (r[0] instanceof dev.harlem.HarlemConfig && f.getName().equals("mode")) {
+                    s = s == null ? "" : s.trim().toLowerCase(java.util.Locale.ROOT);
+                    if (!s.equals("auto") && !s.equals("always") && !s.equals("never")) {
+                        throw Values.error("roads.mode must be \"auto\", \"always\" or \"never\".", line);
+                    }
                 }
                 if (f.getName().equals("chunkOrder")) {
                     s = s == null ? "" : s.trim().toLowerCase(java.util.Locale.ROOT);

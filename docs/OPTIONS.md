@@ -89,6 +89,21 @@ The want-list and work items are set with `want()` and `work_item()` (or `/survi
 | `queue.logoffOnError` | false | disconnect cleanly on a fatal script error (and do not reconnect) |
 | `ui.layout` | `"edit"` | the layout J opens: `"edit"` or `"monitor"` |
 
+## roads
+
+`config/harlem.json`. Harlem, the road engine: see [HARLEM.md](HARLEM.md).
+
+| option | default | |
+|---|---|---|
+| `roads.mode` | `"auto"` | `"auto"` (a road when it is cheaper), `"always"` (whenever one connects) or `"never"` |
+| `roads.autobahn` / `roads.bundesstrasse` / `roads.strasse` | true | which road classes trips may use |
+| `roads.minTripLength` | 128 | in auto, shorter trips walk straight |
+| `roads.maxApproach` | 256 | entries and exits farther than this from the start or goal are ignored |
+| `roads.minSaving` | 0.15 | in auto, the road route must be this much cheaper (0.15 = 15 %) |
+| `roads.offroadFactor` | 1.6 | cost per block of open ground |
+| `roads.autobahnFactor` / `roads.bundesFactor` / `roads.strasseFactor` | 0.55 / 0.70 / 0.85 | cost per block on each class |
+| `roads.showRoads` | true | draw roads in the world |
+
 ## Chunked runs
 
 See [Chunked runs and resuming](GUIDES.md#chunked-runs-and-resuming).

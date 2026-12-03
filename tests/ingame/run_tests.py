@@ -1101,6 +1101,73 @@ def test_death_unlimited(t):
     return "4 deaths, resumed after each one"
 
 
+def roads_setup(t, wall=False):
+    """A stone strip from x 104 to 404 (z 99..103) as the A1 test road, loaded into Harlem; optionally an obsidian wall
+    across it at x 250 that the road may not break through."""
+    reset_area(t)
+    # the road runs far beyond the loaded area: without forceload the fills there fail ("not loaded")
+    t.cmd("/forceload add 96 88 424 112")
+    t.cmd("/fill 104 -61 99 404 -61 103 stone", "/fill 104 -60 95 420 -55 107 air",
+          "/fill 405 -61 92 420 -61 107 grass_block")
+    if wall:
+        t.cmd("/fill 250 -60 97 250 -57 105 obsidian")
+        if t.block((250, -59, 101)) != "minecraft:obsidian":
+            raise Fail("the wall was not built: %s" % t.block((250, -59, 101)))
+    t.cmd("/tp @s %d %d %d 0 0" % HOME)
+    r = t.b("roads load " + os.path.join(SCEN, "roads-a1.json"))
+    if not r.get("ok"):
+        raise Fail("could not load the test roads: %s" % r)
+
+
+def roads_run(t, timeout=240):
+    """Runs the trip; returns the road state seen while riding and at the end."""
+    t.start_log()
+    before = t.b("roads state")
+    t.run("roads-ride.txt")
+    seen_active = False
+    plan = ""
+    end = time.time() + timeout
+    while time.time() < end:
+        st = t.b("roads state")
+        if st.get("active"):
+            seen_active = True
+            plan = plan or st.get("plan", "")
+        if any("TEST roads arrived" in l for l in t.lines()):
+            break
+        time.sleep(0.5)
+    else:
+        raise Fail("the trip did not end within %d s (road state %s)" % (timeout, t.b("roads state")))
+    line = next(l for l in t.lines() if "TEST roads arrived" in l)
+    after = t.b("roads state")
+    s = t.state()
+    dist = ((s["x"] - 410.5) ** 2 + (s["z"] - 96.5) ** 2) ** 0.5
+    return before, after, seen_active, plan, line, dist
+
+
+def test_roads_ride(t):
+    """Harlem: goto 310 blocks along an Autobahn takes the road (on ramp, ride, off ramp) and arrives."""
+    roads_setup(t)
+    before, after, seen, plan, line, dist = roads_run(t)
+    if after["trips"] <= before["trips"] or after["entries"] <= before["entries"]:
+        raise Fail("the bot did not take the road (state %s, plan %r)" % (after, plan))
+    if dist > 3:
+        raise Fail("ended %.1f blocks from the goal (%s)" % (dist, line))
+    if after["blocked"] != before["blocked"]:
+        raise Fail("the free road was reported blocked: %s" % after)
+    return "rode A1 (%s), arrived %.1f blocks from the goal" % (plan, dist)
+
+
+def test_roads_blocked(t):
+    """Harlem: a wall across the road (no breaking on it) is reported, the piece degraded, and the bot still arrives."""
+    roads_setup(t, wall=True)
+    before, after, seen, plan, line, dist = roads_run(t, timeout=300)
+    if after["blocked"] <= before["blocked"] or after["reports"] < 1 or after["degraded"] < 1:
+        raise Fail("the wall was not reported (state %s)" % after)
+    if dist > 3:
+        raise Fail("ended %.1f blocks from the goal (%s)" % (dist, line))
+    return "wall reported (%d degraded), arrived %.1f blocks from the goal" % (after["degraded"], dist)
+
+
 def test_midtown_smoke(t):
     """The script language runs on Midtown engine."""
     t.run("midtown-smoke.txt")
@@ -2771,7 +2838,7 @@ TESTS = [("smoke", test_smoke), ("workspace", test_workspace), ("viewport", test
          ("schem_list", test_schem_list), ("schem_add", test_schem_add), ("schem_fix", test_schem_fix), ("schem_fix_wrong", test_schem_fix_wrong), ("schem_exact", test_schem_exact),
          ("colossal_schem", test_colossal_schem)]
 
-MIDTOWN_TESTS = [("midtown_smoke", test_midtown_smoke), ("midtown_eat", test_midtown_eat), ("midtown_defend", test_midtown_defend)]
+MIDTOWN_TESTS = [("roads_ride", test_roads_ride), ("roads_blocked", test_roads_blocked), ("midtown_smoke", test_midtown_smoke), ("midtown_eat", test_midtown_eat), ("midtown_defend", test_midtown_defend)]
 
 TESTS += CANAL_TESTS
 TESTS += TREE_TESTS

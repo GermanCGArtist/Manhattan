@@ -2,6 +2,25 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## 2.24.0 – Harlem: bots travel on roads (2026-12-03)
+Needs manhattan-fleet-server 0.4.0 to share roads across the fleet (without it, roads are kept per client).
+- New: **Harlem**, the road engine ([HARLEM.md](HARLEM.md)). Named roads in three classes:
+  - **Autobahn:** two one-way carriageways; on and off only at ramps, each ramp independent.
+  - **Bundesstrasse:** access points and at-grade junctions.
+  - **Strasse:** on and off anywhere.
+- Long trips (chest, bed and work-area trips, and script `goto`) take a road when it is cheaper than walking
+  straight. Midtown still makes every step, inside the road's corridor.
+- On a road, the road decides whether a bot may break, place or fight. A bot that may not fight keeps moving, and
+  leaves at the next exit when its health is low.
+- A road or piece can be put into maintenance or closed. A bot that cannot pass a piece reports it, the piece is
+  avoided by the whole fleet, and the trip is planned again.
+- New road editor (`/roads`, the ROADS button in the Fleet panel): create and name roads, edit vertices, width,
+  headroom, access points, junctions and links, a top-down map, damage reports, and a route tester. Roads are
+  drawn in the world.
+- Record a road by walking it: `/roads mark on|off|both` at the ramps, `/roads stop` to save.
+- Job presets: *Use roads* (auto / always / never) and the allowed classes. Scripts: `option("roads.mode", ...)`.
+- Fleet protocol v4 (`road_edit`, `road_report`, `road_sync`).
+
 ## 2.23.2 – Bots no longer think their beds are gone (2026-12-03)
 - Fixed: bots switched to a backup bed, or stopped the project with "All 8 configured beds are missing", while the
   beds stood there. It happened 2–3 s after a respawn and sometimes on the way back to base: the bed check believed
