@@ -235,6 +235,7 @@ public final class JobPreset {
         public String payItem = "iron_ingot";
         public String payItemB = "";
         public String receiveItem = "emerald";
+        public List<String> extraReceiveItems = new ArrayList<>();
         public String requiredEnchant = "";
         public boolean unpackPayFromBlock = true;
         public int lowPayThreshold = 64;
@@ -257,6 +258,7 @@ public final class JobPreset {
             c.payItem = nonNull(this.payItem, "iron_ingot");
             c.payItemB = nonNull(this.payItemB, "");
             c.receiveItem = nonNull(this.receiveItem, "emerald");
+            c.extraReceiveItems = this.extraReceiveItems != null ? new ArrayList<>(this.extraReceiveItems) : new ArrayList<>();
             c.requiredEnchant = nonNull(this.requiredEnchant, "");
             c.unpackPayFromBlock = this.unpackPayFromBlock;
             c.lowPayThreshold = this.lowPayThreshold;
@@ -271,6 +273,24 @@ public final class JobPreset {
             c.returnChests = this.returnChests != null ? this.returnChests.copy() : new AreaRef();
             c.craftingTable = this.craftingTable != null ? this.craftingTable.copy() : new PosRef();
             return c;
+        }
+        /** All receive items for this job (supports comma-separated {@code receiveItem} plus {@code extraReceiveItems}). */
+        public List<String> allReceiveItems() {
+            java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<>();
+            addCleanItems(this.receiveItem, out);
+            if (this.extraReceiveItems != null) {
+                for (String s : this.extraReceiveItems) addCleanItems(s, out);
+            }
+            return List.copyOf(out);
+        }
+
+        private static void addCleanItems(String raw, java.util.Set<String> out) {
+            if (raw == null || raw.isBlank()) return;
+            for (String part : raw.split(",")) {
+                String s = part.trim().toLowerCase(java.util.Locale.ROOT);
+                if (s.startsWith("minecraft:")) s = s.substring("minecraft:".length());
+                if (!s.isEmpty()) out.add(s);
+            }
         }
     }
 
@@ -429,6 +449,7 @@ public final class JobPreset {
         villager.payItem = nonNull(villager.payItem, "iron_ingot");
         villager.payItemB = nonNull(villager.payItemB, "");
         villager.receiveItem = nonNull(villager.receiveItem, "emerald");
+        if (villager.extraReceiveItems == null) villager.extraReceiveItems = new ArrayList<>();
         villager.requiredEnchant = nonNull(villager.requiredEnchant, "");
         if (villager.tradeHall == null) villager.tradeHall = new AreaRef();
         if (villager.tradeHall.boxes == null) villager.tradeHall.boxes = new ArrayList<>();
@@ -535,7 +556,8 @@ public final class JobPreset {
         return switch (template) {
             case VILLAGER_TRADE -> {
                 if (villager != null) {
-                    if (villager.receiveItem != null && !villager.receiveItem.isBlank()) yield villager.receiveItem;
+                    List<String> recv = villager.allReceiveItems();
+                    if (!recv.isEmpty()) yield recv.get(0);
                     if (villager.payItem != null && !villager.payItem.isBlank()) yield villager.payItem;
                 }
                 yield "emerald";

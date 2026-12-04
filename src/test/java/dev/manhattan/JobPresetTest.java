@@ -99,7 +99,7 @@ public class JobPresetTest {
         ironSell.villager.craftingTable.setPos(5, 64, 5, "table");
         JobPresetCompiler.CompileResult r1 = JobPresetCompiler.compile(ironSell);
         assertTrue("ironSell compile ok: " + r1.errors(), r1.ok());
-        assertTrue("ironSell iterates ret_dst", r1.text().contains("for c in ret_dst"));
+        assertTrue("ironSell indexes ret_dst via ret_idx", r1.text().contains("let ret_idx = 0") && r1.text().contains("let c = ret_dst[ret_idx]"));
         assertTrue("ironSell puts to c", r1.text().contains("put(c, item)"));
         assertTrue("ironSell defines flush_output", r1.text().contains("func flush_output()"));
         assertTrue("ironSell uses try/catch", r1.text().contains("try") && r1.text().contains("catch err"));
@@ -126,7 +126,23 @@ public class JobPresetTest {
         assertTrue("buyPick compile ok: " + r2.errors(), r2.ok());
         assertTrue("buyPick uses extended trade", r2.text().contains("trade(v, \"emerald\", \"diamond_pickaxe\", \"\", \"\")"));
         assertTrue("buyPick tracks total_got", r2.text().contains("let total_got = 0") && r2.text().contains("total_got += tr[\"got\"]") && r2.text().contains("total_got >= 12"));
+        assertTrue("buyPick tracks unaffordable rounds", r2.text().contains("let need_more = false") && r2.text().contains("let cant_afford = false") && r2.text().contains("if round_traded == 0 and cant_afford then need_more = true end"));
+        assertTrue("buyPick refills when need_more is set", r2.text().contains("or need_more then") && r2.text().contains("if need_more and count(\"emerald\") <= before_pay then"));
+        assertTrue("buyPick flushes before overflow", r2.text().contains("if free_slots < 2 or room_for(\"diamond_pickaxe\") == 0 then"));
         Parser.parse(r2.text());
+        passes++;
+
+        // 2a. Multi-item trade: buy shovels, axes and pickaxes from toolsmiths in one job
+        JobPreset multiTool = buyPick.deepCopy("multi_tool", "Buy Tools");
+        multiTool.villager.receiveItem = "diamond_shovel";
+        multiTool.villager.extraReceiveItems = List.of("diamond_axe", "diamond_pickaxe");
+        JobPresetCompiler.CompileResult rm = JobPresetCompiler.compile(multiTool);
+        assertTrue("multiTool compile ok: " + rm.errors(), rm.ok());
+        assertTrue("multiTool defines recv_items", rm.text().contains("let recv_items = [\"diamond_shovel\", \"diamond_axe\", \"diamond_pickaxe\"]"));
+        assertTrue("multiTool iterates recv_items", rm.text().contains("for recv_item in recv_items"));
+        assertTrue("multiTool checks all_trades_sold_out", rm.text().contains("func all_trades_sold_out()") && rm.text().contains("wait until not all_trades_sold_out()"));
+        assertTrue("multiTool flushes all items", rm.text().contains("stash(\"diamond_shovel\")") && rm.text().contains("stash(\"diamond_axe\")") && rm.text().contains("stash(\"diamond_pickaxe\")"));
+        Parser.parse(rm.text());
         passes++;
 
         // 2b. Repeat infinitely: never stops on its own, ignores the receive target, survives errors
