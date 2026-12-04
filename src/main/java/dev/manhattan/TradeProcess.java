@@ -250,7 +250,29 @@ final class TradeProcess {
                     if (timer > 20) { state = State.CLOSE; timer = 0; }
                     return;
                 }
-                mc.gameMode.handleContainerInput(m.containerId, 2, 0, ContainerInput.QUICK_MOVE, p);
+                ItemStack res = m.slots.get(2).getItem();
+                int perTrade = Math.max(1, res.getCount());
+                int safeRoom = safeRoomFor(p, m, gotItem);
+                int maxQuick = maxQuickItems(m, o, perTrade);
+                if (safeRoom < perTrade || (gotTotal > 0 && safeRoom < maxQuick)) {
+                    if (gotTotal == 0) failure = "No room in the inventory for " + ChestOp.name(gotItem) + ".";
+                    state = State.CLOSE;
+                    timer = 0;
+                    return;
+                }
+                if (safeRoom >= maxQuick) {
+                    mc.gameMode.handleContainerInput(m.containerId, 2, 0, ContainerInput.QUICK_MOVE, p);
+                } else {
+                    int dst = findInventorySlotFor(m, res);
+                    if (dst < 0) {
+                        failure = "No room in the inventory for " + ChestOp.name(gotItem) + ".";
+                        state = State.CLOSE;
+                        timer = 0;
+                        return;
+                    }
+                    mc.gameMode.handleContainerInput(m.containerId, 2, 0, ContainerInput.PICKUP, p);
+                    mc.gameMode.handleContainerInput(m.containerId, dst, 0, ContainerInput.PICKUP, p);
+                }
                 state = State.TAKE;
                 timer = 0;
             }
@@ -312,6 +334,63 @@ final class TradeProcess {
         HeadlessContainers.consumeClosedForUser();
         state = State.OPENING;
         timer = 0;
+    }
+
+    /**
+     * How many {@code gotItem} fit into the inventory without displacing slots needed to return leftover payment items
+     * from the trade slots when the window closes.
+     */
+    private static int safeRoomFor(LocalPlayer p, MerchantMenu m, Item gotItem) {
+        int empty = 0;
+        int partial = 0;
+        int maxGot = new ItemStack(gotItem).getMaxStackSize();
+        for (int i = 0; i < 36; i++) {
+            ItemStack st = p.getInventory().getItem(i);
+            if (st.isEmpty()) empty++;
+            else if (st.is(gotItem) && st.getCount() < maxGot) partial += maxGot - st.getCount();
+        }
+        int reserved = 0;
+        for (int i = 0; i < 2; i++) {
+            ItemStack pay = m.slots.get(i).getItem();
+            if (!pay.isEmpty() && partialRoomFor(p, pay) < pay.getCount()) reserved++;
+        }
+        return partial + Math.max(0, empty - reserved) * maxGot;
+    }
+
+    private static int partialRoomFor(LocalPlayer p, ItemStack stack) {
+        int room = 0;
+        int max = stack.getMaxStackSize();
+        for (int i = 0; i < 36; i++) {
+            ItemStack st = p.getInventory().getItem(i);
+            if (!st.isEmpty() && ItemStack.isSameItemSameComponents(st, stack) && st.getCount() < max) {
+                room += max - st.getCount();
+            }
+        }
+        return room;
+    }
+
+    private static int maxQuickItems(MerchantMenu m, MerchantOffer o, int perTrade) {
+        int remaining = Math.max(1, o.getMaxUses() - o.getUses());
+        int byA = o.getCostA().getCount() > 0 ? m.slots.get(0).getItem().getCount() / o.getCostA().getCount() : remaining;
+        int byB = (!o.getCostB().isEmpty() && o.getCostB().getCount() > 0)
+                ? m.slots.get(1).getItem().getCount() / o.getCostB().getCount() : remaining;
+        int byStack = Math.max(1, m.slots.get(2).getItem().getMaxStackSize() / perTrade);
+        int maxTrades = Math.max(1, Math.min(remaining, Math.min(Math.min(byA, byB), byStack)));
+        return maxTrades * perTrade;
+    }
+
+    /** Finds a player-inventory slot in {@code m.slots} (3..38) that can absorb the whole stack {@code res} in one click. */
+    private static int findInventorySlotFor(MerchantMenu m, ItemStack res) {
+        int empty = -1;
+        for (int i = 3; i < Math.min(39, m.slots.size()); i++) {
+            ItemStack st = m.slots.get(i).getItem();
+            if (st.isEmpty()) {
+                if (empty < 0) empty = i;
+            } else if (ItemStack.isSameItemSameComponents(st, res) && st.getCount() + res.getCount() <= st.getMaxStackSize()) {
+                return i;
+            }
+        }
+        return empty;
     }
 
     /** The payment item in the inventory plus what already lies in the trade's payment slots. */

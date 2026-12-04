@@ -323,6 +323,18 @@ public final class JobPresetCompiler {
         if (stopTarget > 0) {
             body.add("    if total_got >= " + stopTarget + " then break end");
         }
+        body.add("    if free_slots < 2 or room_for(" + q(receiveItem) + ") == 0 then");
+        body.add("      flush_output()");
+        body.add("      if room_for(" + q(receiveItem) + ") == 0 then");
+        if (forever) {
+            body.add("        print(\"Inventory and return chests full: waiting for space.\")");
+            body.add("        wait 30");
+            body.add("        break");
+        } else {
+            body.add("        stop(" + q("Inventory and return chests are full for " + receiveItem + ".") + ")");
+        }
+        body.add("      end");
+        body.add("    end");
         body.add("    try");
         body.add("      let tr = " + tradeCall);
         if (stopTarget > 0) {
