@@ -126,6 +126,8 @@ public class JobPresetTest {
         assertTrue("buyPick compile ok: " + r2.errors(), r2.ok());
         assertTrue("buyPick uses extended trade", r2.text().contains("trade(v, \"emerald\", \"diamond_pickaxe\", \"\", \"\")"));
         assertTrue("buyPick tracks total_got", r2.text().contains("let total_got = 0") && r2.text().contains("total_got += tr[\"got\"]") && r2.text().contains("total_got >= 12"));
+        assertTrue("buyPick tracks unaffordable rounds", r2.text().contains("let need_more = false") && r2.text().contains("let cant_afford = false") && r2.text().contains("if round_traded == 0 and cant_afford then need_more = true end"));
+        assertTrue("buyPick refills when need_more is set", r2.text().contains("or need_more then") && r2.text().contains("if need_more and count(\"emerald\") <= before_pay then"));
         Parser.parse(r2.text());
         passes++;
 

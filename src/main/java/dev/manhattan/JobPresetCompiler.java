@@ -250,6 +250,7 @@ public final class JobPresetCompiler {
             lines.add("let starved = false");
             lines.add("print(\"Repeating forever: press Stop to end the job.\")");
         }
+        lines.add("let need_more = false");
         lines.add("loop");
         List<String> body = new ArrayList<>();
         body.add("  if " + soldOutCall + " then");
@@ -266,22 +267,30 @@ public final class JobPresetCompiler {
         body.add("");
 
         if (v.unpackPayFromBlock && payBlock != null) {
-            body.add("  if count(" + q(payItem) + ") < " + lowPay + " then");
+            body.add("  if count(" + q(payItem) + ") < " + lowPay + " or need_more then");
+            body.add("    let before_pay = count(" + q(payItem) + ")");
             body.add("    let blocks = int(room_for(" + q(payItem) + ") / 9 / 2)");
             body.add("    if blocks > 0 then take_upto(pay_src, " + q(payBlock) + ", blocks) end");
             body.add("    if has(" + q(payBlock) + ") then craft(" + q(payItem) + ", \"all\") end");
-            body.add("    if count(" + q(payItem) + ") < " + minPay + " then");
-            body.add("      let loose = int(room_for(" + q(payItem) + ") / 2)");
-            body.add("      if loose > 0 then take_upto(pay_src, " + q(payItem) + ", min(" + lowPay + ", loose)) end");
+            body.add("    if count(" + q(payItem) + ") < " + lowPay + " or need_more then");
+            emitLooseRefill(body, payItem, lowPay, "      ");
             body.add("    end");
+            body.add("    if need_more and count(" + q(payItem) + ") <= before_pay then");
+            emitOutOf(body, payItem, outOf);
+            body.add("    end");
+            body.add("    if count(" + q(payItem) + ") > before_pay then need_more = false end");
             body.add("  end");
             body.add("  if count(" + q(payItem) + ") < " + minPay + " and count(" + q(payBlock) + ") == 0 then");
             emitOutOf(body, payItem, outOf);
             body.add("  end");
         } else {
-            body.add("  if count(" + q(payItem) + ") < " + lowPay + " then");
-            body.add("    let want_n = min(" + lowPay + ", max(1, int(room_for(" + q(payItem) + ") / 2)))");
-            body.add("    if want_n > 0 then take_upto(pay_src, " + q(payItem) + ", want_n) end");
+            body.add("  if count(" + q(payItem) + ") < " + lowPay + " or need_more then");
+            body.add("    let before_pay = count(" + q(payItem) + ")");
+            emitLooseRefill(body, payItem, lowPay, "    ");
+            body.add("    if need_more and count(" + q(payItem) + ") <= before_pay then");
+            emitOutOf(body, payItem, outOf);
+            body.add("    end");
+            body.add("    if count(" + q(payItem) + ") > before_pay then need_more = false end");
             body.add("  end");
             body.add("  if count(" + q(payItem) + ") < " + minPay + " then");
             emitOutOf(body, payItem, outOf);
@@ -304,6 +313,8 @@ public final class JobPresetCompiler {
 
         body.add("  let targets = " + villagersCall);
         body.add("  let visited = 0");
+        body.add("  let round_traded = 0");
+        body.add("  let cant_afford = false");
         body.add("  for v in targets");
         body.add("    if count(" + q(payItem) + ") < " + minPay + " then break end");
         if (!payItemB.isEmpty()) {
@@ -317,12 +328,15 @@ public final class JobPresetCompiler {
         if (stopTarget > 0) {
             body.add("      total_got += tr[\"got\"]");
         }
+        body.add("      round_traded += tr[\"traded\"]");
+        body.add("      if tr[\"traded\"] == 0 and not tr[\"sold_out\"] and not tr[\"no_offer\"] then cant_afford = true end");
         body.add("    catch err");
         body.add("      print(\"Skipped a {v.profession}: {err}\")");
         body.add("    end");
         body.add("    visited += 1");
         body.add("    if full or room_for(" + q(receiveItem) + ") == 0 then flush_output() end");
         body.add("  end");
+        body.add("  if round_traded == 0 and cant_afford then need_more = true end");
         body.add("  if visited == 0 then wait 10 end");
         body.add("  flush_output()");
         if (stopTarget > 0) {
@@ -341,6 +355,16 @@ public final class JobPresetCompiler {
             lines.addAll(body);
         }
         lines.add("end");
+    }
+
+    /** Fetches loose payment items from source chests, capping at {@code lowPay} unless {@code need_more} is set. */
+    private static void emitLooseRefill(List<String> body, String payItem, int lowPay, String indent) {
+        body.add(indent + "let loose = int(room_for(" + q(payItem) + ") / 2)");
+        body.add(indent + "if loose > 0 then");
+        body.add(indent + "  let want_n = count(" + q(payItem) + ") + loose");
+        body.add(indent + "  if not need_more then want_n = min(" + lowPay + ", want_n) end");
+        body.add(indent + "  if want_n > count(" + q(payItem) + ") then take_upto(pay_src, " + q(payItem) + ", want_n) end");
+        body.add(indent + "end");
     }
 
     /** Body of an "out of pay item" branch: stop the job, or with repeat-forever wait for a refill. */
