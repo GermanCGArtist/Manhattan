@@ -52,6 +52,11 @@ public final class ClearProcess {
     private enum State { NEXT, TRAVEL, WALK, WORK, SEAL, PICK, EXIT, TORCH, CRAFT }
     /** Name of the no-place area that keeps the cleared boxes clear while the bot climbs out of its pit. */
     private static final String KEEP_CLEAR = "clear_area_keep_clear";
+    /** Cleared boxes later trips should not pillar up in when there is another way out (see setSoftNoPlaceArea). */
+    private static final String CLEARED = "clear_area_cleared";
+    private static final int CLEARED_MAX = 64;
+    private static final java.util.ArrayDeque<Area> cleared = new java.util.ArrayDeque<>();
+    private static Object clearedWorld;
     private BlockPos exitStand;
 
     private static volatile boolean activeClear;
@@ -1856,7 +1861,21 @@ public final class ClearProcess {
         return best;
     }
 
+    /** Remembers the boxes just cleared: Midtown keeps them free of pillar blocks while it has another way. */
+    private void rememberCleared(Level level) {
+        if (clearedWorld != level) {
+            cleared.clear();
+            clearedWorld = level;
+        }
+        for (int[] b : boxes) {
+            cleared.addLast(new Area(b[0], b[1], b[2], b[3], b[4], b[5]));
+            while (cleared.size() > CLEARED_MAX) cleared.removeFirst();
+        }
+        EngineSelector.current().setSoftNoPlaceArea(CLEARED, new ArrayList<>(cleared));
+    }
+
     private void finish(Level level) {
+        rememberCleared(level);
         int left = 0, wet = 0, guarded = 0;
         outer:
         for (int[] b : boxes) {

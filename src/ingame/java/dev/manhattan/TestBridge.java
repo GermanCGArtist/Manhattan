@@ -2056,7 +2056,9 @@ public class TestBridge implements ClientModInitializer {
         LevelSettings settings = new LevelSettings(name, GameType.CREATIVE,
                 new LevelSettings.DifficultySettings(Difficulty.PEACEFUL, false, false), true, WorldDataConfiguration.DEFAULT);
         mc.createWorldOpenFlows().createFreshLevel(name, settings, new WorldOptions(seed, false, false),
-                normal ? WorldPresets::createNormalWorldDimensions : WorldPresets::createTestWorldDimensions, new TitleScreen());
+                // the classic flat world (bedrock, 2 dirt, grass at -61): since 26.3 the test preset is bedrock and sandstone
+                normal ? WorldPresets::createNormalWorldDimensions : reg -> reg.lookupOrThrow(net.minecraft.core.registries.Registries.WORLD_PRESET)
+                        .getOrThrow(WorldPresets.FLAT).value().createWorldDimensions(), new TitleScreen());
         return ok("\"created\":true");
     }
 

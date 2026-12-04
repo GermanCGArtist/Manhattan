@@ -102,6 +102,14 @@ public interface PathEngine {
      */
     default void setNoPlaceArea(String name, List<Area> boxes) {}
 
+    /**
+     * Boxes nothing should be placed into when there is another way: a path is first planned without placing in
+     * them, and only when none reaches the goal is it planned again without them. Null or empty removes them.
+     * Used for areas the bot has cleared, so a later trip walks out by their stair instead of pillaring up
+     * inside them (a pillar there is a block left in a finished dig).
+     */
+    default void setSoftNoPlaceArea(String name, List<Area> boxes) {}
+
     /** Boxes nothing may be broken in (placing stays allowed), under a name; null or empty removes them. */
     default void setNoBreakArea(String name, List<Area> boxes) {}
 

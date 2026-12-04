@@ -62,6 +62,10 @@ public final class MidtownEngine implements PathEngine {
     private final Map<String, List<Area>> protectedAreas = new ConcurrentHashMap<>();
     private volatile List<Area> confineArea = List.of();   // walk boundary, empty = none
     private final Map<String, List<Area>> noPlaceAreas = new ConcurrentHashMap<>();
+    private final Map<String, List<Area>> softNoPlaceAreas = new ConcurrentHashMap<>();
+    private volatile boolean softWaived;      // this goal has no path without placing in the soft areas
+    private volatile boolean lastCtxSoft;     // the context just built kept the soft areas free
+    private volatile boolean pendingSoft;     // the plan in flight was made with them
     private final Map<String, List<Area>> noBreakAreas = new ConcurrentHashMap<>();
     private final Set<Block> disallowedBreakBlocks = Collections.synchronizedSet(new LinkedHashSet<>());
 
@@ -228,6 +232,7 @@ public final class MidtownEngine implements PathEngine {
             return;
         }
         executor.releaseAllInputs(mc);
+        softWaived = false;   // a new goal: try again to keep the soft areas free
         BlockPos start = groundedStart(mc, player, player.blockPosition());
         LOGGER.info("[MidtownEngine] goTo: start={} goal={}", start.toShortString(), goal);
 
@@ -251,6 +256,7 @@ public final class MidtownEngine implements PathEngine {
         this.lookaheadTickCounter = 0;
         coordinator.markPlanning(goal);
         checkStatusTransition();
+        this.pendingSoft = lastCtxSoft;
         this.inFlightPlan = aStarPlanner.planAsync(snap, ctx, start, goal);
     }
 
@@ -513,6 +519,16 @@ public final class MidtownEngine implements PathEngine {
             checkStatusTransition();
             return;
         }
+        if (pendingSoft && !pendingIsMine && pendingGoal != null && mc.player != null
+                && (result == null || !result.hasPath() || result.status() != PlanResult.Status.COMPLETE)) {
+            // no full path that keeps the cleared areas free of placed blocks: plan again without that wish
+            LOGGER.info("[MidtownEngine] handleAsyncPlanResult: no full path without placing in a cleared area (status={}): planning without it",
+                    (result == null ? "null" : result.status()));
+            softWaived = true;
+            launchAsyncReplan(mc, mc.player, pendingGoal, pendingStart != null ? pendingStart : groundedStart(mc, mc.player, mc.player.blockPosition()),
+                    "soft no-place waived");
+            return;
+        }
         if (result == null || !result.hasPath()) {
             LOGGER.info("[MidtownEngine] handleAsyncPlanResult: no path found status={}", (result == null ? "null" : result.status()));
             if (pendingIsMine) {
@@ -622,6 +638,7 @@ public final class MidtownEngine implements PathEngine {
         this.lookaheadTickCounter = 0;
         LOGGER.info("[MidtownEngine] launchAsyncReplan: gen={} start={} goal={} reason={}",
                 gen, start.toShortString(), goal, reason);
+        this.pendingSoft = lastCtxSoft;
         this.inFlightPlan = aStarPlanner.planAsync(snap, ctx, start, goal);
     }
 
@@ -767,6 +784,16 @@ public final class MidtownEngine implements PathEngine {
                         entry.getKey(), area, false, true, false, 0));
             }
         }
+        boolean soft = !softWaived && goal != null && !softNoPlaceAreas.isEmpty();
+        if (soft) {
+            for (Map.Entry<String, List<Area>> entry : softNoPlaceAreas.entrySet()) {
+                for (Area area : entry.getValue()) {
+                    builder.addProtectedRegion(new CalculationContext.ProtectedRegion(
+                            entry.getKey(), area, true, false, false, 0));
+                }
+            }
+        }
+        lastCtxSoft = soft;
         return builder.build();
     }
 
@@ -924,6 +951,15 @@ public final class MidtownEngine implements PathEngine {
         if (boxes != null) for (Area a : boxes) if (a != null) copy.add(a);
         if (copy.isEmpty()) noPlaceAreas.remove(name);
         else noPlaceAreas.put(name, Collections.unmodifiableList(copy));
+    }
+
+    @Override
+    public void setSoftNoPlaceArea(String name, List<Area> boxes) {
+        if (name == null) return;
+        List<Area> copy = new ArrayList<>();
+        if (boxes != null) for (Area a : boxes) if (a != null) copy.add(a);
+        if (copy.isEmpty()) softNoPlaceAreas.remove(name);
+        else softNoPlaceAreas.put(name, Collections.unmodifiableList(copy));
     }
 
     @Override

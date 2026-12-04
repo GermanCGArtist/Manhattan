@@ -98,6 +98,7 @@ def reset_area(t, gamemode="survival"):
     t.cmd("/gamemode " + gamemode, "/effect clear @s", "/clear @s",
           "/time set noon", "/weather clear",
           "/kill @e[type=!player]",
+          "/queue reset",   # the shared world's job ledger: chunks done by an earlier test (or try) are not done here
           "/fill 92 -63 92 112 -62 112 dirt", "/fill 92 -61 92 112 -61 112 grass_block",
           "/fill 92 -60 92 112 -50 112 air",
           "/tp @s %d %d %d 0 0" % HOME)
@@ -1211,6 +1212,7 @@ def test_midtown_defend(t):
 def test_clear_resume(t):
     """clear_area() is interrupted by eat() and carries on at the same stop instead of starting over."""
     reset_area(t)
+    t.cmd("/queue area delete pit_stairs")   # clear_shaft's stair shaft overlaps this strip
     t.cmd("/fill 102 -60 92 108 -59 112 dirt", "/give @s diamond_shovel 1", "/give @s bread 8")
     t.run("clear-resume.txt")
     t.wait_chat("TEST clear armed", 10)
@@ -1222,19 +1224,19 @@ def test_clear_resume(t):
     t.wait_chat("TEST ate", 40)
     line = t.wait_chat("TEST cleared", 240)
     lines = t.lines()
-    starts = sum("Clearing the area from the top" in l for l in lines)
-    resumed = [l for l in lines if "Carrying on clearing" in l]
-    if not resumed:
-        raise Fail("no 'Carrying on clearing' after eating: it did not resume (%s)" % line)
-    if starts != 1:
-        raise Fail("clear_area started from the top %d times (should be once)" % starts)
+    # the strip may be dug in chunks, each starting "from the top": what counts is that the dig eating
+    # interrupted carries on instead of starting over
+    ate = next((i for i, l in enumerate(lines) if "TEST ate" in l), None)
+    after = [l for l in lines[ate + 1:] if "Carrying on clearing" in l or "Clearing the area from the top" in l] if ate is not None else []
+    if not after or "Carrying on clearing" not in after[0]:
+        raise Fail("no 'Carrying on clearing' after eating: it did not resume (%s)" % (after[:1] or line))
     solid = [(x, y, z) for x in range(102, 109) for y in (-60, -59) for z in range(92, 113)
              if "air" not in t.block((x, y, z))]
     if solid:
         raise Fail("%d blocks left in the strip, e.g. %s (%s)" % (len(solid), solid[:5], line))
     if "left=0" not in line:
         raise Fail("clear_area did not return 0: " + line)
-    return "strip cleared, resumed once eating was done (%s)" % resumed[0].split("] ", 1)[-1][:80]
+    return "strip cleared, resumed once eating was done (%s)" % after[0].split("] ", 1)[-1][:80]
 
 
 def test_clear_shaft(t):
@@ -1247,8 +1249,16 @@ def test_clear_shaft(t):
     t.run("clear-shaft.txt")
     t.wait_chat("TEST shaft armed", 10)
     t.wait_chat("Clearing the area from the top", 10)
+    try:
+        return clear_shaft_run(t)
+    finally:
+        t.cmd("/queue area delete pit_stairs")   # a saved stairs area would turn later digs here into shaft digs
+
+
+def clear_shaft_run(t):
     t.wait_chat("Stair shaft 'pit_stairs'", 10)
-    time.sleep(30)   # a few layers down first
+    # a few layers down first (a fixed wait was sometimes not enough: then there was no hole to climb out of)
+    t.b.wait(lambda: t.state()["y"] < -54.5, 120, what="the bot to be 3 layers down")
     t.cmd("/effect give @s minecraft:hunger 60 50 true")
     t.b.wait(lambda: t.state()["food"] < 14, 60, what="food < 14")
     t.cmd("/effect clear @s minecraft:hunger")
@@ -1696,7 +1706,9 @@ def test_canal_layers(t, scen="canal-layers.txt", topdown=True):
     gap_after = layers(t, gaps)["solid"]
     if sum(left):
         raise Fail("blocks left in trench_a per height: %s" % left)
-    if gap_after != gap_before:
+    # climbing out of the finished pit cuts a step or two into the rim (2.15.1: no pillar left in the cleared area)
+    dug = sum(gap_before) - sum(gap_after)
+    if gap_after[0] != gap_before[0] or dug < 0 or dug > 3:
         raise Fail("blocks outside trench_a were dug: %s -> %s" % (gap_before, gap_after))
     if violations and topdown:
         raise Fail("not top-down: a lower layer was dug while the top was still solid, e.g. %s (%d of %d samples)"
@@ -2677,7 +2689,8 @@ def test_air(t):
 
 
 def test_clear_wet(t):
-    """Blocks next to water are left alone, named in chat and not counted in what clear_area() returns."""
+    """Blocks next to water are mined too: the water is sealed with a junk block first (since 2.16.12), so the area
+    ends clear, nothing is left over and no water runs into the cleared area."""
     reset_area(t)
     t.cmd("/fill 102 -60 92 108 -60 96 dirt", "/fill 109 -60 91 110 -59 97 stone", "/fill 109 -60 93 109 -59 95 water",
           "/give @s diamond_shovel 1")
@@ -2685,12 +2698,15 @@ def test_clear_wet(t):
     line = t.wait_chat("TEST cleared", 120)
     done = next((l for l in t.lines() if "clear_area done" in l), "")
     if "left=0" not in line:
-        raise Fail("clear_area counted the wet blocks: " + line + " / " + done)
-    if "next to water" not in done:
-        raise Fail("no 'next to water' in the report: " + done)
-    wet = [z for z in (93, 94, 95) if "dirt" in t.block((108, -60, z))]
-    if len(wet) != 3:
-        raise Fail("the blocks next to the water were broken: %s" % done)
+        raise Fail("clear_area left blocks: " + line + " / " + done)
+    if not any("Sealed off water" in l for l in t.lines()):
+        raise Fail("the water beside the area was not sealed: " + done)
+    left = [(x, z) for x in range(102, 109) for z in range(92, 97) if "dirt" in t.block((x, -60, z))]
+    if left:
+        raise Fail("%d dirt blocks left, e.g. %s: %s" % (len(left), left[:4], done))
+    wet = [(x, z) for x in range(102, 109) for z in range(92, 97) if "water" in t.block((x, -60, z))]
+    if wet:
+        raise Fail("water ran into the cleared area at %s" % wet[:4])
     return done.split("] ", 1)[-1][:100]
 
 

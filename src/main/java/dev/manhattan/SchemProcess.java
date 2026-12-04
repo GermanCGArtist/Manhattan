@@ -831,7 +831,7 @@ public final class SchemProcess {
         }
 
         // Avoid self-trapping: if standing inside target cell, step out first
-        if (p.getBoundingBox().intersects(new AABB(mtCur))) {
+        if (mtInTheWay(level, p, mtCur, mtWant)) {
             if (!mtMoving) {
                 mtStand = mtFindStandSpot(level, p, mtCur, mtWant);
                 if (mtStand != null) {
@@ -1004,7 +1004,7 @@ public final class SchemProcess {
                     return;
                 }
             }
-            if (mtCur != null && (mtFindSupportHit(level, p, targetPos, want) == null || p.getBoundingBox().intersects(new AABB(targetPos)))) {
+            if (mtCur != null && (mtFindSupportHit(level, p, targetPos, want) == null || mtInTheWay(level, p, targetPos, want))) {
                 mtBadSpots.add(p.blockPosition());
                 if (mtStand != null) mtBadSpots.add(mtStand);
                 mtStand = null;
@@ -1307,6 +1307,16 @@ public final class SchemProcess {
 
     private static BlockHitResult mtFindSupportHit(Level level, LocalPlayer p, BlockPos target, BlockState want) {
         return mtFindSupportHitFrom(level, p, p.getEyePosition(), target, want);
+    }
+
+    /**
+     * The player's body stops the block from going in: it overlaps the cell and the block has a collision shape.
+     * A block without one (redstone dust, a torch, a button) is placed with the player in its
+     * cell, as the game allows: stepping off first sent the bot back and forth beside it for ever.
+     */
+    private static boolean mtInTheWay(Level level, LocalPlayer p, BlockPos pos, BlockState want) {
+        if (!p.getBoundingBox().intersects(new AABB(pos))) return false;
+        return want == null || !want.getCollisionShape(level, pos).isEmpty();
     }
 
     private static BlockHitResult mtFindSupportHitFrom(Level level, LocalPlayer p, Vec3 eye, BlockPos target, BlockState want) {

@@ -2,6 +2,22 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## Unreleased – clear and canal tests pass again on 26.3
+- Fixed: a later trip (to a chest, the bed, the next build) pillared up inside a pit `clear_area` had just dug and
+  left the pillar block in it, even when the pit had a stair cut into its rim. Cleared boxes are now kept free of
+  pillar blocks while there is another way out; only with none does Midtown still pillar (2.15.1 covered only
+  `clear_area`'s own climb out).
+- Fixed: a schematic build set aside redstone dust (and other blocks without a collision box, like torches) when the
+  bot stood half in the target cell, and walked back and forth beside it. Those are now placed where the bot stands,
+  as the game allows.
+- Tests: the in-game test worlds are the classic flat world again (bedrock, dirt, grass at -61). Since 26.3 the
+  "test world" preset is bedrock and sandstone, and every test that builds its own world failed on it.
+- Tests: `clear_wet` checks the seal-then-mine behaviour of 2.16.12, `canal_layers` allows the exit stair cut into the
+  rim (2.15.1), `clear_resume` no longer counts chunks as restarts, and `clear_shaft` waits until the bot is down in
+  the hole and removes its saved stair area afterwards (it turned `clear_resume`'s strip into a shaft dig).
+- Tests: every test in the shared world starts with `/queue reset`: chunks an earlier test (or try) finished in the
+  same spot no longer count as done.
+
 ## 2.27.0 – clear_area digs tunnels from their end (2026-12-04)
 - New: a dig area that is long, narrow and covered (a Heavymatic tunnel) is dug **from its open end inward**, a
   slice at a time, instead of top-down. Before, the bot dug straight down from the surface to its first stop, and a
