@@ -72,6 +72,7 @@ public class QueueMod implements ClientModInitializer {
         Config.load();
         dev.harlem.Harlem.init(FabricLoader.getInstance().getConfigDir());
         dev.midtown.api.TravelHook.install(dev.harlem.exec.HarlemTravel.instance());
+        dev.manhattan.fleet.FailureContext.install();
         dev.manhattan.fleet.FleetClient.instance().initialize(
                 dev.manhattan.fleet.FleetMode.parse(cfg.fleetMode), cfg.fleetTags);
         Path deathDir = dev.liskov.core.LiskovFs.isInitialized()

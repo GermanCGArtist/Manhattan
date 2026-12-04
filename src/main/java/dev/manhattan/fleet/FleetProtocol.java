@@ -226,6 +226,43 @@ public final class FleetProtocol {
         public long leaseEpoch;
     }
 
+    /** One lease of a chunk and how it ended (server's FleetModels.Attempt). */
+    public static final class Attempt {
+        public long epoch;
+        public String bot = "";
+        public long startMs;
+        public long endMs;
+        /** DONE, DEFERRED (handed back), FAILED, EXPIRED (lease ran out). */
+        public String outcome = "";
+        public String category = "";
+        public String reason = "";
+        public String step = "";
+        public String dimension = "";
+        public int[] pos;
+        public List<String> events = new ArrayList<>();
+    }
+
+    public static final class ChunkFailure {
+        public String chunkKey;
+        public String state;
+        public int tries;
+        public String category = "";
+        public String reason = "";
+        public int centerX;
+        public int centerZ;
+        public List<Attempt> attempts = new ArrayList<>();
+    }
+
+    /** A job's failure record (failure_log): failed chunks first, then those handed back at least once. */
+    public static final class FailureLog {
+        public String jobId;
+        public String projectName;
+        public long generatedAtMs;
+        public int failedChunks;
+        public int retryingChunks;
+        public List<ChunkFailure> chunks = new ArrayList<>();
+    }
+
     public static final class FleetSnapshot {
         public long serverTimeMs;
         public String designatedSleeperUuid;

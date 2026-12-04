@@ -224,12 +224,16 @@ public final class FleetWorker {
         if (minutes <= 0 || now - progressAtMs < minutes * 60_000L) return;
         stalls++;
         String reason = "no progress for " + minutes + " min" + (step.isBlank() ? "" : " (" + step + ")");
-        lastError = reason;
-        LOG.warn("[Fleet] Handing {} back: {}", grant.chunkKey, reason);
         // Stalled again where the last lease stalled: the bot is stuck, not the chunk (U1E, 2026-12-04: one bot
-        // in a flooded hole burned 9 chunks, one every 10 min). Wait longer before claiming the next one.
+        // in a flooded hole burned 9 chunks, one every 10 min). Say so, and wait longer before the next claim.
         boolean sameSpot = lastStallMs > 0 && now - lastStallMs < STUCK_WINDOW_MS
                 && Math.abs(p.getX() - stallX) + Math.abs(p.getY() - stallY) + Math.abs(p.getZ() - stallZ) < 16;
+        if (sameSpot) {
+            reason = "bot is stuck at " + p.getBlockX() + ", " + p.getBlockY() + ", " + p.getBlockZ()
+                    + " (stalled twice here, not this chunk's fault): " + reason;
+        }
+        lastError = reason;
+        LOG.warn("[Fleet] Handing {} back: {}", grant.chunkKey, reason);
         lastStallMs = now;
         stallX = p.getX();
         stallY = p.getY();
@@ -240,9 +244,7 @@ public final class FleetWorker {
         rt.stopQueue("Fleet: " + reason);
         cooldownTicks = Math.max(cooldownTicks, sameSpot ? STUCK_COOLDOWN_TICKS : FAILURE_COOLDOWN_TICKS);
         if (sameSpot) {
-            lastError = "stuck at " + (int) Math.floor(stallX) + ", " + (int) Math.floor(stallY) + ", "
-                    + (int) Math.floor(stallZ) + " (" + reason + " twice here); next claim in "
-                    + STUCK_COOLDOWN_TICKS / 20 / 60 + " min";
+            lastError = reason + "; next claim in " + STUCK_COOLDOWN_TICKS / 20 / 60 + " min";
             LOG.warn("[Fleet] {}", lastError);
         }
         state = State.COOLDOWN;

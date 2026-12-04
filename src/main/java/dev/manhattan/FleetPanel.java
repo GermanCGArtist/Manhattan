@@ -296,6 +296,13 @@ final class FleetPanel {
             if (ImGui.treeNodeEx("##failed", ImGuiTreeNodeFlags.None, job.failedChunks + " chunk(s) failed - why")) {
                 for (String r : job.failReasons) Widgets.wrapped(WARN, r);
                 if (editor && Widgets.button("Retry failed chunks##retryFailed", 0)) fc.controlJob(job.jobId, "retry_failed");
+                if (editor) {
+                    ImGui.sameLine(0f, 6f * s);
+                    if (Widgets.button("Failure record##failRecord", 0)) fc.requestFailures(job.jobId);
+                    if (ImGui.isItemHovered()) ImGui.setTooltip("Every failed or handed-back chunk with its attempts:\n"
+                            + "bot, time, outcome, where it was, its step and its last messages.");
+                }
+                drawFailureLog(fc, job.jobId, s);
                 ImGui.treePop();
             }
         }
@@ -452,6 +459,85 @@ final class FleetPanel {
         if (editor && failed && !cancelled) {
             ImGui.sameLine(0f, 8f * s);
             if (ImGui.smallButton("Retry failed##retry")) fc.controlJob(job.jobId, "retry_failed");
+        }
+        if (editor && failed) {
+            ImGui.sameLine(0f, 6f * s);
+            boolean open = job.jobId.equals(openFailureJob);
+            if (ImGui.smallButton((open ? "Hide why" : "Why?") + "##why")) {
+                if (open) {
+                    openFailureJob = null;
+                } else {
+                    openFailureJob = job.jobId;
+                    fc.requestFailures(job.jobId);
+                }
+            }
+            if (job.jobId.equals(openFailureJob)) {
+                ImGui.indent(14f * s);
+                drawFailureLog(fc, job.jobId, s);
+                ImGui.unindent(14f * s);
+            }
+        }
+        ImGui.popID();
+    }
+
+    /** The finished job whose failure record is open below its row. */
+    private static String openFailureJob;
+    private static String failureSaveNote = "";
+
+    /** A job's failure record from the server, grouped by category; each chunk opens to its attempts. */
+    private static void drawFailureLog(dev.manhattan.fleet.FleetClient fc, String jobId, float s) {
+        dev.manhattan.fleet.FleetProtocol.FailureLog log = fc.failureLog(jobId);
+        if (log == null) return;
+        ImGui.pushID("flog_" + jobId);
+        UiTheme.textColored(DIM, "Record: " + log.failedChunks + " failed, " + log.retryingChunks
+                + " handed back at least once (" + dev.manhattan.fleet.FailureReport.duration(
+                        Math.max(0L, System.currentTimeMillis() - log.generatedAtMs)) + " old)");
+        if (Widgets.button("Refresh##flRefresh", 3)) fc.requestFailures(jobId);
+        ImGui.sameLine(0f, 6f * s);
+        if (Widgets.button("Copy report##flCopy", 0)) {
+            String text = dev.manhattan.fleet.FailureReport.format(log);
+            net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+            if (mc != null && mc.keyboardHandler != null) mc.keyboardHandler.setClipboard(text);
+            try {
+                java.nio.file.Path file = dev.manhattan.fleet.FailureReport.save(log,
+                        net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir().resolve("manhattan-failures"));
+                failureSaveNote = "Copied, and saved to " + file.getFileName() + " (manhattan-failures folder).";
+            } catch (Exception e) {
+                failureSaveNote = "Copied (could not save: " + e.getMessage() + ").";
+            }
+        }
+        if (ImGui.isItemHovered()) ImGui.setTooltip("Copies the whole record as text and saves it under\n"
+                + "<game dir>/manhattan-failures/ - paste it into a bug report or a chat with Claude.");
+        if (!failureSaveNote.isBlank()) UiTheme.textColored(DIM, failureSaveNote);
+        if (log.chunks == null || log.chunks.isEmpty()) {
+            UiTheme.textColored(DIM, "Nothing recorded yet (chunks that failed before this server version have no attempts).");
+        }
+        for (var group : dev.manhattan.fleet.FailureReport.byCategory(log).entrySet()) {
+            long failedHere = group.getValue().stream().filter(c -> "FAILED".equals(c.state)).count();
+            String head = group.getKey() + " · " + group.getValue().size() + " chunk(s)"
+                    + (failedHere > 0 ? ", " + failedHere + " failed" : "");
+            if (!ImGui.treeNodeEx("##cat_" + group.getKey(), ImGuiTreeNodeFlags.None, head)) continue;
+            for (dev.manhattan.fleet.FleetProtocol.ChunkFailure c : group.getValue()) {
+                String line = c.chunkKey + " · " + c.state + " · " + c.tries + (c.tries == 1 ? " try" : " tries")
+                        + (c.reason == null || c.reason.isBlank() ? "" : " · " + c.reason);
+                if (!ImGui.treeNodeEx("##ch_" + c.chunkKey, ImGuiTreeNodeFlags.None, line)) continue;
+                if (c.attempts == null || c.attempts.isEmpty()) {
+                    UiTheme.textColored(DIM, "No attempts recorded (failed before the server kept them).");
+                }
+                int i = 0;
+                for (dev.manhattan.fleet.FleetProtocol.Attempt a : c.attempts) {
+                    i++;
+                    boolean bad = !"DONE".equals(a.outcome);
+                    Widgets.wrapped(bad ? WARN : OK, dev.manhattan.fleet.FailureReport.attemptLine(a));
+                    if (a.events != null && !a.events.isEmpty()
+                            && ImGui.treeNodeEx("##ev_" + i, ImGuiTreeNodeFlags.None, "last messages (" + a.events.size() + ")")) {
+                        for (String e : a.events) Widgets.wrapped(DIM, e);
+                        ImGui.treePop();
+                    }
+                }
+                ImGui.treePop();
+            }
+            ImGui.treePop();
         }
         ImGui.popID();
     }

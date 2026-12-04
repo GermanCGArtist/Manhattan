@@ -36,7 +36,89 @@ public final class FleetClientTest {
         testSupplyRank();
         testLargeJobCompressionAndChunking();
         testBotWindowGuard();
+        testFailureContextFoldsAndFilters();
+        testFailureReportFormat();
         System.out.println("FleetClientTest: ALL " + passed + " tests passed.");
+    }
+
+    /** The failure context keeps helper chat, queue/fleet lines and deaths; folds repeats (numbers ignored); drops noise. */
+    private static void testFailureContextFoldsAndFilters() {
+        dev.manhattan.fleet.FailureContext.clearForTest();
+        assertTrue(dev.manhattan.fleet.FailureContext.notable("INFO", "[System] [CHAT] manhat_02 joined the game") == null, "join is noise");
+        assertTrue(dev.manhattan.fleet.FailureContext.notable("INFO", "[MidtownEngine] status transition: IDLE -> PLANNING") == null, "engine noise");
+        assertTrue(dev.manhattan.fleet.FailureContext.notable("INFO", "[STDOUT]: [Queue] clear_area stop 3/30 y=94: 1, 2, 3") == null, "stops are noise");
+        assertTrue("manhat_01 drowned".equals(dev.manhattan.fleet.FailureContext.notable("INFO", "[System] [CHAT] manhat_01 drowned")), "death kept");
+        assertTrue("[Queue] B2 ended with partial".equals(dev.manhattan.fleet.FailureContext.notable("INFO", "[STDOUT]: [Queue] B2 ended with partial")), "stdout queue kept");
+        assertTrue(dev.manhattan.fleet.FailureContext.notable("INFO", "[Harlem] 1 2 3 -> 4 5 6: direct") == null, "harlem info dropped");
+        long t = 1_000_000L;
+        for (int i = 0; i < 30; i++) {
+            dev.manhattan.fleet.FailureContext.offer("INFO", "[System] [CHAT] [BuildTools] Running out of air - swimming up.", t + i * 1000);
+            dev.manhattan.fleet.FailureContext.offer("INFO", "[System] [CHAT] [BuildTools] Breathing again - swimming to dry land at 949, 44, " + (1278 + i % 2) + ".", t + i * 1000 + 500);
+            dev.manhattan.fleet.FailureContext.offer("INFO", "[MidtownCoordinator] replan #1: Timed out on edge 948, 46, 1279 -> 949, 45, 1279", t + i * 1000 + 700);
+        }
+        List<String> r = dev.manhattan.fleet.FailureContext.recent(t + 31_000);
+        assertTrue(r.size() == 3, "three folded lines, got " + r);
+        assertTrue(r.get(0).contains("30x [BuildTools] Running out of air"), "count shown: " + r.get(0));
+        assertTrue(r.get(1).contains("949, 44, 1279."), "latest numbers kept: " + r.get(1));
+        assertTrue(dev.manhattan.fleet.FailureContext.recent(t + 60 * 60_000L).isEmpty(), "old lines are not sent");
+        for (int i = 0; i < 100; i++) dev.manhattan.fleet.FailureContext.offer("INFO", "[Fleet] line " + (char) ('a' + i % 26) + i, t + 40_000 + i);
+        assertTrue(dev.manhattan.fleet.FailureContext.recent(t + 50_000).size() == 20, "capped at 20");
+        dev.manhattan.fleet.FailureContext.clearForTest();
+
+        // the log tap really sees what the mod logs (slf4j -> log4j, as in the game)
+        dev.manhattan.fleet.FailureContext.install();
+        org.slf4j.LoggerFactory.getLogger("manhattan-test").warn("[Fleet] Handing x/1,2 back: tap check");
+        List<String> tapped = dev.manhattan.fleet.FailureContext.recent();
+        assertTrue(tapped.size() == 1 && tapped.get(0).endsWith("[Fleet] Handing x/1,2 back: tap check"), "log tap: " + tapped);
+        dev.manhattan.fleet.FailureContext.clearForTest();
+        passed++;
+    }
+
+    private static void testFailureReportFormat() {
+        FleetProtocol.FailureLog log = new FleetProtocol.FailureLog();
+        log.jobId = "job_7";
+        log.projectName = "U1E Tunnel";
+        log.generatedAtMs = 1_796_000_000_000L;
+        log.failedChunks = 1;
+        log.retryingChunks = 1;
+        FleetProtocol.ChunkFailure a = new FleetProtocol.ChunkFailure();
+        a.chunkKey = "u1e/948,1269";
+        a.state = "FAILED";
+        a.tries = 3;
+        a.category = "EMERGENCY";
+        a.reason = "no progress for 10 min (Emergency escape) (max retries 3)";
+        FleetProtocol.Attempt at = new FleetProtocol.Attempt();
+        at.bot = "manhat_01";
+        at.outcome = "FAILED";
+        at.category = "EMERGENCY";
+        at.reason = "no progress for 10 min (Emergency escape)";
+        at.startMs = log.generatedAtMs - 600_000L;
+        at.endMs = log.generatedAtMs;
+        at.pos = new int[] {948, 46, 1279};
+        at.step = "Emergency escape";
+        at.events.add("04:58:42 23x [BuildTools] Breathing again");
+        a.attempts.add(at);
+        FleetProtocol.ChunkFailure b = new FleetProtocol.ChunkFailure();
+        b.chunkKey = "u1e/948,1301";
+        b.state = "PENDING";
+        b.tries = 1;
+        b.category = "QUEUE_PAUSED";
+        log.chunks.add(a);
+        log.chunks.add(b);
+        var groups = dev.manhattan.fleet.FailureReport.byCategory(log);
+        assertTrue(groups.size() == 2 && groups.containsKey("EMERGENCY"), "grouped: " + groups.keySet());
+        String text = dev.manhattan.fleet.FailureReport.format(log);
+        assertTrue(text.contains("# Failure record: U1E Tunnel (job_7)"), "title: " + text);
+        assertTrue(text.contains("manhat_01 FAILED [EMERGENCY] no progress for 10 min (Emergency escape) · 10 min · at 948, 46, 1279 · step: Emergency escape"),
+                "attempt line: " + text);
+        assertTrue(text.contains("    04:58:42 23x [BuildTools] Breathing again"), "events: " + text);
+        assertTrue(text.contains("(no attempts recorded"), "old chunks say so");
+        // a failure_log as the server sends it parses into the client models
+        FleetProtocol.FailureLog parsed = FleetProtocol.GSON.fromJson(
+                "{\"jobId\":\"j\",\"chunks\":[{\"chunkKey\":\"k\",\"state\":\"FAILED\",\"attempts\":[{\"bot\":\"x\",\"pos\":[1,2,3],\"events\":[\"e\"]}]}]}",
+                FleetProtocol.FailureLog.class);
+        assertTrue(parsed.chunks.get(0).attempts.get(0).pos[2] == 3, "parses server json");
+        passed++;
     }
 
     /** The wire contract must be byte-identical with manhattan-fleet-server's copy (when that checkout exists). */

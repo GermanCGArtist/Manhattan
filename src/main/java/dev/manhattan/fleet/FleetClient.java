@@ -525,6 +525,18 @@ public final class FleetClient {
         send(FleetWire.JOB_CONTROL, body);
     }
 
+    /** The failure records the server sent (job id -> log), newest per job; see {@link #requestFailures}. */
+    private final java.util.Map<String, FailureLog> failureLogs = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Asks the server for a job's failure record (every chunk that failed or was handed back, with its attempts). */
+    public void requestFailures(String jobId) {
+        controlJob(jobId, "failures");
+    }
+
+    public FailureLog failureLog(String jobId) {
+        return jobId == null ? null : failureLogs.get(jobId);
+    }
+
     public void controlQueue(String action) {
         if (!isEditorAllowed() || action == null || action.isBlank()) return;
         JsonObject body = new JsonObject();
@@ -770,6 +782,12 @@ public final class FleetClient {
         body.addProperty("reason", reason == null ? "" : reason);
         body.addProperty("leaseEpoch", epoch);
         body.addProperty("wantNext", wantNext);
+        if (!FleetWire.OUTCOME_DONE.equals(out)) {
+            // what the bot went through: the server keeps it with the chunk's attempts (see FailureContext)
+            JsonObject ctx = FailureContext.reportContext();
+            body.add("ctx", ctx);
+            FailureContext.writeLocal(jobId, chunkKey, out, reason, ctx);
+        }
         String known = activeGrant != null ? activeGrant.projectHash : knownProjectHash();
         if (known != null) body.addProperty("knownProjectHash", known);
         String id = outbox().add(serverKey, FleetWire.CHUNK_REPORT, body, now);
@@ -1211,6 +1229,15 @@ public final class FleetClient {
                         FleetWorker.instance().onStopCommand(reason);
                         setNotice(reason, false);
                     }
+                }
+            }
+
+            case FleetWire.FAILURE_LOG -> {
+                FailureLog log = FleetProtocol.GSON.fromJson(body, FailureLog.class);
+                if (log != null && log.jobId != null) {
+                    failureLogs.put(log.jobId, log);
+                    setNotice("Failure record of " + log.jobId + ": " + log.failedChunks + " failed, "
+                            + log.retryingChunks + " handed back.", false);
                 }
             }
 
