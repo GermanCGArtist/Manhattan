@@ -34,6 +34,7 @@ public final class RoadRecorder {
     public void start() {
         samples.clear();
         marks.clear();
+        paused = false;
         active = true;
     }
 
@@ -55,12 +56,33 @@ public final class RoadRecorder {
         return List.copyOf(samples);
     }
 
-    /** One feet position; repeated positions are ignored. A jump of more than one block in between is filled. */
+    /** A step longer than this (blocks) is a teleport or a ride: the recording pauses until you are back. */
+    public static final double JUMP = 6;
+
+    private boolean paused;
+
+    /** True while the recording waits for the player to come back to its last point after a jump. */
+    public boolean paused() {
+        return paused;
+    }
+
+    /**
+     * One feet position; repeated positions are ignored. After a jump of more than {@link #JUMP} blocks (a teleport,
+     * flying back to the start) nothing is recorded until the player is back within 2 blocks of the last point, so
+     * a jump never becomes a straight piece of road.
+     */
     public void feed(P p) {
         if (!active || p == null) return;
         if (!samples.isEmpty()) {
             P last = samples.get(samples.size() - 1);
             if (last.equals(p)) return;
+            if (paused) {
+                if (p.dist(last) > 2) return;
+                paused = false;
+            } else if (p.dist(last) > JUMP) {
+                paused = true;
+                return;
+            }
         }
         samples.add(p);
     }

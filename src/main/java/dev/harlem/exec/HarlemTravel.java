@@ -69,8 +69,14 @@ public final class HarlemTravel implements TravelHook {
     private int ticksSinceProgress;
     private String onRoad;
 
+    // v2: travel times per piece, and damage seen on the way
+    private int rideTicks;
+    private int pieceStart;
+    private boolean pieceClean;
+    private final java.util.Set<String> damageSeen = new java.util.HashSet<>();
+
     // counters for the Monitor and the in-game tests
-    private int tripsStarted, roadEntries, blockedPieces;
+    private int tripsStarted, roadEntries, blockedPieces, damageReports;
 
     private HarlemTravel() {}
 
@@ -84,6 +90,10 @@ public final class HarlemTravel implements TravelHook {
 
     public int blockedPieces() {
         return blockedPieces;
+    }
+
+    public int damageReports() {
+        return damageReports;
     }
 
     /** The plan of the running trip (for the overlay), or null. */
@@ -136,6 +146,7 @@ public final class HarlemTravel implements TravelHook {
         legIndex = 0;
         replans = 0;
         leavingEarly = false;
+        damageSeen.clear();
         savedBreak = engine.allowBreak();
         savedPlace = engine.allowPlace();
         savedConfine = confine;
@@ -174,10 +185,15 @@ public final class HarlemTravel implements TravelHook {
         switch (leg) {
             case RoutePlan.Walk w -> {
                 leaveRoad(engine);
+                // Getting to (or off) a road never breaks the road itself: its walls, its bridge, its floor.
+                engine.setNoBreakArea(NO_BREAK, roadBoxes(p(Minecraft.getInstance().player.blockPosition()), w.target()));
                 issue(engine, w.target(), 2);
             }
             case RoutePlan.Goal g -> handOver(engine);
             case Ride r -> {
+                engine.setNoBreakArea(NO_BREAK, null);
+                pieceStart = rideTicks;
+                pieceClean = true;
                 if (!r.roadName().equals(onRoad)) {
                     onRoad = r.roadName();
                     roadEntries++;
@@ -204,6 +220,8 @@ public final class HarlemTravel implements TravelHook {
 
     private void finish(PathEngine engine, boolean arrived) {
         leaveRoad(engine);
+        engine.setNoBreakArea(NO_BREAK, null);
+        dev.harlem.HarlemTimings.save();
         engine.setConfineArea(savedConfine);
         active = false;
         plan = null;
@@ -221,6 +239,7 @@ public final class HarlemTravel implements TravelHook {
             onRoad = null;
         }
         RuntimeBus.setFightingSuppressed(false);
+        RuntimeBus.setOnRoad(false);
         engine.setAllowBreak(savedBreak);
         engine.setAllowPlace(savedPlace);
         engine.setConfineArea(savedConfine);
@@ -278,13 +297,19 @@ public final class HarlemTravel implements TravelHook {
                 best = i;
             }
         }
+        rideTicks++;
         if (best != progress) {
+            timePiece(r, progress);
+            pieceClean = best == progress + 1;   // entered at its start: its time can be measured
+            pieceStart = rideTicks;
             progress = best;
             applyFlags(engine, r.pieces().get(progress).flags());
         }
 
         Piece piece = r.pieces().get(progress);
         RuntimeBus.setFightingSuppressed(!piece.flags().allowFighting);   // renewed every tick, runs out by itself
+        RuntimeBus.setOnRoad(true);                                         // eating always runs on a road
+        if (rideTicks % 10 == 0) checkFloor(r, me);
         if (!leavingEarly && !piece.flags().allowFighting && player.getHealth() < piece.flags().leaveBelowHealth) {
             leaveEarly(engine, r, me);
             return;
@@ -293,6 +318,7 @@ public final class HarlemTravel implements TravelHook {
         P end = r.points().get(r.points().size() - 1);
         double remaining = remaining(r, me);
         if (me.dist(end) <= 2.5 || (st == EngineStatus.DONE && target != null && target.equals(end))) {
+            timePiece(r, progress);
             if (leavingEarly) {
                 legIndex = plan.legs().size() - 1;   // straight to the goal
                 startLeg(engine);
@@ -309,6 +335,7 @@ public final class HarlemTravel implements TravelHook {
             return;
         }
         if (st == EngineStatus.FAILED) {
+            pieceClean = false;
             if (++failures >= 2) {
                 blocked(engine, r, me, "Midtown found no way through");
                 return;
@@ -424,6 +451,104 @@ public final class HarlemTravel implements TravelHook {
         plan = p;
         legIndex = 0;
         startLeg(engine);
+    }
+
+    // ------------------------------------------------------------------ v2: times and damage
+
+    static final String NO_BREAK = "harlem-road";
+    /** Road pieces this close to the walk's start or end are protected while walking on and off. */
+    static final double PROTECT_RANGE = 48;
+    /** The floor is checked this far ahead of the bot. */
+    static final double FLOOR_AHEAD = 12;
+
+    /** Records how long the bot took for piece {@code i} (only when it rode the whole piece without trouble). */
+    private void timePiece(Ride r, int i) {
+        if (!pieceClean || i < 0 || i >= r.pieces().size()) return;
+        Piece pc = r.pieces().get(i);
+        dev.harlem.HarlemTimings.record(pc.carriageway(), pc.segment(), r.points().get(i).dist(r.points().get(i + 1)), rideTicks - pieceStart);
+        pieceClean = false;
+    }
+
+    /**
+     * Looks at the floor ahead along the centreline: a hole (air or liquid where the floor should be, and below it)
+     * or liquid on the road is reported as damage. The piece stays open, marked damaged, and costs more.
+     */
+    private void checkFloor(Ride r, P me) {
+        net.minecraft.client.multiplayer.ClientLevel level = Minecraft.getInstance().level;
+        if (level == null) return;
+        for (int i = progress; i < Math.min(r.pieces().size(), progress + 3); i++) {
+            Piece pc = r.pieces().get(i);
+            if (pc.segment() < 0 || damageSeen.contains(pc.carriageway() + "#" + pc.segment())) continue;
+            P a = r.points().get(i), b = r.points().get(i + 1);
+            int steps = (int) Math.ceil(a.dist(b));
+            for (int k = 0; k <= steps; k++) {
+                P q = lerp(a, b, steps == 0 ? 0 : (double) k / steps);
+                double d = q.dist(me);
+                if (d > FLOOR_AHEAD) continue;
+                BlockPos feet = new BlockPos(q.x(), q.y(), q.z());
+                if (!level.isLoaded(feet)) continue;
+                String what = floorDamage(level, feet);
+                if (what == null) continue;
+                reportDamage(r, pc, q, what + " at " + q.text());
+                break;
+            }
+        }
+    }
+
+    /** What is wrong with the road at {@code feet}, or null. */
+    static String floorDamage(net.minecraft.client.multiplayer.ClientLevel level, BlockPos feet) {
+        var at = level.getBlockState(feet);
+        if (at.getFluidState().is(net.minecraft.tags.FluidTags.LAVA)) return "lava on the road";
+        if (!at.getFluidState().isEmpty() && !at.isSolid()) return "water on the road";
+        var floor = level.getBlockState(feet.below());
+        var under = level.getBlockState(feet.below(2));
+        boolean floorGone = floor.isAir() || !floor.getFluidState().isEmpty();
+        boolean underGone = under.isAir() || !under.getFluidState().isEmpty();
+        if (floorGone && underGone && !at.isSolid()) return "hole in the floor";
+        return null;
+    }
+
+    private void reportDamage(Ride r, Piece pc, P at, String why) {
+        damageSeen.add(pc.carriageway() + "#" + pc.segment());
+        damageReports++;
+        LOGGER.warn("[Harlem] {} damaged: {}", r.roadName(), why);
+        RuntimeBus.emitAt(RuntimeEvent.Type.ROAD_BLOCKED, RuntimeEvent.Category.STUCK, "Harlem", r.roadName() + " damaged: " + why,
+                at.x(), at.y(), at.z());
+        RoadDb.Report rep = new RoadDb.Report();
+        rep.id = RoadDb.newId("rep");
+        rep.kind = RoadDb.KIND_DAMAGE;
+        rep.road = r.roadId();
+        rep.carriageway = pc.carriageway();
+        rep.segment = pc.segment();
+        rep.reason = why;
+        rep.pos = at;
+        LocalPlayer pl = Minecraft.getInstance().player;
+        rep.bot = pl == null ? "" : pl.getGameProfile().name();
+        rep.timeMs = System.currentTimeMillis();
+        Harlem.report(rep);
+    }
+
+    /** No-break boxes around the road pieces near {@code a} or {@code b}: the corridor plus a block for walls. */
+    static List<Area> roadBoxes(P a, P b) {
+        List<Area> out = new ArrayList<>();
+        for (RoadDb.Road road : Harlem.db().roads) {
+            for (RoadDb.Carriageway c : road.carriageways) {
+                for (int i = 0; i + 1 < c.vertices.size(); i++) {
+                    P s = c.vertices.get(i), e = c.vertices.get(i + 1);
+                    RoadDb.Segment seg = i < c.segments.size() ? c.segments.get(i) : new RoadDb.Segment();
+                    int n = Math.max(1, (int) Math.ceil(s.dist(e) / 16));
+                    for (int k = 0; k < n; k++) {
+                        P p0 = lerp(s, e, (double) k / n), p1 = lerp(s, e, (double) (k + 1) / n);
+                        if (distToPiece(a, p0, p1) > PROTECT_RANGE && distToPiece(b, p0, p1) > PROTECT_RANGE) continue;
+                        int half = Math.max(1, (seg.width + 1) / 2) + 1;
+                        out.add(Area.of(Math.min(p0.x(), p1.x()) - half, Math.min(p0.y(), p1.y()) - 1, Math.min(p0.z(), p1.z()) - half,
+                                Math.max(p0.x(), p1.x()) + half, Math.max(p0.y(), p1.y()) + Math.max(2, seg.headroom), Math.max(p0.z(), p1.z()) + half));
+                        if (out.size() >= 64) return out;
+                    }
+                }
+            }
+        }
+        return out;
     }
 
     // ------------------------------------------------------------------ geometry

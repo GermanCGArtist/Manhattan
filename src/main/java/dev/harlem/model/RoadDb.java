@@ -122,6 +122,10 @@ public final class RoadDb {
         public int headroom = 3;
         public Status status = Status.OPEN;
         public String note = "";
+        /** Strasse only: no getting on or off along this piece (walled, a bridge, a tunnel). */
+        public boolean noAccess;
+        /** Damage a bot saw here (a hole in the floor, ...): still usable, but dearer. Empty = none. */
+        public String damage = "";
 
         public Segment copy() {
             Segment s = new Segment();
@@ -129,6 +133,8 @@ public final class RoadDb {
             s.headroom = headroom;
             s.status = status;
             s.note = note;
+            s.noAccess = noAccess;
+            s.damage = damage;
             return s;
         }
     }
@@ -227,6 +233,176 @@ public final class RoadDb {
         public P pos;
         public String bot = "";
         public long timeMs;
+        /** "blocked" (the piece is degraded) or "damage" (it stays open, marked damaged). */
+        public String kind = KIND_BLOCKED;
+    }
+
+    public static final String KIND_BLOCKED = "blocked";
+    public static final String KIND_DAMAGE = "damage";
+
+    /** Junction members farther apart than this are a mistake (a vertex moved away): the junction is ignored. */
+    public static final double JUNCTION_MAX = 8;
+
+    // ------------------------------------------------------------------ editing vertices
+
+    /**
+     * Where a new vertex at {@code p} belongs: between the two vertices of the piece it lies next to, or before the
+     * first / after the last vertex when it is beyond an end.
+     */
+    public static int insertIndex(Carriageway c, P p) {
+        int n = c.vertices.size();
+        if (n < 2) return n;
+        int bestSeg = -1;
+        double bestD = Double.MAX_VALUE, bestT = 0;
+        for (int i = 0; i + 1 < n; i++) {
+            P a = c.vertices.get(i), b = c.vertices.get(i + 1);
+            double dx = b.x() - a.x(), dz = b.z() - a.z(), l2 = dx * dx + dz * dz;
+            double t = l2 == 0 ? 0 : ((p.x() - a.x()) * dx + (p.z() - a.z()) * dz) / l2;
+            double tc = Math.max(0, Math.min(1, t));
+            double d = Math.hypot(p.x() - (a.x() + tc * dx), p.z() - (a.z() + tc * dz));
+            if (d < bestD - 1e-9) {
+                bestD = d;
+                bestSeg = i;
+                bestT = t;
+            }
+        }
+        if (bestSeg == 0 && bestT < 0) return 0;
+        if (bestSeg == n - 2 && bestT > 1) return n;
+        return bestSeg + 1;
+    }
+
+    /** Inserts a vertex: the piece it splits keeps its cross-section on both sides; access points move along. */
+    public static void insertVertex(Road r, Carriageway c, int at, P p) {
+        at = Math.max(0, Math.min(at, c.vertices.size()));
+        c.vertices.add(at, p);
+        if (c.vertices.size() >= 2) {
+            int src = Math.max(0, Math.min(at - 1, c.segments.size() - 1));
+            Segment s = c.segments.isEmpty() ? new Segment() : c.segments.get(src).copy();
+            c.segments.add(Math.min(at, c.segments.size()), s);
+        }
+        for (AccessPoint a : r.access) if (a.carriageway.equals(c.id) && a.vertex >= at) a.vertex++;
+        c.normalize();
+    }
+
+    /** Removes a vertex and the piece after it (the last vertex: the piece before it), with its access points. */
+    public static void removeVertex(Road r, Carriageway c, int vi) {
+        if (vi < 0 || vi >= c.vertices.size()) return;
+        c.vertices.remove(vi);
+        if (!c.segments.isEmpty()) c.segments.remove(Math.min(vi, c.segments.size() - 1));
+        r.access.removeIf(a -> a.carriageway.equals(c.id) && a.vertex == vi);
+        for (AccessPoint a : r.access) if (a.carriageway.equals(c.id) && a.vertex > vi) a.vertex--;
+        c.normalize();
+    }
+
+    /**
+     * Straightens small wobbles (a block or two off to the side, as walking makes them): vertices within
+     * {@code tolerance} blocks of the line through the corners are put on that line, and points that then add
+     * nothing are dropped. Corners, the ends, changes of height and the vertices in {@code keep} (access points,
+     * junctions) stay. Returns the index map old → new (-1 = dropped).
+     */
+    public static int[] straighten(Carriageway c, double tolerance, java.util.Set<Integer> keep) {
+        int n = c.vertices.size();
+        int[] map = new int[n];
+        for (int i = 0; i < n; i++) map[i] = i;
+        if (n < 3) return map;
+        List<P> v = c.vertices;
+        // Corners: Douglas–Peucker in XZ with the tolerance (heights ignored, so steps do not count as corners).
+        boolean[] corner = new boolean[n];
+        corner[0] = corner[n - 1] = true;
+        for (int k : keep) if (k >= 0 && k < n) corner[k] = true;
+        java.util.ArrayDeque<int[]> stack = new java.util.ArrayDeque<>();
+        int prev = 0;
+        for (int i = 1; i < n; i++) if (corner[i]) {
+            stack.push(new int[]{prev, i});
+            prev = i;
+        }
+        while (!stack.isEmpty()) {
+            int[] span = stack.pop();
+            int a = span[0], b = span[1], far = -1;
+            double farD = tolerance;
+            for (int i = a + 1; i < b; i++) {
+                double d = xzDistToLine(v.get(i), v.get(a), v.get(b));
+                if (d > farD) {
+                    farD = d;
+                    far = i;
+                }
+            }
+            if (far >= 0) {
+                corner[far] = true;
+                stack.push(new int[]{a, far});
+                stack.push(new int[]{far, b});
+            }
+        }
+        // Everything between two corners goes onto the line between them (keeping its height).
+        List<P> moved = new ArrayList<>(v);
+        int a = 0;
+        for (int b = 1; b < n; b++) {
+            if (!corner[b]) continue;
+            P pa = v.get(a), pb = v.get(b);
+            double dx = pb.x() - pa.x(), dz = pb.z() - pa.z(), l2 = dx * dx + dz * dz;
+            for (int i = a + 1; i < b; i++) {
+                P p = v.get(i);
+                double t = l2 == 0 ? 0 : Math.max(0, Math.min(1, ((p.x() - pa.x()) * dx + (p.z() - pa.z()) * dz) / l2));
+                moved.set(i, new P((int) Math.round(pa.x() + t * dx), p.y(), (int) Math.round(pa.z() + t * dz)));
+            }
+            a = b;
+        }
+        // Drop what is now redundant: on the line and at the same height as both neighbours.
+        List<P> out = new ArrayList<>();
+        List<Integer> oldIdx = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            boolean must = corner[i] || moved.get(i).y() != moved.get(i - 1).y() || moved.get(i).y() != moved.get(i + 1).y();
+            if (!must || (!out.isEmpty() && moved.get(i).equals(out.get(out.size() - 1)))) {
+                map[i] = -1;
+                continue;
+            }
+            map[i] = out.size();
+            out.add(moved.get(i));
+            oldIdx.add(i);
+        }
+        // Each new piece takes the cross-section of the first old piece it covers; a closed, degraded or
+        // no-access old piece anywhere in it carries over.
+        List<Segment> segs = new ArrayList<>();
+        for (int k = 0; k + 1 < oldIdx.size(); k++) {
+            int from = oldIdx.get(k), to = oldIdx.get(k + 1);
+            Segment seg = from < c.segments.size() ? c.segments.get(from).copy() : new Segment();
+            for (int i = from; i < to && i < c.segments.size(); i++) {
+                Segment o = c.segments.get(i);
+                if (o.status != Status.OPEN) seg.status = o.status;
+                if (o.noAccess) seg.noAccess = true;
+                if (o.damage != null && !o.damage.isEmpty()) seg.damage = o.damage;
+            }
+            segs.add(seg);
+        }
+        c.vertices = out;
+        c.segments = segs;
+        c.normalize();
+        return map;
+    }
+
+    private static double xzDistToLine(P p, P a, P b) {
+        double dx = b.x() - a.x(), dz = b.z() - a.z(), l2 = dx * dx + dz * dz;
+        if (l2 == 0) return Math.hypot(p.x() - a.x(), p.z() - a.z());
+        double t = Math.max(0, Math.min(1, ((p.x() - a.x()) * dx + (p.z() - a.z()) * dz) / l2));
+        return Math.hypot(p.x() - (a.x() + t * dx), p.z() - (a.z() + t * dz));
+    }
+
+    /** The position of a junction member or link end, or null when it no longer exists. */
+    public P posOf(Ref ref) {
+        Carriageway c = ref == null ? null : carriageway(ref.carriageway());
+        if (c == null || ref.vertex() < 0 || ref.vertex() >= c.vertices.size()) return null;
+        return c.vertices.get(ref.vertex());
+    }
+
+    /** True when the junction's members lie close together (see {@link #JUNCTION_MAX}). */
+    public boolean junctionSound(Junction j) {
+        for (Ref a : j.members) {
+            for (Ref b : j.members) {
+                P pa = posOf(a), pb = posOf(b);
+                if (pa != null && pb != null && pa.dist(pb) > JUNCTION_MAX) return false;
+            }
+        }
+        return true;
     }
 
     // ------------------------------------------------------------------ lookups
@@ -321,7 +497,11 @@ public final class RoadDb {
             for (Carriageway c : r.carriageways) {
                 if (c.vertices == null) c.vertices = new ArrayList<>();
                 if (c.segments == null) c.segments = new ArrayList<>();
-                for (Segment s : c.segments) if (s.status == null) s.status = Status.OPEN;
+                for (Segment s : c.segments) {
+                    if (s.status == null) s.status = Status.OPEN;
+                    if (s.damage == null) s.damage = "";
+                    if (s.note == null) s.note = "";
+                }
                 c.normalize();
             }
             r.access.removeIf(a -> a.carriageway == null || r.carriageway(a.carriageway) == null);
@@ -335,6 +515,9 @@ public final class RoadDb {
         // The same crossing joined twice: keep the first.
         Set<Set<Ref>> seen = new HashSet<>();
         junctions.removeIf(j -> !seen.add(new HashSet<>(j.members)));
+        // A junction whose members drifted apart (a vertex moved or the road re-recorded) is not a crossing.
+        junctions.removeIf(j -> !junctionSound(j));
+        for (Report rep : reports) if (rep.kind == null) rep.kind = KIND_BLOCKED;
         for (Link l : links) {
             if (l.path == null) l.path = new ArrayList<>();
             if (l.status == null) l.status = Status.OPEN;

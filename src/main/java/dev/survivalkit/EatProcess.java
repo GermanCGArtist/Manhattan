@@ -55,14 +55,15 @@ final class EatProcess extends Feature {
     boolean active() {
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer p = mc.player;
-        if ((!Util.scriptOn("eat", cfg.eat) && !forced && !Recovery.waiting) || p == null || mc.level == null || mc.gameMode == null) {
+        boolean onRoad = dev.midtown.api.RuntimeBus.isOnRoad();   // on a Harlem road eating always runs
+        if ((!Util.scriptOn("eat", cfg.eat) && !forced && !Recovery.waiting && !onRoad) || p == null || mc.level == null || mc.gameMode == null) {
             if (eating) abort();
             return false;
         }
         if (eating) return true;
         if (cooldown > 0) { cooldown--; return false; }
         if (goldenCooldown > 0) goldenCooldown--;
-        if (!Util.mayAct() || p.isSleeping() || Util.guiOpen(p) || p.isUsingItem()) return false;
+        if (!(Util.mayAct() || onRoad) || p.isSleeping() || Util.guiOpen(p) || p.isUsingItem()) return false;
 
         // Natural healing needs a full-ish food bar, so being hurt is a reason to eat just like being hungry is.
         boolean hurt = p.getHealth() < p.getMaxHealth() - 0.01f;

@@ -10,7 +10,7 @@ still makes every step. Harlem only decides which roads to take, and it never se
 |---|---|---|---|
 | **Autobahn** (A) | only at ramps: ON ramps to get on, OFF ramps to get off, independent of each other. Two one-way carriageways, one per direction. | 0.55 | no breaking, no placing, no fighting |
 | **Bundesstrasse** (B) | at its access points (BOTH, or ON/OFF) and at-grade junctions with other roads | 0.70 | no breaking, no placing, no fighting |
-| **Strasse** (S) | anywhere: a bot joins at the point nearest to it and leaves at the point nearest to its goal | 0.85 | no breaking, no placing, fighting allowed |
+| **Strasse** (S) | anywhere: a bot joins at the point nearest to it and leaves at the point nearest to its goal, except along pieces marked *no getting on or off* | 0.85 | no breaking, no placing, fighting allowed |
 
 **Roads that touch connect by themselves.** Where a vertex of one road lies on another road (within 2 blocks
 sideways and 2 in height), bots may turn there, also partway along a long straight piece: a Strasse that starts on
@@ -30,6 +30,13 @@ mobs. Off the road, the job's own settings apply again. On a road that does not 
 moving, still eats, and below *leave below health* (default 8) it leaves at the next exit and walks the rest. A
 script's own `defend()` still fights.
 
+**On a road a bot always eats** when it is hungry or hurt, whatever the job or script says about eating.
+
+**Walls stay.** While a bot walks to a road or away from it, it never breaks the road itself (its floor, walls or
+bridge, within 48 blocks of where it walks). A Strasse joined from straight below (a bridge overhead) or above (a
+tunnel underneath) is not a way on there. Mark walled pieces, bridges and tunnels of a Strasse as *no getting on or
+off* in the editor: bots then join it only elsewhere.
+
 **Status:** a road (or one piece of it) is `open`, `maintenance`, `closed` or `degraded`. Only open pieces are used.
 Set maintenance in the editor while you work on a road. `degraded` is set by bots that could not pass, and you
 clear it in the editor ("Reopen").
@@ -42,8 +49,15 @@ Open it with `/roads`, the **ROADS** button in the Fleet panel, or the command p
 - **Middle:** the selected road.
   - Rename and delete. Status (open / maintenance / closed). The flags.
   - Its carriageways (an Autobahn has *Direction 1* and *Direction 2*).
-  - Its vertices: add one at your feet or on the block you look at, move or delete it. Each vertex sets the
-    width, headroom and status of the piece after it.
+  - Its vertices: add one at your feet or on the block you look at, move or delete it. A new vertex goes where
+    it belongs on the line (between the two vertices it lies next to, or before the start / after the end).
+    Each vertex sets the width, headroom and status of the piece after it, and for a Strasse whether bots may get
+    on or off along it. Pieces with reported damage show it, with a **REPAIRED** button, and the travel time bots
+    measured.
+  - **STRAIGHTEN** puts points a block or two off to the side back on the line, as a walked recording has them.
+    Corners, steps, access points and junction vertices stay.
+  - Junctions and links follow their vertex when you add or delete vertices, re-record or straighten. A junction
+    whose two ends end up more than 8 blocks apart is dropped.
   - Access points (on / off / both) at the selected vertex, and the *hand-over point*: where the bot steps off
     the road onto open ground.
   - Junctions and links: **Junction with nearest road** joins the selected vertex with the nearest vertex of
@@ -56,7 +70,7 @@ Open it with `/roads`, the **ROADS** button in the Fleet panel, or the command p
   - The damage reports from bots.
 
 In the world, roads are drawn within 192 blocks: blue Autobahn, yellow Bundesstrasse, white Strasse, orange
-maintenance, red closed or degraded. Access points are green boxes with their names, and the running trip is a
+maintenance, red closed or degraded, pink damaged, faded where a Strasse has no way on or off. Access points are green boxes with their names, and the running trip is a
 green line. Turn the drawing off with `option("roads.showRoads", false)`. It still shows while the editor or
 recorder is in use.
 
@@ -65,6 +79,8 @@ recorder is in use.
 1. Select the road and its direction, set the width, and press **RECORD BY WALKING**. The window closes.
 2. Walk the road in its direction of travel. At each ramp type `/roads mark on`, `/roads mark off` or
    `/roads mark both`.
+   If you teleport or fly away (a step of more than 6 blocks), the recording pauses until you walk back to its
+   last point, so a jump never becomes a piece of road.
 3. `/roads stop` saves the recording. The walked line is simplified: corners and every change of height are
    kept, and the rest are straight pieces.
 4. For an Autobahn, record *Direction 2* the same way, walking the other carriageway.
@@ -113,10 +129,20 @@ Events for the Monitor and incident bundles: `ROAD_ROUTE`, `ROAD_ENTER`, `ROAD_L
 - Tests: `gradlew harlemTest` (router rules per class, codec, recorder) here, and `RoadCoordinatorTest` in the
   server's `fleetTest`.
 
-## Not yet (v2)
+## Phase 2: bots look after the roads
 
-- Bots report damage they see (the floor does not match the stored cross-section).
-- Measured travel times per piece instead of fixed class costs.
+- **Damage reports.** While riding, a bot looks at the floor up to 12 blocks ahead on the centreline. A hole (no
+  floor and nothing under it), lava or water on the road is reported as damage. The piece stays open but costs
+  1.5 times as much, is drawn pink, and the report is listed in the editor. **REOPEN** (reports) or **REPAIRED**
+  (vertex tools) clears it. A piece a bot cannot pass at all is still reported as degraded, as before. Fleet-wide
+  damage marks need manhattan-fleet-server 0.4.1; an older server treats a damage report as degraded.
+- **Measured travel times.** A bot times every piece it rides from end to end, as ticks per block, in a running
+  average kept per client (`config/harlem-timings.json`). The router scales a piece's cost by measured time / 4
+  ticks per block, between 0.75 and 3 times. Stops longer than 20 ticks per block (eating, a fight) do not count,
+  and a road's times are forgotten when its vertices change. Off with `option("roads.measuredTimes", false)`.
+
+## Not yet
+
 - Traffic per lane.
 - Rest stops (food chest and bed nodes for `restock()` and `sleep()`).
 - Lighting checks.

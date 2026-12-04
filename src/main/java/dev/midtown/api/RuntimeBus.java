@@ -208,6 +208,20 @@ public final class RuntimeBus {
         fightingSuppressedUntil = suppressed ? System.currentTimeMillis() + 2_000L : 0L;
     }
 
+    private static volatile long onRoadUntil;
+
+    /**
+     * Set by Harlem every tick while the bot rides a road: eating then always runs, whatever the job or script says
+     * (a bot on a road that may not fight must stay fed). Runs out 2 s after the last renewal.
+     */
+    public static void setOnRoad(boolean on) {
+        onRoadUntil = on ? System.currentTimeMillis() + 2_000L : 0L;
+    }
+
+    public static boolean isOnRoad() {
+        return System.currentTimeMillis() < onRoadUntil;
+    }
+
     public static boolean isFightingSuppressed() {
         return System.currentTimeMillis() < fightingSuppressedUntil;
     }

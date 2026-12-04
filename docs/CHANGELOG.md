@@ -2,6 +2,26 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## 2.25.0 – Harlem phase 2: bots look after the roads (2026-12-04)
+Fleet-wide damage marks need manhattan-fleet-server 0.4.1.
+- New: **damage reports.** Riding bots check the floor ahead; a hole, lava or water on the road is reported. The
+  piece stays usable, costs more, is drawn pink, and is cleared with REOPEN or REPAIRED.
+- New: **measured travel times.** Bots time each road piece; slow pieces cost more, quick ones a little less
+  (`roads.measuredTimes`, kept per client in `config/harlem-timings.json`).
+- New: a Strasse piece can be marked **no getting on or off** (walls, bridges, tunnels). A Strasse is also no longer
+  joined from straight below or above, and walking to or from a road never breaks the road's floor, walls or bridge.
+- New: **STRAIGHTEN** in the road editor puts points a block or two off to the side back on the line.
+- Bots on a road always eat, whatever the job or script says about eating.
+- Fixed: a new vertex was added after the selected one or at the end, so a road could zigzag back and forth. It now
+  goes where it belongs on the line, and the piece it splits keeps its width and status.
+- Fixed: junctions and links pointed at vertex numbers and went wrong after vertices were added or deleted (one
+  junction joined points 765 blocks apart). They now follow their vertex, and junctions whose ends lie more than
+  8 blocks apart are dropped.
+- Fixed: a recording that ended with a teleport or flight back to the start got a straight piece back to the start
+  (the "double line" in the world). After a jump the recorder now pauses until you are back at its last point.
+- Fixed: a long straight piece of road was not drawn when both of its ends were out of range, and far parts of
+  long lines were drawn badly. Lines are now cut to the drawing range.
+
 ## 2.24.1 – Harlem prefers roads (2026-12-04)
 - Roads that touch now connect by themselves: where a vertex of one road lies on another (within 2 blocks, same
   height), bots may turn, also partway along a long straight piece. Autobahns still connect only through links.

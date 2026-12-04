@@ -32,6 +32,8 @@ public final class HarlemConfig {
     public double autobahnFactor = 0.55;
     public double bundesFactor = 0.70;
     public double strasseFactor = 0.85;
+    /** Use measured travel times per piece (Harlem v2): slow pieces cost more, fast ones less. */
+    public boolean measuredTimes = true;
     /** Show the roads in the world. */
     public boolean showRoads = true;
 
@@ -78,6 +80,7 @@ public final class HarlemConfig {
         s.bundesFactor = Math.max(0.05, bundesFactor);
         s.strasseFactor = Math.max(0.05, strasseFactor);
         if (dimension != null) s.dimension = dimension;
+        if (measuredTimes) s.timing = HarlemTimings::factor;
         return s;
     }
 }

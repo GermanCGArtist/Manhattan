@@ -43,6 +43,7 @@ final class Util {
         if (Recovery.waiting && (f.contains("defence") || f.contains("eat"))) return false;
         if (f.contains("defence") && DefenceProcess.forced) return false;
         if (f.contains("eat") && EatProcess.forced) return false;
+        if (f.endsWith(" eat") && dev.midtown.api.RuntimeBus.isOnRoad()) return false;   // always eat on a road
         return dev.midtown.api.RuntimeBus.isAddonOff(feature);
     }
 

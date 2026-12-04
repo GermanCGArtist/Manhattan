@@ -73,6 +73,11 @@ public final class HarlemRouter {
         public boolean bundesstrasse = true;
         public boolean strasse = true;
         public String dimension = RoadDb.OVERWORLD;
+        /**
+         * Measured travel times: (carriageway, segment) → a factor on the piece's cost (1 = as expected, 2 = takes
+         * twice as long). Null = class costs only.
+         */
+        public java.util.function.ToDoubleBiFunction<String, Integer> timing;
 
         public double factor(RoadClass c) {
             return switch (c) {
@@ -105,6 +110,8 @@ public final class HarlemRouter {
     private final List<Node> nodes = new ArrayList<>();
     private final Map<String, Integer> nodeIndex = new HashMap<>();
     private final List<List<Edge>> adj = new ArrayList<>();
+    /** "carriageway#segment" of every piece with reported damage. */
+    private final java.util.Set<String> damaged = new java.util.HashSet<>();
     private final long revision;
 
     public HarlemRouter(RoadDb db) {
@@ -155,6 +162,7 @@ public final class HarlemRouter {
                 for (int i = 0; i + 1 < c.vertices.size() && i < c.segments.size(); i++) {
                     Segment s = c.segments.get(i);
                     if (!s.status.routable()) continue;
+                    if (s.damage != null && !s.damage.isEmpty()) damaged.add(key(c.id, i));
                     // The segment's own run, through the points where another road meets it.
                     int seg = i;
                     List<Split> on = new ArrayList<>();
@@ -186,6 +194,7 @@ public final class HarlemRouter {
             }
         }
         for (Junction j : db.junctions) {
+            if (!db.junctionSound(j)) continue;   // its vertices drifted apart: not a crossing
             for (Ref from : j.members) {
                 Integer a = nodeIndex.get(key(from.carriageway(), from.vertex()));
                 if (a == null) continue;
@@ -444,12 +453,23 @@ public final class HarlemRouter {
 
     private double cost(Edge e, Settings s) {
         return switch (e.kind) {
-            case RIDE -> e.length * s.factor(e.road.roadClass);
+            case RIDE -> e.length * s.factor(e.road.roadClass) * pieceFactor(e, s);
             case JUNCTION -> s.junctionCost + e.length;
             case LINK -> e.length * s.linkFactor;
             case APPROACH, LEAVE -> e.length * s.offroadFactor;
         };
     }
+
+    /** Damaged pieces cost more; measured travel times (when there are any) scale a piece up or down. */
+    private double pieceFactor(Edge e, Settings s) {
+        if (e.carriageway == null || e.segment < 0) return 1;
+        double f = damaged.contains(key(e.carriageway, e.segment)) ? DAMAGE_FACTOR : 1;
+        if (s.timing != null) f *= s.timing.applyAsDouble(e.carriageway, e.segment);
+        return f;
+    }
+
+    /** How much dearer a piece with reported damage is (it stays usable). */
+    static final double DAMAGE_FACTOR = 1.5;
 
     private boolean exitAt(Node node) {
         if (endAccess(node.cw, node.index, false)) return true;
@@ -513,12 +533,15 @@ public final class HarlemRouter {
             for (Carriageway c : r.carriageways) {
                 Cand best = null;
                 for (int i = 0; i + 1 < c.vertices.size() && i < c.segments.size(); i++) {
-                    if (!c.segments.get(i).status.routable()) continue;
+                    if (!c.segments.get(i).status.routable() || c.segments.get(i).noAccess) continue;
                     P a = c.vertices.get(i), b = c.vertices.get(i + 1);
                     double t = project(p, a, b);
                     P q = lerp(a, b, t);
                     double walk = p.dist(q);
                     if (walk > limit) continue;
+                    // Straight above or below (a bridge overhead, a tunnel underneath): not a way on.
+                    double side = Math.hypot(p.x() - q.x(), p.z() - q.z());
+                    if (Math.abs(p.y() - q.y()) > 3 && side < 8) continue;
                     if (best == null || walk < best.walk) best = new Cand(-1, walk, q, null, c, i, t, q);
                 }
                 if (best != null) perCw.computeIfAbsent(c.id, k -> new ArrayList<>()).add(best);

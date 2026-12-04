@@ -128,7 +128,15 @@ public final class HarlemWindow implements UiLayer {
         if (!recorder.active() || mc.player == null) return;
         BlockPos b = mc.player.blockPosition();
         if (mc.player.onGround()) recorder.feed(new P(b.getX(), b.getY(), b.getZ()));
+        if (recorder.paused() && !recordPaused) {
+            List<P> pts = recorder.samples();
+            Util.msg("Jump: recording paused. Walk back to " + (pts.isEmpty() ? "the last point" : pts.get(pts.size() - 1).text())
+                    + " to go on, or /roads stop to save what you have.");
+        }
+        recordPaused = recorder.paused();
     }
+
+    private boolean recordPaused;
 
     public String mark(AccessKind kind) {
         if (!recorder.active()) return "Not recording a road.";
@@ -293,7 +301,8 @@ public final class HarlemWindow implements UiLayer {
         if (recorder.active()) {
             Road rr = Harlem.db().road(recordRoad);
             UiTheme.textColored(UiTheme.WARN, "Recording " + (rr == null ? "?" : rr.name) + " direction " + (recordCw + 1)
-                    + ": " + recorder.sampleCount() + " steps, " + recorder.markCount() + " access");
+                    + ": " + recorder.sampleCount() + " steps, " + recorder.markCount() + " access"
+                    + (recorder.paused() ? "  (PAUSED: walk back to the last point)" : ""));
             if (MubWidgets.termButton("ON##rec_on", SemanticColor.FOCUS)) say(mark(AccessKind.ON), false);
             ImGui.sameLine(0f, 4f * s);
             if (MubWidgets.termButton("OFF##rec_off", SemanticColor.FOCUS)) say(mark(AccessKind.OFF), false);
@@ -406,20 +415,17 @@ public final class HarlemWindow implements UiLayer {
         }
 
         P me = me();
-        if (MubWidgets.termButton("+ VERTEX AT MY FEET##harlem_addv", SemanticColor.FOCUS) && me != null) {
-            int at = vertex >= 0 ? vertex + 1 : cw.vertices.size();
-            change(road, r -> r.carriageways.get(carriageway).vertices.add(Math.min(at, r.carriageways.get(carriageway).vertices.size()), me));
-            vertex = at;
-        }
+        if (MubWidgets.termButton("+ VERTEX AT MY FEET##harlem_addv", SemanticColor.FOCUS) && me != null) addVertex(road, cw, me);
         ImGui.sameLine(0f, 4f * s);
         if (MubWidgets.termButton("+ AT LOOKED-AT##harlem_addl", SemanticColor.FOCUS)) {
             P look = lookedAt();
             if (look == null) say("Look at a block of the road surface.", true);
-            else {
-                int at = vertex >= 0 ? vertex + 1 : cw.vertices.size();
-                change(road, r -> r.carriageways.get(carriageway).vertices.add(Math.min(at, r.carriageways.get(carriageway).vertices.size()), look));
-                vertex = at;
-            }
+            else addVertex(road, cw, look);
+        }
+        if (cw.vertices.size() >= 3) {
+            ImGui.sameLine(0f, 4f * s);
+            if (MubWidgets.termButton("STRAIGHTEN##harlem_straight", SemanticColor.FOCUS)) straighten(road, cw);
+            if (ImGui.isItemHovered()) ImGui.setTooltip("Puts points that are a block or two off to the side back on the line. Corners, steps, access points and junctions stay.");
         }
 
         // vertices
@@ -430,7 +436,8 @@ public final class HarlemWindow implements UiLayer {
                 String seg = "";
                 if (i < cw.segments.size()) {
                     Segment sg = cw.segments.get(i);
-                    seg = "  → w" + sg.width + " h" + sg.headroom + (sg.status != Status.OPEN ? " " + sg.status : "");
+                    seg = "  → w" + sg.width + " h" + sg.headroom + (sg.status != Status.OPEN ? " " + sg.status : "")
+                            + (sg.noAccess ? " no-access" : "") + (sg.damage != null && !sg.damage.isEmpty() ? " DAMAGED" : "");
                 }
                 String acc = "";
                 for (AccessPoint a : road.access) if (a.carriageway.equals(cw.id) && a.vertex == i) acc += "  [" + a.kind + "]";
@@ -450,11 +457,7 @@ public final class HarlemWindow implements UiLayer {
         }
         ImGui.sameLine(0f, 4f * s);
         if (MubWidgets.termButton("DELETE##harlem_delv", SemanticColor.DANGER)) {
-            change(road, r -> {
-                r.carriageways.get(carriageway).vertices.remove(vi);
-                r.access.removeIf(a -> a.carriageway.equals(cw.id) && a.vertex == vi);
-                for (AccessPoint a : r.access) if (a.carriageway.equals(cw.id) && a.vertex > vi) a.vertex--;
-            });
+            change(road, r -> RoadDb.removeVertex(r, r.carriageways.get(carriageway), vi));
             vertex = -1;
             return;
         }
@@ -477,6 +480,18 @@ public final class HarlemWindow implements UiLayer {
                 int h = Math.max(2, Math.min(10, headroomInt.get()));
                 change(road, r -> r.carriageways.get(carriageway).segments.get(vi).headroom = h);
             }
+            if (road.roadClass == RoadClass.STRASSE) {
+                if (MubWidgets.termToggle("harlem_noacc", "No getting on or off here (walls, bridge, tunnel)", sg.noAccess, SemanticColor.WARN)) {
+                    change(road, r -> r.carriageways.get(carriageway).segments.get(vi).noAccess = !sg.noAccess);
+                }
+            }
+            if (sg.damage != null && !sg.damage.isEmpty()) {
+                UiTheme.textColored(UiTheme.WARN, "Damage reported: " + sg.damage);
+                ImGui.sameLine(0f, 6f * s);
+                if (MubWidgets.termButton("REPAIRED##harlem_fix", SemanticColor.FOCUS)) change(road, r -> r.carriageways.get(carriageway).segments.get(vi).damage = "");
+            }
+            double tpb = dev.harlem.HarlemTimings.ticksPerBlock(cw.id, vi);
+            if (tpb > 0) UiTheme.textColored(UiTheme.GUTTER, String.format(Locale.ROOT, "Measured: %.1f ticks per block (cost x%.2f)", tpb, dev.harlem.HarlemTimings.factor(cw.id, vi)));
             for (Status st : Status.values()) {
                 if (MubWidgets.termToggle("harlem_ss_" + st, st.name().toLowerCase(Locale.ROOT), sg.status == st,
                         st == Status.OPEN ? SemanticColor.FOCUS : SemanticColor.WARN)) {
@@ -537,6 +552,37 @@ public final class HarlemWindow implements UiLayer {
             say("One-way link added.", false);
         }
     }
+
+    /** A new vertex goes where it belongs on the line (between its neighbours, or before / after an end). */
+    private void addVertex(Road road, Carriageway cw, P p) {
+        int at = RoadDb.insertIndex(cw, p);
+        change(road, r -> RoadDb.insertVertex(r, r.carriageways.get(carriageway), at, p));
+        vertex = at;
+        say("Vertex added as #" + at + ".", false);
+    }
+
+    private void straighten(Road road, Carriageway cw) {
+        java.util.Set<Integer> keep = new java.util.HashSet<>();
+        for (AccessPoint a : road.access) if (a.carriageway.equals(cw.id)) keep.add(a.vertex);
+        for (RoadDb.Junction j : Harlem.db().junctions) for (RoadDb.Ref m : j.members) if (m.carriageway().equals(cw.id)) keep.add(m.vertex());
+        for (RoadDb.Link l : Harlem.db().links) {
+            if (l.from.carriageway().equals(cw.id)) keep.add(l.from.vertex());
+            if (l.to.carriageway().equals(cw.id)) keep.add(l.to.vertex());
+        }
+        int before = cw.vertices.size();
+        int[] after = new int[1];
+        change(road, r -> {
+            Carriageway c = r.carriageways.get(carriageway);
+            int[] map = RoadDb.straighten(c, STRAIGHTEN_TOLERANCE, keep);
+            for (AccessPoint a : r.access) if (a.carriageway.equals(c.id) && a.vertex < map.length && map[a.vertex] >= 0) a.vertex = map[a.vertex];
+            after[0] = c.vertices.size();
+        });
+        vertex = -1;
+        say("Straightened: " + before + " → " + after[0] + " vertices.", false);
+    }
+
+    /** Points up to this far off the line are put back on it. */
+    private static final double STRAIGHTEN_TOLERANCE = 2.5;
 
     private void makeJunction(Road road, Carriageway cw, int vi) {
         P at = cw.vertices.get(vi);
@@ -623,6 +669,7 @@ public final class HarlemWindow implements UiLayer {
             if (c != null && rep.segment >= 0 && rep.segment < c.segments.size()) {
                 c.segments.get(rep.segment).status = Status.OPEN;
                 c.segments.get(rep.segment).note = "";
+                c.segments.get(rep.segment).damage = "";
                 Harlem.putRoad(r);
             }
         }

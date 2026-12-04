@@ -102,6 +102,7 @@ The want-list and work items are set with `want()` and `work_item()` (or `/survi
 | `roads.minSaving` | 0.15 | in auto, the road route must be this much cheaper (0.15 = 15 %) |
 | `roads.offroadFactor` | 2.5 | cost per block of open ground |
 | `roads.autobahnFactor` / `roads.bundesFactor` / `roads.strasseFactor` | 0.55 / 0.70 / 0.85 | cost per block on each class |
+| `roads.measuredTimes` | true | scale each piece's cost by the travel times bots measured on it |
 | `roads.showRoads` | true | draw roads in the world |
 
 ## Chunked runs

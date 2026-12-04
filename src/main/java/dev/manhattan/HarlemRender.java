@@ -52,10 +52,13 @@ final class HarlemRender {
                 for (Carriageway c : r.carriageways) {
                     for (int i = 0; i + 1 < c.vertices.size(); i++) {
                         P a = c.vertices.get(i), b = c.vertices.get(i + 1);
-                        if (!near(me, a) && !near(me, b)) continue;
-                        Status st = i < c.segments.size() ? c.segments.get(i).status : Status.OPEN;
+                        if (!nearPiece(me, a, b)) continue;
+                        RoadDb.Segment sg = i < c.segments.size() ? c.segments.get(i) : null;
+                        Status st = sg == null ? Status.OPEN : sg.status;
                         int col = st == Status.OPEN ? base : st == Status.MAINTENANCE ? 0xFFFF9A26 : 0xFFFF3B3B;
-                        Gizmos.line(centre(a), centre(b), col, width);
+                        if (sg != null && st == Status.OPEN && sg.damage != null && !sg.damage.isEmpty()) col = 0xFFFF6FD0;
+                        if (sg != null && sg.noAccess) col = (col & 0x00FFFFFF) | 0x88000000;   // faded: no way on or off here
+                        drawLine(me, centre(a), centre(b), col, width);
                     }
                     if (r.id.equals(selected)) {
                         for (int i = 0; i < c.vertices.size(); i++) {
@@ -95,8 +98,8 @@ final class HarlemRender {
             if (leg instanceof RoutePlan.Ride r) {
                 for (int i = 0; i + 1 < r.points().size(); i++) {
                     P a = r.points().get(i), b = r.points().get(i + 1);
-                    if (!near(me, a) && !near(me, b)) continue;
-                    Gizmos.line(centre(a).add(0, 0.25, 0), centre(b).add(0, 0.25, 0), TRIP, 4f);
+                    if (!nearPiece(me, a, b)) continue;
+                    drawLine(me, centre(a).add(0, 0.25, 0), centre(b).add(0, 0.25, 0), TRIP, 4f);
                 }
             } else if (leg instanceof RoutePlan.Walk w) {
                 if (near(me, w.target())) {
@@ -105,6 +108,35 @@ final class HarlemRender {
                 }
             }
         }
+    }
+
+    /** True when any part of the piece a→b is within range (a long piece passing by has both ends far away). */
+    private static boolean nearPiece(Vec3 me, P a, P b) {
+        double dx = b.x() - a.x(), dz = b.z() - a.z(), l2 = dx * dx + dz * dz;
+        double t = l2 == 0 ? 0 : Math.max(0, Math.min(1, ((me.x - a.x()) * dx + (me.z - a.z()) * dz) / l2));
+        double qx = a.x() + t * dx - me.x, qz = a.z() + t * dz - me.z;
+        return qx * qx + qz * qz <= RANGE * RANGE;
+    }
+
+    /**
+     * Draws only the part of a→b within range of the player: a line hundreds of blocks long is drawn badly (it
+     * jitters and cuts through the ground far away).
+     */
+    private static void drawLine(Vec3 me, Vec3 a, Vec3 b, int col, float width) {
+        double dx = b.x - a.x, dz = b.z - a.z;
+        double fx = a.x - me.x, fz = a.z - me.z;
+        double qa = dx * dx + dz * dz;
+        double t0 = 0, t1 = 1;
+        if (qa > 1e-9) {
+            double qb = 2 * (fx * dx + fz * dz), qc = fx * fx + fz * fz - RANGE * RANGE;
+            double disc = qb * qb - 4 * qa * qc;
+            if (disc < 0) return;
+            double sq = Math.sqrt(disc);
+            t0 = Math.max(0, (-qb - sq) / (2 * qa));
+            t1 = Math.min(1, (-qb + sq) / (2 * qa));
+            if (t0 >= t1) return;
+        }
+        Gizmos.line(a.lerp(b, t0), a.lerp(b, t1), col, width);
     }
 
     private static boolean near(Vec3 me, P p) {

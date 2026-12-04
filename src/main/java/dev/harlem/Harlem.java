@@ -65,6 +65,7 @@ public final class Harlem {
     /** Loads the settings and the cached database. */
     public static synchronized void init(Path configDir) {
         config = HarlemConfig.load(configDir.resolve("harlem.json"));
+        HarlemTimings.load(configDir.resolve("harlem-timings.json"));
         cacheFile = configDir.resolve("harlem-roads.json");
         try {
             if (Files.exists(cacheFile)) {
@@ -130,6 +131,8 @@ public final class Harlem {
         road.updatedMs = System.currentTimeMillis();
         road.unsynced = true;
         RoadDb next = db.copy();
+        Road old = next.road(road.id);
+        List<JsonObject> follow = old == null ? List.of() : remapRefs(next, old, road);
         next.upsert(road);
         next.revision++;
         next.normalize();
@@ -139,6 +142,104 @@ public final class Harlem {
         pendingDeletes.remove(road.id);
         changed();
         sendEdit(OP_UPSERT_ROAD, RoadDb.roadToJson(road));
+        for (JsonObject op : follow) {
+            if (!sendEdit(op.get("op").getAsString(), op.getAsJsonObject("data"))) pendingOps.add(op);
+        }
+        if (!follow.isEmpty()) saveCache();
+    }
+
+    /**
+     * The road's vertices changed (inserted, deleted, re-recorded, straightened): junctions and links still point
+     * at vertex numbers, so they follow their vertex by position (the same block, else the nearest vertex within
+     * 4 blocks). A junction or link whose vertex is gone loses that end. Returns the junction and link edits to send.
+     */
+    static List<JsonObject> remapRefs(RoadDb next, Road old, Road now) {
+        List<JsonObject> ops = new ArrayList<>();
+        java.util.Map<String, int[]> maps = new java.util.HashMap<>();
+        for (RoadDb.Carriageway oc : old.carriageways) {
+            RoadDb.Carriageway nc = now.carriageway(oc.id);
+            if (nc == null || nc.vertices.equals(oc.vertices)) continue;
+            int[] m = new int[oc.vertices.size()];
+            for (int i = 0; i < m.length; i++) m[i] = follow(nc.vertices, i, oc.vertices.get(i));
+            maps.put(oc.id, m);
+            HarlemTimings.forget(oc.id);   // piece numbers changed: the old times no longer fit
+        }
+        if (maps.isEmpty()) return ops;
+        for (RoadDb.Junction j : new ArrayList<>(next.junctions)) {
+            boolean changed = false;
+            List<RoadDb.Ref> members = new ArrayList<>();
+            for (RoadDb.Ref r : j.members) {
+                int[] m = maps.get(r.carriageway());
+                if (m == null) {
+                    members.add(r);
+                    continue;
+                }
+                int to = r.vertex() < m.length ? m[r.vertex()] : -1;
+                changed |= to != r.vertex();
+                if (to >= 0) members.add(new RoadDb.Ref(r.carriageway(), to));
+            }
+            if (!changed) continue;
+            JsonObject op = new JsonObject();
+            if (members.size() < 2) {
+                next.junctions.remove(j);
+                JsonObject body = new JsonObject();
+                body.addProperty("id", j.id);
+                op.addProperty("op", OP_DELETE_JUNCTION);
+                op.add("data", body);
+            } else {
+                j.members = members;
+                op.addProperty("op", OP_UPSERT_JUNCTION);
+                op.add("data", RoadDb.toJsonObject(j));
+            }
+            ops.add(op);
+        }
+        for (RoadDb.Link l : new ArrayList<>(next.links)) {
+            RoadDb.Ref from = remapRef(maps, l.from), to = remapRef(maps, l.to);
+            if (from == l.from && to == l.to) continue;
+            JsonObject op = new JsonObject();
+            if (from == null || to == null) {
+                next.links.remove(l);
+                JsonObject body = new JsonObject();
+                body.addProperty("id", l.id);
+                op.addProperty("op", OP_DELETE_LINK);
+                op.add("data", body);
+            } else {
+                l.from = from;
+                l.to = to;
+                op.addProperty("op", OP_UPSERT_LINK);
+                op.add("data", RoadDb.toJsonObject(l));
+            }
+            ops.add(op);
+        }
+        return ops;
+    }
+
+    /** The same ref if its carriageway did not change; the moved ref; or null when its vertex is gone. */
+    private static RoadDb.Ref remapRef(java.util.Map<String, int[]> maps, RoadDb.Ref r) {
+        int[] m = r == null ? null : maps.get(r.carriageway());
+        if (m == null) return r;
+        int to = r.vertex() < m.length ? m[r.vertex()] : -1;
+        if (to == r.vertex()) return r;
+        return to < 0 ? null : new RoadDb.Ref(r.carriageway(), to);
+    }
+
+    /** Where old vertex {@code idx} at {@code pos} went: same block (nearest index first), else within 4 blocks. */
+    static int follow(List<RoadDb.P> now, int idx, RoadDb.P pos) {
+        if (idx < now.size() && now.get(idx).equals(pos)) return idx;
+        int best = -1;
+        for (int i = 0; i < now.size(); i++) {
+            if (now.get(i).equals(pos) && (best < 0 || Math.abs(i - idx) < Math.abs(best - idx))) best = i;
+        }
+        if (best >= 0) return best;
+        double bestD = 4.01;
+        for (int i = 0; i < now.size(); i++) {
+            double d = now.get(i).dist(pos);
+            if (d < bestD) {
+                bestD = d;
+                best = i;
+            }
+        }
+        return best;
     }
 
     public static synchronized void deleteRoad(String roadId) {
@@ -176,8 +277,12 @@ public final class Harlem {
         if (r != null) {
             RoadDb.Carriageway c = r.carriageway(rep.carriageway);
             if (c != null && rep.segment >= 0 && rep.segment < c.segments.size()) {
-                c.segments.get(rep.segment).status = RoadDb.Status.DEGRADED;
-                c.segments.get(rep.segment).note = rep.reason;
+                if (RoadDb.KIND_DAMAGE.equals(rep.kind)) {
+                    c.segments.get(rep.segment).damage = rep.reason;   // still open, just dearer
+                } else {
+                    c.segments.get(rep.segment).status = RoadDb.Status.DEGRADED;
+                    c.segments.get(rep.segment).note = rep.reason;
+                }
             }
         }
         next.reports.add(rep);

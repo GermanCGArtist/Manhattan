@@ -37,6 +37,12 @@ public final class HarlemTest {
         testRoadEndsAreAccess();
         testDuplicateJunctionDropped();
         testTouchingRoadsConnect();
+        testInsertVertexInPlace();
+        testStraighten();
+        testNoAccessPieceAndBridge();
+        testJunctionsFollowVertices();
+        testDamageAndTimingCost();
+        testRecorderPausesAfterJump();
         testRecorderSimplifies();
         testRecorderBuildsAccessPoints();
         System.out.println("HarlemTest summary: " + passes + " passed, " + fails + " failed.");
@@ -255,6 +261,134 @@ public final class HarlemTest {
         RoutePlan high = new HarlemRouter(db).route(new P(1872, 74, 1214), new P(1424, 66, 1137), auto());
         long rides = high.legs().stream().filter(l -> l instanceof RoutePlan.Ride).count();
         check("touch: a bridge above is not a crossing", rides <= 1);
+    }
+
+    private static void testInsertVertexInPlace() {
+        Road r = RoadDb.newRoad("B1", RoadClass.BUNDESSTRASSE);
+        Carriageway c = r.carriageways.get(0);
+        c.vertices.addAll(List.of(new P(0, 64, 0), new P(100, 64, 0), new P(200, 64, 0)));
+        c.normalize();
+        c.segments.get(1).width = 7;
+        r.access.add(ap(c, 2, AccessKind.BOTH));
+        int at = RoadDb.insertIndex(c, new P(150, 64, 1));
+        check("insert: between its neighbours", at == 2);
+        RoadDb.insertVertex(r, c, at, new P(150, 64, 1));
+        check("insert: in order", c.vertices.get(2).x() == 150 && c.vertices.get(3).x() == 200);
+        check("insert: split piece keeps its width", c.segments.size() == 3 && c.segments.get(1).width == 7 && c.segments.get(2).width == 7);
+        check("insert: access point moves along", r.access.get(0).vertex == 3);
+        check("insert: before the start", RoadDb.insertIndex(c, new P(-30, 64, 0)) == 0);
+        check("insert: after the end", RoadDb.insertIndex(c, new P(260, 64, 0)) == c.vertices.size());
+        RoadDb.removeVertex(r, c, 2);
+        check("remove: access point moves back", r.access.get(0).vertex == 2 && c.segments.get(1).width == 7);
+    }
+
+    private static void testStraighten() {
+        Carriageway c = new Carriageway();
+        c.id = "x/0";
+        // A walked line along z=0 with wobbles of one and two blocks, a step down at x=60, and a real corner at x=100.
+        c.vertices.addAll(List.of(new P(0, 64, 0), new P(20, 64, 1), new P(40, 64, -2), new P(59, 64, 0), new P(60, 63, 1),
+                new P(80, 63, 0), new P(100, 63, 0), new P(100, 63, 50)));
+        c.normalize();
+        int[] map = RoadDb.straighten(c, 2.5, java.util.Set.of());
+        boolean onLine = true;
+        for (P v : c.vertices) if (v.x() < 100 && v.z() != 0) onLine = false;
+        check("straighten: wobbles on the line", onLine);
+        check("straighten: the step stays", c.vertices.contains(new P(59, 64, 0)) && c.vertices.contains(new P(60, 63, 0)));
+        check("straighten: the corner stays", c.vertices.contains(new P(100, 63, 0)) && c.vertices.get(c.vertices.size() - 1).equals(new P(100, 63, 50)));
+        check("straighten: wobble points dropped", map[1] == -1 && map[2] == -1 && c.vertices.size() == 5);
+        check("straighten: segments match", c.segments.size() == c.vertices.size() - 1);
+    }
+
+    private static void testNoAccessPieceAndBridge() {
+        RoadDb db = new RoadDb();
+        Road s1 = RoadDb.newRoad("S1", RoadClass.STRASSE);
+        Carriageway c = s1.carriageways.get(0);
+        c.vertices.addAll(List.of(new P(0, 64, 0), new P(0, 64, 1000), new P(0, 64, 2000), new P(0, 64, 3000)));
+        c.normalize();
+        c.segments.get(1).noAccess = true;   // z 1000..2000 is walled
+        db.roads.add(s1);
+        db.normalize();
+        HarlemRouter r = new HarlemRouter(db);
+        RoutePlan p = r.route(new P(30, 64, 1500), new P(30, 64, 2900), auto());
+        RoutePlan.Ride ride = firstRide(p);
+        check("no access: does not join a walled piece", ride == null || ride.points().get(0).z() <= 1000 || ride.points().get(0).z() >= 2000);
+        // Standing under a bridge (the road 8 blocks overhead): not a way on there.
+        RoadDb br = new RoadDb();
+        Road s2 = RoadDb.newRoad("S2", RoadClass.STRASSE);
+        Carriageway c2 = s2.carriageways.get(0);
+        c2.vertices.addAll(List.of(new P(0, 72, 0), new P(0, 72, 3000)));
+        c2.normalize();
+        br.roads.add(s2);
+        br.normalize();
+        RoutePlan under = new HarlemRouter(br).route(new P(0, 64, 1500), new P(30, 72, 2900), auto());
+        RoutePlan.Ride ur = firstRide(under);
+        check("bridge: not joined from straight below", ur == null || Math.abs(ur.points().get(0).z() - 1500) > 3);
+    }
+
+    private static void testJunctionsFollowVertices() {
+        RoadDb db = new RoadDb();
+        Road b1 = RoadDb.newRoad("B1", RoadClass.BUNDESSTRASSE);
+        Road b2 = RoadDb.newRoad("B2", RoadClass.BUNDESSTRASSE);
+        Carriageway c1 = b1.carriageways.get(0), c2 = b2.carriageways.get(0);
+        c1.vertices.addAll(List.of(new P(0, 64, 0), new P(500, 64, 0), new P(1000, 64, 0)));
+        c2.vertices.addAll(List.of(new P(500, 64, 0), new P(500, 64, 900)));
+        c1.normalize();
+        c2.normalize();
+        db.roads.add(b1);
+        db.roads.add(b2);
+        Junction j = new Junction();
+        j.id = "j-1";
+        j.members.add(new Ref(c1.id, 1));
+        j.members.add(new Ref(c2.id, 0));
+        db.junctions.add(j);
+        db.normalize();
+        Road edited = RoadDb.roadFromJson(RoadDb.roadToJson(b1));
+        RoadDb.insertVertex(edited, edited.carriageways.get(0), 1, new P(250, 64, 0));
+        RoadDb next = db.copy();
+        List<com.google.gson.JsonObject> ops = Harlem.remapRefs(next, next.road(b1.id), edited);
+        check("junction follows its vertex", next.junctions.get(0).members.contains(new Ref(c1.id, 2)) && ops.size() == 1);
+        // A junction whose ends lie far apart is dropped.
+        RoadDb far = db.copy();
+        far.junctions.get(0).members.set(1, new Ref(c2.id, 1));
+        far.normalize();
+        check("far-apart junction dropped", far.junctions.isEmpty());
+    }
+
+    private static void testDamageAndTimingCost() {
+        RoadDb db = new RoadDb();
+        Road b1 = RoadDb.newRoad("B1", RoadClass.BUNDESSTRASSE);
+        Carriageway c = b1.carriageways.get(0);
+        c.vertices.addAll(List.of(new P(0, 64, 0), new P(1000, 64, 0)));
+        c.normalize();
+        db.roads.add(b1);
+        db.normalize();
+        P a = new P(-10, 64, 0), b = new P(1010, 64, 0);
+        double plain = new HarlemRouter(db).route(a, b, auto()).roadCost();
+        c.segments.get(0).damage = "hole in the floor";
+        RoutePlan dam = new HarlemRouter(db).route(a, b, auto());
+        check("damage: still used", dam.useRoad());
+        check("damage: dearer", dam.roadCost() > plain + 100);
+        c.segments.get(0).damage = "";
+        HarlemTimings.clearForTest();
+        HarlemTimings.record(c.id, 0, 1000, 8000);   // 8 ticks per block: twice as slow as expected
+        HarlemRouter.Settings s = auto();
+        s.timing = HarlemTimings::factor;
+        double slow = new HarlemRouter(db).route(a, b, s).roadCost();
+        check("timing: a slow piece costs more", slow > plain * 1.5);
+        check("timing: a stop is not a measurement", HarlemTimings.factor("y/0", 0) == 1);
+        HarlemTimings.clearForTest();
+    }
+
+    private static void testRecorderPausesAfterJump() {
+        RoadRecorder rec = new RoadRecorder();
+        rec.start();
+        for (int x = 0; x <= 30; x++) rec.feed(new P(x, 64, 0));
+        rec.feed(new P(0, 64, 0));                       // teleported back to the start
+        check("recorder: a jump pauses", rec.paused() && rec.sampleCount() == 31);
+        rec.feed(new P(5, 64, 0));
+        check("recorder: nothing while away", rec.sampleCount() == 31);
+        rec.feed(new P(31, 64, 0));                      // back at the last point
+        check("recorder: goes on when back", !rec.paused() && rec.sampleCount() == 32);
     }
 
     private static void testDuplicateJunctionDropped() {
