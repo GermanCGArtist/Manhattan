@@ -57,6 +57,14 @@ public interface BlockView {
         return isLoaded(x, y, z) && kindAt(x, y, z).isReplaceable();
     }
 
+    /**
+     * True if standing on the block at {@code (x, y, z)} puts the feet at most half a block above its bottom (a bottom
+     * slab, ...): a 1-block step up from there is a 1.5-block jump, which a player cannot make.
+     */
+    default boolean isLowSupport(int x, int y, int z) {
+        return false;
+    }
+
     default boolean isWater(int x, int y, int z) {
         return isLoaded(x, y, z) && kindAt(x, y, z) == BlockKind.WATER;
     }

@@ -26,13 +26,15 @@ public final class GridWorldSnapshot implements BlockView {
     private final BlockKind[] kinds;
     private final int[] customBreakTicks;
     private final Map<Long, String> blockIds;
+    private final java.util.Set<Long> lowSupports;
 
     private GridWorldSnapshot(
             int minX, int minY, int minZ,
             int sizeX, int sizeY, int sizeZ,
             BlockKind[] kinds,
             int[] customBreakTicks,
-            Map<Long, String> blockIds) {
+            Map<Long, String> blockIds,
+            java.util.Set<Long> lowSupports) {
         this.minX = minX;
         this.minY = minY;
         this.minZ = minZ;
@@ -42,6 +44,12 @@ public final class GridWorldSnapshot implements BlockView {
         this.kinds = kinds;
         this.customBreakTicks = customBreakTicks;
         this.blockIds = blockIds;
+        this.lowSupports = lowSupports;
+    }
+
+    @Override
+    public boolean isLowSupport(int x, int y, int z) {
+        return lowSupports.contains(BlockPos.asLong(x, y, z));
     }
 
     /** Creates a builder for an inclusive box {@code [minX..maxX, minY..maxY, minZ..maxZ]}. */
@@ -134,6 +142,7 @@ public final class GridWorldSnapshot implements BlockView {
         private final BlockKind[] kinds;
         private final int[] customBreakTicks;
         private final Map<Long, String> blockIds = new HashMap<>();
+        private final java.util.Set<Long> lowSupports = new java.util.HashSet<>();
 
         private Builder(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
             if (minX > maxX || minY > maxY || minZ > maxZ) {
@@ -183,6 +192,13 @@ public final class GridWorldSnapshot implements BlockView {
             return this;
         }
 
+        /** Marks {@code (x, y, z)} as a bottom slab: standing on it puts the feet half a block lower. */
+        public Builder lowSupport(int x, int y, int z) {
+            checkBounds(x, y, z);
+            lowSupports.add(BlockPos.asLong(x, y, z));
+            return this;
+        }
+
         public Builder fillFloor(int y, BlockKind kind) {
             return fillBox(minX, y, minZ, minX + sizeX - 1, y, minZ + sizeZ - 1, kind);
         }
@@ -213,7 +229,7 @@ public final class GridWorldSnapshot implements BlockView {
                     sizeX, sizeY, sizeZ,
                     kinds.clone(),
                     customBreakTicks.clone(),
-                    Map.copyOf(blockIds));
+                    Map.copyOf(blockIds), java.util.Set.copyOf(lowSupports));
         }
 
         private void checkBounds(int x, int y, int z) {

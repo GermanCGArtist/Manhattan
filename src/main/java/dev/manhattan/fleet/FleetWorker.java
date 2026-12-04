@@ -50,6 +50,11 @@ public final class FleetWorker {
     /** A second stall this close in time and place means the bot is stuck: claim the next lease only after this. */
     static final long STUCK_WINDOW_MS = 30 * 60_000L;
     static final int STUCK_COOLDOWN_TICKS = 20 * 60 * 15;
+    /** Where and when the last "could not reach the chunk" hand-back happened, and how many in a row from there. */
+    private long lastUnreachMs;
+    private int unreachX, unreachY, unreachZ, unreachStreak;
+    /** This many chunks in a row out of reach from one spot: the bot is stuck there, stop claiming for a while. */
+    static final int UNREACHABLE_STREAK = 2;
     private String lastError = "";
     private long starts;
     private long failures;
@@ -248,6 +253,37 @@ public final class FleetWorker {
             LOG.warn("[Fleet] {}", lastError);
         }
         state = State.COOLDOWN;
+    }
+
+    /**
+     * A chunk was handed back because the bot could not get to it. A second one from the same spot means the bot is
+     * stuck there, not the chunks out of reach: stop claiming for {@link #STUCK_COOLDOWN_TICKS} instead of handing
+     * back (and using up) one chunk every few seconds.
+     */
+    public void noteUnreachable(String reason) {
+        net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+        if (mc == null || mc.player == null) return;
+        long now = System.currentTimeMillis();
+        int x = mc.player.getBlockX(), y = mc.player.getBlockY(), z = mc.player.getBlockZ();
+        boolean sameSpot = lastUnreachMs > 0 && now - lastUnreachMs < STUCK_WINDOW_MS
+                && Math.abs(x - unreachX) + Math.abs(y - unreachY) + Math.abs(z - unreachZ) < 16;
+        unreachStreak = sameSpot ? unreachStreak + 1 : 1;
+        lastUnreachMs = now;
+        unreachX = x;
+        unreachY = y;
+        unreachZ = z;
+        if (unreachStreak < UNREACHABLE_STREAK) return;
+        unreachStreak = 0;
+        stalls++;
+        cooldownTicks = Math.max(cooldownTicks, STUCK_COOLDOWN_TICKS);
+        lastError = "bot is stuck at " + x + ", " + y + ", " + z + " (" + UNREACHABLE_STREAK
+                + " chunks in a row out of reach); next claim in " + STUCK_COOLDOWN_TICKS / 20 / 60 + " min";
+        LOG.warn("[Fleet] {}", lastError);
+    }
+
+    /** True while cooling down after the bot got stuck: no new lease (the running queue ends with no work). */
+    public boolean holdingOff() {
+        return cooldownTicks > FAILURE_COOLDOWN_TICKS;
     }
 
     public long stalls() {

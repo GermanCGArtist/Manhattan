@@ -37,6 +37,7 @@ public final class WorldSnapshot implements BlockView {
     public static final int DEFAULT_CHUNK_RADIUS = 12;
 
     private static final Map<BlockState, BlockKind> KIND_CACHE = new ConcurrentHashMap<>(1024);
+    private static final Map<BlockState, Boolean> LOW_SUPPORT_CACHE = new ConcurrentHashMap<>(256);
     private static final Map<BlockState, Boolean> CAVE_ROOF_CACHE = new ConcurrentHashMap<>(1024);
 
     private final int minY;
@@ -204,6 +205,18 @@ public final class WorldSnapshot implements BlockView {
         if (container == null) return BlockKind.AIR;
         BlockState state = container.get(x & 15, y & 15, z & 15);
         return classify(state);
+    }
+
+    @Override
+    public boolean isLowSupport(int x, int y, int z) {
+        if (!isLoaded(x, y, z)) return false;
+        BlockState state = blockStateAt(x, y, z);
+        Boolean cached = LOW_SUPPORT_CACHE.get(state);
+        if (cached != null) return cached;
+        var shape = state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+        boolean low = !shape.isEmpty() && shape.max(net.minecraft.core.Direction.Axis.Y) <= 0.5;
+        LOW_SUPPORT_CACHE.putIfAbsent(state, low);
+        return low;
     }
 
     @Override

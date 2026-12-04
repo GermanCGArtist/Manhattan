@@ -691,7 +691,7 @@ public class ChunkRunner extends Actions.Action {
         }
         if (leaseProvider != null && leaseKey != null) {
             if (rem == 0 && !allMcChunksLoaded(finishedChunk)) {
-                leaseProvider.reportChunk(leaseKey, "DEFERRED", "chunk not loaded");
+                leaseProvider.reportChunk(leaseKey, "DEFERRED", notLoadedReason(finishedChunk));
             } else if (rem == 0) {
                 String unfinished = workload.unfinishedReason(finishedChunk, finishedClipped);
                 leaseProvider.reportChunk(leaseKey, unfinished == null ? "DONE" : "DEFERRED", unfinished == null ? "" : unfinished);
@@ -709,6 +709,23 @@ public class ChunkRunner extends Actions.Action {
         latestDeficit = Map.of();
         step = Step.PICK_CHUNK;
     }
+
+    /**
+     * Why a chunk was handed back unloaded: "chunk not loaded" when the bot stood near it, else "could not reach the
+     * chunk" with where the bot got stuck (B2 Los1 East, 2026-12-04: bots stuck 550 blocks short of their chunks
+     * handed back 33 chunks as "not loaded", one every 13 s, until most had failed).
+     */
+    String notLoadedReason(ChunkGrid.ColumnBox chunk) {
+        BlockPos p = env.playerBlockPos();
+        if (p == null || chunk == null) return "chunk not loaded";
+        double dist = Math.sqrt(chunk.distanceSqXZ(p));
+        if (dist <= UNREACHED_DISTANCE) return "chunk not loaded";
+        return "could not reach the chunk: stuck " + Math.round(dist) + " blocks away at "
+                + p.getX() + ", " + p.getY() + ", " + p.getZ();
+    }
+
+    /** Farther from its chunk than this, a bot did not get there (render distance 6+ loads the chunk well before). */
+    static final double UNREACHED_DISTANCE = 64.0;
 
     private void syncProtectedCompletedAreas(Integer excludedChunkIndex) {
         List<Area> completedAreas = new ArrayList<>();

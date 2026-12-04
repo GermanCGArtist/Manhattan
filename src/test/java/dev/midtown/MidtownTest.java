@@ -518,6 +518,26 @@ public class MidtownTest {
             assertTrue("descend complete", descendResult.isComplete());
             assertTrue("descend has DescendEdge", descendResult.edges().stream().anyMatch(e -> e instanceof MoveEdge.DescendEdge));
 
+            // 2b. A bottom-slab path along a bank one full block higher (B2 Los1 East, 2026-12-04): the step up from
+            // the slab is 1.5 blocks, so no plan may climb straight onto the bank. Without breaking or placing there is
+            // no way up; where one slab block is a full block, the plan must step up there.
+            GridWorldSnapshot.Builder slabBank = GridWorldSnapshot.builder(0, 0, 0, 6, 5, 8)
+                    .fillBox(0, 0, 0, 0, 0, 8, BlockKind.SLAB_OR_STAIR)
+                    .fillBox(1, 0, 0, 6, 1, 8, BlockKind.SOLID);
+            for (int z = 0; z <= 8; z++) slabBank.lowSupport(0, 0, z);
+            PlanResult slabUp = planner.planSync(slabBank.build(), noTraverseCtx, new BlockPos(0, 1, 4),
+                    GoalSpec.exact(new BlockPos(3, 2, 4)));
+            assertTrue("no 1.5-block step up from a slab path (" + slabUp.status() + ")", !slabUp.isComplete());
+            GridWorldSnapshot.Builder slabBankStep = GridWorldSnapshot.builder(0, 0, 0, 6, 5, 8)
+                    .fillBox(0, 0, 0, 0, 0, 8, BlockKind.SLAB_OR_STAIR)
+                    .fillBox(1, 0, 0, 6, 1, 8, BlockKind.SOLID);
+            for (int z = 0; z <= 8; z++) if (z != 7) slabBankStep.lowSupport(0, 0, z);
+            PlanResult slabStep = planner.planSync(slabBankStep.build(), noTraverseCtx, new BlockPos(0, 1, 4),
+                    GoalSpec.exact(new BlockPos(3, 2, 4)));
+            assertTrue("slab path: climbs where the path is a full block", slabStep.isComplete());
+            assertTrue("slab path: steps up at z=7", slabStep.edges().stream().anyMatch(
+                    e -> e instanceof MoveEdge.AscendEdge && slabStep.waypoints().stream().anyMatch(w -> w.getZ() == 7)));
+
             // 3. FallEdge: safe drop (3 blocks) and water landing (7 blocks)
             GridWorldSnapshot cliffWorld = GridWorldSnapshot.builder(0, 0, 0, 5, 10, 5)
                     .set(0, 3, 0, BlockKind.SOLID)

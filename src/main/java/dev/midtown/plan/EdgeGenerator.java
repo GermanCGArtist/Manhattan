@@ -165,6 +165,12 @@ public final class EdgeGenerator {
         boolean feetPass = world.isPassable(nx, ny, nz);
         boolean headPass = world.isPassable(nx, ny + 1, nz);
 
+        // Standing on a bottom slab, a step up onto a full block is 1.5 blocks: no jump makes it (B2 Los1 East,
+        // 2026-12-04: three bots spent an hour along a slab path at x=1545, replanning the same step one block over).
+        if (standableHere && !inWater && groundStand && world.isLowSupport(x, y - 1, z) && !world.isLowSupport(nx, y, nz)) {
+            return;
+        }
+
         if (overPass && feetPass && headPass) {
             double pen = hazards.nodePenalty(world, ctx, nx, ny, nz);
             if (!Double.isInfinite(pen)) {
@@ -434,7 +440,8 @@ public final class EdgeGenerator {
                 tryParkourLanding(world, ctx, hazards, x, y, z, tx, y, tz, gap, dist * horizCost, placedSoFar, out);
 
                 // Ascending 1 block on a 1-block parkour gap
-                if (gap == 1 && world.isInYBounds(y + 3)) {
+                if (gap == 1 && world.isInYBounds(y + 3)
+                        && !(world.isLowSupport(x, y - 1, z) && !world.isLowSupport(tx, y, tz))) {
                     tryParkourLanding(world, ctx, hazards, x, y, z, tx, y + 1, tz, gap, dist * horizCost + 4.0, placedSoFar, out);
                 }
             }

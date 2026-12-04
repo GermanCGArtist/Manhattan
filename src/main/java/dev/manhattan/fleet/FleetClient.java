@@ -731,6 +731,7 @@ public final class FleetClient {
             @Override
             public ClaimResult pollNextChunk() {
                 if (!isWorkerActive()) return ClaimResult.noWork();
+                if (FleetWorker.instance().holdingOff()) return ClaimResult.noWork(); // stuck: no new lease for now
                 WorkGrant g = activeGrant;
                 if (g != null && !g.idle && g.chunkKey != null) {
                     if (expectedJobId.equals(g.jobId)) {
@@ -774,7 +775,9 @@ public final class FleetClient {
             Long e = grantEpochs.get(jobId + "|" + chunkKey);
             if (e != null) epoch = e;
         }
-        boolean wantNext = askNext && isWorkerActive() && !FleetWire.OUTCOME_FAILED.equals(out) && safetyHaltReason == null;
+        if (reason != null && reason.startsWith("could not reach")) FleetWorker.instance().noteUnreachable(reason);
+        boolean wantNext = askNext && isWorkerActive() && !FleetWire.OUTCOME_FAILED.equals(out) && safetyHaltReason == null
+                && !FleetWorker.instance().holdingOff();
         JsonObject body = new JsonObject();
         body.addProperty("jobId", jobId);
         body.addProperty("chunkKey", chunkKey);
