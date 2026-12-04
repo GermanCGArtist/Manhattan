@@ -496,14 +496,13 @@ final class FleetPanel {
         ImGui.sameLine(0f, 6f * s);
         if (Widgets.button("Copy report##flCopy", 0)) {
             String text = dev.manhattan.fleet.FailureReport.format(log);
-            net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
-            if (mc != null && mc.keyboardHandler != null) mc.keyboardHandler.setClipboard(text);
+            boolean copied = Clipboard.set(text);
             try {
                 java.nio.file.Path file = dev.manhattan.fleet.FailureReport.save(log,
                         net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir().resolve("manhattan-failures"));
-                failureSaveNote = "Copied, and saved to " + file.getFileName() + " (manhattan-failures folder).";
+                failureSaveNote = (copied ? "Copied, and saved to " : "Could not copy; saved to ") + file.getFileName() + " (manhattan-failures folder).";
             } catch (Exception e) {
-                failureSaveNote = "Copied (could not save: " + e.getMessage() + ").";
+                failureSaveNote = (copied ? "Copied" : "Could not copy") + " (could not save: " + e.getMessage() + ").";
             }
         }
         if (ImGui.isItemHovered()) ImGui.setTooltip("Copies the whole record as text and saves it under\n"

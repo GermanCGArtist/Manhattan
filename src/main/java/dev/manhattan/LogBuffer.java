@@ -124,7 +124,7 @@ public final class LogBuffer {
         try {
             Minecraft mc = Minecraft.getInstance();
             if (mc != null && mc.keyboardHandler != null) {
-                mc.keyboardHandler.setClipboard(text);
+                Clipboard.set(text);
             }
         } catch (Throwable ignored) {
         }

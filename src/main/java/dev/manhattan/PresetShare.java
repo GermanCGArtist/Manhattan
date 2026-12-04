@@ -74,7 +74,7 @@ final class PresetShare {
     }
 
     static void copy(Map<String, List<String>> presets) {
-        Minecraft.getInstance().keyboardHandler.setClipboard(toText(presets));
+        Clipboard.set(toText(presets));
         Util.msg(presets.size() + " preset" + (presets.size() == 1 ? "" : "s") + " copied. Paste them anywhere, or into the editor of someone else with Paste.");
     }
 

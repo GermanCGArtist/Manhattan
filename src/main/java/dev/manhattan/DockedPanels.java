@@ -823,7 +823,7 @@ public final class DockedPanels {
         try {
             Minecraft mc = Minecraft.getInstance();
             if (mc != null && mc.keyboardHandler != null) {
-                mc.keyboardHandler.setClipboard(text);
+                Clipboard.set(text);
             }
         } catch (Throwable ignored) {
         }
@@ -1353,7 +1353,7 @@ public final class DockedPanels {
                 ImGui.sameLine(0f, 4f);
                 if (ImGui.smallButton("Copy##cpyarea_" + i)) {
                     Minecraft mc = Minecraft.getInstance();
-                    if (mc != null && mc.keyboardHandler != null) mc.keyboardHandler.setClipboard(a.scriptCall());
+                    if (mc != null && mc.keyboardHandler != null) Clipboard.set(a.scriptCall());
                     Util.msg("Copied " + a.scriptCall());
                 }
                 if (!a.isLast()) {
@@ -1522,14 +1522,14 @@ public final class DockedPanels {
         ImGui.sameLine();
         if (ImGui.button("Copy sheet##CapCopy")) {
             Minecraft mc = Minecraft.getInstance();
-            if (mc != null && mc.keyboardHandler != null) mc.keyboardHandler.setClipboard(Capture.text());
+            if (mc != null && mc.keyboardHandler != null) Clipboard.set(Capture.text());
             lastCaptureNotice = "Copied the sheet. It is also in " + Capture.file();
         }
         ImGui.sameLine();
         if (ImGui.button("Copy full context##CapContext")) {
             String ctx = Capture.fullContext();
             Minecraft mc = Minecraft.getInstance();
-            if (mc != null && mc.keyboardHandler != null) mc.keyboardHandler.setClipboard(ctx);
+            if (mc != null && mc.keyboardHandler != null) Clipboard.set(ctx);
             lastCaptureNotice = "Copied " + ctx.split("\n").length + " lines for the LLM; also in " + Capture.contextFile();
             Util.msg(lastCaptureNotice);
         }

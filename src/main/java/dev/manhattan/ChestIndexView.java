@@ -261,7 +261,7 @@ public final class ChestIndexView {
         try {
             Minecraft mc = Minecraft.getInstance();
             if (mc != null && mc.keyboardHandler != null) {
-                mc.keyboardHandler.setClipboard(expr);
+                Clipboard.set(expr);
             }
         } catch (Throwable ignored) {
         }
