@@ -44,6 +44,12 @@ public final class FleetWorker {
     private double anchorX, anchorY, anchorZ;
     private String lastStep = "";
     private long stalls;
+    /** Where and when the last stall hand-back happened (to tell a stuck bot from a hard chunk). */
+    private long lastStallMs;
+    private double stallX, stallY, stallZ;
+    /** A second stall this close in time and place means the bot is stuck: claim the next lease only after this. */
+    static final long STUCK_WINDOW_MS = 30 * 60_000L;
+    static final int STUCK_COOLDOWN_TICKS = 20 * 60 * 15;
     private String lastError = "";
     private long starts;
     private long failures;
@@ -175,7 +181,7 @@ public final class FleetWorker {
         if (grant != null && !grant.idle && grant.jobId != null && grant.chunkKey != null) {
             fc.reportChunk(grant.jobId, grant.chunkKey, dev.manhattan.fleet.wire.FleetWire.OUTCOME_DEFERRED, summary, false);
         }
-        cooldownTicks = FAILURE_COOLDOWN_TICKS; // 10 s, so a broken grant never tight-loops
+        cooldownTicks = Math.max(cooldownTicks, FAILURE_COOLDOWN_TICKS); // 10 s, so a broken grant never tight-loops
         state = State.COOLDOWN;
     }
 
@@ -220,11 +226,25 @@ public final class FleetWorker {
         String reason = "no progress for " + minutes + " min" + (step.isBlank() ? "" : " (" + step + ")");
         lastError = reason;
         LOG.warn("[Fleet] Handing {} back: {}", grant.chunkKey, reason);
+        // Stalled again where the last lease stalled: the bot is stuck, not the chunk (U1E, 2026-12-04: one bot
+        // in a flooded hole burned 9 chunks, one every 10 min). Wait longer before claiming the next one.
+        boolean sameSpot = lastStallMs > 0 && now - lastStallMs < STUCK_WINDOW_MS
+                && Math.abs(p.getX() - stallX) + Math.abs(p.getY() - stallY) + Math.abs(p.getZ() - stallZ) < 16;
+        lastStallMs = now;
+        stallX = p.getX();
+        stallY = p.getY();
+        stallZ = p.getZ();
         watchedChunk = null;
         // report first: that clears the lease, so the run's own end does not report the chunk a second time
         fc.reportChunk(grant.jobId, grant.chunkKey, dev.manhattan.fleet.wire.FleetWire.OUTCOME_DEFERRED, reason, false);
         rt.stopQueue("Fleet: " + reason);
-        cooldownTicks = FAILURE_COOLDOWN_TICKS;
+        cooldownTicks = Math.max(cooldownTicks, sameSpot ? STUCK_COOLDOWN_TICKS : FAILURE_COOLDOWN_TICKS);
+        if (sameSpot) {
+            lastError = "stuck at " + (int) Math.floor(stallX) + ", " + (int) Math.floor(stallY) + ", "
+                    + (int) Math.floor(stallZ) + " (" + reason + " twice here); next claim in "
+                    + STUCK_COOLDOWN_TICKS / 20 / 60 + " min";
+            LOG.warn("[Fleet] {}", lastError);
+        }
         state = State.COOLDOWN;
     }
 

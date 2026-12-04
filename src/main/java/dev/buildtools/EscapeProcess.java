@@ -168,14 +168,21 @@ final class EscapeProcess extends Feature {
         stepInternal(mc, p);
     }
 
-    /** Nearest standable spot with no water at feet or head, found by a plain search around the player. */
+    /**
+     * Nearest standable spot with no water at feet or head that the player can swim or walk to without digging.
+     * Only spots connected to the player through open space count: a dry air pocket behind stone is "dry land" too,
+     * but mining towards it under water (25 times slower) times out every edge while the air runs out, and the bot
+     * dived for it again and again for hours (U1E tunnel, 2026-12-04).
+     */
     private static BlockPos findShore(Level level, BlockPos from) {
+        java.util.Set<BlockPos> reach = reachable(level, from);
         BlockPos best = null;
         double bestD = Double.MAX_VALUE;
         for (int dx = -SEARCH; dx <= SEARCH; dx++) {
             for (int dz = -SEARCH; dz <= SEARCH; dz++) {
                 for (int dy = -3; dy <= 4; dy++) {
                     BlockPos q = from.offset(dx, dy, dz);
+                    if (!reach.contains(q)) continue;
                     if (!Util.isSolid(level, q.below())) continue;
                     if (!Util.isOpen(level, q) || !Util.isOpen(level, q.above())) continue;
                     if (Util.isWater(level.getBlockState(q)) || Util.isWater(level.getBlockState(q.above()))) continue;
@@ -190,6 +197,27 @@ final class EscapeProcess extends Feature {
             }
         }
         return best;
+    }
+
+    /** Cells within the shore search box connected to the player's feet or head through blocks with no collision. */
+    private static java.util.Set<BlockPos> reachable(Level level, BlockPos from) {
+        java.util.Set<BlockPos> seen = new java.util.HashSet<>();
+        java.util.ArrayDeque<BlockPos> todo = new java.util.ArrayDeque<>();
+        for (BlockPos s : new BlockPos[] { from, from.above() }) {
+            if (passable(level, s) && seen.add(s)) todo.add(s);
+        }
+        while (!todo.isEmpty()) {
+            BlockPos c = todo.poll();
+            for (var d : net.minecraft.core.Direction.values()) {
+                BlockPos n = c.relative(d);
+                if (Math.abs(n.getX() - from.getX()) > SEARCH || Math.abs(n.getZ() - from.getZ()) > SEARCH
+                        || n.getY() - from.getY() < -3 || n.getY() - from.getY() > 5) continue;
+                if (seen.contains(n) || !passable(level, n)) continue;
+                seen.add(n);
+                todo.add(n);
+            }
+        }
+        return seen;
     }
 
     @Override

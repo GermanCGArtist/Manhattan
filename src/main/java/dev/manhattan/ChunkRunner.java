@@ -369,7 +369,11 @@ public class ChunkRunner extends Actions.Action {
                 return;
             }
             if (claim.status() == dev.manhattan.fleet.ChunkLeaseProvider.ClaimStatus.NO_WORK) {
-                finishCleanly(computeTotalRemaining());
+                // The server owns the rest of the job: chunks this bot did not work belong to other bots (or are
+                // leased elsewhere) and are not "left over" here. Counting them (26125 blocks on B2 East) made the
+                // scheduler apply the task's partial policy - PAUSE - and the paused queue then sat on the bot's next
+                // lease until the stall watchdog handed that chunk back as "no progress (Paused)".
+                finishCleanly(0.0);
                 return;
             }
             ChunkGrid.ColumnBox next = chunkByKey.get(claim.chunkKey());

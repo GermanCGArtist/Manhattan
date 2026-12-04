@@ -276,6 +276,36 @@ public final class FleetClientTest {
         assertTrue(runner.done && runner.error == null, "ChunkRunner should finish cleanly on NO_WORK");
         assertTrue(reported.size() == 1 && reported.get(0).equals(key0 + ":DONE"),
                 "Expected exact chunk DONE report, got: " + reported);
+
+        // A chunk handed back unfinished ("3 left") goes back to the server, which leases it again (maybe to another
+        // bot). The NO_WORK that follows must not count it as this run's leftover: with a PAUSE partial policy that
+        // paused the queue on the bot's next lease until the stall watchdog failed it (B2 East, 2026-12-04).
+        String key1 = ChunkRunner.chunkKey("t_001", split.get(1));
+        script.clear();
+        script.add(ChunkLeaseProvider.ClaimResult.granted(key1));
+        script.add(ChunkLeaseProvider.ClaimResult.noWork());
+        reported.clear();
+        ChunkRunner.ChunkWorkload stubborn = new ChunkRunner.ChunkWorkload() {
+            @Override public String actionKind() { return "clear_area"; }
+            @Override public boolean usesSelectionNarrowing() { return false; }
+            @Override public List<int[]> fullBounds() { return bounds; }
+            @Override public Actions.Action createChunkAction(ChunkGrid.ColumnBox chunk, List<int[]> clippedBoxes) {
+                return new Actions.Now(() -> 0.0);
+            }
+            @Override public int countRemaining(ChunkGrid.ColumnBox chunk, List<int[]> clippedBoxes) {
+                return 3;
+            }
+        };
+        ChunkRunner second = new ChunkRunner(stubborn, 32, ChunkGrid.OrderStrategy.NEAREST, env)
+                .withTaskPrefix("t_001")
+                .withLeaseProvider(mockProvider);
+        second.start();
+        for (int i = 0; i < 20 && !second.done; i++) {
+            second.tick();
+        }
+        assertTrue(second.done && second.error == null, "Second run should finish cleanly on NO_WORK");
+        assertTrue(reported.equals(List.of(key1 + ":DEFERRED")), "Expected the unfinished chunk handed back, got: " + reported);
+        assertTrue(second.remainingWork() == 0, "NO_WORK leaves nothing remaining locally, got " + second.remainingWork());
         passed++;
     }
 
