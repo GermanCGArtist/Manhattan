@@ -7,13 +7,23 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.enchantment.ItemEnchantments;
 import net.minecraft.world.item.trading.MerchantOffer;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 /**
  * Matches a villager {@link MerchantOffer} by primary payment ({@code costA}), optional secondary payment
- * ({@code costB}), optional result item, and optional result enchantment requirement.
+ * ({@code costB}), optional result item(s), and optional result enchantment requirement.
  */
-public record TradeSpec(Item costA, Item result, Item costB, String enchantId, int minEnchantLevel) {
+public record TradeSpec(Item costA, List<Item> results, Item costB, String enchantId, int minEnchantLevel) {
+
+    public TradeSpec {
+        results = results == null ? List.of() : List.copyOf(results);
+    }
+
+    public Item result() {
+        return results.isEmpty() ? null : results.get(0);
+    }
 
     public record EnchantReq(String id, int minLevel) {}
 
@@ -42,18 +52,29 @@ public record TradeSpec(Item costA, Item result, Item costB, String enchantId, i
     }
 
     public static TradeSpec sellOnly(Item costA) {
-        return new TradeSpec(costA, null, null, null, 0);
+        return new TradeSpec(costA, List.of(), null, null, 0);
     }
 
     public static TradeSpec of(Item costA, Item result, Item costB, String enchantSpec) {
+        return of(costA, result == null ? List.of() : List.of(result), costB, enchantSpec);
+    }
+
+    public static TradeSpec of(Item costA, List<Item> results, Item costB, String enchantSpec) {
         EnchantReq req = parseEnchantSpec(enchantSpec);
-        return new TradeSpec(costA, result, costB, req == null ? null : req.id(), req == null ? 0 : req.minLevel());
+        return new TradeSpec(costA, results == null ? List.of() : results, costB,
+                req == null ? null : req.id(), req == null ? 0 : req.minLevel());
     }
 
     public boolean matches(MerchantOffer offer) {
         if (offer == null || costA == null || !offer.getCostA().is(costA)) return false;
         if (costB == null ? !offer.getCostB().isEmpty() : !offer.getCostB().is(costB)) return false;
-        if (result != null && !offer.getResult().is(result)) return false;
+        if (!results.isEmpty()) {
+            boolean ok = false;
+            for (Item r : results) {
+                if (offer.getResult().is(r)) { ok = true; break; }
+            }
+            if (!ok) return false;
+        }
         if (enchantId != null && !enchantId.isEmpty()) {
             if (enchantLevel(offer.getResult(), enchantId) < minEnchantLevel) return false;
         }
@@ -85,7 +106,18 @@ public record TradeSpec(Item costA, Item result, Item costB, String enchantId, i
     }
 
     public String cacheKey() {
-        return formatCacheKey(itemPath(costA), itemPath(costB), itemPath(result), enchantId, minEnchantLevel);
+        String resKey;
+        if (results.isEmpty()) {
+            resKey = "";
+        } else if (results.size() == 1) {
+            resKey = itemPath(results.get(0));
+        } else {
+            List<String> paths = new ArrayList<>(results.size());
+            for (Item r : results) paths.add(itemPath(r));
+            paths.sort(String::compareTo);
+            resKey = String.join(",", paths);
+        }
+        return formatCacheKey(itemPath(costA), itemPath(costB), resKey, enchantId, minEnchantLevel);
     }
 
     public static String formatCacheKey(String costA, String costB, String result, String enchantId, int minLevel) {
@@ -98,13 +130,20 @@ public record TradeSpec(Item costA, Item result, Item costB, String enchantId, i
 
     public String describe() {
         String a = itemPath(costA);
-        if (costB == null && result == null && (enchantId == null || enchantId.isEmpty())) {
+        if (costB == null && results.isEmpty() && (enchantId == null || enchantId.isEmpty())) {
             return a;
         }
         StringBuilder sb = new StringBuilder(a);
         if (costB != null) sb.append(" + ").append(itemPath(costB));
-        if (result != null) sb.append(" -> ").append(itemPath(result));
-        else if (enchantId != null && !enchantId.isEmpty()) sb.append(" -> *");
+        if (!results.isEmpty()) {
+            sb.append(" -> ");
+            for (int i = 0; i < results.size(); i++) {
+                if (i > 0) sb.append(", ");
+                sb.append(itemPath(results.get(i)));
+            }
+        } else if (enchantId != null && !enchantId.isEmpty()) {
+            sb.append(" -> *");
+        }
         if (enchantId != null && !enchantId.isEmpty()) {
             sb.append(" [").append(enchantId);
             if (minEnchantLevel > 1) sb.append(' ').append(minEnchantLevel);

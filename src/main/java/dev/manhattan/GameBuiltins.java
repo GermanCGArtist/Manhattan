@@ -1089,8 +1089,22 @@ final class GameBuiltins {
 
     private static TradeSpec tradeSpec(List<Object> a, int start, String fn, int line) {
         Item costA = item(a.get(start), fn, line);
-        Item result = a.size() > start + 1 && a.get(start + 1) != null && !"".equals(a.get(start + 1))
-                ? item(a.get(start + 1), fn, line) : null;
+        List<Item> results = new ArrayList<>();
+        if (a.size() > start + 1 && a.get(start + 1) != null && !"".equals(a.get(start + 1))) {
+            Object raw = a.get(start + 1);
+            if (raw instanceof List<?> list) {
+                for (Object elem : list) {
+                    if (elem != null && !"".equals(elem)) results.add(item(elem, fn, line));
+                }
+            } else if (raw instanceof String s && s.contains(",")) {
+                for (String part : s.split(",")) {
+                    String p = part.trim();
+                    if (!p.isEmpty()) results.add(item(p, fn, line));
+                }
+            } else {
+                results.add(item(raw, fn, line));
+            }
+        }
         Item costB = a.size() > start + 2 && a.get(start + 2) != null && !"".equals(a.get(start + 2))
                 ? item(a.get(start + 2), fn, line) : null;
         String enchant = null;
@@ -1100,7 +1114,7 @@ final class GameBuiltins {
             }
             if (!s.isBlank()) enchant = s;
         }
-        return TradeSpec.of(costA, result, costB, enchant);
+        return TradeSpec.of(costA, results, costB, enchant);
     }
 
     private static void trading() {

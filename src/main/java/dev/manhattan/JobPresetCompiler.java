@@ -250,29 +250,21 @@ public final class JobPresetCompiler {
                 && reqEnchant.isEmpty()
                 && !"emerald".equals(payItem);
 
-        String recvExpr = multi ? "recv_item" : q(receiveItem);
+        String recvSpec = multi ? String.join(",", receiveItems) : receiveItem;
         String villagersCall = simpleSellMode
                 ? "villagers(\"trade_hall\", " + q(payItem) + ")"
-                : "villagers(\"trade_hall\", " + q(payItem) + ", " + recvExpr + ", " + q(payItemB) + ", " + q(reqEnchant) + ")";
+                : "villagers(\"trade_hall\", " + q(payItem) + ", " + q(recvSpec) + ", " + q(payItemB) + ", " + q(reqEnchant) + ")";
         String tradeCall = simpleSellMode
                 ? "trade(v, " + q(payItem) + ")"
-                : "trade(v, " + q(payItem) + ", " + recvExpr + ", " + q(payItemB) + ", " + q(reqEnchant) + ")";
-        String soldOutCall;
-        if (multi) {
-            List<String> parts = new ArrayList<>();
-            for (String r : receiveItems) {
-                parts.add("all_sold_out(\"trade_hall\", " + q(payItem) + ", " + q(r) + ", " + q(payItemB) + ", " + q(reqEnchant) + ")");
-            }
-            lines.add("func all_trades_sold_out()");
-            lines.add("  return " + String.join(" and ", parts));
-            lines.add("end");
-            lines.add("");
-            soldOutCall = "all_trades_sold_out()";
-        } else {
-            soldOutCall = simpleSellMode
-                    ? "all_sold_out(\"trade_hall\", " + q(payItem) + ")"
-                    : "all_sold_out(\"trade_hall\", " + q(payItem) + ", " + q(receiveItem) + ", " + q(payItemB) + ", " + q(reqEnchant) + ")";
-        }
+                : "trade(v, " + q(payItem) + ", " + q(recvSpec) + ", " + q(payItemB) + ", " + q(reqEnchant) + ")";
+        String soldOutCall = simpleSellMode
+                ? "all_sold_out(\"trade_hall\", " + q(payItem) + ")"
+                : "all_sold_out(\"trade_hall\", " + q(payItem) + ", " + q(recvSpec) + ", " + q(payItemB) + ", " + q(reqEnchant) + ")";
+
+        List<String> noRoomParts = new ArrayList<>();
+        for (String r : receiveItems) noRoomParts.add("room_for(" + q(r) + ") == 0");
+        String anyNoRoomExpr = String.join(" or ", noRoomParts);
+        String allNoRoomExpr = String.join(" and ", noRoomParts);
 
         String payBlock = VillagerTradeCatalog.storageBlockOf(payItem);
         int lowPay = Math.max(1, v.lowPayThreshold);
@@ -288,11 +280,6 @@ public final class JobPresetCompiler {
         if (forever) {
             lines.add("let starved = false");
             lines.add("print(\"Repeating forever: press Stop to end the job.\")");
-        }
-        if (multi) {
-            List<String> qItems = new ArrayList<>();
-            for (String r : receiveItems) qItems.add(q(r));
-            lines.add("let recv_items = [" + String.join(", ", qItems) + "]");
         }
         lines.add("let need_more = false");
         lines.add("loop");
@@ -358,54 +345,40 @@ public final class JobPresetCompiler {
         body.add("  let visited = 0");
         body.add("  let round_traded = 0");
         body.add("  let cant_afford = false");
-        String ind = multi ? "    " : "  ";
-        if (multi) {
-            body.add("  for recv_item in recv_items");
-            body.add("    if count(" + q(payItem) + ") < " + minPay + " then break end");
-            if (!payItemB.isEmpty()) {
-                body.add("    if count(" + q(payItemB) + ") == 0 then break end");
-            }
-            if (stopTarget > 0) {
-                body.add("    if total_got >= " + stopTarget + " then break end");
-            }
-        }
-        body.add(ind + "let targets = " + villagersCall);
-        body.add(ind + "for v in targets");
-        body.add(ind + "  if count(" + q(payItem) + ") < " + minPay + " then break end");
+        body.add("  let targets = " + villagersCall);
+        body.add("  for v in targets");
+        body.add("    if count(" + q(payItem) + ") < " + minPay + " then break end");
         if (!payItemB.isEmpty()) {
-            body.add(ind + "  if count(" + q(payItemB) + ") == 0 then break end");
+            body.add("    if count(" + q(payItemB) + ") == 0 then break end");
         }
         if (stopTarget > 0) {
-            body.add(ind + "  if total_got >= " + stopTarget + " then break end");
+            body.add("    if total_got >= " + stopTarget + " then break end");
         }
-        body.add(ind + "  if free_slots < 2 or room_for(" + recvExpr + ") == 0 then");
-        body.add(ind + "    flush_output()");
-        body.add(ind + "    if room_for(" + recvExpr + ") == 0 then");
+        body.add("    if free_slots < 2 or " + anyNoRoomExpr + " then");
+        body.add("      flush_output()");
+        body.add("      if " + allNoRoomExpr + " then");
         if (forever) {
-            body.add(ind + "      print(\"Inventory and return chests full: waiting for space.\")");
-            body.add(ind + "      wait 30");
-            body.add(ind + "      break");
+            body.add("        print(\"Inventory and return chests full: waiting for space.\")");
+            body.add("        wait 30");
+            body.add("        break");
         } else {
-            body.add(ind + "      stop(\"Inventory and return chests are full.\")");
+            body.add("        stop(\"Inventory and return chests are full.\")");
         }
-        body.add(ind + "    end");
-        body.add(ind + "  end");
-        body.add(ind + "  try");
-        body.add(ind + "    let tr = " + tradeCall);
+        body.add("      end");
+        body.add("    end");
+        body.add("    try");
+        body.add("      let tr = " + tradeCall);
         if (stopTarget > 0) {
-            body.add(ind + "    total_got += tr[\"got\"]");
+            body.add("      total_got += tr[\"got\"]");
         }
-        body.add(ind + "    round_traded += tr[\"traded\"]");
-        body.add(ind + "    if tr[\"traded\"] == 0 and not tr[\"sold_out\"] and not tr[\"no_offer\"] then cant_afford = true end");
-        body.add(ind + "  catch err");
-        body.add(ind + "    print(\"Skipped a {v.profession}: {err}\")");
-        body.add(ind + "  end");
-        body.add(ind + "  visited += 1");
-        body.add(ind + "  if full or room_for(" + recvExpr + ") == 0 then flush_output() end");
-        body.add(ind + "end");
-        if (multi) {
-            body.add("  end");
-        }
+        body.add("      round_traded += tr[\"traded\"]");
+        body.add("      if tr[\"traded\"] == 0 and not tr[\"sold_out\"] and not tr[\"no_offer\"] then cant_afford = true end");
+        body.add("    catch err");
+        body.add("      print(\"Skipped a {v.profession}: {err}\")");
+        body.add("    end");
+        body.add("    visited += 1");
+        body.add("    if full or " + anyNoRoomExpr + " then flush_output() end");
+        body.add("  end");
         body.add("  if round_traded == 0 and cant_afford then need_more = true end");
         body.add("  if visited == 0 then wait 10 end");
         body.add("  flush_output()");
