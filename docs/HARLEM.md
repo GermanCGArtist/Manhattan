@@ -23,7 +23,8 @@ road both ends are both), so a road without access points still leads somewhere.
 
 Open ground costs 2.5 per block (straight-line distance), so even a long detour to a road is worth it: a road
 that runs alongside the trip wins unless it is more than about 3 times as long as walking straight. A trip takes a road when the road route is at least 15 %
-cheaper and the trip is at least 128 blocks long (`roads.mode = "auto"`). All of these numbers are options.
+cheaper and the trip is at least 128 blocks long (`roads.mode = "auto"`). `always` takes a road whenever one
+connects, but never for a trip under 128 blocks, and never a "route" that rides less than 16 blocks of road. All of these numbers are options.
 
 **The road decides.** While a bot rides a road, the road's flags apply: may break blocks, may place blocks, may fight
 mobs. Off the road, the job's own settings apply again. On a road that does not allow fighting the bot keeps

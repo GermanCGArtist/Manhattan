@@ -2,6 +2,11 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## 2.25.1 – Harlem: no detours to a road (2026-12-04)
+- Fixed: with `roads.mode = "always"` a bot could walk to a road and straight back without riding it (a 16-block
+  chest trip went 300 blocks to a road end and back, again on every retry). A route now needs at least 16 blocks
+  of road, and trips shorter than `roads.minTripLength` (128) never take a road, in `always` as well.
+
 ## 2.25.0 – Harlem phase 2: bots look after the roads (2026-12-04)
 Fleet-wide damage marks need manhattan-fleet-server 0.4.1.
 - New: **damage reports.** Riding bots check the floor ahead; a hole, lava or water on the road is reported. The

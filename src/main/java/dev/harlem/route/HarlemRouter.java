@@ -299,7 +299,8 @@ public final class HarlemRouter {
         double direct = start.dist(goal);
         double directCost = direct * s.offroadFactor;
         if (s.mode == Mode.NEVER) return RoutePlan.direct(Double.POSITIVE_INFINITY, directCost, "roads are off for this job");
-        if (s.mode == Mode.AUTO && direct < s.minTripLength) {
+        // Short trips never take a road, not even in ALWAYS (a 16-block chest trip must not go via a road).
+        if (direct < s.minTripLength) {
             return RoutePlan.direct(Double.POSITIVE_INFINITY, directCost, "short trip (" + Math.round(direct) + " blocks)");
         }
         if (nodes.isEmpty()) return RoutePlan.direct(Double.POSITIVE_INFINITY, directCost, "no roads");
@@ -444,6 +445,12 @@ public final class HarlemRouter {
                 }
             }
         }
+        double ridden = 0;
+        for (Leg l : legs) if (l instanceof RoutePlan.Ride r) ridden += RoutePlan.length(r.points());
+        if (ridden < MIN_RIDE) {
+            // Walking to a road only to walk away from it again: not a road trip.
+            return RoutePlan.direct(roadCost, directCost, "no road on the way (" + Math.round(ridden) + " blocks of road)");
+        }
         return new RoutePlan(true, legs, roadCost, directCost, "road saves " + Math.round(directCost - roadCost));
     }
 
@@ -467,6 +474,9 @@ public final class HarlemRouter {
         if (s.timing != null) f *= s.timing.applyAsDouble(e.carriageway, e.segment);
         return f;
     }
+
+    /** A route that rides less road than this (blocks) is not taken: the bot walks straight. */
+    static final double MIN_RIDE = 16;
 
     /** How much dearer a piece with reported damage is (it stays usable). */
     static final double DAMAGE_FACTOR = 1.5;

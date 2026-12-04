@@ -95,7 +95,7 @@ The want-list and work items are set with `want()` and `work_item()` (or `/survi
 
 | option | default | |
 |---|---|---|
-| `roads.mode` | `"auto"` | `"auto"` (a road when it is cheaper), `"always"` (whenever one connects) or `"never"` |
+| `roads.mode` | `"auto"` | `"auto"` (a road when it is cheaper), `"always"` (whenever one connects, for trips of 128 blocks or more) or `"never"` |
 | `roads.autobahn` / `roads.bundesstrasse` / `roads.strasse` | true | which road classes trips may use |
 | `roads.minTripLength` | 128 | in auto, shorter trips walk straight |
 | `roads.maxApproach` | 256 | entries and exits farther than this from the start or goal are ignored |

@@ -43,6 +43,7 @@ public final class HarlemTest {
         testJunctionsFollowVertices();
         testDamageAndTimingCost();
         testRecorderPausesAfterJump();
+        testAlwaysNeedsARide();
         testRecorderSimplifies();
         testRecorderBuildsAccessPoints();
         System.out.println("HarlemTest summary: " + passes + " passed, " + fails + " failed.");
@@ -377,6 +378,26 @@ public final class HarlemTest {
         check("timing: a slow piece costs more", slow > plain * 1.5);
         check("timing: a stop is not a measurement", HarlemTimings.factor("y/0", 0) == 1);
         HarlemTimings.clearForTest();
+    }
+
+    /** The bots' loop: in ALWAYS, a short chest trip went 300 blocks to a road end and back without riding. */
+    private static void testAlwaysNeedsARide() {
+        RoadDb db = new RoadDb();
+        Road b13 = RoadDb.newRoad("B13", RoadClass.BUNDESSTRASSE);
+        Carriageway c = b13.carriageways.get(0);
+        c.vertices.addAll(List.of(new P(655, 88, 513), new P(655, 75, 1278), new P(774, 75, 1626)));
+        c.normalize();
+        db.roads.add(b13);
+        db.normalize();
+        HarlemRouter r = new HarlemRouter(db);
+        HarlemRouter.Settings s = auto();
+        s.mode = HarlemRouter.Mode.ALWAYS;
+        s.maxApproach = 512;
+        check("always: a short trip walks", !r.route(new P(715, 69, 1318), new P(726, 69, 1302), s).useRoad());
+        // 200 blocks along nothing: the only "route" walks to the road end and back without riding.
+        RoutePlan p = r.route(new P(900, 69, 1500), new P(900, 69, 1700), s);
+        check("always: no route without a ride", !p.useRoad() || firstRide(p) != null);
+        check("always: still rides when there is road on the way", r.route(new P(640, 88, 520), new P(660, 75, 1270), s).useRoad());
     }
 
     private static void testRecorderPausesAfterJump() {
