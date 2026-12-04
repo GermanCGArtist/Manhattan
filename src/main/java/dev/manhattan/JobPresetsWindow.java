@@ -834,7 +834,9 @@ public final class JobPresetsWindow implements UiLayer {
             float iconSz = 18f * s;
             for (int i = 0; i < trades.size(); i++) {
                 VillagerTradeCatalog.TradeEntry te = trades.get(i);
-                boolean chosen = te.id().equals(v.tradeId);
+                String teCostB = te.costB() == null ? "" : te.costB();
+                boolean samePay = te.costA().equals(v.payItem) && teCostB.equals(v.payItemB);
+                boolean chosen = te.id().equals(v.tradeId) || (samePay && v.allReceiveItems().contains(te.result()));
                 float rx = ImGui.getCursorScreenPosX();
                 float ry = ImGui.getCursorScreenPosY();
 
@@ -844,12 +846,28 @@ public final class JobPresetsWindow implements UiLayer {
                 }
 
                 if (ImGui.invisibleButton("##tr_" + i + "_" + te.id(), availW, rowH)) {
-                    v.tradeId = te.id();
-                    v.profession = te.profession();
-                    v.payItem = te.costA();
-                    v.payItemB = te.costB() == null ? "" : te.costB();
-                    v.receiveItem = te.result();
-                    if (!te.enchantable()) v.requiredEnchant = "";
+                    if (ImGui.getIO().getKeyCtrl() && samePay) {
+                        List<String> cur = new ArrayList<>(v.allReceiveItems());
+                        if (cur.contains(te.result())) {
+                            if (cur.size() > 1) {
+                                cur.remove(te.result());
+                                v.receiveItem = cur.get(0);
+                                v.extraReceiveItems = new ArrayList<>(cur.subList(1, cur.size()));
+                            }
+                        } else {
+                            if (!v.extraReceiveItems.contains(te.result()) && !te.result().equals(v.receiveItem)) {
+                                v.extraReceiveItems.add(te.result());
+                            }
+                        }
+                    } else {
+                        v.tradeId = te.id();
+                        v.profession = te.profession();
+                        v.payItem = te.costA();
+                        v.payItemB = teCostB;
+                        v.receiveItem = te.result();
+                        v.extraReceiveItems.clear();
+                        if (!te.enchantable()) v.requiredEnchant = "";
+                    }
                     syncWorkingCopyToBuffers();
                     markDirty();
                 }
@@ -894,6 +912,7 @@ public final class JobPresetsWindow implements UiLayer {
         }
         ImGui.endChild();
         ImGui.popStyleColor();
+        UiTheme.textColored(UiTheme.DIM, "Click: select trade  |  Ctrl+Click (same pay): toggle multiple receive items");
 
         ImGui.dummy(1f, 6f * s);
         MubWidgets.sectionHeader("ITEM OVERRIDES & ENCHANTMENT");
@@ -901,6 +920,17 @@ public final class JobPresetsWindow implements UiLayer {
         drawItemInputRow("Pay Item A", "##payA", payItemBuf, val -> v.payItem = val, s);
         drawItemInputRow("Pay Item B", "##payB", payItemBBuf, val -> v.payItemB = val, s);
         drawItemInputRow("Receive Item", "##recv", receiveItemBuf, val -> v.receiveItem = val, s);
+        List<String> activeRecv = v.allReceiveItems();
+        if (activeRecv.size() > 1) {
+            UiTheme.textColored(UiTheme.ACCENT, "Multi-trade (" + activeRecv.size() + "): " + String.join(", ", activeRecv));
+            if (!v.extraReceiveItems.isEmpty()) {
+                ImGui.sameLine(0f, 8f * s);
+                if (MubWidgets.termButton("Clear extras##clr_recv", SemanticColor.INK_MUTED)) {
+                    v.extraReceiveItems.clear();
+                    markDirty();
+                }
+            }
+        }
 
         VillagerTradeCatalog.TradeEntry curEntry = VillagerTradeCatalog.byId(v.tradeId);
         boolean showEnchant = (curEntry != null && curEntry.enchantable())

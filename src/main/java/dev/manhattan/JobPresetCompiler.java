@@ -140,19 +140,30 @@ public final class JobPresetCompiler {
         JobPreset.VillagerTradeConfig v = preset.villager;
         String payItem = cleanItem(v.payItem, "");
         String payItemB = cleanItem(v.payItemB, "");
-        String receiveItem = cleanItem(v.receiveItem, "");
+        List<String> receiveItems = v.allReceiveItems();
+        String receiveItem = receiveItems.isEmpty() ? "" : receiveItems.get(0);
+        boolean multi = receiveItems.size() > 1;
+        String receiveLabel = multi ? String.join(", ", receiveItems) : receiveItem;
         String reqEnchant = cleanItem(v.requiredEnchant, "");
 
         if (payItem.isEmpty()) errors.add("Pay item is required.");
-        if (receiveItem.isEmpty()) errors.add("Receive item is required.");
+        if (receiveItems.isEmpty()) errors.add("Receive item is required.");
         if (!v.tradeHall.isSet()) errors.add("Trade hall area is required.");
         if (!v.sourceChests.isSet()) errors.add("Source chests area is required.");
         if (!v.returnChests.isSet()) errors.add("Return chests area is required.");
 
-        String compactBlock = VillagerTradeCatalog.storageBlockOf(receiveItem);
-        boolean doCompact = v.compactResult && compactBlock != null;
+        String compactItem = null;
+        if (v.compactResult) {
+            for (String r : receiveItems) {
+                if (VillagerTradeCatalog.storageBlockOf(r) != null) {
+                    compactItem = r;
+                    break;
+                }
+            }
+        }
+        boolean doCompact = v.compactResult && compactItem != null;
         if (doCompact && !v.craftingTable.set) {
-            errors.add("Crafting table position is required when Compact Result is enabled for " + receiveItem + ".");
+            errors.add("Crafting table position is required when Compact Result is enabled for " + compactItem + ".");
         }
         if (!payItemB.isEmpty() && !v.secondarySourceChests.isSet()) {
             warnings.add("Secondary source chests area is not set; will look for " + payItemB + " in primary source chests.");
@@ -189,51 +200,74 @@ public final class JobPresetCompiler {
         lines.add("if len(villagers(\"trade_hall\")) == 0 then error(\"No villagers found in trade_hall.\") end");
         lines.add("");
 
+        lines.add("let ret_idx = 0");
         lines.add("func stash(item)");
-        lines.add("  for c in ret_dst");
-        lines.add("    if count(item) == 0 then break end");
+        lines.add("  let n = len(ret_dst)");
+        lines.add("  let tries = 0");
+        lines.add("  while count(item) > 0 and tries < n");
+        lines.add("    let c = ret_dst[ret_idx]");
         lines.add("    try");
         lines.add("      put(c, item)");
         lines.add("    catch err");
         lines.add("      print(\"Skipped return chest {c}: {err}\")");
         lines.add("    end");
+        lines.add("    if count(item) > 0 then ret_idx = (ret_idx + 1) % n end");
+        lines.add("    tries += 1");
         lines.add("  end");
         lines.add("  if count(item) > 0 then print(\"Return chests full or unreachable: {count(item)} {item} stayed in inventory.\") end");
         lines.add("end");
         lines.add("");
 
         lines.add("func flush_output()");
-        if (doCompact && v.craftingTable.set) {
-            // A failed compact must not end the job: store the loose items instead and try again next round.
-            lines.add("  if count(" + q(receiveItem) + ") >= 9 then");
-            lines.add("    try");
-            lines.add("      compact(" + q(receiveItem) + ", table_pos)");
-            lines.add("    catch err");
-            lines.add("      print(\"Compacting failed, storing loose " + receiveItem + " instead: {err}\")");
-            lines.add("      stash(" + q(receiveItem) + ")");
-            lines.add("    end");
-            lines.add("  end");
-            lines.add("  if count(" + q(compactBlock) + ") > 0 then stash(" + q(compactBlock) + ") end");
-        } else {
-            lines.add("  if count(" + q(receiveItem) + ") > 0 then stash(" + q(receiveItem) + ") end");
+        for (String r : receiveItems) {
+            String blk = v.compactResult ? VillagerTradeCatalog.storageBlockOf(r) : null;
+            if (blk != null && v.craftingTable.set) {
+                // A failed compact must not end the job: store the loose items instead and try again next round.
+                lines.add("  if count(" + q(r) + ") >= 9 then");
+                lines.add("    try");
+                lines.add("      compact(" + q(r) + ", table_pos)");
+                lines.add("    catch err");
+                lines.add("      print(\"Compacting failed, storing loose " + r + " instead: {err}\")");
+                lines.add("      stash(" + q(r) + ")");
+                lines.add("    end");
+                lines.add("  end");
+                lines.add("  if count(" + q(blk) + ") > 0 then stash(" + q(blk) + ") end");
+            } else {
+                lines.add("  if count(" + q(r) + ") > 0 then stash(" + q(r) + ") end");
+            }
         }
         lines.add("end");
         lines.add("");
 
-        boolean simpleSellMode = "emerald".equals(receiveItem)
+        boolean simpleSellMode = !multi
+                && "emerald".equals(receiveItem)
                 && payItemB.isEmpty()
                 && reqEnchant.isEmpty()
                 && !"emerald".equals(payItem);
 
+        String recvExpr = multi ? "recv_item" : q(receiveItem);
         String villagersCall = simpleSellMode
                 ? "villagers(\"trade_hall\", " + q(payItem) + ")"
-                : "villagers(\"trade_hall\", " + q(payItem) + ", " + q(receiveItem) + ", " + q(payItemB) + ", " + q(reqEnchant) + ")";
+                : "villagers(\"trade_hall\", " + q(payItem) + ", " + recvExpr + ", " + q(payItemB) + ", " + q(reqEnchant) + ")";
         String tradeCall = simpleSellMode
                 ? "trade(v, " + q(payItem) + ")"
-                : "trade(v, " + q(payItem) + ", " + q(receiveItem) + ", " + q(payItemB) + ", " + q(reqEnchant) + ")";
-        String soldOutCall = simpleSellMode
-                ? "all_sold_out(\"trade_hall\", " + q(payItem) + ")"
-                : "all_sold_out(\"trade_hall\", " + q(payItem) + ", " + q(receiveItem) + ", " + q(payItemB) + ", " + q(reqEnchant) + ")";
+                : "trade(v, " + q(payItem) + ", " + recvExpr + ", " + q(payItemB) + ", " + q(reqEnchant) + ")";
+        String soldOutCall;
+        if (multi) {
+            List<String> parts = new ArrayList<>();
+            for (String r : receiveItems) {
+                parts.add("all_sold_out(\"trade_hall\", " + q(payItem) + ", " + q(r) + ", " + q(payItemB) + ", " + q(reqEnchant) + ")");
+            }
+            lines.add("func all_trades_sold_out()");
+            lines.add("  return " + String.join(" and ", parts));
+            lines.add("end");
+            lines.add("");
+            soldOutCall = "all_trades_sold_out()";
+        } else {
+            soldOutCall = simpleSellMode
+                    ? "all_sold_out(\"trade_hall\", " + q(payItem) + ")"
+                    : "all_sold_out(\"trade_hall\", " + q(payItem) + ", " + q(receiveItem) + ", " + q(payItemB) + ", " + q(reqEnchant) + ")";
+        }
 
         String payBlock = VillagerTradeCatalog.storageBlockOf(payItem);
         int lowPay = Math.max(1, v.lowPayThreshold);
@@ -249,6 +283,11 @@ public final class JobPresetCompiler {
         if (forever) {
             lines.add("let starved = false");
             lines.add("print(\"Repeating forever: press Stop to end the job.\")");
+        }
+        if (multi) {
+            List<String> qItems = new ArrayList<>();
+            for (String r : receiveItems) qItems.add(q(r));
+            lines.add("let recv_items = [" + String.join(", ", qItems) + "]");
         }
         lines.add("let need_more = false");
         lines.add("loop");
@@ -311,48 +350,62 @@ public final class JobPresetCompiler {
         }
         body.add("");
 
-        body.add("  let targets = " + villagersCall);
         body.add("  let visited = 0");
         body.add("  let round_traded = 0");
         body.add("  let cant_afford = false");
-        body.add("  for v in targets");
-        body.add("    if count(" + q(payItem) + ") < " + minPay + " then break end");
+        String ind = multi ? "    " : "  ";
+        if (multi) {
+            body.add("  for recv_item in recv_items");
+            body.add("    if count(" + q(payItem) + ") < " + minPay + " then break end");
+            if (!payItemB.isEmpty()) {
+                body.add("    if count(" + q(payItemB) + ") == 0 then break end");
+            }
+            if (stopTarget > 0) {
+                body.add("    if total_got >= " + stopTarget + " then break end");
+            }
+        }
+        body.add(ind + "let targets = " + villagersCall);
+        body.add(ind + "for v in targets");
+        body.add(ind + "  if count(" + q(payItem) + ") < " + minPay + " then break end");
         if (!payItemB.isEmpty()) {
-            body.add("    if count(" + q(payItemB) + ") == 0 then break end");
+            body.add(ind + "  if count(" + q(payItemB) + ") == 0 then break end");
         }
         if (stopTarget > 0) {
-            body.add("    if total_got >= " + stopTarget + " then break end");
+            body.add(ind + "  if total_got >= " + stopTarget + " then break end");
         }
-        body.add("    if free_slots < 2 or room_for(" + q(receiveItem) + ") == 0 then");
-        body.add("      flush_output()");
-        body.add("      if room_for(" + q(receiveItem) + ") == 0 then");
+        body.add(ind + "  if free_slots < 2 or room_for(" + recvExpr + ") == 0 then");
+        body.add(ind + "    flush_output()");
+        body.add(ind + "    if room_for(" + recvExpr + ") == 0 then");
         if (forever) {
-            body.add("        print(\"Inventory and return chests full: waiting for space.\")");
-            body.add("        wait 30");
-            body.add("        break");
+            body.add(ind + "      print(\"Inventory and return chests full: waiting for space.\")");
+            body.add(ind + "      wait 30");
+            body.add(ind + "      break");
         } else {
-            body.add("        stop(" + q("Inventory and return chests are full for " + receiveItem + ".") + ")");
+            body.add(ind + "      stop(\"Inventory and return chests are full.\")");
         }
-        body.add("      end");
-        body.add("    end");
-        body.add("    try");
-        body.add("      let tr = " + tradeCall);
+        body.add(ind + "    end");
+        body.add(ind + "  end");
+        body.add(ind + "  try");
+        body.add(ind + "    let tr = " + tradeCall);
         if (stopTarget > 0) {
-            body.add("      total_got += tr[\"got\"]");
+            body.add(ind + "    total_got += tr[\"got\"]");
         }
-        body.add("      round_traded += tr[\"traded\"]");
-        body.add("      if tr[\"traded\"] == 0 and not tr[\"sold_out\"] and not tr[\"no_offer\"] then cant_afford = true end");
-        body.add("    catch err");
-        body.add("      print(\"Skipped a {v.profession}: {err}\")");
-        body.add("    end");
-        body.add("    visited += 1");
-        body.add("    if full or room_for(" + q(receiveItem) + ") == 0 then flush_output() end");
-        body.add("  end");
+        body.add(ind + "    round_traded += tr[\"traded\"]");
+        body.add(ind + "    if tr[\"traded\"] == 0 and not tr[\"sold_out\"] and not tr[\"no_offer\"] then cant_afford = true end");
+        body.add(ind + "  catch err");
+        body.add(ind + "    print(\"Skipped a {v.profession}: {err}\")");
+        body.add(ind + "  end");
+        body.add(ind + "  visited += 1");
+        body.add(ind + "  if full or room_for(" + recvExpr + ") == 0 then flush_output() end");
+        body.add(ind + "end");
+        if (multi) {
+            body.add("  end");
+        }
         body.add("  if round_traded == 0 and cant_afford then need_more = true end");
         body.add("  if visited == 0 then wait 10 end");
         body.add("  flush_output()");
         if (stopTarget > 0) {
-            body.add("  if total_got >= " + stopTarget + " then stop(\"Reached target: {total_got} " + receiveItem + ".\") end");
+            body.add("  if total_got >= " + stopTarget + " then stop(\"Reached target: {total_got} " + receiveLabel + ".\") end");
         }
 
         if (forever) {

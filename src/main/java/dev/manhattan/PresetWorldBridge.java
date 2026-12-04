@@ -297,10 +297,16 @@ public final class PresetWorldBridge {
         }
         evalChestArea("Return Chests", v.returnChests, level, true, items);
 
-        String compactBlock = VillagerTradeCatalog.storageBlockOf(v.receiveItem);
-        if (v.compactResult && compactBlock != null) {
+        String compactItem = null;
+        for (String r : v.allReceiveItems()) {
+            if (VillagerTradeCatalog.storageBlockOf(r) != null) {
+                compactItem = r;
+                break;
+            }
+        }
+        if (v.compactResult && compactItem != null) {
             if (!v.craftingTable.set) {
-                items.add(new CheckItem("Crafting Table", "Required to compact " + v.receiveItem, CheckSeverity.ERROR));
+                items.add(new CheckItem("Crafting Table", "Required to compact " + compactItem, CheckSeverity.ERROR));
             } else if (level != null) {
                 BlockPos tp = new BlockPos(v.craftingTable.x, v.craftingTable.y, v.craftingTable.z);
                 if (!level.isLoaded(tp)) {
