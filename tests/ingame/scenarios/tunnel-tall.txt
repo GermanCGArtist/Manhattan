@@ -1,0 +1,6 @@
+// tunnel_tall: a 7 high tunnel from its open end; the top rows are out of reach from the floor (pillars).
+area_box("tunnel", pos(100, -60, 95), pos(119, -54, 97))
+area("tunnel")
+print("TEST tunnel armed")
+let left = clear_area()
+print("TEST tunnel done left={left}")

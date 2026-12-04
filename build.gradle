@@ -84,6 +84,12 @@ tasks.register('chunkGridTest', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'dev.manhattan.ChunkGridTest'
 }
+tasks.register('tunnelPlanTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs TunnelPlan offline unit tests (tunnel detection, way in, digging order).'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.manhattan.TunnelPlanTest'
+}
 tasks.register('chunkRunnerTest', JavaExec) {
     group = 'verification'
     description = 'Runs ChunkRunner offline unit tests.'
@@ -168,7 +174,7 @@ tasks.register('westsideTest', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'dev.westside.WestsidePlannerTest'
 }
-tasks.named('check') { dependsOn 'langTest', 'parseScripts', 'midtownTest', 'midtownBodyTest', 'midtownPeerTest', 'projectQueueTest', 'telemetryIncidentTest', 'chunkGridTest', 'chunkRunnerTest', 'fleetClientTest', 'worldOverlayTest', 'safetyGuardTest', 'replayRecorderTest', 'jobPresetTest', 'tradeSpecTest', 'craftRecipeTest', 'westsideTest', 'harlemTest' }
+tasks.named('check') { dependsOn 'langTest', 'parseScripts', 'midtownTest', 'midtownBodyTest', 'midtownPeerTest', 'projectQueueTest', 'telemetryIncidentTest', 'chunkGridTest', 'tunnelPlanTest', 'chunkRunnerTest', 'fleetClientTest', 'worldOverlayTest', 'safetyGuardTest', 'replayRecorderTest', 'jobPresetTest', 'tradeSpecTest', 'craftRecipeTest', 'westsideTest', 'harlemTest' }
 tasks.named('test') { failOnNoDiscoveredTests = false }   // the tests above are plain programs, not JUnit
 
 java {

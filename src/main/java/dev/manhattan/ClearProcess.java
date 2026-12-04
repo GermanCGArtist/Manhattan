@@ -49,7 +49,7 @@ public final class ClearProcess {
     private static final int TRAVEL_TIMEOUT = 20 * 45, WALK_STUCK = 30, BREAK_TIMEOUT = 20 * 8, PICK_TIMEOUT = 20 * 3;
     private static final int REPORT_EVERY = 20 * 60 * 5;
 
-    private enum State { NEXT, TRAVEL, WALK, WORK, SEAL, PICK, EXIT }
+    private enum State { NEXT, TRAVEL, WALK, WORK, SEAL, PICK, EXIT, TORCH, CRAFT }
     /** Name of the no-place area that keeps the cleared boxes clear while the bot climbs out of its pit. */
     private static final String KEEP_CLEAR = "clear_area_keep_clear";
     private BlockPos exitStand;
@@ -101,6 +101,22 @@ public final class ClearProcess {
     private final java.util.Map<BlockPos, BlockPos> plugGaveUp = new java.util.HashMap<>();   // refilled block -> the stand it was tried from      // in skipped only because no seal could be placed from that stop
     private BlockPos sealCell;
     private int sealsHere, sealStop = -1, sealed;
+
+    // tunnel mode (see TunnelPlan): dug from the way in, a slice at a time; the rest of the tunnel is off limits meanwhile
+    private TunnelPlan tunnel;
+    private int face;                                                // the slice being dug: wanted() goes up to face + 1
+    private int guardFace = Integer.MIN_VALUE;                       // the face the path engine's guard was last set for
+    private final java.util.Map<BlockPos, Integer> stopFace = new java.util.HashMap<>();
+    private final Set<BlockPos> tallStops = new HashSet<>();        // stops for the top rows of a high tunnel (from a pillar)
+    private static final String TUNNEL_GUARD = "manhattan_tunnel_guard";
+    // permanent wall torches in a tunnel, wherever the dug floor gets dark enough for monsters (block light 0)
+    private final Set<BlockPos> torches = new HashSet<>();         // placed by us: never broken, never counted as left
+    private final Set<BlockPos> torchBad = new HashSet<>();        // spots a torch would not go
+    private BlockPos torchWall;
+    private Direction torchFace;
+    private Vec3 torchAim;
+    private int torchClicks, torchWait, craftStep;
+    private boolean torchWarned, noCraft;
     private static final int MAX_SEALS_PER_STOP = 48;
     private static final boolean SEAL_DEBUG = Boolean.getBoolean("manhattan.sealDebug") || System.getenv("MANHATTAN_SEAL_DEBUG") != null;
 
@@ -180,7 +196,29 @@ public final class ClearProcess {
         sealed = 0;
         ignoredItems.clear();
         gapSkipped = 0;
-        planPass(mc.level);
+        releaseGuard();
+        tunnel = null;
+        torches.clear();
+        torchBad.clear();
+        torchWarned = noCraft = false;
+        if (shaft == null) {   // a stair shaft means a pit
+            TunnelPlan tp = TunnelPlan.detect(boxes, cells(mc.level), mc.player.getBlockX(), mc.player.getBlockY(), mc.player.getBlockZ());
+            int[] roof = TunnelPlan.lastRoof;
+            System.out.println("[Queue] clear_area tunnel check: " + TunnelPlan.lastCheck + (roof == null ? "" : " (roof e.g. "
+                    + mc.level.getBlockState(new BlockPos(roof[0], roof[1], roof[2])) + " at " + roof[0] + " " + roof[1] + " " + roof[2] + ")"));
+            if (tp != null && tp.entry == null) {
+                Util.msg("This looks like a tunnel, but it has no open end and no dry way down to it from the surface: digging it from the top instead.");
+            } else if (tp != null) {
+                tunnel = tp;
+            }
+        }
+        if (tunnel != null) {
+            feetY = yBottom;
+            lastPass = true;
+            planTunnel();
+        } else {
+            planPass(mc.level);
+        }
         broken = tBreak = tWalk = tTravel = tPick = tOther = nearFluid = resumes = travelFails = 0;
         boxedAt = null;
         boxedFails = boxedWait = boxedWaits = 0;
@@ -194,7 +232,10 @@ public final class ClearProcess {
         breakBefore = dev.buildtools.Api.setOwnBreak(true);   // near a safe area it still stays off there
         working = true;
         activeClear = true;
-        Util.msg("Clearing the area from the top, " + pass + " layers per pass.");
+        if (tunnel == null) Util.msg("Clearing the area from the top, " + pass + " layers per pass.");
+        else Util.msg("Digging the area as a tunnel, " + (tunnel.maxSlice + 1) + " blocks long, from "
+                + (tunnel.ramp.isEmpty() ? "its open end at " : "a ramp down from ") + tunnel.entry[0] + " " + tunnel.entry[1] + " " + tunnel.entry[2]
+                + (Config.cfg.tunnelTorches ? ", lighting it with torches as it goes." : "."));
         return null;
     }
 
@@ -259,6 +300,247 @@ public final class ClearProcess {
 
     private void releaseShaft() {
         if (shaft != null) EngineSelector.current().removeProtectedArea(SHAFT_KEEP);
+        releaseGuard();
+    }
+
+    // ------------------------------------------------------------------ tunnel mode
+
+    /** The world for {@link TunnelPlan}, read from the level (unloaded cells count as solid ground). */
+    private static TunnelPlan.Cells cells(Level level) {
+        return new TunnelPlan.Cells() {
+            @Override public boolean solid(int x, int y, int z) {
+                BlockPos p = new BlockPos(x, y, z);
+                return !level.hasChunkAt(p) || dev.buildtools.Api.solid(level, p);
+            }
+            @Override public boolean open(int x, int y, int z) {
+                BlockPos p = new BlockPos(x, y, z);
+                return level.hasChunkAt(p) && passable(level, p);
+            }
+            @Override public boolean fluid(int x, int y, int z) {
+                return !level.getFluidState(new BlockPos(x, y, z)).isEmpty();
+            }
+        };
+    }
+
+    /**
+     * Would clear_area dig these boxes as a tunnel? Then they must not be cut into chunks: each chunk would be dug on
+     * its own, from wherever the path engine gets into it, instead of the tunnel from its end.
+     */
+    static boolean isTunnel(List<int[]> raw) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null || mc.player == null || raw == null || raw.isEmpty() || Shaft.current != null) return false;
+        List<int[]> norm = new ArrayList<>();
+        for (int[] b : raw) {
+            if (b == null || b.length < 6) continue;
+            norm.add(new int[]{Math.min(b[0], b[3]), Math.min(b[1], b[4]), Math.min(b[2], b[5]),
+                    Math.max(b[0], b[3]), Math.max(b[1], b[4]), Math.max(b[2], b[5])});
+        }
+        TunnelPlan tp = TunnelPlan.detect(norm, cells(mc.level), mc.player.getBlockX(), mc.player.getBlockY(), mc.player.getBlockZ());
+        return tp != null && tp.entry != null;
+    }
+
+    /** The stops of the whole tunnel, from the way in to the far end (each with the slice it digs). */
+    private void planTunnel() {
+        stops.clear();
+        stop = 0;
+        deferred.clear();
+        retryingDeferred = false;
+        allowBridge = false;
+        shaftStops.clear();
+        plugStops.clear();
+        stopFace.clear();
+        tallStops.clear();
+        for (TunnelPlan.Stop s : tunnel.stops()) {
+            BlockPos b = new BlockPos(s.x(), s.y(), s.z());
+            stops.add(b);
+            stopFace.merge(b, s.face(), Math::max);
+            if (s.tall()) tallStops.add(b);
+        }
+        face = tunnel.minSlice;
+        updateGuard();
+    }
+
+    /** The face a stop digs to; a stop of the leftover passes (no face of its own) digs everything. */
+    private int faceOf(BlockPos s) {
+        Integer f = stopFace.get(s);
+        return f != null ? f : tunnel.maxSlice + 2;
+    }
+
+    /**
+     * Keeps the path engine out of the part of the tunnel beyond the face (it would dig its own way in, down through
+     * the roof) and off our torches.
+     */
+    private void updateGuard() {
+        if (tunnel == null || face == guardFace) return;
+        guardFace = face;
+        List<Area> keep = new ArrayList<>();
+        for (int[] g : tunnel.guard(face)) keep.add(new Area(g[0], g[1], g[2], g[3], g[4], g[5]));
+        for (BlockPos t : torches) keep.add(new Area(t.getX(), t.getY(), t.getZ(), t.getX(), t.getY(), t.getZ()));
+        if (keep.isEmpty()) EngineSelector.current().removeProtectedArea(TUNNEL_GUARD);
+        else EngineSelector.current().setProtectedArea(TUNNEL_GUARD, keep);
+    }
+
+    private void releaseGuard() {
+        if (guardFace != Integer.MIN_VALUE) EngineSelector.current().removeProtectedArea(TUNNEL_GUARD);
+        guardFace = Integer.MIN_VALUE;
+    }
+
+    /** The leftover stops in the order the tunnel was dug (nearest the way in first), not top-down. */
+    private void sortByTunnel() {
+        if (tunnel == null) return;
+        List<BlockPos> rest = new ArrayList<>(stops.subList(stop, stops.size()));
+        rest.sort(java.util.Comparator.comparingInt(this::sliceNear));
+        for (int i = 0; i < rest.size(); i++) stops.set(stop + i, rest.get(i));
+    }
+
+    private int sliceNear(BlockPos b) {
+        for (int r = 0; r <= 2; r++) {
+            for (int dx = -r; dx <= r; dx++) for (int dz = -r; dz <= r; dz++) {
+                int[] c = tunnel.column(b.getX() + dx, b.getZ() + dz);
+                if (c != null) return c[4];
+            }
+        }
+        return tunnel.maxSlice + 1;
+    }
+
+    /** Room to pillar straight up to {@code s} in the tunnel: free there and above, a free column down to a floor. */
+    private static boolean pillarUp(Level level, BlockPos s) {
+        if (!passable(level, s) || !passable(level, s.above())) return false;
+        BlockPos q = s.below();
+        for (int h = 0; h < 20; h++, q = q.below()) {
+            if (dev.buildtools.Api.solid(level, q)) return true;
+            if (!passable(level, q)) return false;
+        }
+        return false;
+    }
+
+    /** Wanted blocks near a tall stop ({@code s} 3 above the floor) too high to reach from the floor itself. */
+    private boolean topWork(Level level, BlockPos s, double reach) {
+        Vec3 eye = new Vec3(s.getX() + 0.5, s.getY() + 1.62, s.getZ() + 0.5);
+        int r = (int) Math.ceil(reach);
+        for (int dx = -r; dx <= r; dx++) for (int dz = -r; dz <= r; dz++) for (int dy = 2; dy <= r + 1; dy++) {
+            BlockPos b = s.offset(dx, dy, dz);
+            if (eye.distanceTo(Vec3.atCenterOf(b)) <= reach && wanted(level, b)) return true;
+        }
+        return false;
+    }
+
+    static boolean isTorch(BlockState s) {
+        return s.getBlock() instanceof net.minecraft.world.level.block.TorchBlock;   // floor and wall, soul torches too
+    }
+
+    // ------------------------------------------------------------------ torches
+
+    /**
+     * After a stop: if the floor dug last is dark enough for monsters (block light 0), starts putting a torch on the
+     * tunnel wall at head height (or crafting torches first). True when it did (state is then TORCH or CRAFT).
+     */
+    private boolean startTorch(Level level, LocalPlayer p) {
+        if (tunnel == null || !Config.cfg.tunnelTorches || face < tunnel.minSlice) return false;
+        if (!dark(level)) return false;
+        if (dev.buildtools.Api.carried(p, net.minecraft.world.item.Items.TORCH) == 0) return startCraft(p);
+        Vec3 eye = p.getEyePosition();
+        double reach = reach(p);
+        BlockPos bestWall = null;
+        Direction bestFace = null;
+        Vec3 bestAim = null;
+        int bestSlice = Integer.MIN_VALUE;
+        double bestD = Double.MAX_VALUE;
+        for (int[] c : tunnel.columns(face - 3, face + 1)) {
+            BlockPos at = new BlockPos(c[0], c[2] + 1, c[1]);
+            if (torchBad.contains(at) || !level.getBlockState(at).isAir()) continue;
+            for (Direction d : Direction.Plane.HORIZONTAL) {
+                BlockPos wall = at.relative(d);
+                if (tunnel.slice(wall.getX(), wall.getY(), wall.getZ()) != TunnelPlan.NONE) continue;   // dug later, or the tunnel
+                if (!dev.buildtools.Api.solid(level, wall) || SchemPlacer.isInteractive(level.getBlockState(wall).getBlock())) continue;
+                Direction f = d.getOpposite();
+                Vec3 into = Vec3.atCenterOf(wall).add(f.getStepX() * 0.45, 0, f.getStepZ() * 0.45);
+                if (eye.distanceTo(into) > reach) continue;
+                BlockHitResult hit = level.clip(new ClipContext(eye, into, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, p));
+                if (hit.getType() != HitResult.Type.BLOCK || !hit.getBlockPos().equals(wall) || hit.getDirection() != f) continue;
+                double dist = eye.distanceToSqr(hit.getLocation());
+                if (c[4] > bestSlice || (c[4] == bestSlice && dist < bestD)) {
+                    bestSlice = c[4];
+                    bestD = dist;
+                    bestWall = wall;
+                    bestFace = f;
+                    bestAim = hit.getLocation();
+                }
+            }
+        }
+        if (bestWall == null) return false;
+        torchWall = bestWall;
+        torchFace = bestFace;
+        torchAim = bestAim;
+        torchClicks = torchWait = 0;
+        state = State.TORCH;
+        stateTicks = 0;
+        return true;
+    }
+
+    /** Any floor dug in the last few slices with block light 0 (where monsters spawn)? */
+    private boolean dark(Level level) {
+        for (int[] c : tunnel.columns(face - 3, face + 1)) {
+            BlockPos floor = new BlockPos(c[0], c[2], c[1]);
+            if (!passable(level, floor) || !dev.buildtools.Api.solid(level, floor.below())) continue;
+            if (level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, floor) == 0) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Out of torches: craft some from coal or charcoal and sticks (sticks from planks first). False, with a word
+     * once, when there is nothing to make them from: the digging goes on unlit.
+     */
+    private boolean startCraft(LocalPlayer p) {
+        if (!noCraft) {
+            int coal = dev.buildtools.Api.carried(p, net.minecraft.world.item.Items.COAL) + dev.buildtools.Api.carried(p, net.minecraft.world.item.Items.CHARCOAL);
+            int sticks = dev.buildtools.Api.carried(p, net.minecraft.world.item.Items.STICK);
+            if (coal > 0 && (sticks > 0 || planks(p) > 0)) {
+                craftStep = sticks > 0 ? 2 : 1;
+                if (beginCraftStep(p)) {
+                    state = State.CRAFT;
+                    stateTicks = 0;
+                    return true;
+                }
+            }
+            noCraft = true;
+        }
+        if (!torchWarned) {
+            torchWarned = true;
+            Util.msg("Out of torches and nothing to make them from (coal or charcoal and sticks or planks): digging on unlit.");
+        }
+        return false;
+    }
+
+    private static int planks(LocalPlayer p) {
+        int n = 0;
+        var inv = p.getInventory();
+        for (int i = 0; i < inv.getContainerSize(); i++) {
+            ItemStack st = inv.getItem(i);
+            if (st.is(net.minecraft.tags.ItemTags.PLANKS)) n += st.getCount();
+        }
+        return n;
+    }
+
+    /** Starts the crafting helper on sticks (step 1) or torches (step 2); false if no recipe could be started. */
+    private boolean beginCraftStep(LocalPlayer p) {
+        int coal = dev.buildtools.Api.carried(p, net.minecraft.world.item.Items.COAL) + dev.buildtools.Api.carried(p, net.minecraft.world.item.Items.CHARCOAL);
+        int sticks = dev.buildtools.Api.carried(p, net.minecraft.world.item.Items.STICK);
+        net.minecraft.world.item.Item out = craftStep == 1 ? net.minecraft.world.item.Items.STICK : net.minecraft.world.item.Items.TORCH;
+        int count = craftStep == 1 ? Math.min(coal, 8) : Math.min(32, Math.min(coal, sticks) * 4);
+        if (count <= 0) return false;
+        var list = dev.westside.recipe.Recipes.byOutput().get(dev.westside.recipe.Recipes.idOf(out));
+        if (list == null) return false;
+        releaseKeys();   // the crafting helper works the inventory; nothing of ours moves meanwhile
+        for (dev.westside.recipe.Recipe r : list) {
+            if (r.width() > 2 || r.height() > 2) continue;   // the inventory's 2x2 grid only: no table down here
+            if (QueueMod.craft.begin(r, count, null) != null) continue;
+            if (!QueueMod.craft.working()) continue;   // nothing of this recipe at hand (bamboo sticks ...): the next one
+            System.out.println("[Queue] clear_area crafting " + count + " " + ChestOp.name(out) + " for the tunnel");
+            return true;
+        }
+        return false;
     }
 
     private void end() {
@@ -619,6 +901,7 @@ public final class ClearProcess {
                 deferred.clear();
                 retryingDeferred = false;
                 allowBridge = true;
+                if (tunnel != null) { face = tunnel.maxSlice + 2; updateGuard(); }   // all of it, nothing guarded
                 addLeftoverCleanupStops(level);
                 if (!first && wetLeft >= wetBefore) { stops.clear(); wetLeft = 0; }   // no headway: stop trying
                 if (!stops.isEmpty()) return true;
@@ -657,12 +940,17 @@ public final class ClearProcess {
 
     /** A block of the selection this pass (and anything above it that is still there) should break. */
     private boolean wanted(Level level, BlockPos p) {
-        if (p.getY() < feetY || skipped.contains(p)) return false;
+        if ((tunnel == null && p.getY() < feetY) || skipped.contains(p)) return false;
         if (dev.midtown.plan.PeerTraffic.protectsBreakHere(Minecraft.getInstance(), p)) return false; // a bot stands on it
         if (shaft != null && Shaft.inFootprint(shaft, p) && !Shaft.isCarve(shaft, p, feetY)) return false;   // the shaft stays
-        if (!inSelection(p) && !(inSelection(p, 2) && dev.buildtools.Api.isScaffold(level, p))) return false;
+        if (tunnel != null) {
+            // a tunnel: its slices up to the one after the face (and its ramp), scaffolding of ours beside it
+            int sl = tunnel.slice(p.getX(), p.getY(), p.getZ());
+            if (sl == TunnelPlan.NONE ? !(inSelection(p, 2) && dev.buildtools.Api.isScaffold(level, p)) : sl > face + 1) return false;
+        } else if (!inSelection(p) && !(inSelection(p, 2) && dev.buildtools.Api.isScaffold(level, p))) return false;
         BlockState s = level.getBlockState(p);
         if (s.isAir() || !s.getFluidState().isEmpty()) return false;
+        if (tunnel != null && isTorch(s)) return false;   // the tunnel's lights stay
         float hard = s.getDestroySpeed(level, p);
         if (hard < 0) return false;
         return !protectedOrForbidden(s, p);
@@ -874,7 +1162,16 @@ public final class ClearProcess {
         }
         // highest first (nothing is left hanging); below feet break farthest-first so footing stays until last
         int playerY = p.getBlockY();
-        cand.sort((a, b) -> a.getY() != b.getY()
+        // a tunnel: what lies below the feet last (on a pillar that is the pillar itself), then the nearest slice
+        // first (the face comes off before what lies behind it), then as below
+        if (tunnel != null) cand.sort(java.util.Comparator.comparingInt((BlockPos b) -> b.getY() < playerY ? 1 : 0)
+                .thenComparingInt((BlockPos b) -> {
+                    int sl = tunnel.slice(b.getX(), b.getY(), b.getZ());
+                    return sl == TunnelPlan.NONE ? Integer.MAX_VALUE : sl;
+                })
+                .thenComparingInt(b -> -b.getY())
+                .thenComparingDouble(b -> eye.distanceToSqr(Vec3.atCenterOf(b))));
+        else cand.sort((a, b) -> a.getY() != b.getY()
                 ? b.getY() - a.getY()
                 : (a.getY() < playerY
                         ? Double.compare(eye.distanceToSqr(Vec3.atCenterOf(b)), eye.distanceToSqr(Vec3.atCenterOf(a)))
@@ -1125,10 +1422,63 @@ public final class ClearProcess {
                     if (item != null && item.isAlive()) ignoredItems.add(item.getId());
                     item = nearestDrop(p, level);
                     stateTicks = 0;
-                    if (item == null) { releaseKeys(); state = State.NEXT; stop++; return; }
+                    if (item == null) {
+                        releaseKeys();
+                        if (startTorch(level, p)) return;   // a dark tunnel floor: a torch first (state TORCH or CRAFT)
+                        state = State.NEXT;
+                        stop++;
+                        return;
+                    }
                 }
                 double d = faceTowards(p, item.getX(), item.getZ());
                 hold(d > 0.3 && aligned);
+                return;
+            }
+            case TORCH -> {   // a wall torch at head height, then on to the next stop
+                tOther++;
+                BlockPos at = torchWall.relative(torchFace);
+                if (level.getBlockState(at).getBlock() instanceof net.minecraft.world.level.block.WallTorchBlock) {
+                    torches.add(at.immutable());
+                    guardFace = Integer.MIN_VALUE;   // the guard takes the new torch in
+                    updateGuard();
+                    System.out.println("[Queue] clear_area torch at " + at.toShortString() + " (slice " + tunnel.slice(at.getX(), at.getY(), at.getZ()) + ")");
+                    state = State.NEXT;
+                    stop++;
+                    return;
+                }
+                if (torchWait > 0) { torchWait--; return; }
+                BodyController.INSTANCE.acquire(mc, MOTOR_OWNER);
+                if (torchClicks >= 3 || stateTicks > 20 * 6 || !level.getBlockState(at).isAir()
+                        || !HotbarController.selectItem(mc, p, st -> st.is(net.minecraft.world.item.Items.TORCH))) {
+                    torchBad.add(at.immutable());
+                    state = State.NEXT;
+                    stop++;
+                    return;
+                }
+                if (!aim(p, torchAim)) return;
+                mc.gameMode.useItemOn(p, InteractionHand.MAIN_HAND, new BlockHitResult(torchAim, torchFace, torchWall, false));
+                p.swing(InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT, false);
+                torchClicks++;
+                torchWait = 4;   // the server's answer before the next try
+                return;
+            }
+            case CRAFT -> {   // the crafting helper makes sticks, then torches; then the torch goes up
+                tOther++;
+                if (QueueMod.craft.working() && stateTicks < 20 * 90) return;
+                if (QueueMod.craft.working()) QueueMod.craft.cancel();
+                if (QueueMod.craft.failure() != null) System.out.println("[Queue] clear_area crafting failed: " + QueueMod.craft.failure());
+                if (craftStep == 1 && dev.buildtools.Api.carried(p, net.minecraft.world.item.Items.STICK) > 0) {
+                    craftStep = 2;
+                    if (beginCraftStep(p)) { stateTicks = 0; return; }
+                }
+                if (dev.buildtools.Api.carried(p, net.minecraft.world.item.Items.TORCH) == 0) {
+                    noCraft = true;   // it did not work out: not again for this dig
+                    startCraft(p);    // says so, once
+                } else if (startTorch(level, p)) {
+                    return;
+                }
+                state = State.NEXT;
+                stop++;
                 return;
             }
             case WALK -> {
@@ -1242,13 +1592,31 @@ public final class ClearProcess {
                     deferred.clear();
                 }
                 if (!nextPass(level)) {
-                    if (!startExit(level, p)) finish(level);
+                    if (tunnel != null || !startExit(level, p)) finish(level);   // a tunnel is walked out of, not climbed
                     return;
                 }
+                sortByTunnel();
                 continue;
             }
             BlockPos s = stops.get(stop);
             if (++checked > 400) return;   // carry on next tick
+            if (tunnel != null) {
+                face = faceOf(s);
+                updateGuard();   // before workAt: our own guard must not hide this stop's face from it
+            }
+            if (tunnel != null && tallStops.contains(s)) {
+                // the top rows of a high tunnel: from a pillar up to the stop itself, only while some are out of
+                // the floor's reach (else the floor stop of the next face takes the rest)
+                if (!topWork(level, s, reach) || !pillarUp(level, s)) { stop++; continue; }
+                target = s;
+                exactTarget = true;
+                break;
+            }
+            if (tunnel != null && !dev.buildtools.Api.solid(level, s.below()) && pillarUp(level, s) && workAt(level, s, reach)) {
+                target = s;   // a leftover high up in the tunnel: pillar straight up to it
+                exactTarget = true;
+                break;
+            }
             if (!workAt(level, s, reach)) { stop++; continue; }
             if (!dev.buildtools.Api.solid(level, s.below())) {
                 BlockPos lower = lowerFloorStop(level, s, reach);
@@ -1291,7 +1659,8 @@ public final class ClearProcess {
             return;
         }
         stateTicks = 0;
-        System.out.println("[Queue] clear_area stop " + (stop + 1) + "/" + stops.size() + " y=" + feetY + ": "
+        updateGuard();   // a tunnel: the path engine stays out of what lies beyond this stop's face
+        System.out.println("[Queue] clear_area stop " + (stop + 1) + "/" + stops.size() + (tunnel != null ? " face=" + face : " y=" + feetY) + ": "
                 + stops.get(stop).toShortString() + " -> stand " + target.toShortString() + (exactTarget ? " (pillar beside)" : ""));
         if (p.blockPosition().equals(target)) { state = State.WORK; return; }
         if (straight(level, p.blockPosition(), target)) {
@@ -1499,6 +1868,7 @@ public final class ClearProcess {
                         if (shaft != null && Shaft.inFootprint(shaft, pos) && !Shaft.isCarve(shaft, pos, yBottom)) continue;   // the shaft is meant to stay
                         BlockState s = level.getBlockState(pos);
                         if (s.isAir() || !s.getFluidState().isEmpty() || s.getDestroySpeed(level, pos) < 0) continue;
+                        if (tunnel != null && isTorch(s)) continue;   // the tunnel's own lights
                         left++;
                         if (protectedOrForbidden(s, pos)) guarded++;
                         else if (nextToFluid(level, pos)) wet++;
@@ -1557,7 +1927,7 @@ public final class ClearProcess {
                         if (!level.hasChunkAt(pos)) continue;
                         if (Shaft.inFootprint(Shaft.current, pos) && !Shaft.isCarve(Shaft.current, pos, Math.min(b[1], b[4]))) continue;
                         BlockState s = level.getBlockState(pos);
-                        if (s.isAir() || !s.getFluidState().isEmpty() || s.getDestroySpeed(level, pos) < 0) continue;
+                        if (s.isAir() || !s.getFluidState().isEmpty() || s.getDestroySpeed(level, pos) < 0 || isTorch(s)) continue;
                         if (protectedOrForbidden(s, pos)) continue;
                         if (nextToFluid(level, pos)) count++;
                     }
@@ -1589,7 +1959,7 @@ public final class ClearProcess {
                         if (!level.hasChunkAt(pos)) continue;
                         if (Shaft.inFootprint(Shaft.current, pos) && !Shaft.isCarve(Shaft.current, pos, y0)) continue;   // the stair shaft is meant to stay
                         BlockState s = level.getBlockState(pos);
-                        if (s.isAir() || !s.getFluidState().isEmpty()) continue;
+                        if (s.isAir() || !s.getFluidState().isEmpty() || isTorch(s)) continue;   // a torch is no block left to dig (tunnels keep theirs)
                         if (s.is(net.minecraft.world.level.block.Blocks.BEDROCK)
                                 || s.is(net.minecraft.world.level.block.Blocks.END_PORTAL_FRAME)) continue;
                         if (s.getDestroySpeed(level, pos) < 0) continue;

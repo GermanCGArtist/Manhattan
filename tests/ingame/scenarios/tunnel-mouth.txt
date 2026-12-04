@@ -1,0 +1,7 @@
+// tunnel_mouth: a 30 long 3x3 tunnel into a stone hill, open at its west end (run_tests.py builds the hill).
+// It must be dug from that end inward, never down through the hill, with wall torches as it gets dark.
+area_box("tunnel", pos(100, -60, 95), pos(129, -58, 97))
+area("tunnel")
+print("TEST tunnel armed")
+let left = clear_area()
+print("TEST tunnel done left={left}")

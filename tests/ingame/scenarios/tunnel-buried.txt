@@ -1,0 +1,7 @@
+// tunnel_buried: a tunnel inside a hill with no open end: a ramp is dug down to its west end, then the tunnel.
+// No torches in the inventory: they are crafted from coal and planks.
+area_box("tunnel", pos(100, -60, 95), pos(125, -58, 97))
+area("tunnel")
+print("TEST tunnel armed")
+let left = clear_area()
+print("TEST tunnel done left={left}")

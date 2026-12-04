@@ -175,6 +175,25 @@ clear_area()
 - Heavymatica: give a region the role **STAIRS** next to the DIG region and send the Heavymatic; Manhattan picks it
   up by itself (needs a Manhattan with API version 2).
 
+### Tunnels
+
+A dig area that is long and narrow (one box, or a chain of boxes such as a Heavymatic sends) and has solid ground
+over most of it is dug as a **tunnel**, not from the top:
+
+- It starts at the open end nearest the bot (a side of the area with room to stand right outside it, at the
+  tunnel floor) and works inward, the whole height of the tunnel at a time, following bends and slopes. The rest of
+  the tunnel is off limits to the path engine meanwhile, so it never digs its own way in through the roof.
+- With no open end, it digs a ramp one block wide down from the surface to the end nearest the bot: one block
+  down per block, three blocks of head room, outside the area, kept afterwards.
+- Wherever the floor it has just dug gets dark enough for monsters (block light 0), it puts a torch on the tunnel
+  wall at head height. Those torches stay, and they never count as blocks left. Out of torches, it crafts some from
+  coal or charcoal and sticks (or planks); with nothing to make them from, it says so once and digs on unlit.
+  `tunnelTorches` in the config switches the torches off.
+- A tunnel higher than the bot reaches from the floor gets its top rows from a pillar (needs a junk block), which is
+  taken away again.
+- A tunnel is never cut into chunks or shared out across a fleet: one bot digs it from its end.
+- An area with a stair shaft, one that reaches up to open sky, or a wide hall is still dug from the top.
+
 Don't hand the leftovers to `#sel ca` next to water: it will not break those blocks either, and just walks back and
 forth.
 

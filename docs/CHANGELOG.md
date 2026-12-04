@@ -2,6 +2,15 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## 2.27.0 – clear_area digs tunnels from their end (2026-12-04)
+- New: a dig area that is long, narrow and covered (a Heavymatic tunnel) is dug **from its open end inward**, a
+  slice at a time, instead of top-down. Before, the bot dug straight down from the surface to its first stop, and a
+  long tunnel cut into chunks was entered somewhere in the middle. With no open end, a ramp is dug down to the end
+  nearest the bot. See "Tunnels" in GUIDES.md.
+- New: tunnels get **permanent wall torches** wherever the dug floor reaches block light 0; torches are crafted from
+  coal and sticks or planks when the bot runs out (`tunnelTorches`, on by default).
+- Torches no longer count as blocks left in a cleared area.
+
 ## 2.25.1 – Harlem: no detours to a road (2026-12-04)
 - Fixed: with `roads.mode = "always"` a bot could walk to a road and straight back without riding it (a 16-block
   chest trip went 300 blocks to a road end and back, again on every retry). A route now needs at least 16 blocks

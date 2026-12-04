@@ -86,6 +86,9 @@ final class Config {
     /** Boxes further apart than this many blocks (in any direction) are separate regions, each dug on its own. -1 = off. */
     public int chunkGap = 8;
 
+    /** clear_area puts wall torches up in a tunnel it digs, wherever the floor gets dark enough for monsters. */
+    public boolean tunnelTorches = true;
+
     /** Which default presets were already offered; newer ones are added once on load (deleted ones stay deleted). */
     int presetsVersion = 1;
 

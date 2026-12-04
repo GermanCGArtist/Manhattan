@@ -1731,7 +1731,10 @@ public class QueueMod implements ClientModInitializer {
         int cs = effectiveChunkSize();
         int csy = effectiveChunkSizeY();
         Actions.Action act;
-        if (hasActiveFleetLease() || ChunkGrid.shouldChunk(boxes, cs, csy, cfg.chunkGap, cfg.chunkEnabled)) {
+        // a tunnel is dug from its end as a whole: never cut into chunks (nor shared out across a fleet)
+        boolean tunnel = ClearProcess.isTunnel(boxes);
+        if (tunnel && hasActiveFleetLease()) System.out.println("[Queue] clear_area: a tunnel, dug by this bot alone (no fleet chunks)");
+        if (!tunnel && (hasActiveFleetLease() || ChunkGrid.shouldChunk(boxes, cs, csy, cfg.chunkGap, cfg.chunkEnabled))) {
             act = new ChunkRunner(new ChunkRunner.ChunkWorkload() {
                 @Override public String actionKind() { return "clear_area"; }
                 @Override public boolean usesSelectionNarrowing() { return false; }

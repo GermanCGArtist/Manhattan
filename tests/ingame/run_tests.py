@@ -2459,6 +2459,125 @@ def test_colossal_canal(t):
     return "colossal canal 44x3x7: trench dug, bridge intact, %d water sources filled in %.0f s (%s)" % (water_sources, secs, line)
 
 
+# ------------------------------------------------------------------ tunnels (clear_area digs a tunnel from its end)
+
+TUNNEL_SPACE = (78, -60, 86, 135, -44, 106)   # everything the tunnel tests build, cleared before and after
+
+
+def tunnel_space(t):
+    x1, y1, z1, x2, y2, z2 = TUNNEL_SPACE
+    t.cmd("/fill %d %d %d %d %d %d air" % (x1, y1, z1, x2, y2, z2),
+          "/fill %d -61 %d %d -61 %d grass_block" % (x1, z1, x2, z2))
+
+
+def tunnel_setup(t, hill, items):
+    """A stone hill (x1, y1, z1, x2, y2, z2) on the flat world, a fast pickaxe and the given items."""
+    reset_area(t)
+    tunnel_space(t)
+    t.cmd("/fill %d %d %d %d %d %d stone" % hill, "/give @s diamond_pickaxe[enchantments={\"minecraft:efficiency\":5}] 1",
+          "/effect give @s minecraft:haste infinite 1 true", "/effect give @s minecraft:saturation infinite 0 true")
+    for it in items:
+        t.cmd("/give @s " + it)
+    t.b("own_all")   # Westside only uses owned items: the coal and planks for torches came from /give
+
+
+def tunnel_check(t, box, roof_y, what):
+    """Every block of the tunnel box is gone (wall torches aside), the roof above it is untouched; the torch count."""
+    x1, y1, z1, x2, y2, z2 = box
+    line = t.wait_chat("TEST tunnel done", 900)
+    if "left=0" not in line:
+        raise Fail("clear_area did not return 0: " + line)
+    left, torches = [], 0
+    for x in range(x1, x2 + 1):
+        for y in range(y1, y2 + 1):
+            for z in range(z1, z2 + 1):
+                b = t.block((x, y, z))
+                if "wall_torch" in b:
+                    torches += 1
+                elif "air" not in b:
+                    left.append((x, y, z, b))
+    if left:
+        raise Fail("%d blocks left in the tunnel, e.g. %s" % (len(left), left[:5]))
+    holes = [(x, z) for x in range(x1 + 1, x2 + 1) for z in range(z1, z2 + 1) if "stone" not in t.block((x, roof_y, z))]
+    if holes:
+        raise Fail("%s: the roof was dug through at %d places, e.g. %s" % (what, len(holes), holes[:5]))
+    if torches == 0:
+        raise Fail("%s: no wall torch in the tunnel" % what)
+    return torches
+
+
+def test_tunnel_mouth(t):
+    """A 30 long 3x3 tunnel into a stone hill, open at its west end: dug from that end inward (the roof stays whole),
+    lit with wall torches from the inventory."""
+    try:
+        tunnel_setup(t, (100, -60, 90, 133, -50, 102), ["torch 16"])
+        t.cmd("/tp @s 95 -60 96 -90 0")
+        time.sleep(1)
+        t.start_log()
+        t.run("tunnel-mouth.txt")
+        t.wait_chat("TEST tunnel armed", 10)
+        line = t.wait_chat("Digging the area as a tunnel", 20)
+        if "open end at 99 -60" not in line:
+            raise Fail("not entered at the open west end: " + line)
+        torches = tunnel_check(t, (100, -60, 95, 129, -58, 97), -57, "mouth")
+        return "dug from the open end, roof whole, %d wall torches" % torches
+    finally:
+        tunnel_space(t)
+
+
+def test_tunnel_buried(t):
+    """A tunnel inside a hill with no open end: a ramp is dug down to the west end from the hill top, then the tunnel
+    from there. No torches at hand: they are crafted from coal and planks."""
+    try:
+        tunnel_setup(t, (80, -60, 88, 133, -50, 104), ["coal 4", "oak_planks 4"])
+        t.cmd("/tp @s 90 -49 96 90 0")
+        time.sleep(1)
+        t.start_log()
+        t.run("tunnel-buried.txt")
+        t.wait_chat("TEST tunnel armed", 10)
+        line = t.wait_chat("Digging the area as a tunnel", 20)
+        if "ramp down from 89 -49" not in line:
+            raise Fail("no ramp from the hill top west of the tunnel: " + line)
+        torches = tunnel_check(t, (100, -60, 95, 125, -58, 97), -57, "buried")
+        # the ramp: one block higher per block westward, from the tunnel floor up to the hill top
+        zr = next((z for z in (95, 96, 97) if "air" in t.block((99, -59, z))), None)
+        if zr is None:
+            raise Fail("no ramp step next to the tunnel's west end")
+        for i in range(1, 11):
+            for y in (-60 + i, -59 + i):
+                b = t.block((100 - i, y, zr))
+                if "air" not in b and "wall_torch" not in b:   # the ramp gets torches too
+                    raise Fail("ramp step %d is not dug at %d %d %d" % (i, 100 - i, y, zr))
+        if not any("crafting" in l and "torch" in l for l in t.b("chatlog 0")["lines"]) and t.count("torch") == 0 and torches == 0:
+            raise Fail("no torches were crafted")
+        return "ramp dug down from the hill top, tunnel dug, %d wall torches (crafted)" % torches
+    finally:
+        tunnel_space(t)
+
+
+def test_tunnel_tall(t):
+    """A 7 high tunnel dug from its open end: the top rows are out of the bot's reach from the floor, so it pillars
+    for them and takes the pillars away again."""
+    try:
+        tunnel_setup(t, (100, -60, 90, 133, -48, 102), ["torch 16", "dirt 64"])
+        t.cmd("/tp @s 95 -60 96 -90 0")
+        time.sleep(1)
+        t.start_log()
+        t.run("tunnel-tall.txt")
+        t.wait_chat("TEST tunnel armed", 10)
+        t.wait_chat("Digging the area as a tunnel", 20)
+        torches = tunnel_check(t, (100, -60, 95, 119, -54, 97), -53, "tall")
+        dirt = [(x, y, z) for x in range(99, 121) for y in range(-60, -53) for z in range(94, 99) if "dirt" in t.block((x, y, z))]
+        if dirt:
+            raise Fail("scaffolding left: %s" % dirt[:5])
+        return "7 high tunnel dug, no scaffolding left, %d wall torches" % torches
+    finally:
+        tunnel_space(t)
+
+
+TUNNEL_TESTS = [("tunnel_mouth", test_tunnel_mouth), ("tunnel_buried", test_tunnel_buried), ("tunnel_tall", test_tunnel_tall)]
+
+
 CANAL_TESTS = [("canal_layers", test_canal_layers), ("canal_pillar_scaffold", test_canal_pillar_scaffold),
                ("canal_scaffold_schem", test_canal_scaffold_schem), ("canal_water_pond", test_canal_water_pond),
                ("canal_water_river", test_canal_water_river), ("canal_flood_bucket", test_canal_flood_bucket),
@@ -2841,6 +2960,7 @@ TESTS = [("smoke", test_smoke), ("workspace", test_workspace), ("viewport", test
 MIDTOWN_TESTS = [("roads_ride", test_roads_ride), ("roads_blocked", test_roads_blocked), ("midtown_smoke", test_midtown_smoke), ("midtown_eat", test_midtown_eat), ("midtown_defend", test_midtown_defend)]
 
 TESTS += CANAL_TESTS
+TESTS += TUNNEL_TESTS
 TESTS += TREE_TESTS
 TESTS += BENCH_TESTS
 TESTS += FAR_TESTS

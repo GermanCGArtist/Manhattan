@@ -477,7 +477,7 @@ final class GameBuiltins {
                 List<int[]> boxes = Areas.read();
                 Shaft.current = Shaft.find(boxes);   // the stair shaft of this dig, if a "stairs" area lies in it
                 if (Shaft.current != null) Util.msg("Stair shaft '" + Shaft.current.name() + "' stays standing; its steps are carved as the hole gets deeper.");
-                if (!ChunkGrid.shouldChunk(boxes, cfg.chunkSize, cfg.chunkSizeY, cfg.chunkGap, cfg.chunkEnabled)) {
+                if (ClearProcess.isTunnel(boxes) || !ChunkGrid.shouldChunk(boxes, cfg.chunkSize, cfg.chunkSizeY, cfg.chunkGap, cfg.chunkEnabled)) {
                     return clearFeature(layers, null);
                 }
                 return new ChunkRunner(new ChunkRunner.ChunkWorkload() {
