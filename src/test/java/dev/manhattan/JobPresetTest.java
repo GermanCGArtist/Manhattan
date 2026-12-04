@@ -132,15 +132,15 @@ public class JobPresetTest {
         Parser.parse(r2.text());
         passes++;
 
-        // 2a. Multi-item trade: buy shovels, axes and pickaxes from toolsmiths in one job
+        // 2a. Multi-item trade: buy shovels, axes and pickaxes simultaneously per villager in one pass
         JobPreset multiTool = buyPick.deepCopy("multi_tool", "Buy Tools");
         multiTool.villager.receiveItem = "diamond_shovel";
         multiTool.villager.extraReceiveItems = List.of("diamond_axe", "diamond_pickaxe");
         JobPresetCompiler.CompileResult rm = JobPresetCompiler.compile(multiTool);
         assertTrue("multiTool compile ok: " + rm.errors(), rm.ok());
-        assertTrue("multiTool defines recv_items", rm.text().contains("let recv_items = [\"diamond_shovel\", \"diamond_axe\", \"diamond_pickaxe\"]"));
-        assertTrue("multiTool iterates recv_items", rm.text().contains("for recv_item in recv_items"));
-        assertTrue("multiTool checks all_trades_sold_out", rm.text().contains("func all_trades_sold_out()") && rm.text().contains("wait until not all_trades_sold_out()"));
+        assertTrue("multiTool passes comma-separated spec to villagers", rm.text().contains("villagers(\"trade_hall\", \"emerald\", \"diamond_shovel,diamond_axe,diamond_pickaxe\", \"\", \"\")"));
+        assertTrue("multiTool passes comma-separated spec to trade", rm.text().contains("trade(v, \"emerald\", \"diamond_shovel,diamond_axe,diamond_pickaxe\", \"\", \"\")"));
+        assertTrue("multiTool passes comma-separated spec to all_sold_out", rm.text().contains("all_sold_out(\"trade_hall\", \"emerald\", \"diamond_shovel,diamond_axe,diamond_pickaxe\", \"\", \"\")"));
         assertTrue("multiTool flushes all items", rm.text().contains("stash(\"diamond_shovel\")") && rm.text().contains("stash(\"diamond_axe\")") && rm.text().contains("stash(\"diamond_pickaxe\")"));
         Parser.parse(rm.text());
         passes++;

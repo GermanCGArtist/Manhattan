@@ -21,6 +21,8 @@ import net.minecraft.world.item.trading.MerchantOffer;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.HashSet;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -55,7 +57,8 @@ final class TradeProcess {
     private String failure;
     private int offerIndex = -1;
     private Item gotItem;
-    private int gotBefore, gotTotal, usesBefore, traded;
+    private int gotBefore, gotTotal, usesBefore, traded, offerTraded;
+    private final Set<Integer> triedOffers = new HashSet<>();
     private boolean soldOut, noOffer;
     private String who = "villager";
     private int xpBefore;
@@ -70,7 +73,7 @@ final class TradeProcess {
     }
 
     int traded() {
-        return traded;
+        return traded + offerTraded;
     }
 
     /** Experience points gained (the orbs picked up). */
@@ -108,8 +111,9 @@ final class TradeProcess {
         if (p == null) return "Not in a world.";
         villager = id;
         this.spec = spec;
-        timer = rounds = opens = closer = traded = gotTotal = 0;
+        timer = rounds = opens = closer = traded = offerTraded = gotTotal = 0;
         offerIndex = -1;
+        triedOffers.clear();
         gotItem = null;
         soldOut = noOffer = false;
         failure = null;
@@ -198,12 +202,17 @@ final class TradeProcess {
                     return;
                 }
                 VillagerScan.note(villager, spec, m.getOffers());
-                offerIndex = pick(m);
+                offerIndex = pick(m, p);
                 if (offerIndex < 0) {
-                    boolean any = false;
-                    for (MerchantOffer o : m.getOffers()) any |= spec.matches(o);
+                    boolean any = false, anyOpen = false;
+                    for (MerchantOffer o : m.getOffers()) {
+                        if (spec.matches(o)) {
+                            any = true;
+                            if (!o.isOutOfStock()) anyOpen = true;
+                        }
+                    }
                     noOffer = !any;
-                    soldOut = any;
+                    soldOut = any && !anyOpen;
                     if (noOffer) {
                         StringBuilder list = new StringBuilder();
                         for (MerchantOffer o : m.getOffers()) {
@@ -233,7 +242,7 @@ final class TradeProcess {
                 boolean enoughA = available(p, m, spec.costA()) >= o.getCostA().getCount();
                 boolean enoughB = spec.costB() == null || available(p, m, spec.costB()) >= o.getCostB().getCount();
                 if (timer == 0 && (o.isOutOfStock() || !enoughA || !enoughB || rounds >= MAX_ROUNDS)) {
-                    soldOut = o.isOutOfStock();
+                    if (advanceOffer(m, p)) return;
                     state = State.CLOSE;
                     timer = 0;
                     return;
@@ -247,7 +256,9 @@ final class TradeProcess {
                 showDetail(m, o);
                 if (++timer < 3) return;
                 if (m.slots.get(2).getItem().isEmpty()) {   // the payment did not satisfy the offer (price went up?)
-                    if (timer > 20) { state = State.CLOSE; timer = 0; }
+                    if (timer > 20) {
+                        if (!advanceOffer(m, p)) { state = State.CLOSE; timer = 0; }
+                    }
                     return;
                 }
                 ItemStack res = m.slots.get(2).getItem();
@@ -283,7 +294,7 @@ final class TradeProcess {
                 int gained = Math.max(0, now - gotBefore);
                 gotTotal += gained;
                 MerchantOffer o = m.getOffers().get(offerIndex);
-                traded = Math.max(traded, o.getUses() - usesBefore);
+                offerTraded = Math.max(offerTraded, o.getUses() - usesBefore);
                 showDetail(m, o);
                 rounds++;
                 if (gained == 0 && rounds > 2) {   // nothing happens any more (full inventory?)
@@ -296,9 +307,18 @@ final class TradeProcess {
                 timer = 0;
             }
             case CLOSE -> {
+                traded += offerTraded;
+                offerTraded = 0;
                 if (p.containerMenu instanceof MerchantMenu m) {
                     VillagerScan.note(villager, spec, m.getOffers());
-                    if (offerIndex >= 0 && offerIndex < m.getOffers().size()) soldOut = m.getOffers().get(offerIndex).isOutOfStock();
+                    boolean any = false, anyOpen = false;
+                    for (MerchantOffer o : m.getOffers()) {
+                        if (spec.matches(o)) {
+                            any = true;
+                            if (!o.isOutOfStock()) anyOpen = true;
+                        }
+                    }
+                    soldOut = any && !anyOpen;
                     p.closeContainer();   // payment left in the trade slots goes back to the inventory (server side)
                 }
                 if (collectXp && gotTotal > 0 && failure == null) {   // the trades dropped experience orbs at the villager
@@ -403,13 +423,33 @@ final class TradeProcess {
         return n;
     }
 
-    /** The first offer that matches {@link #spec} and is not sold out. */
-    private int pick(MerchantMenu m) {
+    /** The first offer that matches {@link #spec}, is not sold out, hasn't been exhausted here, and is affordable. */
+    private int pick(MerchantMenu m, LocalPlayer p) {
         for (int i = 0; i < m.getOffers().size(); i++) {
+            if (triedOffers.contains(i)) continue;
             MerchantOffer o = m.getOffers().get(i);
-            if (spec.matches(o) && !o.isOutOfStock()) return i;
+            if (!spec.matches(o) || o.isOutOfStock()) continue;
+            if (available(p, m, spec.costA()) < o.getCostA().getCount()) continue;
+            if (spec.costB() != null && available(p, m, spec.costB()) < o.getCostB().getCount()) continue;
+            return i;
         }
         return -1;
+    }
+
+    /** Switches to the next matching affordable offer in the same open trade window, if one exists. */
+    private boolean advanceOffer(MerchantMenu m, LocalPlayer p) {
+        traded += offerTraded;
+        offerTraded = 0;
+        if (offerIndex >= 0) triedOffers.add(offerIndex);
+        if (rounds >= MAX_ROUNDS) return false;
+        int next = pick(m, p);
+        if (next < 0) return false;
+        offerIndex = next;
+        MerchantOffer no = m.getOffers().get(offerIndex);
+        gotItem = no.getResult().getItem();
+        usesBefore = no.getUses();
+        timer = 0;
+        return true;
     }
 
     private void showDetail(MerchantMenu m, MerchantOffer o) {
