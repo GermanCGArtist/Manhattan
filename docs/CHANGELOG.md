@@ -2,6 +2,12 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## 2.31.0 – clear a bot's errors from the Editor (2026-12-05)
+Needs manhattan-fleet-server 0.7.0+.
+- New: a bot's row in the Fleet panel has **Clear errors** while it is halted, shows an alert or is cooling down. It
+  clears the safety halt, last error, cooldown and error alert on that bot, so it takes work again. A held bot stays
+  held. Not tested in game yet.
+
 ## Unreleased – clear and canal tests pass again on 26.3
 - Fixed: a later trip (to a chest, the bed, the next build) pillared up inside a pit `clear_area` had just dug and
   left the pillar block in it, even when the pit had a stair cut into its rim. Cleared boxes are now kept free of

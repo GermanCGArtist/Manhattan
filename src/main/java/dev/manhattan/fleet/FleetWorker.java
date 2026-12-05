@@ -197,6 +197,16 @@ public final class FleetWorker {
         state = State.IDLE;
     }
 
+    /** Forgets the last error, any cooldown and the stuck history, so the bot claims again at once. */
+    public void clearErrors() {
+        lastError = "";
+        cooldownTicks = 0;
+        lastStallMs = 0;
+        lastUnreachMs = 0;
+        unreachStreak = 0;
+        if (state == State.COOLDOWN) state = State.IDLE;
+    }
+
     /**
      * Hands a leased chunk back when the bot makes no progress on it for {@code cfg.fleetStallMinutes}: it has not
      * moved 3 blocks and the runner's step text has not changed (a bot that waits for a restock that never comes,

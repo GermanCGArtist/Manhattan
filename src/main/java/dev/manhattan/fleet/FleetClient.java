@@ -75,6 +75,7 @@ public final class FleetClient {
     private boolean initialized;
     private boolean serverConnected;
     private boolean editorAllowed;
+    private boolean serverClearsErrors;
     private String worldId = "";
     private String serverKey = "";
     private String lastNotice = "";
@@ -275,6 +276,7 @@ public final class FleetClient {
         dev.westside.recipe.Recipes.setServerRecipes(null);   // another server may have other recipes
         serverConnected = false;
         editorAllowed = false;
+        serverClearsErrors = false;
         worldId = "";
         activeGrant = null;
         lastFleetProject = null;
@@ -329,6 +331,11 @@ public final class FleetClient {
         return serverConnected;
     }
 
+    /** True when the fleet server relays "clear errors" to a bot (an older server drops it silently). */
+    public boolean canClearErrorsRemotely() {
+        return serverClearsErrors;
+    }
+
     public boolean isEditorAllowed() {
         return serverConnected && editorAllowed && mode.canEdit();
     }
@@ -367,6 +374,20 @@ public final class FleetClient {
             this.safetyHaltReason = null;
             setNotice("Safety halt cleared.", false);
         }
+    }
+
+    /**
+     * The Editor's "Clear errors": what the halt banner's button does here, plus the worker's last error and cooldown
+     * and the error alert. A Hold is the server's and stays.
+     */
+    private void clearErrors(String notice) {
+        clearSafetyHalt();
+        dev.manhattan.project.GameProjectRuntime.instance().clearSafetyHalt();
+        FleetWorker.instance().clearErrors();
+        dev.manhattan.Alerts.dismissLatestError();
+        serverSaidIdle = false;
+        lastClaimRequestMs = 0L;
+        setNotice(notice, false);
     }
 
     public String worldId() {
@@ -1111,6 +1132,7 @@ public final class FleetClient {
                 serverConnected = true;
                 editorAllowed = body.has("editorAllowed") && body.get("editorAllowed").getAsBoolean();
                 worldId = body.has("worldId") ? body.get("worldId").getAsString() : "";
+                serverClearsErrors = body.has("clearErrors") && body.get("clearErrors").getAsBoolean();
                 if (body.has("schema") && !FleetWire.SCHEMA.equals(body.get("schema").getAsString())) {
                     LOG.warn("[Fleet] The fleet server speaks protocol v{} with a different message set; update both.",
                             env.version());
@@ -1221,7 +1243,9 @@ public final class FleetClient {
                 String action = body.has("action") ? body.get("action").getAsString() : "";
                 String jobId = body.has("jobId") ? body.get("jobId").getAsString() : "";
                 String reason = body.has("reason") ? body.get("reason").getAsString() : "Stopped by Fleet Editor";
-                if ("stop".equalsIgnoreCase(action)) {
+                if ("clear_errors".equalsIgnoreCase(action)) {
+                    clearErrors(reason);
+                } else if ("stop".equalsIgnoreCase(action)) {
                     boolean matches = jobId.isBlank()
                             || (activeGrant != null && jobId.equals(activeGrant.jobId));
                     if (matches) {

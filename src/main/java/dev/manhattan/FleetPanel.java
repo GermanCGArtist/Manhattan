@@ -638,6 +638,14 @@ final class FleetPanel {
                     if (ImGui.isItemHovered()) ImGui.setTooltip("Gives the chunk back to the queue; the bot claims again.");
                 }
             }
+            boolean hasError = "HALTED".equals(bot.phase) || (bot.alertSummary != null && !bot.alertSummary.isBlank())
+                    || doing.startsWith("cooling down");
+            if (bot.online && hasError && fc.canClearErrorsRemotely()) {
+                ImGui.sameLine(0f, 4f * s);
+                if (Widgets.button("Clear errors##clearErrors", 0)) fc.controlWorker(bot.uuid, "clear_errors", null);
+                if (ImGui.isItemHovered()) ImGui.setTooltip("Clears the bot's safety halt, last error and cooldown so"
+                        + " it takes work again. A held bot stays held. A halt comes back if its cause is still there.");
+            }
         }
         ImGui.unindent(14f * s);
         ImGui.spacing();

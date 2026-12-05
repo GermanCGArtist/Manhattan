@@ -4,7 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** What needs attention right now, most severe first: the latest error, a stalled step, worn tools, low health/food. */
-final class Alerts {
+public final class Alerts {
     private Alerts() {}
 
     enum Level { ERROR, WARN, INFO }
@@ -62,6 +62,12 @@ final class Alerts {
 
     static void dismiss(Alert a) {
         if (a.level() == Level.ERROR) dismissedErrorId = a.key();
+    }
+
+    /** Drops the error alert without the screen having to be open (the fleet Editor's "Clear errors"). */
+    public static void dismissLatestError() {
+        LogBuffer.Entry err = LogBuffer.lastError();
+        if (err != null) dismissedErrorId = err.id();
     }
 
     static String shorten(String s, int max) {
