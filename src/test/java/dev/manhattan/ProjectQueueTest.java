@@ -70,6 +70,7 @@ public class ProjectQueueTest {
         testSchedulerPreemptionStack();
         testSchedulerLogisticsPreemption();
         testSchedulerPreDuskGate();
+        testSchedulerSpawnAtBedFirst();
         testSchedulerOverridesRestore();
         testSchedulerPartialPolicies();
         testSchedulerErrorPolicies();
@@ -624,6 +625,51 @@ public class ProjectQueueTest {
         eq("logistics task completed after resume", sched.queue().stateOf("t_001"), TaskQueue.TaskLedger.State.DONE);
     }
 
+    // ------------------------------------------------------------------ 9a. Respawn point before work
+
+    private static void testSchedulerSpawnAtBedFirst() {
+        Project p = baseProjectWithPlaces();
+        p.tasks.add(new ProjectTask("t_001", "Dig", ProjectTask.Kind.CLEAR_AREA));
+
+        MockEnv env = new MockEnv();
+        env.wantsSpawn = true;
+        FakeHandle spawn = new FakeHandle("spawn", 2);
+        int[] spawnStarts = {0};
+        int[] workStarts = {0};
+        env.spawnFactory = () -> {
+            spawnStarts[0]++;
+            env.wantsSpawn = false;   // the bed is the respawn point now
+            return spawn;
+        };
+        env.taskFactory = (t, ov) -> {
+            workStarts[0]++;
+            return new FakeHandle("work", 1);
+        };
+
+        PriorityScheduler sched = new PriorityScheduler(env);
+        sched.start(p, new TaskQueue.InMemoryTaskLedger());
+
+        sched.tick();
+        eq("spawn t1 lane P2", sched.currentLane(), PriorityScheduler.Lane.P2_VITALS);
+        eq("spawn t1 work not started yet", workStarts[0], 0);
+        sched.tick();
+        sched.tick();
+        eq("spawn set once", spawnStarts[0], 1);
+        eq("spawn then work started", workStarts[0], 1);
+        eq("spawn then work DONE", sched.queue().stateOf("t_001"), TaskQueue.TaskLedger.State.DONE);
+
+        // A trip that cannot start (null handle) must not hold up the work.
+        Project p2 = baseProjectWithPlaces();
+        p2.tasks.add(new ProjectTask("t_001", "Dig", ProjectTask.Kind.CLEAR_AREA));
+        MockEnv env2 = new MockEnv();
+        env2.wantsSpawn = true;
+        env2.spawnFactory = () -> null;
+        PriorityScheduler sched2 = new PriorityScheduler(env2);
+        sched2.start(p2, new TaskQueue.InMemoryTaskLedger());
+        sched2.tick();
+        eq("spawn unavailable: work DONE", sched2.queue().stateOf("t_001"), TaskQueue.TaskLedger.State.DONE);
+    }
+
     // ------------------------------------------------------------------ 9. Pre-dusk Gate
 
     private static void testSchedulerPreDuskGate() {
@@ -1077,6 +1123,8 @@ public class ProjectQueueTest {
         boolean bedTime = false;
         int ticksUntilDusk = 10000;
         boolean canStartBaseTrip = true;
+        boolean wantsSpawn = false;
+        java.util.function.Supplier<PriorityScheduler.ActionHandle> spawnFactory = () -> new FakeHandle("spawn", 1);
         LogisticsPlanner.InventoryView inventory = new FakeInventory(20, false, false, Map.of());
 
         java.util.function.Supplier<PriorityScheduler.ActionHandle> emergencyFactory = () -> new FakeHandle("emergency", 1);
@@ -1104,6 +1152,8 @@ public class ProjectQueueTest {
         @Override public int ticksUntilDusk() { return ticksUntilDusk; }
         @Override public LogisticsPlanner.InventoryView inventoryView() { return inventory; }
         @Override public boolean canStartBaseTrip() { return canStartBaseTrip; }
+        @Override public boolean wantsSpawnAtBed() { return wantsSpawn; }
+        @Override public PriorityScheduler.ActionHandle startSetSpawn() { return spawnFactory.get(); }
 
         @Override public PriorityScheduler.ActionHandle startEmergency() { return emergencyFactory.get(); }
         @Override public PriorityScheduler.ActionHandle startDefend() { return defendFactory.get(); }

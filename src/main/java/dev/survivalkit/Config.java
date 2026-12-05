@@ -24,6 +24,12 @@ final class Config {
     int maxDeaths = 2;
     boolean sleep = true;
 
+    /** A fleet bot that takes a job first clicks the job's bed, so a death respawns it at the job's camp. */
+    boolean spawnAtJobBed = true;
+    /** The bed last confirmed as this player's respawn point, and on which server (see SpawnProcess.serverId). */
+    int[] spawnBed = null;
+    String spawnServer = null;
+
     /** Leave for the bed early enough to be there before mobs spawn, computed from the distance (instead of at dark). */
     boolean bedPlan = true;
     /** Extra seconds of slack on top of the walking time (eating, restocking, detours). */

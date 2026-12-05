@@ -234,6 +234,34 @@ public final class Api {
         SurvivalKitMod.sleep.onLostControl();
     }
 
+    /** Whether a fleet bot should set its respawn point at its job's bed (/survival spawn on|off). */
+    public static boolean spawnAtJobBedOn() {
+        return cfg.spawnAtJobBed;
+    }
+
+    /** True when this bed is the confirmed respawn point on the current server. */
+    public static boolean spawnIsAt(int[] bed) {
+        return SpawnProcess.isSpawnAt(bed);
+    }
+
+    /** Walks to the bed and clicks it to make it the respawn point; null when started, else why not. */
+    public static String setSpawnAt(int[] bed) {
+        return SurvivalKitMod.spawn.start(bed);
+    }
+
+    public static boolean settingSpawn() {
+        return SurvivalKitMod.spawn.busy();
+    }
+
+    /** The last set-spawn outcome: "" when the bed is the respawn point, else why not (null before the first). */
+    public static String setSpawnResult() {
+        return SurvivalKitMod.spawn.result();
+    }
+
+    public static void stopSettingSpawn() {
+        SurvivalKitMod.spawn.stop();
+    }
+
     public static String restockNow() {
         if (!hasAnySupply() && !hasAnyReturnChest()) return "No supply chest saved. Set it in the script: option(\"survival.supply\", pos(x, y, z)).";
         if (cfg.want.isEmpty()) return "The want-list is empty. Add rules in the script: want(\"bread\", 16).";

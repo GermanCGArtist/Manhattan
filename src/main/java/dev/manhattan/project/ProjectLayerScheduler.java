@@ -394,6 +394,8 @@ public final class ProjectLayerScheduler {
         @Override public PriorityScheduler.ActionHandle startDefend() { return delegate.startDefend(); }
         @Override public PriorityScheduler.ActionHandle startEat() { return delegate.startEat(); }
         @Override public PriorityScheduler.ActionHandle startSleep() { return delegate.startSleep(); }
+        @Override public boolean wantsSpawnAtBed() { return delegate.wantsSpawnAtBed(); }
+        @Override public PriorityScheduler.ActionHandle startSetSpawn() { return delegate.startSetSpawn(); }
         @Override public PriorityScheduler.ActionHandle startBaseTrip(LogisticsPlanner.BaseTripPlan plan) { return delegate.startBaseTrip(plan); }
         @Override public PriorityScheduler.ActionHandle startTask(ProjectTask task, ScopedOverrides overrides) { return delegate.startTask(task, overrides); }
         @Override public void applyOverrides(ScopedOverrides overrides) { delegate.applyOverrides(overrides); }

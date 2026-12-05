@@ -1049,6 +1049,53 @@ def test_defend(t):
     return "zombie killed (%s)" % line.split("TEST ", 1)[1]
 
 
+def test_spawn_at_bed(t):
+    """/survival spawn now (what a fleet bot does when it takes a job): walks to the saved bed 14 blocks away, clicks
+    it in daylight, and after a death respawns at that bed instead of the old spawn point."""
+    reset_area(t)
+    bed = (HOME[0] + 10, HOME[1], HOME[2] + 10)
+    t.cmd("/spawnpoint @s %d %d %d" % HOME, "/survival respawn on",
+          "/setblock %d %d %d red_bed[facing=south,part=foot]" % bed,
+          "/setblock %d %d %d red_bed[facing=south,part=head]" % (bed[0], bed[1], bed[2] + 1),
+          "/survival bed set %d %d %d" % bed)
+    t.start_log()
+    t.cmd("/survival spawn now")
+    line = t.wait_chat("Respawn point set at the bed", 90)
+    st = t.state()
+    if abs(st["x"] - bed[0]) > 4 or abs(st["z"] - bed[2]) > 4:
+        raise Fail("said set but stands at %.1f, %.1f" % (st["x"], st["z"]))
+    t.cmd("/tp @s %d %d %d" % HOME, "/kill @s")
+    t.b.wait(lambda: t.state().get("health", 0) > 0, 30, what="the respawn")
+    time.sleep(1)
+    st = t.state()
+    d = max(abs(st["x"] - bed[0]), abs(st["z"] - bed[2]))
+    if d > 3:
+        t.cmd("/spawnpoint @s %d %d %d" % HOME, "/survival bed clear")
+        raise Fail("respawned at %.1f, %.1f, not at the bed %s" % (st["x"], st["z"], bed))
+    # Already the respawn point: the server only answers "you can sleep only at night", which also counts.
+    t.cmd("/tp @s %d %d %d" % HOME)
+    t.start_log()
+    t.cmd("/survival spawn now")
+    t.wait_chat("Respawn point set at the bed", 90)
+    # At night the click puts the bot to bed: it must wake up again at once.
+    t.cmd("/spawnpoint @s %d %d %d" % HOME, "/tp @s %d %d %d" % HOME, "/time set midnight")
+    t.start_log()
+    t.cmd("/survival spawn now")
+    t.wait_chat("Respawn point set at the bed", 90)
+    time.sleep(2)
+    sleeping = t.state()["screen"]   # the in-bed chat screen stays open while the player lies in bed
+    sleeping = sleeping if "InBed" in sleeping else None
+    t.cmd("/time set noon", "/tp @s %d %d %d" % HOME, "/kill @s")
+    t.b.wait(lambda: t.state().get("health", 0) > 0, 30, what="the night respawn")
+    time.sleep(1)
+    st2 = t.state()
+    t.cmd("/spawnpoint @s %d %d %d" % HOME, "/survival bed clear")
+    d2 = max(abs(st2["x"] - bed[0]), abs(st2["z"] - bed[2]))
+    if sleeping or d2 > 3:
+        raise Fail("night click: %s, respawned %.1f blocks from the bed" % (sleeping, d2))
+    return "%s; respawned %.1f blocks from the bed; again when already set; at night %.1f" % (line.strip(), d, d2)
+
+
 def test_death_recover(t):
     """With SurvivalKit's own eat/defence off (the script fights through 'on mobs > 0'), a death pauses the script:
     after the respawn SurvivalKit fights the zombie itself, does not wait for a calm enderman, and the queue carries on."""
@@ -2969,7 +3016,7 @@ print("TEST far done secs={secs} left={left} dirt_carried={dirt_carried} blocks=
 FAR_TESTS = [("trees_far_%d" % k, (lambda k: lambda t: run_far(t, k))(k)) for k in range(1, 17)]
 
 
-TESTS = [("smoke", test_smoke), ("workspace", test_workspace), ("viewport", test_viewport), ("monitor", test_monitor), ("panels", test_panels), ("ui_screens", test_ui_screens), ("fill_water", test_fill_water), ("fill_water_deep", test_fill_water_deep), ("fill_water_shaft", test_fill_water_shaft), ("fill_water_submerged_shaft", test_fill_water_submerged_shaft), ("fill_water_submerged_pocket", test_fill_water_submerged_pocket), ("eat", test_eat), ("trade_iron", test_trade_iron), ("trade_iron_inventory", test_trade_iron_inventory), ("trade_iron_menu", test_trade_iron_menu), ("compact_many", test_compact_many), ("unpack_many", test_unpack_many), ("compact_rounds", test_compact_rounds), ("craft_pistons", test_craft_pistons), ("craft_note_blocks", test_craft_note_blocks), ("craft_observers", test_craft_observers), ("westside_dispensers", test_westside_dispensers), ("westside_chain", test_westside_chain), ("task_progress", test_task_progress), ("take_food", test_take_food), ("bot_chat", test_bot_chat), ("defend", test_defend), ("death_recover", test_death_recover), ("death_unlimited", test_death_unlimited),("clear_resume", test_clear_resume), ("clear_shaft", test_clear_shaft), ("clear_overnight_stress", test_clear_overnight_stress), ("dump", test_dump), ("chest_index", test_chest_index), ("hotbar_tools", test_hotbar_tools), ("air", test_air), ("clear_wet", test_clear_wet),
+TESTS = [("smoke", test_smoke), ("workspace", test_workspace), ("viewport", test_viewport), ("monitor", test_monitor), ("panels", test_panels), ("ui_screens", test_ui_screens), ("fill_water", test_fill_water), ("fill_water_deep", test_fill_water_deep), ("fill_water_shaft", test_fill_water_shaft), ("fill_water_submerged_shaft", test_fill_water_submerged_shaft), ("fill_water_submerged_pocket", test_fill_water_submerged_pocket), ("eat", test_eat), ("trade_iron", test_trade_iron), ("trade_iron_inventory", test_trade_iron_inventory), ("trade_iron_menu", test_trade_iron_menu), ("compact_many", test_compact_many), ("unpack_many", test_unpack_many), ("compact_rounds", test_compact_rounds), ("craft_pistons", test_craft_pistons), ("craft_note_blocks", test_craft_note_blocks), ("craft_observers", test_craft_observers), ("westside_dispensers", test_westside_dispensers), ("westside_chain", test_westside_chain), ("task_progress", test_task_progress), ("take_food", test_take_food), ("bot_chat", test_bot_chat), ("defend", test_defend), ("spawn_at_bed", test_spawn_at_bed), ("death_recover", test_death_recover), ("death_unlimited", test_death_unlimited),("clear_resume", test_clear_resume), ("clear_shaft", test_clear_shaft), ("clear_overnight_stress", test_clear_overnight_stress), ("dump", test_dump), ("chest_index", test_chest_index), ("hotbar_tools", test_hotbar_tools), ("air", test_air), ("clear_wet", test_clear_wet),
          ("schem_list", test_schem_list), ("schem_add", test_schem_add), ("schem_fix", test_schem_fix), ("schem_fix_wrong", test_schem_fix_wrong), ("schem_exact", test_schem_exact),
          ("colossal_schem", test_colossal_schem)]
 

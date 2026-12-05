@@ -1048,6 +1048,67 @@ public final class GameProjectRuntime implements PriorityScheduler.Env {
         };
     }
 
+    /** A failed set-spawn trip waits this long before the same bed is tried again (the work goes on meanwhile). */
+    private static final long SPAWN_RETRY_MS = 10 * 60 * 1000L;
+    private int[] spawnRetryBed;
+    private long spawnRetryAtMs;
+
+    /** The bed a fleet worker should respawn at: the job's assigned bed, else the saved bed. Null outside fleet work. */
+    private static int[] jobBed() {
+        dev.manhattan.fleet.FleetClient fc = dev.manhattan.fleet.FleetClient.instance();
+        if (!fc.isConnected() || !fc.mode().canWork()) return null;
+        int[] bed = fc.assignedBedPos();
+        if (bed == null || bed.length != 3) bed = dev.survivalkit.Api.bedPos();
+        return bed != null && bed.length == 3 ? bed : null;
+    }
+
+    @Override
+    public boolean wantsSpawnAtBed() {
+        if (!dev.survivalkit.Api.spawnAtJobBedOn()) return false;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.level == null || mc.player == null || mc.level.dimension() != Level.OVERWORLD) return false;
+        int[] bed = jobBed();
+        if (bed == null || dev.survivalkit.Api.spawnIsAt(bed)) return false;
+        return !(java.util.Arrays.equals(bed, spawnRetryBed) && System.currentTimeMillis() < spawnRetryAtMs);
+    }
+
+    @Override
+    public PriorityScheduler.ActionHandle startSetSpawn() {
+        int[] bed = jobBed();
+        if (bed == null) return null;
+        String err = dev.survivalkit.Api.setSpawnAt(bed);
+        if (err != null) {
+            spawnRetryBed = bed.clone();
+            spawnRetryAtMs = System.currentTimeMillis() + SPAWN_RETRY_MS;
+            return null;
+        }
+        return new PriorityScheduler.ActionHandle() {
+            private boolean done;
+
+            @Override public boolean isDone() { return done; }
+            @Override public String error() { return null; }   // never fails the job: the work goes on regardless
+            @Override public int remainingWork() { return 0; }
+            @Override public void cancel() { dev.survivalkit.Api.stopSettingSpawn(); finish(); }
+            @Override public void suspend() { dev.survivalkit.Api.stopSettingSpawn(); }
+            @Override public void resume() { if (!done) dev.survivalkit.Api.setSpawnAt(bed); }
+
+            @Override
+            public void tick() {
+                if (!done && !dev.survivalkit.Api.settingSpawn()) finish();
+            }
+
+            private void finish() {
+                if (done) return;
+                done = true;
+                String result = dev.survivalkit.Api.setSpawnResult();
+                if (result != null && !result.isEmpty()) {
+                    spawnRetryBed = bed.clone();
+                    spawnRetryAtMs = System.currentTimeMillis() + SPAWN_RETRY_MS;
+                }
+            }
+        };
+    }
+
     @Override
     public PriorityScheduler.ActionHandle startSleep() {
         if (sleepCooldownTicks > 0) return null;

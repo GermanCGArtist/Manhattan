@@ -9,6 +9,7 @@ import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallba
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.BarrelBlock;
@@ -38,6 +39,7 @@ public class SurvivalKitMod implements ClientModInitializer {
     static final DefenceProcess defence = new DefenceProcess();
     static final SleepProcess sleep = new SleepProcess();
     static final RestockProcess restock = new RestockProcess();
+    static final SpawnProcess spawn = new SpawnProcess();
     static final Recovery recovery = new Recovery();
     static final Reconnect reconnectTask = new Reconnect();
 
@@ -113,6 +115,12 @@ public class SurvivalKitMod implements ClientModInitializer {
                                     sleep.startNow();
                                     return 1;
                                 })))
+                        .then(toggle("spawn", v -> cfg.spawnAtJobBed = v, "Respawn point at the job's bed")
+                                .then(ClientCommands.literal("now").executes(ctx -> {
+                                    String err = spawn.start(cfg.bed);
+                                    if (err != null) Util.msg("Cannot set the respawn point: " + err + ".");
+                                    return err == null ? 1 : 0;
+                                })))
                         .then(toggle("restock", v -> cfg.restock = v, "Auto-restock")
                                 .then(ClientCommands.literal("now").executes(ctx -> {
                                     restock.startNow();
@@ -186,6 +194,7 @@ public class SurvivalKitMod implements ClientModInitializer {
                                         }))))));
 
         ClientTickEvents.END_CLIENT_TICK.register(this::tick);
+        ClientReceiveMessageEvents.GAME.register((message, overlay) -> spawn.onGameMessage(message));
     }
 
     private void tick(Minecraft mc) {
@@ -206,6 +215,7 @@ public class SurvivalKitMod implements ClientModInitializer {
             defence.tick();
             sleep.tick();
             restock.tick();
+            spawn.tick();
         } catch (Throwable t) {
             t.printStackTrace();
             Util.warn("tick-error", "SurvivalKit hit an error (" + t + "). Details are in the game log.");

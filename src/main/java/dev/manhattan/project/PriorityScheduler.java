@@ -106,6 +106,12 @@ public final class PriorityScheduler {
 
         ActionHandle startSleep();
 
+        /** True when the bot should first make its (job's) bed its respawn point before starting work. */
+        default boolean wantsSpawnAtBed() { return false; }
+
+        /** Walks to the bed and clicks it to set the respawn point; null when it cannot start. */
+        default ActionHandle startSetSpawn() { return null; }
+
         ActionHandle startBaseTrip(LogisticsPlanner.BaseTripPlan plan);
 
         ActionHandle startTask(ProjectTask task, ScopedOverrides overrides);
@@ -412,6 +418,18 @@ public final class PriorityScheduler {
             if (next == null) {
                 finishQueue();
                 return;
+            }
+
+            // Respawn point first: a fleet bot that took a job clicks the job's bed once, so a death respawns it at
+            // the job's camp instead of at an old base or the world spawn far away.
+            if (env.wantsSpawnAtBed()) {
+                ActionHandle spawnHandle = env.startSetSpawn();
+                if (spawnHandle != null) {
+                    env.onLog("Setting the respawn point at the job's bed before " + next.displayLabel());
+                    pushFrame(new Frame(Lane.P2_VITALS, "spawn", spawnHandle, null, null, false,
+                            "Setting respawn point"));
+                    return;
+                }
             }
 
             // Pre-dusk gate: sleep before starting a new task if dusk is imminent
