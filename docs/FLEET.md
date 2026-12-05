@@ -97,7 +97,10 @@ A job ends **DONE** once every chunk is done or failed. The Server Job Queue sho
 - `clear_area` seals water and lava next to the blocks it mines when it may place blocks and carries junk
   (cobblestone, dirt, ...). A chunk whose leftovers all touch water or lava is no longer reported done.
 - **Retry failed chunks** under the job (or `/fleet retry <jobId>` on the console) puts the failed chunks back in
-  the queue with fresh tries; a DONE job becomes active again. Fix what the reasons say first.
+  the queue with fresh tries; an INCOMPLETE job becomes active again. Fix what the reasons say first.
+- A job whose chunks are all settled but some FAILED ends **INCOMPLETE**, not DONE (manhattan-fleet-server 0.8.0+):
+  the Fleet panel shows "INCOMPLETE · done/total, N failed" in the warning colour. **Clear finished** keeps such a
+  job; retry its failed chunks or cancel it.
 
 ## What the fleet guarantees
 

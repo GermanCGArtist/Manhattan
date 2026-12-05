@@ -2,6 +2,15 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## 2.35.0 – a job with failed chunks shows as INCOMPLETE (2026-12-05)
+Best with manhattan-fleet-server 0.8.0+.
+- Changed: a fleet job that ended with failed chunks no longer passes for done. The Fleet panel's Finished list
+  shows it as **INCOMPLETE · 128/140 done, 12 failed** in the warning colour (before: grey "done, 12 failed"), and
+  the Job Library shows "INCOMPLETE 128/140 (12 failed)". B2 East ended "done" with dozens of chunks never dug.
+  With an older server (which still reports such a job as DONE) the failed count decides.
+- **Clear finished** has a tooltip: INCOMPLETE jobs stay until their failed chunks are retried or you cancel them.
+- Not tested in game yet.
+
 ## 2.33.0 – respawn at the job's bed, the base stays loaded, faster overlay (2026-12-05)
 - New: a fleet bot that takes a job first walks to its assigned bed and clicks it, so a death respawns it at the
   job's camp instead of at an old base or the world spawn. Works in daylight (the server sets the respawn point

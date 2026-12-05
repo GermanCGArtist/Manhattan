@@ -613,7 +613,7 @@ public final class JobLibraryWindow implements UiLayer {
         return n;
     }
 
-    /** "#2 in queue · 4/11" while the fleet runs it, "done 12/12", or when it was last queued. */
+    /** "#2 in queue · 4/11" while the fleet runs it, "done 12/12", "INCOMPLETE 9/12 (3 failed)", or when it was last queued. */
     private String fleetStatus(String id) {
         FleetClient fc = FleetClient.instance();
         FleetProtocol.FleetSnapshot snap = fc.isConnected() ? fc.snapshot() : null;
@@ -627,7 +627,10 @@ public final class JobLibraryWindow implements UiLayer {
                     return "#" + place + " " + ("PAUSED".equals(j.status) ? "paused" : "in queue") + " · "
                             + j.doneChunks + "/" + j.totalChunks;
                 }
-                if (best == null) best = ("DONE".equals(j.status) ? "done " : "cancelled ") + j.doneChunks + "/" + j.totalChunks;
+                if (best == null) {
+                    String how = "CANCELLED".equals(j.status) ? "cancelled " : FleetPanel.incomplete(j) ? "INCOMPLETE " : "done ";
+                    best = how + j.doneChunks + "/" + j.totalChunks + (j.failedChunks > 0 ? " (" + j.failedChunks + " failed)" : "");
+                }
             }
             if (best != null) return best;
         }

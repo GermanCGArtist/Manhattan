@@ -200,6 +200,8 @@ final class FleetPanel {
             ImGui.spacing();
             if (ImGui.collapsingHeader("Finished (" + finished.size() + ")###fleetFinished")) {
                 if (editor && Widgets.button("Clear finished##fleetClearDone", 0)) fc.controlQueue("clear_finished");
+                if (editor && ImGui.isItemHovered()) ImGui.setTooltip("Removes done and cancelled jobs. INCOMPLETE jobs stay"
+                        + " until their failed chunks are retried, or you cancel them.");
                 for (JobSummary j : finished) drawFinishedRow(fc, j, editor, s);
             }
         }
@@ -446,16 +448,30 @@ final class FleetPanel {
         }
     }
 
+    /**
+     * A job that ended with FAILED chunks: the server says INCOMPLETE (fleet server 0.8.0+); an older server still says
+     * DONE, so its failed count decides. Such a job is not finished - work is left standing until its chunks are retried.
+     */
+    static boolean incomplete(JobSummary job) {
+        return "INCOMPLETE".equals(job.status) || ("DONE".equals(job.status) && job.failedChunks > 0);
+    }
+
     private static void drawFinishedRow(FleetClient fc, JobSummary job, boolean editor, float s) {
         ImGui.pushID("fin_" + job.jobId);
         boolean failed = job.failedChunks > 0;
         boolean cancelled = "CANCELLED".equals(job.status);
+        boolean incomplete = !cancelled && incomplete(job);
         dot(cancelled ? GUTTER : failed ? WARN : OK, s);
         ImGui.sameLine(0f, 6f * s);
         UiTheme.textColored(cancelled ? DIM : FG, job.projectName + "  ");
         ImGui.sameLine(0f, 0f);
-        UiTheme.textColored(DIM, cancelled ? "cancelled · " + job.doneChunks + "/" + job.totalChunks
-                : "done" + (failed ? ", " + job.failedChunks + " failed" : "") + " · " + job.totalChunks + " chunks");
+        if (incomplete) {
+            UiTheme.textColored(WARN, "INCOMPLETE · " + job.doneChunks + "/" + job.totalChunks + " done, "
+                    + job.failedChunks + " failed");
+        } else {
+            UiTheme.textColored(DIM, cancelled ? "cancelled · " + job.doneChunks + "/" + job.totalChunks
+                    : "done · " + job.totalChunks + " chunks");
+        }
         if (failed && job.failReasons != null && !job.failReasons.isEmpty() && ImGui.isItemHovered()) {
             ImGui.setTooltip(String.join("\n", job.failReasons));
         }
