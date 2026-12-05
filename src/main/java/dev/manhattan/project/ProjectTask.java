@@ -77,6 +77,10 @@ public final class ProjectTask {
      * if same kind); {@code true} = strict barrier; {@code false} = parallel spillover allowed.
      */
     public Boolean waitForPrevious;
+    /** Optional Vitruvius scene node UUID this task was imported from (for out-of-sync detection & refresh). */
+    public String vitruviusNodeId;
+    /** Optional Vitruvius metadata fingerprint captured at import/refresh time. */
+    public String vitruviusFingerprint;
 
     public ProjectTask() {
     }

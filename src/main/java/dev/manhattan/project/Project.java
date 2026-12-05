@@ -18,6 +18,8 @@ public final class Project {
     public int chunkSize = 0;
     /** Optional Y-band height override (0 = inherit local config; embedded on Fleet submit so all workers match). */
     public int chunkSizeY = 0;
+    /** Optional ID of the CampProfile last applied to this project. */
+    public String campProfileId;
     public BasePlaces places = new BasePlaces();
     public SurvivalPolicy survival = new SurvivalPolicy();
     public List<ProjectTask> tasks = new ArrayList<>();
@@ -89,6 +91,10 @@ public final class Project {
         public String filePath;
         /** Content hash referencing {@link Project#embeddedSchematicFiles} (deduplicates shared files in arrays). */
         public String fileHash;
+        /** Optional Vitruvius scene node UUID this placement was imported from (for out-of-sync detection & refresh). */
+        public String vitruviusNodeId;
+        /** Optional Vitruvius metadata fingerprint captured at import/refresh time. */
+        public String vitruviusFingerprint;
         public int[] origin;
         public String rotation = "NONE";
         public String mirror = "NONE";
@@ -145,6 +151,8 @@ public final class Project {
         public Map<String, List<int[]>> protectedAreas = new LinkedHashMap<>();
         /** Saved task areas embedded when submitting a Project to a Fleet Server so workers inherit area bounds automatically. */
         public Map<String, List<int[]>> areas = new LinkedHashMap<>();
+        /** Optional semantic role per embedded area (e.g. {@code "stairs"}, {@code "dig"}, {@code "fill"}, {@code "protect"}). */
+        public Map<String, String> areaRoles = new LinkedHashMap<>();
 
         public BasePlaces() {
         }
@@ -164,6 +172,7 @@ public final class Project {
             if (materialAreas == null) materialAreas = new ArrayList<>();
             if (protectedAreas == null) protectedAreas = new LinkedHashMap<>();
             if (areas == null) areas = new LinkedHashMap<>();
+            if (areaRoles == null) areaRoles = new LinkedHashMap<>();
         }
 
         /** Ordered, deduplicated list of all configured beds: primary {@code bed}, then {@code extraBeds}, then {@code bedPool}. */

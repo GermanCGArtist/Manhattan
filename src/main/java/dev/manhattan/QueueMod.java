@@ -83,6 +83,7 @@ public class QueueMod implements ClientModInitializer {
         JobPresetStore.init();
         JobPresetsWindow.register();
         JobLibraryWindow.register();
+        JobStudioWindow.register();
         HarlemWindow.register();
         registerLiskovIntegrations();
         LevelRenderEvents.BEFORE_GIZMOS.register(ctx -> {
@@ -91,6 +92,7 @@ public class QueueMod implements ClientModInitializer {
             PathRender.render();
             HarlemRender.render();
             PresetWorldBridge.renderPreview(JobPresetsWindow.selectedPreset(), JobPresetsWindow.showPreview());
+            PresetWorldBridge.renderProjectPreview(JobStudioWindow.selectedProject(), JobStudioWindow.showPreview());
         });
         KeyMapping.Category category = KeyMapping.Category.register(Identifier.fromNamespaceAndPath("baritonequeue", "main"));
         open = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.baritonequeue.open", com.mojang.blaze3d.platform.InputConstants.KEY_J, category));
@@ -1075,6 +1077,9 @@ public class QueueMod implements ClientModInitializer {
                 "manhattan.library.open", "Manhattan: Open Job Library", "Jl",
                 dev.liskov.core.SemanticColor.MR, JobLibraryWindow::toggle));
         dev.liskov.ui.theme.MubWidgets.CommandPalette.register(new dev.liskov.ui.theme.MubWidgets.CommandPalette.Entry(
+                "manhattan.studio.open", "Manhattan: Open Job Studio (Fleet Builder)", "Js",
+                dev.liskov.core.SemanticColor.CTA, JobStudioWindow::toggle));
+        dev.liskov.ui.theme.MubWidgets.CommandPalette.register(new dev.liskov.ui.theme.MubWidgets.CommandPalette.Entry(
                 "manhattan.roads.open", "Manhattan: Open Roads (Harlem)", "Rd",
                 dev.liskov.core.SemanticColor.MR, HarlemWindow::toggle));
         dev.liskov.ui.theme.MubWidgets.CommandPalette.register(new dev.liskov.ui.theme.MubWidgets.CommandPalette.Entry(
@@ -1673,12 +1678,26 @@ public class QueueMod implements ClientModInitializer {
         return List.of();
     }
 
-    /** Imports embedded areas from a Fleet Server Project into local memory so workers resolve task areas automatically. */
+    /** Imports embedded areas (and optional roles like {@code "stairs"}) from a Fleet Server Project into local memory. */
     public static void importFleetAreas(Map<String, List<int[]>> areas) {
+        importFleetAreas(areas, null);
+    }
+
+    public static void importFleetAreas(Map<String, List<int[]>> areas, Map<String, String> areaRoles) {
         if (areas == null || areas.isEmpty()) return;
         for (Map.Entry<String, List<int[]>> e : areas.entrySet()) {
             if (e.getKey() != null && !e.getKey().isBlank() && e.getValue() != null && !e.getValue().isEmpty()) {
                 cfg.areas.put(e.getKey(), new ArrayList<>(e.getValue()));
+                if (areaRoles != null && areaRoles.containsKey(e.getKey())) {
+                    String role = areaRoles.get(e.getKey());
+                    if (role != null && !role.isBlank()) {
+                        Config.AreaMeta meta = new Config.AreaMeta();
+                        meta.owner = "heavymatica";
+                        meta.role = role;
+                        meta.updated = System.currentTimeMillis();
+                        cfg.areaMeta.put(e.getKey(), meta);
+                    }
+                }
             }
         }
     }

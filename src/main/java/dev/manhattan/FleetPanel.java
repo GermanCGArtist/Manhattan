@@ -115,6 +115,9 @@ final class FleetPanel {
         MubWidgets.termBadge(fc.mode().label.toUpperCase(Locale.ROOT),
                 fc.mode() == FleetMode.LOCAL ? SemanticColor.INK_MUTED : SemanticColor.FOCUS);
         ImGui.sameLine(0f, 8f * s);
+        if (MubWidgets.termButton("JOB STUDIO##fleetStudio", SemanticColor.CTA)) JobStudioWindow.toggle();
+        if (ImGui.isItemHovered()) ImGui.setTooltip("Create and edit Fleet jobs with Vitruvius drag & drop and Camp Profiles.");
+        ImGui.sameLine(0f, 8f * s);
         if (MubWidgets.termButton("JOB LIBRARY##fleetLib", SemanticColor.MR)) JobLibraryWindow.open();
         if (ImGui.isItemHovered()) ImGui.setTooltip("Browse, organise and archive projects, and queue them on the fleet.");
         ImGui.sameLine(0f, 8f * s);

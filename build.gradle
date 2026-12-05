@@ -156,6 +156,12 @@ tasks.register('jobPresetTest', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'dev.manhattan.JobPresetTest'
 }
+tasks.register('jobStudioTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs Job Studio Vitruvius importer, sync/refresh, and CampProfileStore offline unit tests.'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.manhattan.JobStudioTest'
+}
 tasks.register('tradeSpecTest', JavaExec) {
     group = 'verification'
     description = 'Runs TradeSpec parsing, cache-key, and matching offline unit tests.'
@@ -174,7 +180,7 @@ tasks.register('westsideTest', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'dev.westside.WestsidePlannerTest'
 }
-tasks.named('check') { dependsOn 'langTest', 'parseScripts', 'midtownTest', 'midtownBodyTest', 'midtownPeerTest', 'projectQueueTest', 'telemetryIncidentTest', 'chunkGridTest', 'tunnelPlanTest', 'chunkRunnerTest', 'fleetClientTest', 'worldOverlayTest', 'safetyGuardTest', 'replayRecorderTest', 'jobPresetTest', 'tradeSpecTest', 'craftRecipeTest', 'westsideTest', 'harlemTest' }
+tasks.named('check') { dependsOn 'langTest', 'parseScripts', 'midtownTest', 'midtownBodyTest', 'midtownPeerTest', 'projectQueueTest', 'telemetryIncidentTest', 'chunkGridTest', 'tunnelPlanTest', 'chunkRunnerTest', 'fleetClientTest', 'worldOverlayTest', 'safetyGuardTest', 'replayRecorderTest', 'jobPresetTest', 'jobStudioTest', 'tradeSpecTest', 'craftRecipeTest', 'westsideTest', 'harlemTest' }
 tasks.named('test') { failOnNoDiscoveredTests = false }   // the tests above are plain programs, not JUnit
 
 java {

@@ -137,7 +137,7 @@ public final class FleetWorker {
         p.survival.logoffOnDone = false;
         p.survival.logoffOnError = false;
         if (p.places != null && p.places.areas != null && !p.places.areas.isEmpty()) {
-            QueueMod.importFleetAreas(p.places.areas);
+            QueueMod.importFleetAreas(p.places.areas, p.places.areaRoles);
         }
         if (p.embeddedSchematics != null && !p.embeddedSchematics.isEmpty()) {
             QueueMod.importFleetSchematics(p.embeddedSchematics, p.embeddedSchematicFiles);

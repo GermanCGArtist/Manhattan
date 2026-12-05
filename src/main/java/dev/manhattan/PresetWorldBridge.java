@@ -47,6 +47,7 @@ public final class PresetWorldBridge {
 
     private static Runnable openWindowHook;
     private static Runnable closeWindowHook;
+    private static Runnable activeReopenHook;
 
     private static AimKind aimKind = AimKind.NONE;
     private static String aimPrompt = "";
@@ -64,25 +65,35 @@ public final class PresetWorldBridge {
     // ------------------------------------------------------------------ Aiming API
 
     public static void startAimBlock(String prompt, Consumer<JobPreset.PosRef> onPick) {
+        startAimBlock(prompt, closeWindowHook, openWindowHook, onPick);
+    }
+
+    public static void startAimBlock(String prompt, Runnable closeSelf, Runnable reopenSelf, Consumer<JobPreset.PosRef> onPick) {
         aimKind = AimKind.BLOCK;
         aimPrompt = (prompt == null || prompt.isBlank()) ? "Look at a block and press J (Esc/K cancels)" : prompt;
         aimCorner1 = null;
         blockCallback = onPick;
         areaCallback = null;
-        if (closeWindowHook != null) {
-            closeWindowHook.run();
+        activeReopenHook = reopenSelf != null ? reopenSelf : openWindowHook;
+        if (closeSelf != null) {
+            closeSelf.run();
         }
         Util.msg(aimPrompt);
     }
 
     public static void startAimArea(String prompt, Consumer<JobPreset.AreaRef> onPick) {
+        startAimArea(prompt, closeWindowHook, openWindowHook, onPick);
+    }
+
+    public static void startAimArea(String prompt, Runnable closeSelf, Runnable reopenSelf, Consumer<JobPreset.AreaRef> onPick) {
         aimKind = AimKind.AREA;
         aimPrompt = (prompt == null || prompt.isBlank()) ? "Aim corner 1 and press J" : prompt;
         aimCorner1 = null;
         blockCallback = null;
         areaCallback = onPick;
-        if (closeWindowHook != null) {
-            closeWindowHook.run();
+        activeReopenHook = reopenSelf != null ? reopenSelf : openWindowHook;
+        if (closeSelf != null) {
+            closeSelf.run();
         }
         Util.msg(aimPrompt);
     }
@@ -100,13 +111,10 @@ public final class PresetWorldBridge {
 
     public static void cancelAim() {
         boolean wasAiming = isAiming();
-        aimKind = AimKind.NONE;
-        aimPrompt = "";
-        aimCorner1 = null;
-        blockCallback = null;
-        areaCallback = null;
-        if (wasAiming && openWindowHook != null) {
-            openWindowHook.run();
+        Runnable reopen = activeReopenHook != null ? activeReopenHook : openWindowHook;
+        clearAimState();
+        if (wasAiming && reopen != null) {
+            reopen.run();
         }
     }
 
@@ -122,9 +130,10 @@ public final class PresetWorldBridge {
             JobPreset.PosRef ref = new JobPreset.PosRef();
             ref.setPos(target.pos().x(), target.pos().y(), target.pos().z(), target.name());
             Consumer<JobPreset.PosRef> cb = blockCallback;
+            Runnable reopen = activeReopenHook != null ? activeReopenHook : openWindowHook;
             clearAimState();
             if (cb != null) cb.accept(ref);
-            if (openWindowHook != null) openWindowHook.run();
+            if (reopen != null) reopen.run();
             return true;
         }
 
@@ -141,9 +150,10 @@ public final class PresetWorldBridge {
                     "Aimed Area"
             );
             Consumer<JobPreset.AreaRef> cb = areaCallback;
+            Runnable reopen = activeReopenHook != null ? activeReopenHook : openWindowHook;
             clearAimState();
             if (cb != null) cb.accept(area);
-            if (openWindowHook != null) openWindowHook.run();
+            if (reopen != null) reopen.run();
             return true;
         }
         return false;
@@ -155,6 +165,7 @@ public final class PresetWorldBridge {
         aimCorner1 = null;
         blockCallback = null;
         areaCallback = null;
+        activeReopenHook = null;
     }
 
     // ------------------------------------------------------------------ Direct Fetchers
@@ -521,5 +532,65 @@ public final class PresetWorldBridge {
         Gizmos.cuboid(box, GizmoStyle.stroke(color, 2.5f)).setAlwaysOnTop();
         Gizmos.billboardText(label, new Vec3(pos.x + 0.5, pos.y + 1.35, pos.z + 0.5),
                 TextGizmo.Style.forColorAndCentered(color).withScale(0.28f)).setAlwaysOnTop();
+    }
+
+    /** Renders a 3D wireframe preview for the working Fleet Project in {@link JobStudioWindow}. */
+    public static void renderProjectPreview(dev.manhattan.project.Project project, boolean enabled) {
+        if (!enabled || project == null) return;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.player == null || mc.level == null) return;
+        project.ensureInitialized();
+        Vec3 me = mc.player.position();
+
+        // Task areas & stair shafts
+        for (var e : project.places.areas.entrySet()) {
+            if (e.getValue() == null || e.getValue().isEmpty()) continue;
+            String role = project.places.areaRoles.getOrDefault(e.getKey(), "dig");
+            int color = switch (role) {
+                case "stairs" -> 0xFFC084FC;
+                case "fill" -> 0xFF38BDF8;
+                case "flood" -> 0xFF60A5FA;
+                case "trees" -> 0xFF4ADE80;
+                default -> 0xFFFB923C;
+            };
+            JobPreset.AreaRef ref = new JobPreset.AreaRef();
+            ref.setBoxes(e.getValue(), e.getKey());
+            drawArea(ref, e.getKey() + " [" + role.toUpperCase(Locale.ROOT) + "]", color, me);
+        }
+
+        // Protected areas
+        for (var e : project.places.protectedAreas.entrySet()) {
+            if (e.getValue() == null || e.getValue().isEmpty()) continue;
+            JobPreset.AreaRef ref = new JobPreset.AreaRef();
+            ref.setBoxes(e.getValue(), e.getKey());
+            drawArea(ref, "PROTECT: " + e.getKey(), 0xFFEF4444, me);
+        }
+
+        // Camp storage areas
+        drawBoxes(project.places.supplyAreas, "Supply Area", 0xFFFFC107, me);
+        drawBoxes(project.places.dumpAreas, "Dump Area", 0xFF29D4FF, me);
+        drawBoxes(project.places.returnAreas, "Return Area", 0xFFFF8A33, me);
+        drawBoxes(project.places.materialAreas, "Material Area", 0xFFFACC15, me);
+
+        // Camp key blocks
+        drawRawPoint(project.places.bed, "Bed", 0xFF93C5FD, me);
+        drawRawPoint(project.places.toolChest, "Tool Chest", 0xFFFFC107, me);
+        drawRawPoint(project.places.dumpChest, "Dump Chest", 0xFF29D4FF, me);
+        drawRawPoint(project.places.returnChest, "Return Chest", 0xFFFF8A33, me);
+        drawRawPoint(project.places.scaffoldChest, "Scaffold Chest", 0xFFA78BFA, me);
+    }
+
+    private static void drawBoxes(List<int[]> boxes, String label, int color, Vec3 me) {
+        if (boxes == null || boxes.isEmpty()) return;
+        JobPreset.AreaRef ref = new JobPreset.AreaRef();
+        ref.setBoxes(boxes, label);
+        drawArea(ref, label, color, me);
+    }
+
+    private static void drawRawPoint(int[] p, String label, int color, Vec3 me) {
+        if (p == null || p.length < 3) return;
+        JobPreset.PosRef ref = new JobPreset.PosRef();
+        ref.setPos(p[0], p[1], p[2], label);
+        drawPoint(ref, label, color, me);
     }
 }

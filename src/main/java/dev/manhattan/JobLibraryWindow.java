@@ -228,8 +228,14 @@ public final class JobLibraryWindow implements UiLayer {
         ImGui.inputTextWithHint("##lib_search", "Search all projects...", search);
 
         float closeW = 62f * s;
-        float right = closeW + 160f * s;
+        float right = closeW + 275f * s;
         ImGui.sameLine(Math.max(ImGui.getCursorPosX() + 8f * s, ImGui.getContentRegionMaxX() - right));
+        if (MubWidgets.termButton("+ JOB STUDIO##lib_studio_new", SemanticColor.CTA)) {
+            setOpen(false);
+            JobStudioWindow.openNewJob();
+        }
+        if (ImGui.isItemHovered()) ImGui.setTooltip("Open Job Studio to build a new Fleet job (supports Vitruvius drag & drop).");
+        ImGui.sameLine(0f, 4f * s);
         if (MubWidgets.termButton("RELOAD##lib_reload", SemanticColor.INK_MUTED)) {
             reload();
             say("Reloaded " + ids.size() + " projects.", false);
@@ -569,6 +575,10 @@ public final class JobLibraryWindow implements UiLayer {
     }
 
     private void rowMenu(String id) {
+        if (ImGui.menuItem("Edit in Job Studio")) {
+            setOpen(false);
+            JobStudioWindow.openProject(id);
+        }
         if (ImGui.menuItem("Open in workspace")) openInWorkspace(id);
         if (ImGui.menuItem("Queue on fleet")) queue(List.of(id));
         if (ImGui.menuItem("Duplicate")) duplicate(id);
