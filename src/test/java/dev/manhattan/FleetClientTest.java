@@ -38,7 +38,32 @@ public final class FleetClientTest {
         testBotWindowGuard();
         testFailureContextFoldsAndFilters();
         testFailureReportFormat();
+        testReportedLeasesLateCopyOnlyUntilAck();
         System.out.println("FleetClientTest: ALL " + passed + " tests passed.");
+    }
+
+    /**
+     * A lease for a chunk the bot just reported is dropped only until the server acknowledges that report, and only for
+     * the same job (B2 Los2, 2026-12-05: a cancelled and re-added job reused the chunk keys and epochs, the bot dropped
+     * its leases as "already reported" and stood still for good).
+     */
+    private static void testReportedLeasesLateCopyOnlyUntilAck() {
+        dev.manhattan.fleet.ReportedLeases r = new dev.manhattan.fleet.ReportedLeases(3);
+        r.reported("job_1", "t_001/0,0", 1, "m1");
+        assertTrue(r.isLateCopy("job_1", "t_001/0,0", 1), "unacked report: a lease for it is a late copy");
+        assertTrue(!r.isLateCopy("job_2", "t_001/0,0", 1), "same chunk key in another job is a real lease");
+        assertTrue(!r.isLateCopy("job_1", "t_001/0,0", 2), "a newer epoch is a real lease");
+        r.acked("m1");
+        assertTrue(!r.isLateCopy("job_1", "t_001/0,0", 1), "after the ack the server's lease is real again");
+        r.reported("job_1", "a", 1, "x1");
+        r.reported("job_1", "b", 1, "x2");
+        r.reported("job_1", "c", 1, "x3");
+        r.reported("job_1", "d", 1, "x4");
+        assertTrue(r.size() == 3 && !r.isLateCopy("job_1", "a", 1), "capped, oldest dropped");
+        r.acked("");
+        r.acked(null);
+        assertTrue(r.size() == 3, "a blank ack clears nothing");
+        passed++;
     }
 
     /** The failure context keeps helper chat, queue/fleet lines and deaths; folds repeats (numbers ignored); drops noise. */

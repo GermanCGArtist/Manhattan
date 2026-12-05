@@ -20,10 +20,8 @@ import net.minecraft.core.BlockPos;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -97,7 +95,7 @@ public final class FleetClient {
     private boolean serverSaidIdle;
     private long lastClaimRequestMs;
     private long lastHeartbeatMs;
-    private final Deque<String> recentReported = new ArrayDeque<>();
+    private final ReportedLeases recentReported = new ReportedLeases(RECENT_REPORTS);
     private final Map<String, Long> grantEpochs = new LinkedHashMap<>();
     private FleetOutbox outbox;
     private long lastOutboxCheckMs;
@@ -815,7 +813,7 @@ public final class FleetClient {
         String known = activeGrant != null ? activeGrant.projectHash : knownProjectHash();
         if (known != null) body.addProperty("knownProjectHash", known);
         String id = outbox().add(serverKey, FleetWire.CHUNK_REPORT, body, now);
-        rememberReported(chunkKey, epoch);
+        recentReported.reported(jobId, chunkKey, epoch, id);
         if (serverConnected) {
             if (send(FleetWire.CHUNK_REPORT, body)) {
                 outbox().markSent(id, now); // first resend after the normal backoff, not on the next tick
@@ -836,11 +834,6 @@ public final class FleetClient {
                 lastClaimRequestMs = 0L; // claim the next chunk at once
             }
         }
-    }
-
-    private void rememberReported(String chunkKey, long epoch) {
-        recentReported.addLast(chunkKey + "#" + epoch);
-        while (recentReported.size() > RECENT_REPORTS) recentReported.removeFirst();
     }
 
     // ------------------------------------------------------------------ Coordinated 1-Player Sleep API
@@ -1174,6 +1167,7 @@ public final class FleetClient {
             case FleetWire.REPORT_ACK -> {
                 String msgId = body.has("msgId") ? body.get("msgId").getAsString() : "";
                 outbox().ack(msgId);
+                recentReported.acked(msgId);
                 boolean accepted = !body.has("accepted") || body.get("accepted").getAsBoolean();
                 if (!accepted) {
                     refusedReports++;
@@ -1304,7 +1298,7 @@ public final class FleetClient {
             if (activeGrant == null) serverSaidIdle = true;
             return;
         }
-        if (recentReported.contains(grant.chunkKey + "#" + grant.leaseEpoch)) {
+        if (recentReported.isLateCopy(grant.jobId, grant.chunkKey, grant.leaseEpoch)) {
             LOG.debug("[Fleet] Ignoring a late copy of the lease for {} (already reported)", grant.chunkKey);
             return;
         }
