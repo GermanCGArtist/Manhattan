@@ -27,6 +27,9 @@ Everything a script does can also be done by hand with chat commands. Any of the
 | `/queue clear` | empties the script |
 | `/queue stall` | shows the stall limit |
 | `/queue stall <minutes>` / `/queue stall off` | a task without progress for this long is skipped (default 30; same as `stall()`) |
+| `/queue baseload` | says whether the base is kept loaded and how many chunks it covers |
+| `/queue baseload on` / `off` | keep the base (beds, chests, base areas) force-loaded while a job or script runs (default on; needs /forceload on a server) |
+| `/queue baseload radius <0-8>` / `max <n>` | chunks of padding around each bed/chest (default 1) / most chunks forced (default 64) |
 | `/queue ui` | says which layout J opens |
 | `/queue ui edit` / `monitor` / `close` | switches the workspace layout, or closes it |
 | `/queue capture` | opens the Capture drawer (same as **K**) |

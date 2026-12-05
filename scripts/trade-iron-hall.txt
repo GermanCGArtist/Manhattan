@@ -1,0 +1,77 @@
+// Iron trading in the hall at 1226 88 608 .. 1256 92 643
+// iron blocks (chests at 1241-1242 89 632-634) -> ingots -> villagers -> emerald blocks -> the emerald_return chests
+
+// --- areas
+protect("protect_1", pos(701, 63, 1296), pos(732, 70, 1327))
+area_box("trade_hall", pos(1226, 88, 608), pos(1256, 92, 643))
+area_box("iron_block", pos(1241, 89, 632), pos(1242, 89, 634))
+area_box("emerald_return", pos(1237, 89, 634), pos(1239, 89, 636))
+area_box("workspace_chest", pos(1239, 89, 627), pos(1240, 89, 627))
+
+// --- places
+let hall = "trade_hall"
+let table = pos(1239, 89, 633)
+let food_chest = pos(1242, 89, 636)
+let food_item = "bread"                         // what lies in the food chest
+
+// --- rules: stay in the hall, never break or place anything
+confine(hall)
+set("allowBreak", false)
+set("allowPlace", false)
+
+on food < 14
+  if count("food") == 0 then take_upto(food_chest, food_item, 16) end
+  eat()
+end
+
+let sources = storage("iron_block")
+let dumps = storage("emerald_return")
+if len(sources) == 0 then stop("No chests found in the area 'iron_block'.") end
+if len(dumps) == 0 then stop("No chests found in the area 'emerald_return'.") end
+if len(villagers(hall)) == 0 then stop("No villagers in the area '{hall}'.") end
+print("Trading: {len(sources)} iron chests, {len(dumps)} return chests, {len(villagers(hall))} villagers.")
+
+// every emerald block into the return chests, one after the other until it is all in
+func stash(item)
+  for c in dumps
+    if count(item) == 0 then break end
+    put(c, item)
+  end
+  if count(item) > 0 then print("The return chests are full: {count(item)} {item} stayed in the inventory.") end
+end
+
+loop
+  if all_sold_out(hall, "iron_ingot")
+    compact("emerald", table)
+    stash("emerald_block")
+    print("Every villager is sold out: waiting for a restock.")
+    wait until not all_sold_out(hall, "iron_ingot")
+  end
+
+  // fetch iron blocks only when the ingots run low; leave room for the ingots and the emeralds
+  if count("iron_ingot") < 64
+    let blocks = int(room_for("iron_ingot") / 9 / 2)
+    if blocks > 0 then take_upto(sources, "iron_block", blocks) end
+    craft("iron_ingot", "all")
+  end
+  if count("iron_ingot") < 4 and count("iron_block") == 0 then
+    compact("emerald", table)
+    stash("emerald_block")
+    stop("Out of iron.")
+  end
+
+  let visited = 0
+  for v in villagers(hall, "iron_ingot")
+    if count("iron_ingot") < 4 then break end
+    try
+      trade(v, "iron_ingot")
+    catch err
+      print("Skipped a {v.profession}: {err}")
+    end
+    visited += 1
+  end
+  if visited == 0 then wait 10 end
+
+  compact("emerald", table)
+  stash("emerald_block")
+end

@@ -220,11 +220,13 @@ public final class WorldOverlay {
         String key = areaKey(label);
         if (visible) cfg.overlayHiddenAreas.remove(key);
         else cfg.overlayHiddenAreas.add(key);
+        areasDirty = true;
         Config.save();
     }
 
     public static void resetHidden() {
         if (cfg == null) return;
+        areasDirty = true;
         if (cfg.overlayHiddenAreas != null) cfg.overlayHiddenAreas.clear();
         if (cfg.overlayHiddenPoints != null) cfg.overlayHiddenPoints.clear();
         Config.save();
@@ -282,6 +284,7 @@ public final class WorldOverlay {
         trackedLevel = null;
         trackedDimension = "";
         lastStatuses.clear();
+        areasDirty = true;
     }
 
     private static boolean hasActiveWorkOrPreview() {
@@ -312,37 +315,19 @@ public final class WorldOverlay {
         boolean problemsOnly = cfg.showOverlayProblemsOnly;
         List<PointMarker> allPoints = collectPoints(src);
 
-        List<AreaMarker> visibleAreas = List.of();
-        if (!problemsOnly && (cfg.showOverlaySafeAreas || cfg.showOverlayTaskAreas)) {
-            List<AreaMarker> rawAreas = collectAreas(src, cfg.showOverlaySafeAreas, cfg.showOverlayTaskAreas);
-            List<AreaMarker> filtered = new ArrayList<>(rawAreas.size());
-            for (AreaMarker a : rawAreas) {
-                if (isAreaVisible(a.label())) filtered.add(a);
-            }
-            visibleAreas = mergeAdjacentAreas(filtered);
-        }
-
-        if (allPoints.isEmpty() && visibleAreas.isEmpty()) return;
-
         Vec3 me = mc.player.position();
+        List<StyledArea> styledAreas = (!problemsOnly && (cfg.showOverlaySafeAreas || cfg.showOverlayTaskAreas))
+                ? styledAreasFor(src, me)
+                : List.of();
+
+        if (allPoints.isEmpty() && styledAreas.isEmpty()) return;
+
         String dim = mc.level.dimension().identifier().toString();
         boolean pulse = ((System.currentTimeMillis() / 350L) & 1L) == 0L;
 
-        // Filter areas by distance first, then resolve overlaps only among visible nearby areas
-        List<AreaMarker> nearbyAreas = new ArrayList<>();
-        for (AreaMarker a : visibleAreas) {
-            if (withinAreaDist(me, a, MAX_AREA_DIST)) {
-                nearbyAreas.add(a);
-            }
-        }
-        List<StyledArea> styledAreas = resolveOverlaps(nearbyAreas, src.protectEnabled());
-
         try (var ignored = mc.levelRenderer.collectPerFrameRenderThreadGizmos()) {
             // 1. Safe areas & task/saved areas (wireframe-only by default; overlap-aware)
-            List<Vec3> placedAreaLabels = new ArrayList<>();
-            for (StyledArea sa : styledAreas) {
-                drawArea(sa, src.protectEnabled(), me, placedAreaLabels);
-            }
+            drawAreas(styledAreas, src.protectEnabled(), me);
 
             // 2. Beds & chests (live block verification always runs so transitions notify & reset cooldown)
             for (PointMarker pt : allPoints) {
@@ -368,6 +353,193 @@ public final class WorldOverlay {
                 drawPoint(pt, check, fleetState, distSq, pulse);
             }
         }
+    }
+
+    // ------------------------------------------------------------------ Area render cache
+    //
+    // A Heavymatic can hold thousands of boxes. Collecting, merging and overlap-colouring them is far too much
+    // work for every frame, so the merged list is rebuilt at most once a second (or right away when an area,
+    // a toggle or the set of active jobs changes), and the styled, distance-filtered list only when the player
+    // has moved a few blocks.
+
+    private static final long AREA_REBUILD_MS = 1000L;
+    private static final double RESTYLE_MOVE_SQ = 8.0 * 8.0;
+
+    private static volatile boolean areasDirty = true;
+    private static boolean areaListenerHooked;
+    private static long areasBuiltAt;
+    private static long areasSignature;
+    private static List<AreaMarker> cachedMerged = List.of();
+    private static List<StyledArea> cachedStyled = List.of();
+    private static boolean styledValid;
+    private static double styledAtX, styledAtZ;
+
+    /** Forces the next frame to rebuild the drawn areas (an area, its visibility or a job changed). */
+    public static void markAreasDirty() {
+        areasDirty = true;
+    }
+
+    private static List<StyledArea> styledAreasFor(Sources src, Vec3 me) {
+        if (!areaListenerHooked) {
+            areaListenerHooked = true;
+            Areas.addMetaListener((name, owner) -> areasDirty = true);
+        }
+        Set<String> active = showAllSavedAreas() ? null : activeAreaNames();
+        long sig = areaSignature(src, active);
+        long now = System.currentTimeMillis();
+        if (areasDirty || sig != areasSignature || now - areasBuiltAt >= AREA_REBUILD_MS) {
+            areasDirty = false;
+            areasSignature = sig;
+            areasBuiltAt = now;
+            List<AreaMarker> raw = collectAreas(withSavedAreas(src, active), cfg.showOverlaySafeAreas, cfg.showOverlayTaskAreas);
+            List<AreaMarker> filtered = new ArrayList<>(raw.size());
+            for (AreaMarker a : raw) {
+                if (isAreaVisible(a.label())) filtered.add(a);
+            }
+            List<AreaMarker> merged = mergeAdjacentAreas(filtered);
+            if (!merged.equals(cachedMerged)) {
+                cachedMerged = merged;
+                styledValid = false;
+            }
+        }
+        double mx = me.x - styledAtX, mz = me.z - styledAtZ;
+        if (!styledValid || mx * mx + mz * mz >= RESTYLE_MOVE_SQ) {
+            styledValid = true;
+            styledAtX = me.x;
+            styledAtZ = me.z;
+            // Filter by distance first (with the re-style margin), then resolve overlaps among nearby areas only
+            List<AreaMarker> nearby = new ArrayList<>();
+            for (AreaMarker a : cachedMerged) {
+                if (withinAreaDist(me, a, MAX_AREA_DIST + 8.0)) nearby.add(a);
+            }
+            cachedStyled = resolveOverlaps(nearby, src.protectEnabled());
+        }
+        return cachedStyled;
+    }
+
+    /** Everything that changes which areas are drawn and is cheap to check every frame. */
+    private static long areaSignature(Sources src, Set<String> active) {
+        long h = 17;
+        h = h * 31 + (cfg.showOverlaySafeAreas ? 1 : 0);
+        h = h * 31 + (cfg.showOverlayTaskAreas ? 1 : 0);
+        h = h * 31 + (src.protectEnabled() ? 1 : 0);
+        h = h * 31 + (active == null ? -1 : active.hashCode());
+        h = h * 31 + System.identityHashCode(src.runningProject());
+        h = h * 31 + System.identityHashCode(src.activeProject());
+        h = h * 31 + System.identityHashCode(src.fleetProject());
+        h = h * 31 + System.identityHashCode(src.savedAreas());
+        h = h * 31 + (src.savedAreas() == null ? 0 : src.savedAreas().size());
+        h = h * 31 + (src.protectedZones() == null ? 0 : src.protectedZones().size());
+        h = h * 31 + java.util.Arrays.hashCode(src.pendingProtectCorner1());
+        h = h * 31 + java.util.Arrays.hashCode(src.pendingProtectCorner2());
+        return h;
+    }
+
+    /** While picking or capturing areas every saved area is shown, so they can be seen and edited. */
+    private static boolean showAllSavedAreas() {
+        if (cfg != null && cfg.overlayAllSavedAreas) return true;
+        try {
+            return Capture.aiming || QueueMod.picking || Shell.drawer == Shell.Drawer.CAPTURE;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** {@code src} with only the saved areas whose (lower-case) name is in {@code active}; null keeps all. */
+    static Sources withSavedAreas(Sources src, Set<String> active) {
+        if (active == null || src.savedAreas() == null || src.savedAreas().isEmpty()) return src;
+        Map<String, List<int[]>> kept = new LinkedHashMap<>();
+        for (var e : src.savedAreas().entrySet()) {
+            if (e.getKey() != null && active.contains(e.getKey().toLowerCase(Locale.ROOT))) kept.put(e.getKey(), e.getValue());
+        }
+        return new Sources(src.runningProject(), src.activeProject(), src.fleetProject(), src.fleetAssignedBed(),
+                src.fleetBots(), src.survivalBed(), src.survivalSupply(), src.survivalExtraSupplies(),
+                src.survivalReturnChest(), src.loadChestPos(), src.savedChests(), src.protectedZones(),
+                src.protectEnabled(), src.pendingProtectCorner1(), src.pendingProtectCorner2(), kept,
+                src.savedAreaRoles());
+    }
+
+    private static final java.util.regex.Pattern QUOTED = java.util.regex.Pattern.compile("\"([^\"\\r\\n]+)\"");
+
+    /**
+     * Lower-case names of the saved areas that work in progress uses: tasks of the running local queue that are
+     * not done yet, the running script, this bot's fleet grant, and fleet jobs that bots are working on now.
+     * Saved areas (Heavymatics) of jobs that wait, are paused or finished are not drawn.
+     */
+    static Set<String> activeAreaNames() {
+        Set<String> names = new java.util.HashSet<>();
+        GameProjectRuntime rt = null;
+        try {
+            rt = GameProjectRuntime.instance();
+            if (rt != null && rt.running()) {
+                dev.manhattan.project.TaskQueue q = rt.scheduler().queue();
+                if (q != null) {
+                    for (dev.manhattan.project.ProjectTask t : q.tasks()) {
+                        if (t == null || !t.enabled) continue;
+                        var st = q.stateOf(t.id);
+                        if (st == dev.manhattan.project.TaskQueue.TaskLedger.State.DONE) continue;
+                        addTaskNames(names, t);
+                    }
+                    addProjectAreaKeys(names, q.project());
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (QueueMod.runner != null && QueueMod.runner.running()) {
+                for (String line : QueueMod.runner.scriptLines()) addQuoted(names, line);
+                if (cfg != null && cfg.areas != null) {
+                    for (String n : cfg.areas.keySet()) {
+                        if (Areas.inUse(n)) names.add(n.toLowerCase(Locale.ROOT));
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            FleetClient fc = FleetClient.instance();
+            if (fc != null && fc.isConnected()) {
+                if (fc.activeGrant() != null && !fc.activeGrant().idle) addProjectNames(names, fc.lastFleetProject());
+                FleetProtocol.FleetSnapshot snap = fc.snapshot();
+                if (snap != null && snap.jobs != null && rt != null) {
+                    for (FleetProtocol.JobSummary j : snap.jobs) {
+                        if (j == null || !"ACTIVE".equalsIgnoreCase(j.status)) continue;
+                        if (j.activeWorkers == null || j.activeWorkers.isEmpty()) continue;
+                        addProjectNames(names, rt.loadProjectCached(j.projectId));
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return names;
+    }
+
+    private static void addProjectNames(Set<String> names, Project p) {
+        if (p == null) return;
+        if (p.tasks != null) {
+            for (dev.manhattan.project.ProjectTask t : p.tasks) {
+                if (t != null && t.enabled) addTaskNames(names, t);
+            }
+        }
+        addProjectAreaKeys(names, p);
+    }
+
+    private static void addProjectAreaKeys(Set<String> names, Project p) {
+        if (p == null || p.places == null || p.places.areas == null) return;
+        for (String k : p.places.areas.keySet()) {
+            if (k != null) names.add(k.toLowerCase(Locale.ROOT));
+        }
+    }
+
+    private static void addTaskNames(Set<String> names, dev.manhattan.project.ProjectTask t) {
+        if (t.areaName != null && !t.areaName.isBlank()) names.add(t.areaName.trim().toLowerCase(Locale.ROOT));
+        if (t.inlineScript != null) addQuoted(names, t.inlineScript);
+    }
+
+    private static void addQuoted(Set<String> names, String text) {
+        if (text == null || text.indexOf('"') < 0) return;
+        var m = QUOTED.matcher(text);
+        while (m.find()) names.add(m.group(1).trim().toLowerCase(Locale.ROOT));
     }
 
     private static void syncWorld(Minecraft mc) {
@@ -515,51 +687,192 @@ public final class WorldOverlay {
      */
     public static List<AreaMarker> mergeAdjacentAreas(List<AreaMarker> input) {
         if (input == null || input.size() <= 1) return input == null ? List.of() : new ArrayList<>(input);
-        List<AreaMarker> list = new ArrayList<>(input);
-        boolean changed = true;
-        while (changed) {
-            changed = false;
-            outer:
-            for (int i = 0; i < list.size(); i++) {
-                AreaMarker a = list.get(i);
-                for (int j = i + 1; j < list.size(); j++) {
-                    AreaMarker b = list.get(j);
-                    if (a.safe() != b.safe() || !a.label().equalsIgnoreCase(b.label())) continue;
-                    AreaMarker merged = tryMergeSameArea(a, b);
-                    if (merged != null) {
-                        list.set(i, merged);
-                        list.remove(j);
-                        changed = true;
-                        break outer;
+        // Boxes only merge within one area, so work area by area (in order of first appearance)
+        Map<String, List<AreaMarker>> groups = new LinkedHashMap<>();
+        for (AreaMarker a : input) {
+            if (a == null) continue;
+            groups.computeIfAbsent((a.safe() ? "s:" : "t:") + a.label().toLowerCase(Locale.ROOT), k -> new ArrayList<>()).add(a);
+        }
+        List<AreaMarker> out = new ArrayList<>(input.size());
+        for (List<AreaMarker> g : groups.values()) out.addAll(mergeGroup(g));
+        return out;
+    }
+
+    /**
+     * Merges the boxes of one area: drops boxes inside another, then joins boxes that touch or overlap along one
+     * axis with the same extent on the other two, until nothing changes. Sort-and-sweep per axis and a grid for
+     * the containment test keep it near n log n, so a Heavymatic of thousands of boxes merges in milliseconds.
+     */
+    private static List<AreaMarker> mergeGroup(List<AreaMarker> group) {
+        List<AreaMarker> cur = dropContained(group);
+        for (int round = 0; round < 16 && cur.size() > 1; round++) {
+            int before = cur.size();
+            cur = sweepMerge(cur, 0);
+            cur = sweepMerge(cur, 2);
+            cur = sweepMerge(cur, 1);
+            cur = dropContained(cur);
+            if (cur.size() == before) break;
+        }
+        return cur;
+    }
+
+    private static int lo(AreaMarker a, int axis) {
+        return axis == 0 ? a.x1() : axis == 1 ? a.y1() : a.z1();
+    }
+
+    private static int hi(AreaMarker a, int axis) {
+        return axis == 0 ? a.x2() : axis == 1 ? a.y2() : a.z2();
+    }
+
+    /** Joins boxes with identical extents on the other two axes that touch or overlap along {@code axis}. */
+    private static List<AreaMarker> sweepMerge(List<AreaMarker> list, int axis) {
+        if (list.size() <= 1) return list;
+        Map<List<Integer>, List<AreaMarker>> rows = new LinkedHashMap<>();
+        for (AreaMarker a : list) {
+            List<Integer> key = switch (axis) {
+                case 0 -> List.of(a.y1(), a.y2(), a.z1(), a.z2());
+                case 1 -> List.of(a.x1(), a.x2(), a.z1(), a.z2());
+                default -> List.of(a.x1(), a.x2(), a.y1(), a.y2());
+            };
+            rows.computeIfAbsent(key, k -> new ArrayList<>()).add(a);
+        }
+        if (rows.size() == list.size()) return list;
+        List<AreaMarker> out = new ArrayList<>(list.size());
+        for (List<AreaMarker> row : rows.values()) {
+            if (row.size() == 1) {
+                out.add(row.get(0));
+                continue;
+            }
+            row.sort((p, q) -> Integer.compare(lo(p, axis), lo(q, axis)));
+            AreaMarker first = row.get(0);
+            int runLo = lo(first, axis), runHi = hi(first, axis);
+            for (int i = 1; i <= row.size(); i++) {
+                AreaMarker next = i < row.size() ? row.get(i) : null;
+                if (next != null && lo(next, axis) <= runHi + 1) {
+                    runHi = Math.max(runHi, hi(next, axis));
+                    continue;
+                }
+                out.add(withAxis(first, axis, runLo, runHi));
+                if (next != null) {
+                    first = next;
+                    runLo = lo(next, axis);
+                    runHi = hi(next, axis);
+                }
+            }
+        }
+        return out;
+    }
+
+    private static AreaMarker withAxis(AreaMarker a, int axis, int lo, int hi) {
+        if (lo(a, axis) == lo && hi(a, axis) == hi) return a;
+        return switch (axis) {
+            case 0 -> new AreaMarker(lo, a.y1(), a.z1(), hi, a.y2(), a.z2(), a.label(), a.safe(), a.role());
+            case 1 -> new AreaMarker(a.x1(), lo, a.z1(), a.x2(), hi, a.z2(), a.label(), a.safe(), a.role());
+            default -> new AreaMarker(a.x1(), a.y1(), lo, a.x2(), a.y2(), hi, a.label(), a.safe(), a.role());
+        };
+    }
+
+    /** Drops every box that lies inside another box of the list (of two equal boxes the first stays). */
+    private static List<AreaMarker> dropContained(List<AreaMarker> list) {
+        int n = list.size();
+        if (n <= 1) return list;
+        BoxIndex index = new BoxIndex(list);
+        boolean[] gone = new boolean[n];
+        int removed = 0;
+        for (int i = 0; i < n; i++) {
+            AreaMarker b = list.get(i);
+            for (int j : index.candidates(i)) {
+                if (j == i || gone[j]) continue;
+                AreaMarker a = list.get(j);
+                if (a.contains(b) && (!b.contains(a) || j < i)) {
+                    gone[i] = true;
+                    removed++;
+                    break;
+                }
+            }
+        }
+        if (removed == 0) return list;
+        List<AreaMarker> out = new ArrayList<>(n - removed);
+        for (int i = 0; i < n; i++) if (!gone[i]) out.add(list.get(i));
+        return out;
+    }
+
+    /**
+     * XZ grid over a list of boxes (16-block cells), so "which boxes can touch this one" is a few cell lookups
+     * instead of a scan of every box. Boxes that span very many cells are kept apart and always returned.
+     */
+    static final class BoxIndex {
+        private static final int CELL_SHIFT = 4;
+        private static final int MAX_CELLS = 256;
+        private final List<AreaMarker> boxes;
+        private final Map<Long, List<Integer>> cells = new java.util.HashMap<>();
+        private final List<Integer> big = new ArrayList<>();
+        private final boolean[] isBig;
+        private final int[] stamp;
+        private int stampNo;
+
+        BoxIndex(List<AreaMarker> boxes) {
+            this.boxes = boxes;
+            int n = boxes.size();
+            this.isBig = new boolean[n];
+            this.stamp = new int[n];
+            for (int i = 0; i < n; i++) {
+                AreaMarker a = boxes.get(i);
+                int cx1 = a.x1() >> CELL_SHIFT, cx2 = a.x2() >> CELL_SHIFT;
+                int cz1 = a.z1() >> CELL_SHIFT, cz2 = a.z2() >> CELL_SHIFT;
+                if ((long) (cx2 - cx1 + 1) * (cz2 - cz1 + 1) > MAX_CELLS) {
+                    isBig[i] = true;
+                    big.add(i);
+                    continue;
+                }
+                for (int cx = cx1; cx <= cx2; cx++) {
+                    for (int cz = cz1; cz <= cz2; cz++) {
+                        cells.computeIfAbsent(key(cx, cz), k -> new ArrayList<>(4)).add(i);
                     }
                 }
             }
         }
-        return list;
-    }
 
-    private static AreaMarker tryMergeSameArea(AreaMarker a, AreaMarker b) {
-        if (a.contains(b)) return a;
-        if (b.contains(a)) return b;
-        // Touching or overlapping along X with identical Y & Z
-        if (a.y1() == b.y1() && a.y2() == b.y2() && a.z1() == b.z1() && a.z2() == b.z2()
-                && a.x1() <= b.x2() + 1 && b.x1() <= a.x2() + 1) {
-            return new AreaMarker(Math.min(a.x1(), b.x1()), a.y1(), a.z1(),
-                    Math.max(a.x2(), b.x2()), a.y2(), a.z2(), a.label(), a.safe(), a.role());
+        private static long key(int cx, int cz) {
+            return ((long) cx << 32) ^ (cz & 0xFFFFFFFFL);
         }
-        // Touching or overlapping along Z with identical X & Y
-        if (a.x1() == b.x1() && a.x2() == b.x2() && a.y1() == b.y1() && a.y2() == b.y2()
-                && a.z1() <= b.z2() + 1 && b.z1() <= a.z2() + 1) {
-            return new AreaMarker(a.x1(), a.y1(), Math.min(a.z1(), b.z1()),
-                    a.x2(), a.y2(), Math.max(a.z2(), b.z2()), a.label(), a.safe(), a.role());
+
+        /** Indices of boxes that may overlap, touch or contain box {@code i} (may include {@code i}). */
+        List<Integer> candidates(int i) {
+            List<Integer> out = new ArrayList<>();
+            if (isBig[i]) {
+                // A big box can meet anything; still cheap since only a few boxes are big
+                for (int j = 0; j < boxes.size(); j++) out.add(j);
+                return out;
+            }
+            if (++stampNo == 0) {
+                java.util.Arrays.fill(stamp, 0);
+                stampNo = 1;
+            }
+            AreaMarker a = boxes.get(i);
+            // One cell of margin so boxes touching across a cell border are found too
+            int cx1 = (a.x1() - 1) >> CELL_SHIFT, cx2 = (a.x2() + 1) >> CELL_SHIFT;
+            int cz1 = (a.z1() - 1) >> CELL_SHIFT, cz2 = (a.z2() + 1) >> CELL_SHIFT;
+            for (int cx = cx1; cx <= cx2; cx++) {
+                for (int cz = cz1; cz <= cz2; cz++) {
+                    List<Integer> c = cells.get(key(cx, cz));
+                    if (c == null) continue;
+                    for (int j : c) {
+                        if (stamp[j] != stampNo) {
+                            stamp[j] = stampNo;
+                            out.add(j);
+                        }
+                    }
+                }
+            }
+            for (int j : big) {
+                if (stamp[j] != stampNo) {
+                    stamp[j] = stampNo;
+                    out.add(j);
+                }
+            }
+            return out;
         }
-        // Touching or overlapping along Y with identical X & Z
-        if (a.x1() == b.x1() && a.x2() == b.x2() && a.z1() == b.z1() && a.z2() == b.z2()
-                && a.y1() <= b.y2() + 1 && b.y1() <= a.y2() + 1) {
-            return new AreaMarker(a.x1(), Math.min(a.y1(), b.y1()), a.z1(),
-                    a.x2(), Math.max(a.y2(), b.y2()), a.z2(), a.label(), a.safe(), a.role());
-        }
-        return null;
     }
 
     /**
@@ -571,13 +884,17 @@ public final class WorldOverlay {
         int n = areas.size();
         int[] layers = new int[n];
         boolean[] hasOverlap = new boolean[n];
+        BoxIndex index = new BoxIndex(areas);
 
         for (int i = 0; i < n; i++) {
             AreaMarker a = areas.get(i);
-            Set<Integer> used = new LinkedHashSet<>();
-            for (int j = 0; j < n; j++) {
+            Set<Integer> used = new java.util.HashSet<>();
+            for (int j : index.candidates(i)) {
                 if (i == j) continue;
-                if (a.overlaps(areas.get(j))) {
+                AreaMarker b = areas.get(j);
+                // Boxes of the same area keep its one colour; only different areas count as overlapping
+                if (a.safe() == b.safe() && a.label().equalsIgnoreCase(b.label())) continue;
+                if (a.overlaps(b)) {
                     hasOverlap[i] = true;
                     if (j < i) used.add(layers[j]);
                 }
@@ -670,7 +987,42 @@ public final class WorldOverlay {
         }
     }
 
-    private static void drawArea(StyledArea sa, boolean protectEnabled, Vec3 me, List<Vec3> placedLabels) {
+    /**
+     * Draws every box as a wireframe, but only one label per area: on its box nearest to the player. A Heavymatic
+     * of hundreds of boxes used to put the same text over every box, and text is the costly part to draw.
+     */
+    private static void drawAreas(List<StyledArea> styled, boolean protectEnabled, Vec3 me) {
+        if (styled.isEmpty()) return;
+        boolean labels = cfg != null && cfg.showOverlayLabels;
+        double labelDistSq = (MAX_LABEL_DIST * 1.5) * (MAX_LABEL_DIST * 1.5);
+        Map<String, StyledArea> labelBox = labels ? new LinkedHashMap<>() : null;
+        Map<String, Double> labelDist = labels ? new java.util.HashMap<>() : null;
+        // Areas in the cache may be up to the re-style margin further away than the draw distance
+        double maxDist = MAX_AREA_DIST;
+
+        for (StyledArea sa : styled) {
+            AreaMarker area = sa.area();
+            if (!withinAreaDist(me, area, maxDist)) continue;
+            drawAreaBox(sa);
+            if (labels) {
+                double dSq = horizontalDistSq(me, area);
+                if (dSq <= labelDistSq) {
+                    String key = (area.safe() ? "s:" : "t:") + areaKey(area.label());
+                    Double best = labelDist.get(key);
+                    if (best == null || dSq < best) {
+                        labelDist.put(key, dSq);
+                        labelBox.put(key, sa);
+                    }
+                }
+            }
+        }
+        if (labels && !labelBox.isEmpty()) {
+            List<Vec3> placed = new ArrayList<>();
+            for (StyledArea sa : labelBox.values()) drawAreaLabel(sa, protectEnabled, me, placed);
+        }
+    }
+
+    private static void drawAreaBox(StyledArea sa) {
         AreaMarker area = sa.area();
         AABB box = new AABB(area.x1(), area.y1(), area.z1(), area.x2() + 1, area.y2() + 1, area.z2() + 1)
                 .inflate(sa.inflate());
@@ -684,34 +1036,40 @@ public final class WorldOverlay {
                 ? GizmoStyle.strokeAndFill(stroke, width, withAlpha(stroke, 0x0A))
                 : GizmoStyle.stroke(stroke, width);
         Gizmos.cuboid(box, style);
+    }
 
-        if (cfg != null && cfg.showOverlayLabels) {
-            double cx = (area.x1() + area.x2() + 1) / 2.0;
-            double cz = (area.z1() + area.z2() + 1) / 2.0;
-            double dx = cx - me.x, dz = cz - me.z;
-            if (dx * dx + dz * dz <= (MAX_LABEL_DIST * 1.5) * (MAX_LABEL_DIST * 1.5)) {
-                double labelY = Math.min(area.y2() + 1.35, Math.max(area.y1() + 1.35, me.y + 2.5));
-                // Stack vertically if another area label is already near this position
-                for (Vec3 prev : placedLabels) {
-                    double ldx = prev.x - cx, ldz = prev.z - cz;
-                    if (ldx * ldx + ldz * ldz < 16.0 && Math.abs(prev.y - labelY) < 0.65) {
-                        labelY = prev.y + 0.65;
-                    }
-                }
-                Vec3 pos = new Vec3(cx, labelY, cz);
-                placedLabels.add(pos);
-
-                String text = area.safe()
-                        ? (protectEnabled ? "SAFE: " : "SAFE (off): ") + area.label()
-                        : area.label() + (area.role() == null || area.role().isBlank() || "custom".equalsIgnoreCase(area.role())
-                            ? "" : " [" + area.role() + "]");
-                Gizmos.billboardText(
-                        text,
-                        pos,
-                        TextGizmo.Style.forColorAndCentered(stroke).withScale(0.30f)
-                ).setAlwaysOnTop();
+    private static void drawAreaLabel(StyledArea sa, boolean protectEnabled, Vec3 me, List<Vec3> placedLabels) {
+        AreaMarker area = sa.area();
+        int stroke = sa.color();
+        // Over the point of the box nearest to the player, so a long chain of boxes is labelled where you stand
+        double cx = Math.max(area.x1() + 0.5, Math.min(area.x2() + 0.5, me.x));
+        double cz = Math.max(area.z1() + 0.5, Math.min(area.z2() + 0.5, me.z));
+        double labelY = Math.min(area.y2() + 1.35, Math.max(area.y1() + 1.35, me.y + 2.5));
+        // Stack vertically if another area label is already near this position
+        for (Vec3 prev : placedLabels) {
+            double ldx = prev.x - cx, ldz = prev.z - cz;
+            if (ldx * ldx + ldz * ldz < 16.0 && Math.abs(prev.y - labelY) < 0.65) {
+                labelY = prev.y + 0.65;
             }
         }
+        Vec3 pos = new Vec3(cx, labelY, cz);
+        placedLabels.add(pos);
+
+        String text = area.safe()
+                ? (protectEnabled ? "SAFE: " : "SAFE (off): ") + area.label()
+                : area.label() + (area.role() == null || area.role().isBlank() || "custom".equalsIgnoreCase(area.role())
+                    ? "" : " [" + area.role() + "]");
+        Gizmos.billboardText(
+                text,
+                pos,
+                TextGizmo.Style.forColorAndCentered(stroke).withScale(0.30f)
+        ).setAlwaysOnTop();
+    }
+
+    private static double horizontalDistSq(Vec3 me, AreaMarker a) {
+        double dx = Math.max(0.0, Math.max(a.x1() - me.x, me.x - (a.x2() + 1)));
+        double dz = Math.max(0.0, Math.max(a.z1() - me.z, me.z - (a.z2() + 1)));
+        return dx * dx + dz * dz;
     }
 
     static String formatPointLabel(PointMarker pt, CheckResult check, String fleetState) {

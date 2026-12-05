@@ -952,6 +952,17 @@ final class ProjectPanel {
         ov.set(Config.cfg.showOverlayThroughWalls);
         if (ImGui.checkbox("Through Walls##ovXray", ov)) { Config.cfg.showOverlayThroughWalls = ov.get(); Config.save(); }
 
+        ov.set(Config.cfg.overlayAllSavedAreas);
+        if (ImGui.checkbox("All Saved Areas##ovAllSaved", ov)) {
+            Config.cfg.overlayAllSavedAreas = ov.get();
+            Config.save();
+            WorldOverlay.markAreasDirty();
+        }
+        if (ImGui.isItemHovered()) {
+            ImGui.setTooltip("Off = a saved area (e.g. a Heavymatic) shows only while a running job or script uses it,"
+                    + " or while you capture areas. On = every saved area, always (slow with large Heavymatics).");
+        }
+
         renderOverlayElementsSection("proj", s);
 
         ImGui.separator();

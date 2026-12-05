@@ -60,6 +60,8 @@ final class Config {
     boolean showOverlayLabels = true;
     boolean showOverlayThroughWalls = true;
     boolean showOverlayProblemsOnly = false;
+    /** Off: a saved area (e.g. a Heavymatic) is drawn only while an active job or the running script uses it. */
+    boolean overlayAllSavedAreas = false;
     java.util.Set<String> overlayHiddenAreas = new java.util.LinkedHashSet<>();
     java.util.Set<String> overlayHiddenPoints = new java.util.LinkedHashSet<>();
     boolean captureRapid = false;
@@ -85,6 +87,16 @@ final class Config {
     public int chunkSizeY = 16;
     /** Boxes further apart than this many blocks (in any direction) are separate regions, each dug on its own. -1 = off. */
     public int chunkGap = 8;
+
+    /**
+     * While a job or script runs, keep the chunks of the base (beds, chests, supply/dump/return areas) force-loaded,
+     * so hoppers and furnaces there keep working while the bot is away. On a server this needs /forceload (operator).
+     */
+    public boolean keepBaseLoaded = true;
+    /** Chunks of padding around every bed, chest and base area (hoppers and farms next to the chests). */
+    public int baseLoadRadius = 1;
+    /** Never force more than this many chunks. */
+    public int baseLoadMaxChunks = 64;
 
     /** clear_area puts wall torches up in a tunnel it digs, wherever the floor gets dark enough for monsters. */
     public boolean tunnelTorches = true;

@@ -2,6 +2,30 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## 2.33.0 – respawn at the job's bed, the base stays loaded, faster overlay (2026-12-05)
+- New: a fleet bot that takes a job first walks to its assigned bed and clicks it, so a death respawns it at the
+  job's camp instead of at an old base or the world spawn. Works in daylight (the server sets the respawn point
+  before it checks the time); at night the bot wakes itself again. Once per bed and server; a bed it cannot use
+  is tried again after 10 min and never holds up or fails the job. `/survival spawn on|off` (on by default),
+  `/survival spawn now`. Tested in game (in-game test spawn_at_bed: day, already set, night).
+- New: while a job or script runs, the chunks of the base (every bed and chest, the supply, return, dump, scaffold
+  and material areas, plus 1 chunk around them) are kept force-loaded, so hoppers, furnaces and farms there keep
+  working while the bot is far away. They are released 30 s after the task ends. In singleplayer (and on a LAN
+  host) this needs no cheats; on a server the bot sends `/forceload` and so has to be operator. Only chunks this
+  bot forced are released; chunks you forced yourself stay. Chunks left forced by a crash are released the next time
+  the bot joins that world without a running task. `/queue baseload [on|off|radius <n>|max <n>]`, on by default.
+- Fixed: the world overlay redid all its area work every frame: collecting every box, merging them (which got
+  very slow with many boxes) and checking every pair of boxes for overlaps. A Heavymatic with hundreds or
+  thousands of boxes cost a lot of frame time. The merged boxes are now kept and rebuilt at most once a second (at
+  once when an area or a setting changes). Boxes near you are picked again only after you move 8 blocks. The
+  merge and overlap checks use a grid instead of comparing every pair, so 7000 boxes take milliseconds.
+- An area's name now shows once, over its box nearest to you. Before, every box of a Heavymatic carried its own
+  copy of the name. Overlapping boxes of the same area keep one colour.
+- Changed: a saved area (for example a Heavymatic) is drawn only while something uses it: a task of the running
+  queue that is not done yet, the running script, this bot's fleet work, or a fleet job that bots are working on
+  now. Waiting, paused and finished jobs no longer draw theirs. While you capture or pick areas, all of them show.
+  To always show every saved area, use **All Saved Areas** in the overlay settings or `/queue overlay allareas on`.
+
 ## 2.31.0 – clear a bot's errors from the Editor (2026-12-05)
 Needs manhattan-fleet-server 0.7.0+.
 - New: a bot's row in the Fleet panel has **Clear errors** while it is halted, shows an alert or is cooling down. It

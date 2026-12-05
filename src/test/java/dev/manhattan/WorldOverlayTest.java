@@ -24,6 +24,9 @@ public final class WorldOverlayTest {
         testOverlapResolutionDistinctLayers();
         testPerElementVisibility();
         testMultiBedAndStorageAreasOverlay();
+        testLargeHeavymaticMergesFast();
+        testSameAreaBoxesKeepOneColour();
+        testOnlyActiveSavedAreas();
         System.out.println("WorldOverlayTest: ALL " + passed + " tests passed.");
     }
 
@@ -222,6 +225,58 @@ public final class WorldOverlayTest {
         assertEquals(4, pts.size(), "2 beds + 2 return chests");
         List<WorldOverlay.AreaMarker> areas = WorldOverlay.collectAreas(src, true, true);
         assertEquals(4, areas.size(), "1 supply area + 2 build supply areas + 1 scaffolding area");
+        passed++;
+    }
+
+    private static void testLargeHeavymaticMergesFast() {
+        // 4000 one-block-thick slices of a canal along X, plus a box inside it and a second area beside it
+        List<WorldOverlay.AreaMarker> boxes = new java.util.ArrayList<>();
+        for (int x = 0; x < 4000; x++) boxes.add(new WorldOverlay.AreaMarker(x, 60, 0, x, 64, 6, "canal", false, "dig"));
+        boxes.add(new WorldOverlay.AreaMarker(100, 61, 1, 110, 62, 2, "canal", false, "dig"));
+        // A staircase of 3000 distinct boxes that cannot merge (different Y each), to exercise the grid
+        for (int i = 0; i < 3000; i++) boxes.add(new WorldOverlay.AreaMarker(i * 2, 70 + (i % 50), 20, i * 2, 70 + (i % 50), 20, "steps", false, "build"));
+        long t0 = System.nanoTime();
+        List<WorldOverlay.AreaMarker> merged = WorldOverlay.mergeAdjacentAreas(boxes);
+        long ms = (System.nanoTime() - t0) / 1_000_000L;
+        assertEquals(3001, merged.size(), "Canal collapses to one box; 3000 separate steps stay");
+        WorldOverlay.AreaMarker canal = merged.get(0);
+        assertTrue(canal.x1() == 0 && canal.x2() == 3999 && canal.label().equals("canal"), "Canal spans 0..3999");
+        assertTrue(ms < 2000, "Merging 7000 boxes takes " + ms + " ms");
+
+        long t1 = System.nanoTime();
+        List<WorldOverlay.StyledArea> styled = WorldOverlay.resolveOverlaps(merged, true);
+        long ms2 = (System.nanoTime() - t1) / 1_000_000L;
+        assertEquals(3001, styled.size(), "All styled");
+        assertTrue(ms2 < 2000, "Overlap resolution of 3001 boxes takes " + ms2 + " ms");
+        passed++;
+    }
+
+    private static void testSameAreaBoxesKeepOneColour() {
+        // Two overlapping boxes of one Heavymatic that cannot merge (different shapes)
+        WorldOverlay.AreaMarker a = new WorldOverlay.AreaMarker(0, 60, 0, 10, 70, 10, "hall", false, "build");
+        WorldOverlay.AreaMarker b = new WorldOverlay.AreaMarker(5, 65, 5, 20, 75, 8, "hall", false, "build");
+        List<WorldOverlay.StyledArea> styled = WorldOverlay.resolveOverlaps(List.of(a, b), true);
+        assertTrue(!styled.get(0).overlapping() && !styled.get(1).overlapping(), "Same area is not an overlap");
+        assertEquals(styled.get(0).color(), styled.get(1).color(), "Same area, same colour");
+        passed++;
+    }
+
+    private static void testOnlyActiveSavedAreas() {
+        Map<String, List<int[]>> saved = new LinkedHashMap<>();
+        saved.put("Canal", List.of(new int[]{0, 60, 0, 10, 64, 4}));
+        saved.put("idle_heavymatic", List.of(new int[]{50, 60, 0, 60, 64, 4}));
+        WorldOverlay.Sources src = new WorldOverlay.Sources(
+                null, null, null, null, List.of(),
+                null, null, List.of(), null, null,
+                Map.of(), List.of(), true, null, null,
+                saved, Map.of("Canal", "dig", "idle_heavymatic", "dig")
+        );
+        List<WorldOverlay.AreaMarker> active = WorldOverlay.collectAreas(
+                WorldOverlay.withSavedAreas(src, java.util.Set.of("canal")), true, true);
+        assertEquals(1, active.size(), "Only the area an active job uses");
+        assertEquals("Canal", active.get(0).label(), "Name match ignores case");
+        List<WorldOverlay.AreaMarker> all = WorldOverlay.collectAreas(WorldOverlay.withSavedAreas(src, null), true, true);
+        assertEquals(2, all.size(), "null = show all saved areas");
         passed++;
     }
 

@@ -1,0 +1,4 @@
+// base_load: a script that just waits; the saved chest "bltest" far away counts as part of the base
+print("TEST baseload running")
+wait 25
+print("TEST baseload done")

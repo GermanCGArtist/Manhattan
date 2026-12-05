@@ -198,6 +198,34 @@ public class QueueMod implements ClientModInitializer {
                                     Config.save();
                                     return 1;
                                 })))
+                        .then(ClientCommands.literal("baseload")
+                                .executes(ctx -> { BaseChunkLoader.status().forEach(Util::msg); return 1; })
+                                .then(ClientCommands.literal("on").executes(ctx -> {
+                                    cfg.keepBaseLoaded = true;
+                                    Config.save();
+                                    Util.msg("The base is kept loaded while a job or script runs.");
+                                    return 1;
+                                }))
+                                .then(ClientCommands.literal("off").executes(ctx -> {
+                                    cfg.keepBaseLoaded = false;
+                                    Config.save();
+                                    Util.msg("Base chunk loading off; chunks this bot forced are released.");
+                                    return 1;
+                                }))
+                                .then(ClientCommands.literal("radius")
+                                        .then(ClientCommands.argument("chunks", IntegerArgumentType.integer(0, 8)).executes(ctx -> {
+                                            cfg.baseLoadRadius = IntegerArgumentType.getInteger(ctx, "chunks");
+                                            Config.save();
+                                            Util.msg("Base chunk loading pads every bed, chest and base area by " + cfg.baseLoadRadius + " chunk(s).");
+                                            return 1;
+                                        })))
+                                .then(ClientCommands.literal("max")
+                                        .then(ClientCommands.argument("chunks", IntegerArgumentType.integer(1, 1024)).executes(ctx -> {
+                                            cfg.baseLoadMaxChunks = IntegerArgumentType.getInteger(ctx, "chunks");
+                                            Config.save();
+                                            Util.msg("Base chunk loading keeps at most " + cfg.baseLoadMaxChunks + " chunks loaded.");
+                                            return 1;
+                                        }))))
                         .then(ClientCommands.literal("overlay")
                                 .executes(ctx -> {
                                     Util.msg("World overlay: " + (cfg.showWorldOverlay ? "ON" : "OFF")
@@ -208,6 +236,7 @@ public class QueueMod implements ClientModInitializer {
                                             + ", fill=" + (cfg.showOverlayAreaFill ? "on" : "off")
                                             + ", labels=" + (cfg.showOverlayLabels ? "on" : "off")
                                             + ", xray=" + (cfg.showOverlayThroughWalls ? "on" : "off")
+                                            + ", allareas=" + (cfg.overlayAllSavedAreas ? "on" : "off")
                                             + ", problems=" + (cfg.showOverlayProblemsOnly ? "on" : "off") + ")");
                                     WorldOverlay.checkReport().forEach(Util::msg);
                                     return 1;
@@ -266,6 +295,10 @@ public class QueueMod implements ClientModInitializer {
                                         .executes(ctx -> toggleOverlayLayer("xray", null))
                                         .then(ClientCommands.literal("on").executes(ctx -> toggleOverlayLayer("xray", true)))
                                         .then(ClientCommands.literal("off").executes(ctx -> toggleOverlayLayer("xray", false))))
+                                .then(ClientCommands.literal("allareas")
+                                        .executes(ctx -> toggleOverlayLayer("allareas", null))
+                                        .then(ClientCommands.literal("on").executes(ctx -> toggleOverlayLayer("allareas", true)))
+                                        .then(ClientCommands.literal("off").executes(ctx -> toggleOverlayLayer("allareas", false))))
                                 .then(ClientCommands.literal("problems")
                                         .executes(ctx -> toggleOverlayLayer("problems", null))
                                         .then(ClientCommands.literal("on").executes(ctx -> toggleOverlayLayer("problems", true)))
@@ -464,6 +497,8 @@ public class QueueMod implements ClientModInitializer {
                         }))));
 
         ClientTickEvents.END_CLIENT_TICK.register(this::tick);
+        net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents.ALLOW_GAME.register(
+                (message, overlay) -> overlay || BaseChunkLoader.onGameMessage(message));
         dev.manhattan.headless.ContainerPreviewHud.register();
         BotChatHud.register();
         // the user's camera and mouse stay free while the bot steers; not while aiming (Pick block, Capture): that needs the crosshair
@@ -569,6 +604,7 @@ public class QueueMod implements ClientModInitializer {
         dev.manhattan.headless.ContainerPreviewHud.tick();
         dev.manhattan.headless.FreeLook.tick(mc);
         ScaffoldZones.syncWorld(mc);
+        BaseChunkLoader.tick(mc);
         if (mc.player == null) {
             picking = false;
             if (Shell.isOpen()) ImGuiManager.closeShell();   // left the world: the title screen gets the whole window
@@ -2294,8 +2330,10 @@ public class QueueMod implements ClientModInitializer {
             case "labels" -> cfg.showOverlayLabels = (value != null ? value : !cfg.showOverlayLabels);
             case "xray" -> cfg.showOverlayThroughWalls = (value != null ? value : !cfg.showOverlayThroughWalls);
             case "problems" -> cfg.showOverlayProblemsOnly = (value != null ? value : !cfg.showOverlayProblemsOnly);
+            case "allareas" -> cfg.overlayAllSavedAreas = (value != null ? value : !cfg.overlayAllSavedAreas);
             default -> false;
         };
+        WorldOverlay.markAreasDirty();
         Config.save();
         Util.msg("World overlay " + layer + ": " + (next ? "ON" : "OFF") + ".");
         return 1;

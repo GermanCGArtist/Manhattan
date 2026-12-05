@@ -85,6 +85,9 @@ The want-list and work items are set with `want()` and `work_item()` (or `/survi
 | option | default | |
 |---|---|---|
 | `queue.stallMinutes` | 30 | a task without progress for this long is skipped (`stall()`, `/queue stall`) |
+| `queue.keepBaseLoaded` | true | keep the base's chunks force-loaded while a job or script runs, so hoppers keep up (`/queue baseload`) |
+| `queue.baseLoadRadius` | 1 | chunks of padding around every bed, chest and base area |
+| `queue.baseLoadMaxChunks` | 64 | never force more chunks than this |
 | `queue.logoffOnDone` | false | disconnect cleanly when the script finishes normally |
 | `queue.logoffOnError` | false | disconnect cleanly on a fatal script error (and do not reconnect) |
 | `ui.layout` | `"edit"` | the layout J opens: `"edit"` or `"monitor"` |
