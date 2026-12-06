@@ -7,6 +7,7 @@
   "description": "A script language for automating Minecraft: variables, loops, functions, 'on' handlers, and built-in helpers for fighting, eating, sleeping, restocking, filling water, clearing areas, safe areas and chests, on its own Midtown path engine.",
   "contact": { "sources": "https://github.com/GermanCGArtist/Manhattan" },
   "license": "MIT",
+  "icon": "assets/manhattan/icon.png",
   "environment": "client",
   "entrypoints": {
     "client": ["dev.manhattan.QueueMod", "dev.survivalkit.SurvivalKitMod", "dev.buildtools.BuildToolsMod", "dev.loadchest.LoadChestMod"]
