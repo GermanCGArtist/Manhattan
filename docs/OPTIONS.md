@@ -51,6 +51,7 @@ The want-list and work items are set with `want()` and `work_item()` (or `/survi
 | option | default | |
 |---|---|---|
 | `buildtools.dive` | true | `fill_water` dives for cells too deep to reach from the shore |
+| `buildtools.fillBelow` | true | `fill_water` also fills water under the selection's floor (down to its bottom, at most 48 deep), so the cells above have something to sit on |
 | `buildtools.dam` | true | also plug the water just outside the selection, so it cannot flow back in |
 | `buildtools.drainAuto` | true | when building stalls on flowing water, drain it and carry on |
 | `buildtools.escape` | true | swim to dry land when stuck going in circles in water |

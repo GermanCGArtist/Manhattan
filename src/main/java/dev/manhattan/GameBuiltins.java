@@ -604,6 +604,10 @@ final class GameBuiltins {
         return new Actions.Action() {
             private Actions.Action current;
             private int trips;
+            /** Walking back from the chest to the boxes (ticks so far), or -1. */
+            private int walkBack = -1;
+            private double walkBestSq;
+            private int walkStall;
 
             @Override
             void start() {
@@ -632,8 +636,50 @@ final class GameBuiltins {
                 current.start();
             }
 
+            /**
+             * Walks back to the boxes after a chest trip before filling again. The fill only sees water in loaded
+             * chunks: run from the base it found "no water left", and the chunk went back to the fleet as "could not
+             * reach the chunk" (B2 Los2, 2026-12-08: all ten UNREACHED hand-backs were bots standing at the dirt chest).
+             */
+            private boolean startWalkBack() {
+                BlockPos c = boxesCenter(explicitBoxes);
+                Minecraft mc = Minecraft.getInstance();
+                if (c == null || mc == null || mc.player == null || mc.level == null) return false;
+                if (boxesLoaded(mc.level, explicitBoxes) && horizontalDistSq(mc.player.blockPosition(), c) <= WALK_BACK_NEAR_SQ) return false;
+                walkBack = 0;
+                walkStall = 0;
+                walkBestSq = horizontalDistSq(mc.player.blockPosition(), c);
+                dev.midtown.api.EngineSelector.current().goTo(dev.midtown.api.GoalSpec.xz(c.getX(), c.getZ()));
+                return true;
+            }
+
+            /** True once the walk back is over (arrived, given up or stuck): then the fill starts. */
+            private boolean tickWalkBack() {
+                Minecraft mc = Minecraft.getInstance();
+                BlockPos c = boxesCenter(explicitBoxes);
+                if (c == null || mc == null || mc.player == null || mc.level == null) return true;
+                walkBack++;
+                double d = horizontalDistSq(mc.player.blockPosition(), c);
+                if (d <= WALK_BACK_NEAR_SQ && boxesLoaded(mc.level, explicitBoxes)) return true;
+                if (d < walkBestSq - 1) { walkBestSq = d; walkStall = 0; } else walkStall++;
+                var engine = dev.midtown.api.EngineSelector.current();
+                if (walkBack > WALK_BACK_MAX_TICKS || walkStall > WALK_BACK_STALL_TICKS) return true;
+                if (!engine.isBusy() && walkBack > 2) {
+                    if (boxesLoaded(mc.level, explicitBoxes)) return true;
+                    engine.goTo(dev.midtown.api.GoalSpec.xz(c.getX(), c.getZ()));
+                }
+                return false;
+            }
+
             @Override
             void tick() {
+                if (walkBack >= 0) {
+                    if (!tickWalkBack()) return;
+                    walkBack = -1;
+                    dev.midtown.api.EngineSelector.current().cancel();
+                    startFill();
+                    return;
+                }
                 if (current == null) { finish(0.0); return; }
                 current.ticks++;
                 current.tick();
@@ -647,6 +693,7 @@ final class GameBuiltins {
                         finish((double) dev.buildtools.Api.lastFill()[1]);
                         return;
                     }
+                    if (startWalkBack()) return;
                     startFill();
                     return;
                 }
@@ -662,11 +709,13 @@ final class GameBuiltins {
 
             @Override
             void cancel() {
+                if (walkBack >= 0) { walkBack = -1; dev.midtown.api.EngineSelector.current().cancel(); }
                 if (current != null) current.cancel();
             }
 
             @Override
             void suspend() {
+                if (walkBack >= 0) dev.midtown.api.EngineSelector.current().cancel();
                 if (current != null) current.suspend();
             }
 
@@ -674,10 +723,53 @@ final class GameBuiltins {
             void resume() {
                 done = false;
                 ticks = 0;
+                if (walkBack >= 0) {   // walk on from where the interruption left the bot
+                    walkBack = -1;
+                    if (startWalkBack()) return;
+                    startFill();
+                    return;
+                }
                 if (current != null) current.resume();
                 else start();
             }
         };
+    }
+
+    /** Within this distance (squared, horizontal) of the boxes' centre the walk back is over. */
+    static final double WALK_BACK_NEAR_SQ = 48.0 * 48.0;
+    static final int WALK_BACK_MAX_TICKS = 20 * 240;
+    static final int WALK_BACK_STALL_TICKS = 20 * 45;
+
+    /** The horizontal centre of the boxes (at the lowest box floor), or null when there are none. */
+    static BlockPos boxesCenter(List<int[]> boxes) {
+        if (boxes == null || boxes.isEmpty()) return null;
+        int x1 = Integer.MAX_VALUE, z1 = Integer.MAX_VALUE, x2 = Integer.MIN_VALUE, z2 = Integer.MIN_VALUE, y = Integer.MAX_VALUE;
+        for (int[] b : boxes) {
+            if (b == null || b.length < 6) continue;
+            x1 = Math.min(x1, Math.min(b[0], b[3])); x2 = Math.max(x2, Math.max(b[0], b[3]));
+            z1 = Math.min(z1, Math.min(b[2], b[5])); z2 = Math.max(z2, Math.max(b[2], b[5]));
+            y = Math.min(y, Math.min(b[1], b[4]));
+        }
+        if (x1 == Integer.MAX_VALUE) return null;
+        return new BlockPos(Math.floorDiv(x1 + x2, 2), y, Math.floorDiv(z1 + z2, 2));
+    }
+
+    static double horizontalDistSq(BlockPos a, BlockPos b) {
+        double dx = a.getX() - b.getX(), dz = a.getZ() - b.getZ();
+        return dx * dx + dz * dz;
+    }
+
+    /** Every corner column of every box is in a loaded chunk. */
+    static boolean boxesLoaded(Level level, List<int[]> boxes) {
+        if (level == null || boxes == null) return false;
+        for (int[] b : boxes) {
+            if (b == null || b.length < 6) continue;
+            int y = Math.min(b[1], b[4]);
+            for (int x : new int[]{b[0], b[3]}) for (int z : new int[]{b[2], b[5]}) {
+                if (!level.hasChunkAt(new BlockPos(x, y, z))) return false;
+            }
+        }
+        return true;
     }
 
     // ------------------------------------------------------------------ chests

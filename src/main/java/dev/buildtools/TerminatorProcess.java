@@ -182,6 +182,10 @@ public final class TerminatorProcess extends Feature {
         breakBefore = RegionRules.setOwnBreak(false);
         placeBefore = RegionRules.setOwnPlace(false);
         working = true;
+        if (cfg.fillBelow && !falling) {
+            int added = extendBelow(mc.level);
+            if (added > 0) Util.msg("The water goes on under the selection's floor: filling " + added + " cells below it too, so the rest has something to sit on.");
+        }
         warnWaterBelow(mc.level);
         Util.msg("Filling the water from the bottom up" + (item != null ? " with " + BuiltInRegistries.ITEM.getKey(item).getPath() : "")
                 + (falling ? " (it sinks to the bottom by itself)" : cfg.dive ? " (diving where it is too deep)" : "") + ".");
@@ -354,6 +358,38 @@ public final class TerminatorProcess extends Feature {
     private static boolean breakable(Level level, BlockPos pos) {
         BlockState s = level.getBlockState(pos);
         return !s.canBeReplaced() && !s.isAir() && s.getDestroySpeed(level, pos) >= 0 && s.getDestroySpeed(level, pos) < 1.0f;
+    }
+
+    /** How deep {@link #extendBelow} follows the water under the floor. */
+    static final int FILL_BELOW_MAX = 48;
+
+    /**
+     * Adds a one-column box under every bottom cell that has water right below it, down to the floor of that water
+     * (B2 Los2, 2026-12-08: tunnel fill chunks ended "0 cells filled, 100 still water" try after try, the bottom
+     * cells having nothing but water around and below them). Returns the cells added.
+     */
+    private int extendBelow(Level level) {
+        List<int[]> extra = new ArrayList<>();
+        int cells = 0;
+        for (int[] b : new ArrayList<>(boxes)) {
+            for (int x = b[0]; x <= b[3]; x++) {
+                for (int z = b[2]; z <= b[5]; z++) {
+                    BlockPos bottom = new BlockPos(x, b[1], z);
+                    if (!level.hasChunkAt(bottom) || !wet(level, bottom)) continue;
+                    BlockPos under = bottom.below();
+                    if (inSelection(under) || !wet(level, under)) continue;
+                    int y = under.getY();
+                    while (y - 1 >= level.getMinY() && b[1] - (y - 1) <= FILL_BELOW_MAX && wet(level, new BlockPos(x, y - 1, z))
+                            && !inSelection(new BlockPos(x, y - 1, z))) {
+                        y--;
+                    }
+                    extra.add(new int[]{x, y, z, x, b[1] - 1, z});
+                    cells += b[1] - y;
+                }
+            }
+        }
+        boxes.addAll(extra);
+        return cells;
     }
 
     private void warnWaterBelow(Level level) {

@@ -666,11 +666,15 @@ public class ChunkRunner extends Actions.Action {
         String leaseKey = currentLeaseKey;
         currentLeaseKey = null;
         if (actionError != null) {
+            // Out of materials at the base says nothing about the chunk: hand it back for later instead of failing it
+            // for good (B2 Los2, 2026-12-08: eight fill chunks failed on one try each while the dirt chests were empty).
+            String supply = supplyShortReason(actionError);
             if (node != null) {
-                Jobs.set(node, Ledger.State.FAILED, node.tries + 1, node.left, actionError, signature);
+                Jobs.set(node, supply != null ? Ledger.State.DEFERRED : Ledger.State.FAILED, node.tries + 1, node.left,
+                        supply != null ? supply : actionError, signature);
             }
             if (leaseProvider != null && leaseKey != null) {
-                leaseProvider.reportChunk(leaseKey, "FAILED", actionError);
+                leaseProvider.reportChunk(leaseKey, supply != null ? "DEFERRED" : "FAILED", supply != null ? supply : actionError);
             }
             currentChunk = null;
             currentClipped = null;
@@ -722,6 +726,25 @@ public class ChunkRunner extends Actions.Action {
         if (dist <= UNREACHED_DISTANCE) return "chunk not loaded";
         return "could not reach the chunk: stuck " + Math.round(dist) + " blocks away at "
                 + p.getX() + ", " + p.getY() + ", " + p.getZ();
+    }
+
+    /** Reasons starting with this are a base problem (empty chest, no way to it): the fleet server uses no retry on them. */
+    static final String SUPPLY_SHORT_PREFIX = "supplies short: ";
+
+    /**
+     * "supplies short: <error>" when a chunk action stopped because the materials ran out at the base (the chest has
+     * none, none in the inventory, the chest cannot be got to), else null.
+     */
+    static String supplyShortReason(String error) {
+        if (error == null || error.isBlank()) return null;
+        if (error.startsWith(SUPPLY_SHORT_PREFIX)) return error;
+        String e = error.toLowerCase(java.util.Locale.ROOT);
+        boolean supply = (e.startsWith("the chest ") && e.contains(" has no "))
+                || (e.startsWith("there is no ") && e.contains(" in the inventory"))
+                || e.startsWith("could not find a path to the chest")
+                || e.startsWith("no chest found")
+                || e.contains("the chest gave no ");
+        return supply ? SUPPLY_SHORT_PREFIX + error : null;
     }
 
     /** Farther from its chunk than this, a bot did not get there (render distance 6+ loads the chunk well before). */

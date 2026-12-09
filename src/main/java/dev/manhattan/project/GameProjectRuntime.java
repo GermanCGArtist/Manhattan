@@ -2070,11 +2070,33 @@ public final class GameProjectRuntime implements PriorityScheduler.Env {
      * Chests found full in the last 10 minutes are skipped, unless every one of them is.
      */
     private PriorityScheduler.ActionHandle dumpChainHandle(Project proj) {
+        return dumpChainHandle(proj, false);
+    }
+
+    /**
+     * As above; {@code walked} = the bot already went to the dump area once for this trip. Chests in a dump area are
+     * only found while the area is loaded: on a server without /forceload a bot out at its chunk found none and gave
+     * up with "No dump chest configured" every 5 minutes until its inventory sat full (B2 Los2, 2026-12-08: four
+     * chunks stalled for over an hour). Now it walks to the area first and looks again there.
+     */
+    private PriorityScheduler.ActionHandle dumpChainHandle(Project proj, boolean walked) {
         Minecraft mc = Minecraft.getInstance();
         Level level = mc != null ? mc.level : null;
         List<BlockPos> all = dev.survivalkit.Api.scanStorageAreas(level, proj.places.allDumpChests(), proj.places.allDumpAreas());
         lastDumpChainSize = all.size();
-        if (all.isEmpty()) return QueueMod.projectCreateDumpHandle(null);
+        if (all.isEmpty()) {
+            BlockPos areaCenter = walked ? null : unloadedAreaCenter(level, proj.places.allDumpAreas());
+            if (areaCenter != null) {
+                QueueMod.projectLog("The dump area at " + areaCenter.toShortString() + " is not loaded from here: walking there to empty the inventory.");
+                return new SequentialHandle(List.of(
+                        () -> new WalkNearHandle(areaCenter, 8),
+                        () -> dumpChainHandle(proj, true)), null, null);
+            }
+            if (proj.places.hasAnyDumpStorage()) {
+                return failedHandle("No chest found in the dump chests or dump areas (not loaded, or removed).");
+            }
+            return QueueMod.projectCreateDumpHandle(null);
+        }
         long now = System.currentTimeMillis();
         List<BlockPos> chain = new ArrayList<>();
         for (BlockPos c : all) {
@@ -2103,6 +2125,20 @@ public final class GameProjectRuntime implements PriorityScheduler.Env {
                         + " dump chests are full. Empty one or add more (Extra Dump Chests / Dump Chest Areas).");
             }
         });
+    }
+
+    /** The centre of the first area that is not fully loaded, or null when every one is (or there are none). */
+    static BlockPos unloadedAreaCenter(Level level, List<int[]> areas) {
+        if (level == null || areas == null) return null;
+        for (int[] b : areas) {
+            if (b == null || b.length < 6) continue;
+            BlockPos lo = new BlockPos(Math.min(b[0], b[3]), Math.min(b[1], b[4]), Math.min(b[2], b[5]));
+            BlockPos hi = new BlockPos(Math.max(b[0], b[3]), Math.max(b[1], b[4]), Math.max(b[2], b[5]));
+            if (!level.hasChunkAt(lo) || !level.hasChunkAt(hi)) {
+                return new BlockPos((lo.getX() + hi.getX()) / 2, (lo.getY() + hi.getY()) / 2, (lo.getZ() + hi.getZ()) / 2);
+            }
+        }
+        return null;
     }
 
     private static PriorityScheduler.ActionHandle bestEffort(PriorityScheduler.ActionHandle delegate) {

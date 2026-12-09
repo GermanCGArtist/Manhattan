@@ -145,9 +145,24 @@ public class ChunkRunnerTest {
         testConfigAndModulesOptions();
         testBandsAndEmptyChunks();
         testMapLayersRegistrationAndState();
+        testSupplyShortReasons();
 
         System.out.println("ChunkRunnerTest: " + passes + " passed, " + fails + " failed.");
         if (fails > 0) System.exit(1);
+    }
+
+    /** B2 Los2 (2026-12-08): an empty base chest is handed back as "supplies short", not failed for good. */
+    private static void testSupplyShortReasons() {
+        eq("chest empty", ChunkRunner.supplyShortReason("The chest at 3460, 64, 1068 has no dirt."),
+                "supplies short: The chest at 3460, 64, 1068 has no dirt.");
+        eq("inventory empty", ChunkRunner.supplyShortReason("There is no dirt in the inventory."),
+                "supplies short: There is no dirt in the inventory.");
+        eq("no path to chest", ChunkRunner.supplyShortReason("Could not find a path to the chest at 3462, 65, 1067."),
+                "supplies short: Could not find a path to the chest at 3462, 65, 1067.");
+        eq("already prefixed", ChunkRunner.supplyShortReason("supplies short: x"), "supplies short: x");
+        eq("a real error stays one", ChunkRunner.supplyShortReason("Stopped on task error (CLEAR_AREA): boom"), null);
+        eq("no saved area is not a supply problem", ChunkRunner.supplyShortReason("There is no saved area 'x'. /queue area list shows them."), null);
+        eq("null", ChunkRunner.supplyShortReason(null), null);
     }
 
     private static void testPrimarySerpentineAndSelectionRestoration() throws Exception {

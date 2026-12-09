@@ -24,6 +24,12 @@ final class Config {
     /** The water fill dives for cells too deep to reach from the shore (open water straight up, air watched). */
     boolean dive = true;
 
+    /**
+     * The water fill also fills the water under the selection's floor, down to the bottom (at most 48 deep), where it
+     * goes on below. Dirt needs something to sit on: open water under the floor left the whole column unfillable.
+     */
+    boolean fillBelow = true;
+
     /** Swim to dry land when Baritone is stuck going in circles in water. */
     boolean escape = true;
 
