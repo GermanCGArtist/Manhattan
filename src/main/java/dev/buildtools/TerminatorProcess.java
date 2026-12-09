@@ -179,6 +179,7 @@ public final class TerminatorProcess extends Feature {
         ranOut = false;
         lastHeartbeatTick = 0;
         ownCellPillars = 0;
+        supportRounds = 0;
         breakBefore = RegionRules.setOwnBreak(false);
         placeBefore = RegionRules.setOwnPlace(false);
         working = true;
@@ -209,6 +210,7 @@ public final class TerminatorProcess extends Feature {
     /** This walk may place blocks: the bot filled the cells around itself and can only pillar out. */
     private boolean escapeWalk;
     private int ownCellPillars;   // times this fill swam up out of its own cell to fill it (bounded, no loop)
+    private int supportRounds;    // times this fill added support cells outside the selection (bounded, no loop)
 
     /**
      * Shut in: every block around the head is solid, so there is no walking or stepping out of here without placing
@@ -390,6 +392,53 @@ public final class TerminatorProcess extends Feature {
         }
         boxes.addAll(extra);
         return cells;
+    }
+
+    /** Rounds of {@link #addSupports} per fill. */
+    static final int SUPPORT_ROUNDS = 2;
+    /** Support cells added per round at most. */
+    static final int SUPPORT_MAX = 16;
+
+    /**
+     * For every wet cell of the selection that could not be filled (no face to click, or every stand for it failed),
+     * adds the wet neighbour right outside the selection that does have a face (beside it or under it) as a one-cell
+     * box, and lets the cell be tried again. Filled first, that neighbour is the face the cell was missing (B2 Los2,
+     * 2026-12-09: single water cells on a tunnel chunk's edge, with only water outside, ended "1 still water" try after
+     * try). Returns the cells added.
+     */
+    private int addSupports(Level level) {
+        List<BlockPos> stuck = new ArrayList<>();
+        for (int[] b : new ArrayList<>(boxes)) {
+            for (int x = b[0]; x <= b[3]; x++) {
+                for (int y = b[1]; y <= b[4]; y++) {
+                    for (int z = b[2]; z <= b[5]; z++) {
+                        BlockPos pos = new BlockPos(x, y, z);
+                        if (level.hasChunkAt(pos) && wet(level, pos)) stuck.add(pos);
+                    }
+                }
+            }
+        }
+        int added = 0;
+        for (BlockPos t : stuck) {
+            if (added >= SUPPORT_MAX) break;
+            BlockPos best = null;
+            for (Direction d : Direction.values()) {
+                if (d == Direction.UP) continue;   // a block above gives no face to fill from the bottom up
+                BlockPos n = t.relative(d);
+                if (inSelection(n) || !level.hasChunkAt(n) || !wet(level, n) || protectedAt(n)) continue;
+                if (!Placer.hasClickable(level, n)) continue;
+                best = n;
+                if (d == Direction.DOWN) break;   // under it is best: it is filled from the bottom up anyway
+            }
+            if (best == null) continue;
+            boxes.add(new int[]{best.getX(), best.getY(), best.getZ(), best.getX(), best.getY(), best.getZ()});
+            failures.remove(t);
+            failures.remove(best);
+            added++;
+        }
+        if (added > 0) badStand.clear();
+        LOGGER.info("[Terminator] supports: {} stuck cells, {} supports added (round {})", stuck.size(), added, supportRounds);
+        return added;
     }
 
     private void warnWaterBelow(Level level) {
@@ -822,6 +871,16 @@ public final class TerminatorProcess extends Feature {
                 if (aside != null) {
                     stepAside++;
                     startWalk(level, aside);
+                    return;
+                }
+            }
+            if (supportRounds < SUPPORT_ROUNDS) {
+                supportRounds++;
+                int added = addSupports(level);
+                if (added > 0) {
+                    fruitless = 0;
+                    Util.msg("The last water cells have nothing to build against from where I can stand: filling "
+                            + added + " water cell" + (added == 1 ? "" : "s") + " right outside the selection first, to place against.");
                     return;
                 }
             }

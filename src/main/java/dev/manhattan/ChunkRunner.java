@@ -214,6 +214,7 @@ public class ChunkRunner extends Actions.Action {
     private int waitLoadTicks;
     private boolean walkIssued;
     private boolean needsCheckedForAttempt;
+    private int remAtRunStart = -1;   // what the chunk had left when its action started (-1: not counted)
     private dev.manhattan.fleet.ChunkLeaseProvider leaseProvider;
     private final Map<String, ChunkGrid.ColumnBox> chunkByKey = new LinkedHashMap<>();
     private String currentLeaseKey;
@@ -510,6 +511,7 @@ public class ChunkRunner extends Actions.Action {
         waitLoadTicks = 0;
         walkIssued = false;
         needsCheckedForAttempt = false;
+        remAtRunStart = -1;
         this.estimate = new Estimate();
 
         Jobs.Node node = nodeByChunk.get(chunk.index());
@@ -618,6 +620,7 @@ public class ChunkRunner extends Actions.Action {
                 Areas.apply(currentClipped);
             }
             workload.onChunkStart(currentChunk, currentClipped);
+            remAtRunStart = allMcChunksLoaded(currentChunk) ? workload.countRemaining(currentChunk, currentClipped) : -1;
             activeChunkAction = workload.createChunkAction(currentChunk, currentClipped);
             if (activeChunkAction == null) {
                 completeCurrentChunk(null);
@@ -700,7 +703,10 @@ public class ChunkRunner extends Actions.Action {
                 String unfinished = workload.unfinishedReason(finishedChunk, finishedClipped);
                 leaseProvider.reportChunk(leaseKey, unfinished == null ? "DONE" : "DEFERRED", unfinished == null ? "" : unfinished);
             } else {
-                leaseProvider.reportChunk(leaseKey, "DEFERRED", rem + " left");
+                // "nothing done": the run changed nothing at all, which tells the server more about this bot than the
+                // chunk when it happens on chunk after chunk (a bot stuck in a pit, 2026-12-09)
+                leaseProvider.reportChunk(leaseKey, "DEFERRED", (remAtRunStart > 0 && rem >= remAtRunStart ? NOTHING_DONE : "")
+                        + leftReason(rem, workload.unfinishedReason(finishedChunk, finishedClipped)));
             }
         }
         if (actionNode != null) {
@@ -712,6 +718,20 @@ public class ChunkRunner extends Actions.Action {
         currentClipped = null;
         latestDeficit = Map.of();
         step = Step.PICK_CHUNK;
+    }
+
+    /**
+     * "N left", and the blocks next to water or lava it also left, when there are any (B2 Los2, 2026-12-09: a tunnel
+     * chunk failed as "1 left" with 10 more blocks next to water that the reason never named). Worded so the fleet
+     * server does not take it for a chunk whose only leftovers are wet.
+     */
+    /** Prefix of a hand-back whose run did not lower what the chunk had left (the fleet server counts these per bot). */
+    static final String NOTHING_DONE = "nothing done: ";
+
+    static String leftReason(int rem, String unfinished) {
+        if (unfinished == null || unfinished.isBlank()) return rem + " left";
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("^(\\d+) left next to water or lava").matcher(unfinished);
+        return m.find() ? rem + " left (and " + m.group(1) + " next to water or lava)" : rem + " left (and " + unfinished + ")";
     }
 
     /**

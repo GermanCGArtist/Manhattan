@@ -133,8 +133,16 @@ public class ChunkRunnerTest {
         }
     }
 
+    private static void testLeftReason() {
+        check("left reason plain", "3 left".equals(ChunkRunner.leftReason(3, null)));
+        String r = ChunkRunner.leftReason(1, "10 left next to water or lava (fill the water, then retry the failed chunks)");
+        check("left reason names the wet blocks: " + r, "1 left (and 10 next to water or lava)".equals(r));
+        check("left reason is not a wet-only hand-back", !r.contains("left next to water or lava"));
+    }
+
     public static void main(String[] args) throws Exception {
         testPrimarySerpentineAndSelectionRestoration();
+        testLeftReason();
         testNearestStrategyOrder();
         testDeferredRetryPassesAndCap();
         testVerificationReRunsDamagedChunkAndProtectionLifecycle();
