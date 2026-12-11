@@ -14,6 +14,32 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SERVER_PATH = path.join(__dirname, "server.mjs");
 
+const SAMPLE_RECORD_MD = [
+  "# Failure record: Canal Dig (job_7)",
+  "",
+  "Generated 12-10 22:42 · 1 failed, 2 handed back at least once",
+  "",
+  "## SUPPLIES (2)",
+  "",
+  "### canal/0,0 · DONE · 2 tries · near 8, 8",
+  "- 12-07 22:44 bot_a DEFERRED [SUPPLIES] The chest at 3460, 64, 1068 has no dirt. · 4 s · at 3248, 69, 1278 · step: Canal - fill water",
+  "    10:33:19 4x [Queue] Chest: take up to 512 dirt from at 3460, 64, 1068.",
+  "    10:33:20 [Queue] Chest: take up to 512 dirt from at 3460, 64, 1068.",
+  "    10:33:21 [SurvivalKit] Session report:",
+  "- 12-07 23:10 bot_a DONE · 2 min",
+  "",
+  "### canal/16,0 · FAILED · 3 tries · near 24, 8",
+  "Reason: The chest at 3460, 64, 1068 has no dirt. (max retries 3)",
+  "- 12-08 01:00 bot_b FAILED [SUPPLIES] The chest at 100, 64, 200 has no dirt. · 1 h 2 min · at 1, 2, 3 · step: Canal - fill water",
+  "    01:00:00 [SurvivalKit] Session report:",
+  "",
+  "## LEASE_LOST (1)",
+  "",
+  "### canal/32,0 · DONE · 1 try · near 40, 8",
+  "- 12-08 02:00 bot_b EXPIRED [LEASE_LOST] lease expired: bot_b went offline and did not come back in time",
+  "",
+].join("\n");
+
 function createTempProfile() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "manhattan-mcp-test-"));
   fs.mkdirSync(path.join(dir, "config", "manhattan-projects", "smp_world"), { recursive: true });
@@ -57,7 +83,45 @@ function createTempProfile() {
     }),
     "utf8",
   );
+  fs.mkdirSync(path.join(dir, "manhattan-failures"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "manhattan-failures", "job_7-20261210-224200.md"), SAMPLE_RECORD_MD, "utf8");
+  fs.mkdirSync(path.join(dir, "manhattan-fleet"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "manhattan-fleet", "status.json"), JSON.stringify({
+    schema: 1,
+    writtenAtMs: Date.now(),
+    client: { manhattanVersion: "2.36.0", connected: true, mode: "EDITOR_WORKER", editor: true },
+    snapshot: {
+      jobs: [{ jobId: "job_7", projectName: "Canal Dig", status: "RUNNING", queueIndex: 1, totalChunks: 3,
+        doneChunks: 2, failedChunks: 1, failReasons: ["1x no dirt"] }],
+      bots: [{ name: "bot_a", online: true, activeJobId: "job_7", x: 1, y: 2, z: 3, health: 20, food: 20 }],
+    },
+  }), "utf8");
   return dir;
+}
+
+/** Stands in for the Manhattan client: answers requests in manhattan-fleet/requests like FleetMirror does. */
+function fakeClient(profileDir) {
+  const dir = path.join(profileDir, "manhattan-fleet");
+  const timer = setInterval(() => {
+    const reqDir = path.join(dir, "requests");
+    if (!fs.existsSync(reqDir)) return;
+    for (const name of fs.readdirSync(reqDir).filter((n) => n.endsWith(".json"))) {
+      const req = JSON.parse(fs.readFileSync(path.join(reqDir, name), "utf8"));
+      fs.unlinkSync(path.join(reqDir, name));
+      const id = name.slice(0, -5);
+      fs.mkdirSync(path.join(dir, "responses"), { recursive: true });
+      fs.mkdirSync(path.join(dir, "failures"), { recursive: true });
+      fs.writeFileSync(path.join(dir, "failures", `${req.jobId}.json`), JSON.stringify({
+        schema: 1, receivedAtMs: Date.now(), jobId: req.jobId, projectName: "Canal Dig", generatedAtMs: Date.now(),
+        failedChunks: 0, retryingChunks: 1,
+        chunks: [{ chunkKey: "canal/48,0", state: "PENDING", tries: 1, category: "UNREACHED", centerX: 56, centerZ: 8,
+          attempts: [{ bot: "bot_a", startMs: 1000, endMs: 61000, outcome: "DEFERRED", category: "UNREACHED",
+            reason: "could not reach the chunk: stuck 40 blocks away at 1, 2, 3", events: ["10:00:00 a", "10:00:01 a"] }] }],
+      }), "utf8");
+      fs.writeFileSync(path.join(dir, "responses", `${id}.json`), JSON.stringify({ id, ok: true, message: "asked" }), "utf8");
+    }
+  }, 100);
+  return () => clearInterval(timer);
 }
 
 async function run() {
@@ -151,6 +215,53 @@ async function run() {
     const latest = await callTool("get_latest_incident");
     assert.equal(latest.found, true);
     assert.equal(latest.incident.triggerReason, "queue_failed");
+
+    // ---- fleet tools
+    const status = await callTool("fleet_status");
+    assert.equal(status.found, true);
+    assert.equal(status.jobs[0].jobId, "job_7");
+    assert.equal(status.bots[0].name, "bot_a");
+
+    const records = await callTool("list_failure_records");
+    assert.equal(records.records.length, 1);
+    assert.equal(records.records[0].format, "markdown");
+
+    const summary = await callTool("failure_summary", { job_id: "job_7" });
+    assert.equal(summary.totals.chunks, 3);
+    assert.equal(summary.totals.attempts, 4);
+    assert.equal(summary.totals.notDoneAttempts, 3);
+    const top = summary.signatures[0];
+    assert.equal(top.signature, "SUPPLIES | The chest at <pos> has no dirt.", "positions fold into one signature");
+    assert.equal(top.attempts, 2);
+    assert.equal(top.chunks, 2);
+    assert.deepEqual(top.chunkStatesNow, { DONE: 1, FAILED: 1 });
+    assert.equal(top.medianDurationMs, 3720000);
+    assert.equal(summary.signatures[1].signature,
+      "LEASE_LOST | lease expired: <bot> went offline and did not come back in time", "bot names fold");
+
+    const hist = await callTool("get_chunk_history", { job_id: "job_7", chunk: "canal/0,0" });
+    assert.equal(hist.attempts.length, 2);
+    assert.deepEqual(hist.attempts[0].pos, [3248, 69, 1278]);
+    assert.equal(hist.attempts[0].step, "Canal - fill water");
+    assert.equal(hist.attempts[0].events[0], "10:33:19-10:33:20 5x [Queue] Chest: take up to 512 dirt from at 3460, 64, 1068.",
+      "repeats fold with their count");
+
+    const found = await callTool("search_events", { job_id: "job_7", query: "/no dirt/" });
+    assert.equal(found.totalMatches, 2);
+    assert.equal(found.distinctLines[0].line, "The chest at <pos> has no dirt.");
+
+    const stop = fakeClient(profileDir);
+    try {
+      const req = await callTool("request_failure_record", { job_id: "job_9", timeout_s: 10 });
+      assert.equal(req.ok, true, JSON.stringify(req));
+      assert.equal(req.chunks, 1);
+    } finally {
+      stop();
+    }
+    const fromJson = await callTool("failure_summary", { job_id: "job_9" });
+    assert.equal(fromJson.source.format, "json");
+    assert.equal(fromJson.signatures[0].signature, "UNREACHED | could not reach the chunk: stuck N blocks away at <pos>");
+    assert.equal(fromJson.signatures[0].medianDurationMs, 60000);
 
     console.log("manhattan-mcp test suite: all assertions passed.");
   } finally {

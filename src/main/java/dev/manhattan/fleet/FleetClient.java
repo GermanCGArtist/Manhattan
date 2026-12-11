@@ -434,9 +434,81 @@ public final class FleetClient {
         return cs != null ? cs.state : null;
     }
 
+    // ------------------------------------------------------------------ MCP bridge mirror
+
+    private String manhattanVersion;
+
+    private String manhattanVersion() {
+        if (manhattanVersion == null) {
+            try {
+                manhattanVersion = net.fabricmc.loader.api.FabricLoader.getInstance().getModContainer("manhattan")
+                        .map(c -> c.getMetadata().getVersion().getFriendlyString()).orElse("?");
+            } catch (Throwable t) {
+                manhattanVersion = "?";
+            }
+        }
+        return manhattanVersion;
+    }
+
+    /**
+     * Keeps {@code <game dir>/manhattan-fleet/} current for the MCP bridge and answers its read requests
+     * (see {@link FleetMirror}). Runs on every tick, also while not connected, so the MCP can tell why nothing comes.
+     */
+    void mirrorTick(long now) {
+        FleetMirror mirror = FleetMirror.instance();
+        for (FleetMirror.Request r : mirror.takeRequests(now)) {
+            String action = r.action() == null ? "" : r.action();
+            switch (action) {
+                case "status" -> {
+                    writeMirrorStatus(mirror, now);
+                    mirror.respond(r.id(), true, "status.json written.");
+                }
+                case "failures", "failures_all" -> {
+                    if (!serverConnected) {
+                        mirror.respond(r.id(), false, "This client is not connected to a fleet server.");
+                    } else if (!isEditorAllowed()) {
+                        mirror.respond(r.id(), false, "This client is not an editor; failure records need Editor or "
+                                + "Editor + Worker mode and editor rights on the server.");
+                    } else if ("failures".equals(action)) {
+                        if (r.jobId() == null || r.jobId().isBlank()) {
+                            mirror.respond(r.id(), false, "No jobId given.");
+                        } else {
+                            requestFailures(r.jobId());
+                            mirror.respond(r.id(), true, "Asked the server for the failure record of " + r.jobId() + ".");
+                        }
+                    } else {
+                        List<String> asked = new ArrayList<>();
+                        FleetSnapshot snap = latestSnapshot;
+                        if (snap != null && snap.jobs != null) {
+                            for (var job : snap.jobs) {
+                                if (job == null || job.jobId == null) continue;
+                                requestFailures(job.jobId);
+                                asked.add(job.jobId);
+                            }
+                        }
+                        mirror.respond(r.id(), true, "Asked the server for " + asked.size() + " failure record(s): "
+                                + String.join(", ", asked) + ".");
+                    }
+                }
+                default -> mirror.respond(r.id(), false, "Unknown action '" + action
+                        + "'. Known: status, failures, failures_all.");
+            }
+        }
+        if (mirror.statusDue(now)) writeMirrorStatus(mirror, now);
+    }
+
+    private void writeMirrorStatus(FleetMirror mirror, long now) {
+        WorkGrant grant = activeGrant;
+        mirror.writeStatus(serverConnected ? latestSnapshot : null, new FleetMirror.ClientInfo(manhattanVersion(),
+                serverConnected, mode == null ? "" : mode.name(), editorAllowed, worldId, lastNotice, lastNoticeError,
+                serverConnected ? outbox().pending(serverKey) : 0,
+                grant == null ? null : grant.jobId, grant == null ? null : grant.chunkKey), now);
+    }
+
     // ------------------------------------------------------------------ Tick & Heartbeat
 
     public void tick(Minecraft mc) {
+        mirrorTick(System.currentTimeMillis());
         if (mc == null || mc.player == null || mc.level == null) return;
         if (!serverConnected) return;
 
@@ -1257,6 +1329,7 @@ public final class FleetClient {
                 FailureLog log = FleetProtocol.GSON.fromJson(body, FailureLog.class);
                 if (log != null && log.jobId != null) {
                     failureLogs.put(log.jobId, log);
+                    FleetMirror.instance().writeFailureLog(log, System.currentTimeMillis());
                     setNotice("Failure record of " + log.jobId + ": " + log.failedChunks + " failed, "
                             + log.retryingChunks + " handed back.", false);
                 }
