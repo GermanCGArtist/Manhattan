@@ -2,7 +2,7 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
-## 2.36.0 – the MCP bridge can read the fleet (2026-12-11)
+## 2.37.0 – the MCP bridge can read the fleet (2026-12-11)
 - New: the client mirrors what it knows about the fleet into `<game dir>/manhattan-fleet/` for the local MCP
   bridge (`mcp/`): `status.json` (the job queue and every bot, every 15 s) and `failures/<job>.json` (each failure
   record the server sends, as JSON). The fleet server runs elsewhere, so the client is the MCP's way in.
@@ -14,6 +14,23 @@ Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
   reason with positions, numbers and bot names taken out); the B2 Los2 record of 780 KB becomes about 18 KB. It
   also reads the Markdown records saved by "Copy report", so older records work too.
 - Not tested in game yet.
+
+## 2.36.0 – water fill gets at sealed-in water and down narrow holes (2026-12-11)
+From U1 East Airport, 2026-12-11: after the dig, 6 fill chunks ended "0 cells filled, N still water" within 2 s,
+with the bots standing right next to the water.
+- New: water that no face can be seen of from anywhere (small pockets the dig left sealed in the pit's wall or floor)
+  is opened: the fill breaks one solid block of the area on its side or on top of it (never under it, never in a
+  protected zone, never one that would let other water in), fills the cell through the hole and closes the hole
+  again right away. At most 12 openings per fill; a hole it could not close is named at the end.
+- Placing looks down narrow holes: faces are also aimed at near their edges, where the hole's rim hides the middle.
+- Arriving at a stand and finding the cell out of reach from where the eye really is (it stops at the cell's edge),
+  the bot edges up to the cell, sneaking so it cannot fall in, before it counts the stand as bad. Before, three such
+  arrivals in a row gave up the cell.
+- Fixed: "There is water right under the bottom of the selection. It stays there, sealed in" no longer shows when
+  the fill has just taken that water in ("filling N cells below it too").
+- Tested in game: new tests fill_water_sealed_pocket (3 cells in the wall, 2 under the floor), fill_water_floor_shaft,
+  _floor_shaft_l, _floor_shaft_cross, _corridor_shaft(_nodive), plus every earlier fill_water, canal water/flood, air
+  and clear_wet test. The field's shaft case did not fail in these tests on 2.35.3 (only the false warning did).
 
 ## 2.35.0 – a job with failed chunks shows as INCOMPLETE (2026-12-05)
 Best with manhattan-fleet-server 0.8.0+.

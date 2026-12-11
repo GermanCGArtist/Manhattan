@@ -1,0 +1,6 @@
+// fill_water_sealed_pocket: a pit (x 102..106, y -58..-55, z 98..104) with water sealed in its east wall at x 108 and under its floor at x 103
+#sel clear
+#sel pos1 102 -60 98
+#sel pos2 109 -55 104
+let left = fill_water("dirt")
+print("TEST fill_water_sealed_pocket left={left}")

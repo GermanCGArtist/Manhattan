@@ -141,7 +141,25 @@ final class Placer {
                 if (eye.distanceTo(cand) <= maxReach && faceVisible(level, p, eye, n, face, cand, gone)) return cand;
             }
         }
+        // down (or along) a narrow hole the middle of the face is hidden by the hole's rim; its far edge is not
+        // (U1 East Airport, 2026-12-11: 1x1 water shafts under the pit floor ended "0 cells filled")
+        for (double[] off : edgeOffsets(face)) {
+            Vec3 cand = center.add(off[0], off[1], off[2]);
+            if (eye.distanceTo(cand) <= maxReach && faceVisible(level, p, eye, n, face, cand, gone)) return cand;
+        }
         return null;
+    }
+
+    private static final double EDGE = 0.43;
+
+    /** Offsets from a face's middle to points near its edges and corners. */
+    private static double[][] edgeOffsets(Direction face) {
+        double e = EDGE;
+        return switch (face.getAxis()) {
+            case Y -> new double[][]{{e, 0, 0}, {-e, 0, 0}, {0, 0, e}, {0, 0, -e}, {e, 0, e}, {e, 0, -e}, {-e, 0, e}, {-e, 0, -e}};
+            case X -> new double[][]{{0, 0, e}, {0, 0, -e}, {0, e, 0}, {0, -e, 0}, {0, -e, e}, {0, -e, -e}, {0, e, e}, {0, e, -e}};
+            case Z -> new double[][]{{e, 0, 0}, {-e, 0, 0}, {0, e, 0}, {0, -e, 0}, {e, -e, 0}, {-e, -e, 0}, {e, e, 0}, {-e, e, 0}};
+        };
     }
 
     /** The straight line from the eye to the aim point ends on exactly that face. */
