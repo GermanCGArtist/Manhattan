@@ -1,0 +1,6 @@
+// fill_water_floor_shaft: water going down from the pit floor (y -57) at x 105, z 101, set up by run_tests.py
+#sel clear
+#sel pos1 102 -57 98
+#sel pos2 108 -55 104
+let left = fill_water("dirt")
+print("TEST fill_water_floor_shaft left={left}")

@@ -754,6 +754,144 @@ def test_fill_water_submerged_pocket(t):
     return "filled 18 reachable top cells without sink stall (%d dirt used)" % used
 
 
+def _fill_narrow(t, scenario, tag, cells, timeout=150):
+    """Runs a fill_water scenario and waits for it; returns (still-wet cells of `cells`, the TEST line)."""
+    dirt0 = t.count("dirt")
+    t.start_log()
+    t.run(scenario)
+    end = time.time() + timeout
+    while time.time() < end and t.b("script")["running"]:
+        time.sleep(0.5)
+    if t.b("script")["running"]:
+        t.b("stopscript")
+        raise Fail("%s did not finish within %d s; still wet: %s" % (tag, timeout, [c for c in cells if "water" in t.block(c)]))
+    wet = [c for c in cells if "water" in t.block(c)]
+    msg = next((l for l in t.lines() if "TEST " + tag in l), None)
+    done = next((l for l in t.lines() if "Water fill done" in l), "")
+    if any("stays there, sealed in" in l for l in t.lines()):
+        raise Fail("false warning about water sealed in under the selection: %s" % [l for l in t.lines() if "stays there, sealed in" in l][0])
+    return wet, msg, done, dirt0 - t.count("dirt")
+
+
+def test_fill_water_floor_shaft(t):
+    """U1 East Airport 2026-12-11: a 1x1 water shaft, 3 deep, going down from the pit floor (its top is in the selection's
+    floor layer, the rest below it); the bot stands on the floor beside it. All three cells are filled."""
+    reset_area(t)
+    t.cmd("/fill 100 -63 96 110 -57 106 stone", "/fill 100 -56 96 110 -45 106 air",
+          "/fill 105 -59 101 105 -57 101 water", "/give @s dirt 64", "/tp @s 103 -56 101 -90 0")
+    time.sleep(1)
+    cells = [(105, y, 101) for y in (-59, -58, -57)]
+    if any("water" not in t.block(c) for c in cells):
+        raise Fail("shaft setup failed")
+    wet, msg, done, used = _fill_narrow(t, "fill-water-floor-shaft.txt", "fill_water_floor_shaft", cells)
+    if wet:
+        raise Fail("cells still wet: %s (%s / %s)" % (wet, msg, done))
+    if not msg or "left=0" not in msg:
+        raise Fail("script did not report left=0: %s / %s" % (msg, done))
+    return "1x1x3 shaft under the floor filled (%d dirt)" % used
+
+
+def test_fill_water_floor_shaft_l(t):
+    """An L-shaped hole under the pit floor (as at 2843,49,1241): the top cell in the floor layer, a 3-long row of water
+    under the floor and one cell deeper. The cells of the selection's column (and the one under it) are filled."""
+    reset_area(t)
+    t.cmd("/fill 100 -63 96 110 -57 106 stone", "/fill 100 -56 96 110 -45 106 air",
+          "/setblock 105 -57 101 water", "/fill 104 -58 101 106 -58 101 water", "/setblock 104 -59 101 water",
+          "/give @s dirt 64", "/tp @s 103 -56 101 -90 0")
+    time.sleep(1)
+    cells = [(105, -57, 101), (105, -58, 101)]
+    if any("water" not in t.block(c) for c in cells):
+        raise Fail("shaft setup failed")
+    wet, msg, done, used = _fill_narrow(t, "fill-water-floor-shaft.txt", "fill_water_floor_shaft", cells)
+    if wet:
+        raise Fail("cells still wet: %s (%s / %s)" % (wet, msg, done))
+    if not msg or "left=0" not in msg:
+        raise Fail("script did not report left=0: %s / %s" % (msg, done))
+    return "L-shaped hole under the floor: its column filled (%d dirt)" % used
+
+
+def test_fill_water_floor_shaft_cross(t):
+    """Diving off: under a 1x1 hole in the pit floor the water spreads into a cross (all of it outside the selection
+    but the middle), so the middle cell has one face to place against, at the bottom of the hole. Looking down the
+    hole from beside it, the middle of that face is behind the hole's rim; its far edge is not."""
+    reset_area(t)
+    t.cmd("/fill 100 -63 96 110 -57 106 stone", "/fill 100 -56 96 110 -45 106 air",
+          "/setblock 105 -57 101 water", "/fill 104 -58 101 106 -58 101 water", "/fill 105 -58 100 105 -58 102 water",
+          "/give @s dirt 64", "/tp @s 103 -56 101 -90 0")
+    time.sleep(1)
+    cells = [(105, -57, 101), (105, -58, 101)]
+    if any("water" not in t.block(c) for c in cells):
+        raise Fail("shaft setup failed")
+    wet, msg, done, used = _fill_narrow(t, "fill-water-floor-shaft-nodive.txt", "fill_water_floor_shaft", cells)
+    if wet:
+        raise Fail("cells still wet: %s (%s / %s)" % (wet, msg, done))
+    if not msg or "left=0" not in msg:
+        raise Fail("script did not report left=0: %s / %s" % (msg, done))
+    return "hole over a cross of water, diving off: filled from the floor (%d dirt)" % used
+
+
+def _corridor_shaft(t, scenario):
+    reset_area(t)
+    t.cmd("/fill 100 -63 96 110 -57 106 stone", "/fill 100 -56 96 110 -45 106 air",
+          "/fill 100 -56 100 110 -52 100 stone", "/fill 100 -56 102 110 -52 102 stone",
+          "/setblock 105 -57 101 water", "/fill 104 -58 101 106 -58 101 water", "/fill 105 -58 100 105 -58 102 water",
+          "/give @s dirt 64", "/tp @s 102 -56 101 -90 0")
+    time.sleep(1)
+    cells = [(105, -57, 101), (105, -58, 101)]
+    if any("water" not in t.block(c) for c in cells):
+        raise Fail("shaft setup failed")
+    wet, msg, done, used = _fill_narrow(t, scenario, "fill_water_floor_shaft", cells)
+    if wet:
+        raise Fail("cells still wet: %s (%s / %s)" % (wet, msg, done))
+    if not msg or "left=0" not in msg:
+        raise Fail("script did not report left=0: %s / %s" % (msg, done))
+    return used
+
+
+def test_fill_water_corridor_shaft(t):
+    """A 1x1 hole in the floor of a 1-wide corridor, water spreading in a cross under it: the one face to place against
+    is at the bottom of the hole, and the bot can stand only beside the hole, along the corridor. Arriving there, its
+    eye is short of where the stand was judged from (U1 East Airport 2026-12-11: "0 cells filled" with the bot right
+    next to the water): it edges up to the hole, sneaking, and fills it."""
+    return "corridor hole filled (%d dirt)" % _corridor_shaft(t, "fill-water-floor-shaft.txt")
+
+
+def test_fill_water_corridor_shaft_nodive(t):
+    """As fill_water_corridor_shaft, diving off: only placing from the floor can do it."""
+    return "corridor hole filled without diving (%d dirt)" % _corridor_shaft(t, "fill-water-floor-shaft-nodive.txt")
+
+
+def test_fill_water_sealed_pocket(t):
+    """Water sealed in the pit wall (3 cells) and under its floor (2 cells), no open face (U1 East Airport 2026-12-11):
+    the fill opens the wall beside each cell (the floor over it), fills the cell through the hole and closes the hole
+    again. The pit stays empty; its wall and floor are whole afterwards."""
+    reset_area(t)
+    t.cmd("/fill 100 -63 96 110 -55 106 stone", "/fill 100 -54 96 110 -45 106 air",
+          "/fill 102 -58 98 106 -55 104 air",
+          "/fill 108 -58 101 108 -57 101 water", "/setblock 108 -58 102 water", "/fill 103 -60 99 103 -60 100 water",
+          "/give @s dirt 64", "/give @s diamond_pickaxe 1", "/tp @s 104 -58 101 -90 0")
+    time.sleep(1)
+    cells = [(108, -58, 101), (108, -57, 101), (108, -58, 102), (103, -60, 99), (103, -60, 100)]
+    if any("water" not in t.block(c) for c in cells):
+        raise Fail("pocket setup failed")
+    wet, msg, done, used = _fill_narrow(t, "fill-water-sealed-pocket.txt", "fill_water_sealed_pocket", cells, timeout=200)
+    if wet:
+        raise Fail("cells still wet: %s (%s / %s)" % (wet, msg, done))
+    if not msg or "left=0" not in msg:
+        raise Fail("script did not report left=0: %s / %s" % (msg, done))
+    holes = [(107, y, z) for y in (-58, -57, -56) for z in (100, 101, 102, 103) if "air" in t.block((107, y, z)) or "water" in t.block((107, y, z))]
+    if holes:
+        raise Fail("the wall was left open at %s" % holes)
+    floor = [(x, -59, z) for x in range(102, 107) for z in range(98, 105) if "air" in t.block((x, -59, z)) or "water" in t.block((x, -59, z))]
+    if floor:
+        raise Fail("the floor was left open at %s" % floor)
+    pit = [(x, y, z) for x in range(102, 107) for y in range(-58, -55) for z in range(98, 105)
+           if not t.block((x, y, z)).startswith("minecraft:air")]
+    if pit:
+        raise Fail("%d cells of the dug pit are not air any more, e.g. %s" % (len(pit), [(c, t.block(c)) for c in pit[:3]]))
+    return "5 sealed-in cells filled through the wall and the floor, both closed again (%d dirt)" % used
+
+
 def test_eat(t):
     """on food < 14 ... eat() fires and eats bread."""
     reset_area(t)
@@ -3016,7 +3154,7 @@ print("TEST far done secs={secs} left={left} dirt_carried={dirt_carried} blocks=
 FAR_TESTS = [("trees_far_%d" % k, (lambda k: lambda t: run_far(t, k))(k)) for k in range(1, 17)]
 
 
-TESTS = [("smoke", test_smoke), ("workspace", test_workspace), ("viewport", test_viewport), ("monitor", test_monitor), ("panels", test_panels), ("ui_screens", test_ui_screens), ("fill_water", test_fill_water), ("fill_water_deep", test_fill_water_deep), ("fill_water_shaft", test_fill_water_shaft), ("fill_water_submerged_shaft", test_fill_water_submerged_shaft), ("fill_water_submerged_pocket", test_fill_water_submerged_pocket), ("eat", test_eat), ("trade_iron", test_trade_iron), ("trade_iron_inventory", test_trade_iron_inventory), ("trade_iron_menu", test_trade_iron_menu), ("compact_many", test_compact_many), ("unpack_many", test_unpack_many), ("compact_rounds", test_compact_rounds), ("craft_pistons", test_craft_pistons), ("craft_note_blocks", test_craft_note_blocks), ("craft_observers", test_craft_observers), ("westside_dispensers", test_westside_dispensers), ("westside_chain", test_westside_chain), ("task_progress", test_task_progress), ("take_food", test_take_food), ("bot_chat", test_bot_chat), ("defend", test_defend), ("spawn_at_bed", test_spawn_at_bed), ("death_recover", test_death_recover), ("death_unlimited", test_death_unlimited),("clear_resume", test_clear_resume), ("clear_shaft", test_clear_shaft), ("clear_overnight_stress", test_clear_overnight_stress), ("dump", test_dump), ("chest_index", test_chest_index), ("hotbar_tools", test_hotbar_tools), ("air", test_air), ("clear_wet", test_clear_wet),
+TESTS = [("smoke", test_smoke), ("workspace", test_workspace), ("viewport", test_viewport), ("monitor", test_monitor), ("panels", test_panels), ("ui_screens", test_ui_screens), ("fill_water", test_fill_water), ("fill_water_deep", test_fill_water_deep), ("fill_water_shaft", test_fill_water_shaft), ("fill_water_submerged_shaft", test_fill_water_submerged_shaft), ("fill_water_submerged_pocket", test_fill_water_submerged_pocket), ("fill_water_floor_shaft", test_fill_water_floor_shaft), ("fill_water_floor_shaft_l", test_fill_water_floor_shaft_l), ("fill_water_floor_shaft_cross", test_fill_water_floor_shaft_cross), ("fill_water_corridor_shaft", test_fill_water_corridor_shaft), ("fill_water_corridor_shaft_nodive", test_fill_water_corridor_shaft_nodive), ("fill_water_sealed_pocket", test_fill_water_sealed_pocket), ("eat", test_eat), ("trade_iron", test_trade_iron), ("trade_iron_inventory", test_trade_iron_inventory), ("trade_iron_menu", test_trade_iron_menu), ("compact_many", test_compact_many), ("unpack_many", test_unpack_many), ("compact_rounds", test_compact_rounds), ("craft_pistons", test_craft_pistons), ("craft_note_blocks", test_craft_note_blocks), ("craft_observers", test_craft_observers), ("westside_dispensers", test_westside_dispensers), ("westside_chain", test_westside_chain), ("task_progress", test_task_progress), ("take_food", test_take_food), ("bot_chat", test_bot_chat), ("defend", test_defend), ("spawn_at_bed", test_spawn_at_bed), ("death_recover", test_death_recover), ("death_unlimited", test_death_unlimited),("clear_resume", test_clear_resume), ("clear_shaft", test_clear_shaft), ("clear_overnight_stress", test_clear_overnight_stress), ("dump", test_dump), ("chest_index", test_chest_index), ("hotbar_tools", test_hotbar_tools), ("air", test_air), ("clear_wet", test_clear_wet),
          ("schem_list", test_schem_list), ("schem_add", test_schem_add), ("schem_fix", test_schem_fix), ("schem_fix_wrong", test_schem_fix_wrong), ("schem_exact", test_schem_exact),
          ("colossal_schem", test_colossal_schem)]
 

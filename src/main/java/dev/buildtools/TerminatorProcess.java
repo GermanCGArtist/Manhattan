@@ -87,6 +87,25 @@ public final class TerminatorProcess extends Feature {
     private Boolean breakBefore;   // the player's own allowBreak, given back at the end
     private Boolean placeBefore;   // the player's own allowPlace, given back at the end
 
+    // ------------------------------------------------------------------ sealed-in water: open, fill, close
+
+    /** Blocks broken per fill to get at water sealed in by solid blocks (each is put back right after). */
+    static final int MAX_OPENINGS = 12;
+    private static final int NUDGE_TICKS = 25;   // edging (sneaking) towards a cell that was not in reach on arrival
+
+    private enum OpenPhase { NONE, WALK, BREAK, FILL, CLOSE, SETTLE }
+
+    private record Opening(BlockPos wet, BlockPos hole, BlockPos stand) {}
+
+    private OpenPhase openPhase = OpenPhase.NONE;
+    private BlockPos openWet, openHole, openStand;
+    private int openTicks, openings;
+    private final Placer opener = new Placer();
+    private final Set<BlockPos> openTried = new HashSet<>();
+    private final List<BlockPos> leftOpen = new ArrayList<>();
+    private int nudgeTicks;
+    private boolean sneakHold;
+
     private void setState(State next) {
         if (state != next) {
             LOGGER.info("[Terminator] state {} -> {}", state, next);
@@ -180,6 +199,12 @@ public final class TerminatorProcess extends Feature {
         lastHeartbeatTick = 0;
         ownCellPillars = 0;
         supportRounds = 0;
+        openPhase = OpenPhase.NONE;
+        openings = 0;
+        openTried.clear();
+        leftOpen.clear();
+        nudgeTicks = 0;
+        sneakHold = false;
         breakBefore = RegionRules.setOwnBreak(false);
         placeBefore = RegionRules.setOwnPlace(false);
         working = true;
@@ -237,6 +262,8 @@ public final class TerminatorProcess extends Feature {
 
     private void startWalk(Level level, BlockPos to) {
         endEscape();
+        nudgeTicks = 0;
+        sneakHold = false;
         releaseKeys();
         goal = to;
         setState(State.WALK);
@@ -269,6 +296,9 @@ public final class TerminatorProcess extends Feature {
         goal = null;
         breaking = null;
         diveSpot = null;
+        openPhase = OpenPhase.NONE;
+        nudgeTicks = 0;
+        sneakHold = false;
         setState(State.WORK);
         lastHeartbeatTick = 0;
         Placer.preferred = null;
@@ -446,7 +476,9 @@ public final class TerminatorProcess extends Feature {
             for (int x = b[0]; x <= b[3]; x++) {
                 for (int z = b[2]; z <= b[5]; z++) {
                     BlockPos under = new BlockPos(x, b[1] - 1, z);
-                    if (level.hasChunkAt(under) && wet(level, under) && wet(level, under.above())) {
+                    // a cell under the floor that extendBelow took in (or another box holds) is filled, not sealed in
+                    // (U1 East Airport, 2026-12-11: this warned right after "filling 4 cells below it too")
+                    if (level.hasChunkAt(under) && !inSelection(under) && wet(level, under) && wet(level, under.above())) {
                         Util.warn("fill-below", "There is water right under the bottom of the selection. It stays there, sealed in. "
                                 + "Make the selection reach down to the floor of the water if that matters.");
                         return;
@@ -735,6 +767,15 @@ public final class TerminatorProcess extends Feature {
             return;
         }
 
+        // a block next to sealed-in water is being opened, the water filled through the hole, the hole closed
+        if (openPhase != OpenPhase.NONE) {
+            if (p.isUnderWater() || state != State.WORK && state != State.WALK) endOpening(level, "under water");
+            else {
+                tickOpening(mc, p, level);
+                return;
+            }
+        }
+
         // one placement (or a plant to break) in progress
         boolean busyWithCell = workOnCell(mc, p, level);
         if (busyWithCell) return;
@@ -774,7 +815,8 @@ public final class TerminatorProcess extends Feature {
             }
             default -> { }
         }
-        releaseKeys();
+        if (sneakHold && state != State.WALK) hold(false, false, true);
+        else releaseKeys();
 
         // from where we stand (not while climbing out of a hole: a cell in reach from down there would cancel the
         // climb after one block, and the bot would place one block, get shut in again and start over)
@@ -783,10 +825,18 @@ public final class TerminatorProcess extends Feature {
 
         // walking to a stand already
         if (state == State.WALK && goal != null) {
+            boolean nudgedOut = false;
+            if (nudgeTicks > 0) {
+                if (nudgeTicks++ <= NUDGE_TICKS) { nudge(p); return; }
+                nudgeTicks = 0;
+                sneakHold = false;
+                nudgedOut = true;
+                LOGGER.info("[Terminator] edging up did not bring {} into reach", walkTarget == null ? "none" : walkTarget.toShortString());
+            }
             EngineStatus engStatus = EngineSelector.current().status();
             boolean inLiquid = p.isInWater() || p.isUnderWater();
             boolean needExactDry = inLiquid && !wet(level, goal);
-            boolean arrived = needExactDry
+            boolean arrived = nudgedOut || needExactDry
                     ? (p.blockPosition().equals(goal) || (!inLiquid && engStatus == EngineStatus.DONE))
                     : (triedExact
                         ? (p.blockPosition().equals(goal) || engStatus == EngineStatus.DONE)
@@ -804,6 +854,18 @@ public final class TerminatorProcess extends Feature {
                 lastDist = Double.MAX_VALUE;
                 return;
             }
+            // at the stand, but the real eye is short of the one the stand was judged from (it stops at the cell's
+            // edge): edge up towards the cell, sneaking so it cannot fall in (U1 East Airport, 2026-12-11: a 1x1 hole
+            // in the pit floor, "0 cells filled" in 2 s, three arrivals in a row counted as failures of the cell)
+            if (arrived && !nudgedOut && triedExact && diveSpot == null && walkTarget != null && !escapeWalk && !p.isInWater()) {
+                EngineSelector.current().cancel();
+                nudgeTicks = 1;
+                sneakHold = true;
+                LOGGER.info("[Terminator] at {} but {} is not in reach from the eye: edging towards it",
+                        p.blockPosition().toShortString(), walkTarget.toShortString());
+                nudge(p);
+                return;
+            }
             if (!arrived && (engFailed || noProgress > 20 * 15) && !triedNear) {
                 triedNear = true;
                 noProgress = 0;
@@ -811,7 +873,7 @@ public final class TerminatorProcess extends Feature {
                 EngineSelector.current().goTo(GoalSpec.near(goal, 1));
                 return;
             }
-            if ((engFailed || arrived || noProgress > 20 * 15) && !triedExact) {
+            if ((engFailed || arrived || noProgress > 20 * 15) && !triedExact && !nudgedOut) {
                 triedExact = true;
                 triedNear = true;
                 noProgress = 0;
@@ -884,12 +946,20 @@ public final class TerminatorProcess extends Feature {
                     return;
                 }
             }
+            if (openings < MAX_OPENINGS && !falling) {
+                Opening o = planOpening(p, level);
+                if (o != null) {
+                    startOpening(level, p, o);
+                    return;
+                }
+            }
             finish(level, null);
             return;
         }
         LOGGER.info("[Terminator] plan selected: dive={} target={} stand={}",
                 plan.dive, plan.target.toShortString(), plan.stand.toShortString());
         walkTicks = 0;
+        sneakHold = false;
         if (!plan.dive) {
             diveSpot = null;
             walkTarget = plan.target;
@@ -968,6 +1038,7 @@ public final class TerminatorProcess extends Feature {
 
     private void begin(Minecraft mc, LocalPlayer p, Level level, BlockPos t) {
         endEscape();
+        nudgeTicks = 0;   // in reach now (sneaking, if it edged up: holdPosition keeps that while placing)
         if (state == State.WALK) {
             EngineSelector.current().cancel();
             setState(State.WORK);
@@ -996,7 +1067,11 @@ public final class TerminatorProcess extends Feature {
             hold(false, true, false);
             return;
         }
-        if (state != State.UNDER || diveSpot == null) { releaseKeys(); return; }
+        if (state != State.UNDER || diveSpot == null) {
+            if (sneakHold) hold(false, false, true);   // edged up to a hole: sneaking keeps it from falling in
+            else releaseKeys();
+            return;
+        }
         // stay over the spot: sneak sinks, jump rises; do not touch yaw while Placer/breaking is aiming
         double dx = (diveSpot.getX() + 0.5) - p.getX();
         double dz = (diveSpot.getZ() + 0.5) - p.getZ();
@@ -1011,6 +1086,212 @@ public final class TerminatorProcess extends Feature {
         boolean up = !floor && y < want - 0.15;
         boolean down = floor || y > want + 0.25;
         hold(forward, up, down && !up);
+    }
+
+    /** One tick of edging up to the cell the walk was for: turned towards it, sneaking forward (sneak stops at the edge). */
+    private void nudge(LocalPlayer p) {
+        if (walkTarget == null) { hold(false, false, true); return; }
+        double dist = face(p, walkTarget.getX() + 0.5, walkTarget.getZ() + 0.5);
+        hold(dist > 0.15 && aligned, false, true);
+    }
+
+    // ------------------------------------------------------------------ sealed-in water
+
+    /**
+     * Water no face can be seen of from anywhere, as the dig left it sealed in the wall or floor of the pit (U1 East
+     * Airport, 2026-12-11: pockets of 1 to 9 cells ended "0 cells filled" with the bot standing next to them): a solid
+     * block of the selection on its side or on top of it (never under it, never in a protected zone, never one that
+     * would let other water in) is broken from a stand that sees it and that, with the block gone, sees a face to place
+     * against in the wet cell. Then the cell is filled through the hole and the hole closed again.
+     */
+    private Opening planOpening(LocalPlayer p, Level level) {
+        BlockPos me = p.blockPosition();
+        List<BlockPos> cand = new ArrayList<>();
+        for (int[] b : boxes) {
+            for (int x = b[0]; x <= b[3]; x++) {
+                for (int z = b[2]; z <= b[5]; z++) {
+                    for (int y = b[1]; y <= b[4]; y++) {
+                        BlockPos pos = new BlockPos(x, y, z);
+                        if (!level.hasChunkAt(pos)) break;
+                        if (wet(level, pos) && !openTried.contains(pos) && failures.getOrDefault(pos, 0) < 3
+                                && columnBelowDry(level, pos)) cand.add(pos);
+                    }
+                }
+            }
+        }
+        cand.sort(Comparator.comparingDouble(c -> c.distSqr(me)));
+        long deadline = System.nanoTime() + 80_000_000L;
+        int tried = 0;
+        for (BlockPos w : cand) {
+            if (++tried > 64 || System.nanoTime() > deadline) break;
+            for (Direction d : new Direction[]{Direction.UP, Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST}) {
+                BlockPos hole = w.relative(d);
+                if (!openable(level, hole, w)) continue;
+                BlockPos s = standToOpen(level, p, w, hole);
+                if (s != null) return new Opening(w, hole, s);
+            }
+        }
+        return null;
+    }
+
+    /** A block of the selection that may be broken to get at the wet cell {@code w} beside it. */
+    private boolean openable(Level level, BlockPos hole, BlockPos w) {
+        if (!inSelection(hole) || protectedAt(hole) || !level.hasChunkAt(hole) || !Util.isSolid(level, hole)) return false;
+        BlockState s = level.getBlockState(hole);
+        float hard = s.getDestroySpeed(level, hole);
+        if (hard < 0 || hard > 5f || level.getBlockEntity(hole) != null) return false;
+        if (s.getBlock() instanceof FallingBlock || level.getBlockState(hole.above()).getBlock() instanceof FallingBlock) return false;
+        for (Direction d : Direction.values()) {   // no other water may run in through the hole
+            BlockPos n = hole.relative(d);
+            if (!n.equals(w) && !level.getFluidState(n).isEmpty()) return false;
+        }
+        return true;
+    }
+
+    /** A dry stand from which the hole can be broken and, once it is gone, a block put into the wet cell. */
+    private BlockPos standToOpen(Level level, LocalPlayer p, BlockPos w, BlockPos hole) {
+        BlockPos best = null;
+        double bestD = Double.MAX_VALUE;
+        for (int dx = -4; dx <= 4; dx++) {
+            for (int dz = -4; dz <= 4; dz++) {
+                for (int dy = -2; dy <= 4; dy++) {
+                    BlockPos s = hole.offset(dx, dy, dz);
+                    if (badStand.contains(s) || !level.hasChunkAt(s)) continue;
+                    if (s.equals(hole) || s.above().equals(hole) || s.below().equals(hole) || s.equals(w) || s.above().equals(w)) continue;
+                    if (wet(level, s)) continue;   // the water let out would run around the feet
+                    double d = eyeAt(s).distanceTo(Vec3.atCenterOf(hole));
+                    if (d > REACH || d >= bestD || !stand(level, s)) continue;
+                    if (!Placer.breakableFrom(level, p, eyeAt(s), hole)) continue;
+                    if (!Placer.placeableFrom(level, p, eyeAt(s), w, hole)) continue;
+                    best = s;
+                    bestD = d;
+                }
+            }
+        }
+        return best;
+    }
+
+    private void startOpening(Level level, LocalPlayer p, Opening o) {
+        openings++;
+        openWet = o.wet();
+        openHole = o.hole();
+        openStand = o.stand();
+        openTicks = 0;
+        openPhase = OpenPhase.WALK;
+        fruitless = 0;
+        diveSpot = null;
+        goal = null;
+        walkTarget = null;
+        nudgeTicks = 0;
+        sneakHold = false;
+        releaseKeys();
+        setState(State.WORK);
+        LOGGER.info("[Terminator] opening: wet={} hole={} stand={}", openWet.toShortString(), openHole.toShortString(), openStand.toShortString());
+        Util.msg("Water shut in at " + openWet.toShortString() + " with nothing to place against: opening " + openHole.toShortString()
+                + " to fill it through, then closing it again.");
+        if (!p.blockPosition().equals(openStand)) EngineSelector.current().goTo(GoalSpec.exact(openStand));
+    }
+
+    private void tickOpening(Minecraft mc, LocalPlayer p, Level level) {
+        openTicks++;
+        switch (openPhase) {
+            case WALK -> {
+                EngineStatus st = EngineSelector.current().status();
+                if (p.blockPosition().equals(openStand) || st == EngineStatus.DONE) {
+                    EngineSelector.current().cancel();
+                    releaseKeys();
+                    Vec3 eye = p.getEyePosition();
+                    if (!Placer.breakableFrom(level, p, eye, openHole) || !Placer.placeableFrom(level, p, eye, openWet, openHole)) {
+                        markBadStand(openStand);
+                        endOpening(level, "not from where it stands");
+                        return;
+                    }
+                    opener.start(openHole, Placer.Mode.BREAK);
+                    openPhase = OpenPhase.BREAK;
+                    openTicks = 0;
+                    return;
+                }
+                if (st == EngineStatus.FAILED || openTicks > WALK_TIMEOUT) {
+                    markBadStand(openStand);
+                    endOpening(level, "could not walk there");
+                }
+            }
+            case BREAK -> {
+                if (!Util.isSolid(level, openHole)) {
+                    mc.gameMode.stopDestroyBlock();
+                    if (!wet(level, openWet)) { startClose(); return; }
+                    placer.start(openWet, Placer.Mode.BLOCK);
+                    openPhase = OpenPhase.FILL;
+                    openTicks = 0;
+                    return;
+                }
+                BodyController.INSTANCE.acquire(mc, MOTOR_OWNER);
+                Placer.Status s = opener.tick(mc, p);
+                if (s == Placer.Status.FAILED || openTicks > 20 * 20) {
+                    mc.gameMode.stopDestroyBlock();
+                    openTried.add(openWet);
+                    endOpening(level, "could not break it: " + opener.failure());
+                }
+            }
+            case FILL -> {
+                if (!wet(level, openWet)) {
+                    placed++;
+                    fruitless = 0;
+                    startClose();
+                    return;
+                }
+                BodyController.INSTANCE.acquire(mc, MOTOR_OWNER);
+                Placer.Status s = placer.tick(mc, p);
+                if (s == Placer.Status.FAILED || openTicks > 20 * 8) {
+                    openTried.add(openWet);
+                    failures.merge(openWet, 1, Integer::sum);
+                    LOGGER.info("[Terminator] opening: could not fill {} ({})", openWet.toShortString(), placer.failure());
+                    startClose();
+                }
+            }
+            case CLOSE -> {
+                if (Util.isSolid(level, openHole)) { openPhase = OpenPhase.SETTLE; openTicks = 0; return; }
+                BodyController.INSTANCE.acquire(mc, MOTOR_OWNER);
+                Placer.Status s = placer.tick(mc, p);
+                if (s == Placer.Status.FAILED || openTicks > 20 * 8) {
+                    leftOpen.add(openHole);
+                    LOGGER.info("[Terminator] opening: could not close {} ({})", openHole.toShortString(), placer.failure());
+                    openPhase = OpenPhase.SETTLE;
+                    openTicks = 0;
+                }
+            }
+            case SETTLE -> {
+                // water that ran out of the hole for a moment dries up; until then it would look like cells to fill
+                releaseKeys();
+                if (openTicks % 5 == 0 && (openTicks > 20 * 5 || !flowingNear(level, openHole))) endOpening(level, null);
+            }
+            default -> endOpening(level, null);
+        }
+    }
+
+    private void startClose() {
+        placer.start(openHole, Placer.Mode.BLOCK);
+        openPhase = OpenPhase.CLOSE;
+        openTicks = 0;
+    }
+
+    private void endOpening(Level level, String why) {
+        if (why != null) LOGGER.info("[Terminator] opening of {} for {} given up: {}", openHole.toShortString(), openWet.toShortString(), why);
+        if (openPhase.ordinal() > OpenPhase.BREAK.ordinal() && openPhase != OpenPhase.SETTLE
+                && openHole != null && !Util.isSolid(level, openHole) && !leftOpen.contains(openHole)) leftOpen.add(openHole);
+        if (why != null && openPhase != OpenPhase.WALK) openTried.add(openWet);   // a bad stand only: another may do
+        openPhase = OpenPhase.NONE;
+        EngineSelector.current().cancel();
+        releaseKeys();
+    }
+
+    /** Flowing (not source) water within a few blocks of the cell. */
+    private static boolean flowingNear(Level level, BlockPos c) {
+        for (BlockPos q : BlockPos.betweenClosed(c.offset(-7, -3, -7), c.offset(7, 1, 7))) {
+            var f = level.getFluidState(q);
+            if (!f.isEmpty() && f.is(FluidTags.WATER) && !f.isSource()) return true;
+        }
+        return false;
     }
 
     // ------------------------------------------------------------------ diving
@@ -1209,6 +1490,15 @@ public final class TerminatorProcess extends Feature {
             for (int i = 0; i < Math.min(3, rest.size()); i++) sb.append(i > 0 ? ", " : "").append(rest.get(i).toShortString());
             Util.msg("Nearest water left: " + sb + ".");
             System.out.println("[BuildTools] water left (nearest 20): " + rest.subList(0, Math.min(20, rest.size())));
+        }
+        if (openPhase != OpenPhase.NONE && openHole != null && !Util.isSolid(level, openHole)) leftOpen.add(openHole);
+        openPhase = OpenPhase.NONE;
+        nudgeTicks = 0;
+        sneakHold = false;
+        leftOpen.removeIf(c -> !level.hasChunkAt(c) || Util.isSolid(level, c));
+        if (!leftOpen.isEmpty()) {
+            Util.msg("I opened " + leftOpen.size() + " block" + (leftOpen.size() == 1 ? "" : "s") + " to get at sealed-in water and could not close "
+                    + (leftOpen.size() == 1 ? "it" : "them") + " again: " + leftOpen.get(0).toShortString() + (leftOpen.size() > 1 ? ", ..." : "") + ".");
         }
         lastResult = new int[]{placed, left, notLoaded};
         lastReason = reason == null ? "" : reason;
