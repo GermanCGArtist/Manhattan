@@ -27,6 +27,7 @@ final class FleetReliabilityTest {
         testExpiredLeaseStillReportableWhenUntaken();
         testGraceInheritanceKeepsEpochPreemptionRaisesIt();
         testHeartbeatWithOldEpochDoesNotRenew();
+        testPhaseRevocation();
         testCorruptStateFallsBackToBackupAndIsKept();
         testVersionOneStateIsReadAndMigrated();
         testMissingProjectPausesJob();
@@ -54,7 +55,32 @@ final class FleetReliabilityTest {
         return passed;
     }
 
-    // ------------------------------------------------------------------ contract
+    private static void testPhaseRevocation() {
+        var clock = new AtomicLong(10000000L);
+        var fm = new FleetManager(new FleetConfig(),clock::get);
+        String dim = "minecraft:overworld";
+        fm.registerBot("u","worker",ClientMode.WORKER,List.of(),null,dim,0,64,0);
+        String json = """
+            {"places":{"areas":{"site":[[0,40,0,15,80,15]],"far":[[256,40,0,271,80,15]]}},
+             "tasks":[{"id":"a","kind":"CLEAR_AREA","areaName":"site"},
+                      {"id":"b","kind":"DRAIN","areaName":"site","requiresDone":["a"],"waitForPrevious":false},
+                      {"id":"c","kind":"CLEAR_AREA","areaName":"far","waitForPrevious":false}]}
+            """;
+        fm.submitJob("p","P",json,dim,new AssignmentPolicy(),List.of(
+                new ChunkSpec("a/0,0",0,0,8,8),new ChunkSpec("b/0,0",0,0,8,8),
+                new ChunkSpec("c/16,0",16,0,264,8)),List.of(),"Ed");
+        var first = fm.claimWork("u",dim,0,64,0,null);
+        check(!first.idle && "a/0,0".equals(first.chunkKey),"starts with excavation");
+        check(fm.confirmedExpiry("u",first.jobId,first.chunkKey,first.leaseEpoch)>0,"lease validated");
+        var zone = new dev.manhattan.jobs.Protection.Zone("phase",dim,List.of(
+                new dev.manhattan.jobs.Work.Box(0,-64,0,15,-64,15)));
+        var locks = dev.manhattan.jobs.Protection.empty().update(0,zone,true);
+        check(fm.setProtection(locks).contains("u"),"lock revokes active lease across heights");
+        check(fm.confirmedExpiry("u",first.jobId,first.chunkKey,first.leaseEpoch)==0,"no renewal after revocation");
+        var other = fm.claimWork("u",dim,0,64,0,null);
+        check(!other.idle && "c/16,0".equals(other.chunkKey),"independent phase remains eligible");
+        passed++;
+    }
 
 
 

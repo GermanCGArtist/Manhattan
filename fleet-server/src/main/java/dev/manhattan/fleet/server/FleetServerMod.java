@@ -347,6 +347,18 @@ public final class FleetServerMod implements ModInitializer {
                 String projectId = getStr(body, "projectId", "project");
                 String projectName = getStr(body, "projectName", projectId);
                 String projectJson = getStr(body, "projectJson", "{}");
+                try {
+                    var definition = JsonParser.parseString(projectJson).getAsJsonObject();
+                    if (definition.has("tasks")) for (var entry : definition.getAsJsonArray("tasks")) {
+                        if ("SCRIPT".equalsIgnoreCase(getStr(entry.getAsJsonObject(),"kind",""))) {
+                            sendError(player,"Compile scripts locally before submitting Fleet jobs.");
+                            return;
+                        }
+                    }
+                } catch (RuntimeException e) {
+                    sendError(player,"Malformed project definition.");
+                    return;
+                }
                 String jobDim = getStr(body, "dimension", dim);
                 AssignmentPolicy assignment = body.has("assignment")
                         ? GSON.fromJson(body.get("assignment"), AssignmentPolicy.class)

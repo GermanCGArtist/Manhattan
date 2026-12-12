@@ -133,6 +133,9 @@ public final class FleetWorker {
         Project p = FleetProtocol.GSON.fromJson(json, Project.class);
         if (p == null) return null;
         p.ensureInitialized();
+        for (ProjectTask task : p.tasks)
+            if (task == null || task.kind == ProjectTask.Kind.SCRIPT)
+                throw new IllegalArgumentException("Fleet accepts only structured jobs. Compile scripts locally.");
         // Fleet workers stay connected and return to IDLE to claim the next job/chunk instead of disconnecting.
         p.survival.logoffOnDone = false;
         p.survival.logoffOnError = false;
