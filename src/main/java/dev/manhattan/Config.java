@@ -84,7 +84,7 @@ final class Config {
     public int chunkSize = 16;
     public String chunkOrder = "serpentine";
     /** clear_area also cuts the hole into bands this tall (top first), so each band is dug out, then the next. 0 = off. */
-    public int chunkSizeY = 16;
+    public int chunkSizeY = 0;
     /** Boxes further apart than this many blocks (in any direction) are separate regions, each dug on its own. -1 = off. */
     public int chunkGap = 8;
 

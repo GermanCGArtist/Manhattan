@@ -1091,12 +1091,6 @@ public final class JobStudioWindow implements UiLayer {
             markDirty();
         }
         ImGui.setNextItemWidth(120f * s);
-        if (ImGui.inputInt("Chunk Y-band height (0=default)##st_csy", chunkSizeYInt)) {
-            workingCopy.chunkSizeY = Math.max(0, chunkSizeYInt.get());
-            chunkSizeYInt.set(workingCopy.chunkSizeY);
-            markDirty();
-        }
-        ImGui.setNextItemWidth(120f * s);
         if (ImGui.inputInt("Default tree zone diameter##sp_td", treeDiamDefaultInt)) {
             sp.treeZoneDiameter = Math.max(3, treeDiamDefaultInt.get());
             treeDiamDefaultInt.set(sp.treeZoneDiameter);

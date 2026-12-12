@@ -316,6 +316,7 @@ public final class ImGuiManager {
     public static void openShell(Shell.Mode mode) {
         registerLayers();
         boolean wasOpen = Shell.isOpen();
+        if (!wasOpen && !Shell.suspended()) Shell.drawer = Shell.Drawer.PROJECTS;
         Shell.setMode(mode == Shell.Mode.CLOSED ? Shell.lastMode() : mode);
         Minecraft mc = Minecraft.getInstance();
         if (!wasOpen) {

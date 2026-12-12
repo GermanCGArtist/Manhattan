@@ -29,7 +29,7 @@ final class Shell {
     enum Mode { CLOSED, EDIT, MONITOR }
 
     enum Drawer {
-        NONE(""), PROJECTS("Projects"), FLEET("Fleet"), PRESETS("Presets"), CHESTS("Chests"), AREAS("Areas"), CAPTURE("Capture"), LOG("Log");
+        NONE(""), PROJECTS("Jobs"), FLEET("Fleet"), PRESETS("Presets"), CHESTS("Chests"), AREAS("Areas"), CAPTURE("Capture"), LOG("Log");
         final String title;
         Drawer(String title) { this.title = title; }
     }
@@ -278,7 +278,7 @@ final class Shell {
         return switch (a) {
             case EDITOR -> "Edit: script editor (J toggles the workspace)";
             case MONITOR -> "Monitor: run telemetry around the game";
-            case PROJECTS -> "Projects & Task Queue";
+            case PROJECTS -> "Jobs & folders";
             case FLEET -> "Multi-Bot Fleet Coordinator";
             case PRESETS -> "Presets";
             case CHESTS -> "Chests";

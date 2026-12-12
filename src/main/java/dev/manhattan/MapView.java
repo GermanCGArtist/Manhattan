@@ -78,6 +78,7 @@ final class MapView {
         float ox = x0 + w / 2f, oz = y0 + h / 2f;
 
         dl.pushClipRect(x0, y0, x0 + w, y0 + h, true);
+        Terrain.draw(mc.level,dl,ox,oz,w,h,cx,cz,scale,Integer.MAX_VALUE);
         // grid every 8 or 16 blocks
         int step = span > 160 ? 32 : span > 80 ? 16 : 8;
         int lineCol = u32(LINE, 0.7f);

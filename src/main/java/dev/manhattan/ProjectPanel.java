@@ -101,6 +101,10 @@ final class ProjectPanel {
 
         ImGui.separator();
         if (ImGui.beginTabBar("##ProjectPanelTabs")) {
+            if (ImGui.beginTabItem("Create job")) {
+                PhaseEditor.draw(active,rt);
+                ImGui.endTabItem();
+            }
             ProjectQueue pq = rt.projectQueue();
             int layerCount = pq != null ? pq.snapshot().size() : 0;
             String layersTabTitle = (layerCount > 0 ? "Layers (" + layerCount + ")" : "Layers") + "###ProjTabLayers";

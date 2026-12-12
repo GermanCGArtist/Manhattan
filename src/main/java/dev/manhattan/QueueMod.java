@@ -1574,9 +1574,7 @@ public class QueueMod implements ClientModInitializer {
     }
 
     private static int effectiveChunkSizeY() {
-        Project p = GameProjectRuntime.instance().runningProject();
-        if (p != null && p.chunkSizeY > 0) return Math.max(4, Math.min(320, p.chunkSizeY));
-        return cfg.chunkSizeY;
+        return 0; // Work assignments always span the selected height.
     }
 
     /** Computes canonical Fleet Server chunk specs for all enabled spatial tasks in a Project. */
@@ -1595,7 +1593,7 @@ public class QueueMod implements ClientModInitializer {
             SchemSource.setFleetEmbedded(project.embeddedSchematics, project.embeddedSchematicFiles);
         }
         int effectiveSize = project.chunkSize > 0 ? Math.max(8, Math.min(128, project.chunkSize)) : cfg.chunkSize;
-        int effectiveSizeY = project.chunkSizeY > 0 ? Math.max(4, Math.min(320, project.chunkSizeY)) : cfg.chunkSizeY;
+        int effectiveSizeY = 0;
         project.chunkSize = effectiveSize;
         project.chunkSizeY = effectiveSizeY;
         for (ProjectTask task : project.tasks) {

@@ -477,7 +477,7 @@ final class GameBuiltins {
                 List<int[]> boxes = Areas.read();
                 Shaft.current = Shaft.find(boxes);   // the stair shaft of this dig, if a "stairs" area lies in it
                 if (Shaft.current != null) Util.msg("Stair shaft '" + Shaft.current.name() + "' stays standing; its steps are carved as the hole gets deeper.");
-                if (ClearProcess.isTunnel(boxes) || !ChunkGrid.shouldChunk(boxes, cfg.chunkSize, cfg.chunkSizeY, cfg.chunkGap, cfg.chunkEnabled)) {
+                if (ClearProcess.isTunnel(boxes) || !ChunkGrid.shouldChunk(boxes, cfg.chunkSize, 0, cfg.chunkGap, cfg.chunkEnabled)) {
                     return clearFeature(layers, null);
                 }
                 return new ChunkRunner(new ChunkRunner.ChunkWorkload() {
@@ -496,7 +496,7 @@ final class GameBuiltins {
                         Minecraft mc = Minecraft.getInstance();
                         return mc == null || mc.level == null ? null : ClearProcess.wetReason(mc.level, clippedBoxes);
                     }
-                }).withGeometry(cfg.chunkSizeY, cfg.chunkGap);
+                }).withGeometry(0, cfg.chunkGap);
             }, "clear_area", l);
         });
         def(g, "clear_trees", 0, 1, "clear_trees([chest])", "mine every tree in the selection, one by one, nearest first (logs, mangrove roots, huge mushrooms, vines, bee nests; leaves are left to decay), picking up the drops and taking the scaffolding down after each tree, then sweeping for saplings; with a chest, a full inventory and the end go into it; returns what was gained (item -> count)", (in, a, l) -> {
