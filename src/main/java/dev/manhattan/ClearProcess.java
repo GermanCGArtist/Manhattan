@@ -1980,7 +1980,7 @@ public final class ClearProcess {
         int total = Math.max(1, tBreak + tWalk + tTravel + tPick + tOther);
         long secs = (System.currentTimeMillis() - started) / 1000;
         Util.msg("clear_area done: " + broken + " blocks broken in " + Estimate.duration(secs * 20) + ", " + left + " left"
-                + (left == 0 ? "." : ": " + wet + " next to water or lava (left alone so nothing floods)"
+                + (left == 0 ? "." : ": " + wet + " next to water or lava (left alone so nothing floods" + (wet > 0 ? whyUnsealed() : "") + ")"
                 + (guarded > 0 ? ", " + guarded + " protected" : "") + ", " + open + " it could not get at."));
         Util.msg("Time: breaking " + pct(tBreak, total) + ", walking " + pct(tWalk, total) + ", Midtown paths " + pct(tTravel, total)
                 + ", picking up " + pct(tPick, total) + ", planning " + pct(tOther, total) + "."
@@ -2029,7 +2029,16 @@ public final class ClearProcess {
     /** The fleet's reason for a chunk whose only leftovers touch water or lava, or null when there are none. */
     public static String wetReason(Level level, List<int[]> boxes) {
         int wet = countWet(level, boxes);
-        return wet == 0 ? null : wet + " left next to water or lava (fill the water, then retry the failed chunks)";
+        return wet == 0 ? null : wet + " left next to water or lava" + whyUnsealed() + " (fill the water, then retry the failed chunks)";
+    }
+
+    /** Why the bot could not seal water itself, as ", ..." for a message, or "" when it could have tried. */
+    static String whyUnsealed() {
+        LocalPlayer p = Minecraft.getInstance().player;
+        if (p == null) return "";
+        if (!dev.buildtools.Api.placeAllowed()) return ", placing blocks is off so it could not seal the water";
+        if (dev.buildtools.Api.sealBlock(p) == null) return ", no junk block (cobblestone, dirt, ...) carried to seal the water with";
+        return "";
     }
 
     public static int countSolid(Level level, List<int[]> boxes) {

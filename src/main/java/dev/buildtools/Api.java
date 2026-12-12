@@ -315,6 +315,12 @@ public final class Api {
             net.minecraft.world.item.Items.STONE, net.minecraft.world.item.Items.DEEPSLATE};
     }
 
+    /** Is the item one of the junk blocks clear_area seals water or lava with? */
+    public static boolean isSealBlock(net.minecraft.world.item.Item item) {
+        for (var it : SealBlocks.ALL) if (it == item) return true;
+        return false;
+    }
+
     /** The junk block the player carries most of (for sealing), or null when it carries none. */
     public static net.minecraft.world.item.Item sealBlock(net.minecraft.client.player.LocalPlayer p) {
         net.minecraft.world.item.Item best = null;
