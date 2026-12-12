@@ -17,10 +17,7 @@ import java.util.zip.GZIPOutputStream;
 /**
  * The Manhattan Fleet wire contract, shared by the Manhattan client and manhattan-fleet-server.
  *
- * <p>This file is kept byte-identical in both repositories ({@code src/main/java/dev/manhattan/fleet/wire/}).
- * Both test suites compare it with the sibling checkout when one is present, so a change made on one side only
- * fails the build. Change it in both places, and raise {@link #PROTOCOL_VERSION} when an old peer could
- * misread a message.
+ * Both standalone artifacts package this contract from the common project.
  *
  * <p>Every message is one JSON envelope {@code {"v": <version>, "type": "<type>", "body": {...}}} on the
  * custom payload channel {@code manhattan_fleet:msg}. Envelopes larger than {@link #MAX_SINGLE_PACKET_BYTES}
@@ -35,9 +32,15 @@ public final class FleetWire {
      * Version 3: coordinated Flashback replay recording ({@link #RECORDING_ORDER}, {@link #RECORDING_STATUS}).
      * Version 4: the Harlem road database ({@link #ROAD_EDIT}, {@link #ROAD_REPORT}, {@link #ROAD_SYNC}).
      */
-    public static final int PROTOCOL_VERSION = 4;
+    public static final int PROTOCOL_VERSION = 5;
+    public static final String RELEASE = "3.0.0/1.0.0";
+    public static final String POLICY = "bounded-work-v1";
+
+    public static boolean matches(String release, String policy, String schema) {
+        return RELEASE.equals(release) && POLICY.equals(policy) && SCHEMA.equals(schema);
+    }
     /** Oldest protocol version a peer may speak and still be served. */
-    public static final int MIN_COMPATIBLE_VERSION = 2;
+    public static final int MIN_COMPATIBLE_VERSION = PROTOCOL_VERSION;
 
     public static final String CHANNEL_NAMESPACE = "manhattan_fleet";
     public static final String CHANNEL_PATH = "msg";
@@ -139,7 +142,7 @@ public final class FleetWire {
      * A short text that changes whenever the message set changes. Peers exchange it in {@link #HELLO} and
      * {@link #WELCOME} and log a warning when it differs although the version matches.
      */
-    public static final String SCHEMA = "fleet-v4:hello,heartbeat,claim_work,chunk_report,chest_report,chest_lock,"
+    public static final String SCHEMA = "fleet-v5:hello,heartbeat,claim_work,chunk_report,chest_report,chest_lock,"
             + "sleep_status,submit_job,job_control,worker_control,path_intent,hazard_report,stock_report,reserve_items,recording_status,road_edit,road_report,packet_chunk|"
             + "welcome,fleet_snapshot,work_lease,report_ack,sleep_order,chest_sync,chest_lock_reply,worker_command,"
             + "job_ack,error,peer_paths,hazard_sync,stock_sync,reserve_reply,recording_order,road_sync,failure_log,packet_chunk";

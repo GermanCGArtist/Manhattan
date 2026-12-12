@@ -60,6 +60,7 @@ public final class FleetServerMod implements ModInitializer {
     private boolean snapshotDirty;
     private int ticksSinceSnapshot;
     /** botUuid -> [window start ms, intents in window] for the path-intent rate limit. */
+    private final java.util.Set<String> acceptedPeers = new java.util.HashSet<>();
     private final Map<String, long[]> intentRate = new HashMap<>();
     private final FleetWire.PacketReassembler packetReassembler = new FleetWire.PacketReassembler();
 
@@ -131,6 +132,7 @@ public final class FleetServerMod implements ModInitializer {
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
             ServerPlayer player = handler.getPlayer();
             String uuid = player.getUUID().toString();
+            acceptedPeers.remove(uuid);
             intentRate.remove(uuid);
             packetReassembler.clearSender(uuid);
             WestsideState.clear(player.getUUID());
@@ -230,6 +232,8 @@ public final class FleetServerMod implements ModInitializer {
         String dim = player.level().dimension().identifier().toString();
         long now = System.currentTimeMillis();
 
+        if (!type.equals(FleetWire.HELLO) && !type.equals(FleetWire.PACKET_CHUNK)
+                && !acceptedPeers.contains(uuid)) return;
         switch (type) {
             case FleetWire.PACKET_CHUNK -> {
                 String id = getStr(body, "id", "");
@@ -257,10 +261,14 @@ public final class FleetServerMod implements ModInitializer {
                 String recordingSlotId = getStr(body, "recordingSlotId", null);
                 int recordingElapsedSec = getInt(body, "recordingElapsedSec", 0);
                 String schema = getStr(body, "schema", "");
-                if (!FleetWire.SCHEMA.equals(schema)) {
-                    LOG.warn("[Fleet] {} speaks protocol v{} with a different message set; update both mods.", name, version);
+                String release = getStr(body, "release", "unknown");
+                if (!FleetWire.matches(release, getStr(body, "policy", ""), schema)) {
+                    if (acceptedPeers.remove(uuid)) manager.disconnectBot(uuid);
+                    sendError(player, "Client only. Installed " + release + ", Fleet requires "
+                            + FleetWire.RELEASE + " and policy " + FleetWire.POLICY);
+                    return;
                 }
-
+                acceptedPeers.add(uuid);
                 manager.registerBot(uuid, name, mode, tags, localBed, dim,
                         player.getBlockX(), player.getBlockY(), player.getBlockZ(),
                         hasFlashback, flashbackVersion, recordingJobId, recordingSlotId, recordingElapsedSec);
@@ -268,6 +276,8 @@ public final class FleetServerMod implements ModInitializer {
                 JsonObject welcome = new JsonObject();
                 welcome.addProperty("protocolVersion", FleetWire.PROTOCOL_VERSION);
                 welcome.addProperty("schema", FleetWire.SCHEMA);
+                welcome.addProperty("release", FleetWire.RELEASE);
+                welcome.addProperty("policy", FleetWire.POLICY);
                 welcome.addProperty("editorAllowed", isEditorAllowed(player));
                 welcome.addProperty("clearErrors", true);   // worker_control "clear_errors" is relayed
                 welcome.addProperty("worldId", server.getWorldData().getLevelName());

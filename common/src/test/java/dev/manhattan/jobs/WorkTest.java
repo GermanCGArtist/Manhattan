@@ -1,6 +1,7 @@
 package dev.manhattan.jobs;
 
 import java.util.*;
+import dev.manhattan.fleet.wire.FleetWire;
 import dev.manhattan.jobs.Work.*;
 
 public final class WorkTest {
@@ -8,6 +9,10 @@ public final class WorkTest {
         if (!ok) throw new AssertionError();
     }
     public static void main(String[] args) {
+        check(FleetWire.matches(FleetWire.RELEASE, FleetWire.POLICY, FleetWire.SCHEMA));
+        check(!FleetWire.matches("2.37.4", FleetWire.POLICY, FleetWire.SCHEMA));
+        check(!FleetWire.matches(FleetWire.RELEASE, "", FleetWire.SCHEMA));
+        check(!FleetWire.isCompatible(4));
         World w = new World("base","overworld");
         Box area = new Box(-17,-8,-2,32,12,16);
         Box hole = new Box(-1,0,0,1,1,1);

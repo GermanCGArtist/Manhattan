@@ -1053,6 +1053,8 @@ public final class FleetClient {
         body.addProperty("mode", mode.name());
         body.add("tags", FleetProtocol.GSON.toJsonTree(tags));
         body.addProperty("schema", FleetWire.SCHEMA);
+        body.addProperty("release", FleetWire.RELEASE);
+        body.addProperty("policy", FleetWire.POLICY);
         int[] localBed = dev.survivalkit.Api.bedPos();
         if (localBed != null && localBed.length == 3) {
             body.add("localBed", FleetProtocol.GSON.toJsonTree(localBed));
@@ -1132,6 +1134,13 @@ public final class FleetClient {
             }
 
             case FleetWire.WELCOME -> {
+                String release = body.has("release") ? body.get("release").getAsString() : "unknown";
+                if (!FleetWire.matches(release, body.has("policy") ? body.get("policy").getAsString() : "",
+                        body.has("schema") ? body.get("schema").getAsString() : "")) {
+                    serverConnected = false;
+                    setNotice("Client only. Fleet server " + release + ", required " + FleetWire.RELEASE, true);
+                    return;
+                }
                 serverConnected = true;
                 editorAllowed = body.has("editorAllowed") && body.get("editorAllowed").getAsBoolean();
                 worldId = body.has("worldId") ? body.get("worldId").getAsString() : "";
@@ -1170,6 +1179,7 @@ public final class FleetClient {
             }
 
             case FleetWire.WORK_LEASE -> {
+                if (!serverConnected) return;
                 WorkGrant grant = FleetProtocol.GSON.fromJson(body, WorkGrant.class);
                 acceptLease(grant);
             }
