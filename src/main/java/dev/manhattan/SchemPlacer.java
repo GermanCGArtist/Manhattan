@@ -32,13 +32,13 @@ import java.util.LinkedList;
 import java.util.List;
 
 /**
- * Our own hands, for the two jobs Baritone's builder does badly:
+ * Our own hands, for the two jobs Midtown's builder does badly:
  *  - ORIENTED blocks (stairs, slabs, trapdoors, logs, doors, observers, signs, wall torches ...): for every spot it
  *    picks a face to click and a yaw/pitch for which the game's own getStateForPlacement gives exactly the wanted
  *    state (simulated before clicking), turns, right-clicks like a player, verifies, and on a wrong result breaks it
  *    and retries (twice, never in add mode), then reports it.
  *  - CLEAR (exact mode): breaks the schematic's air blocks top-down, from a spot with a clear line to them.
- * Baritone only walks (GoalBlock on a spot that was checked for reach and line of sight).
+ * Midtown only walks (GoalBlock on a spot that was checked for reach and line of sight).
  */
 final class SchemPlacer {
     private static final String MOTOR_OWNER = "schem";

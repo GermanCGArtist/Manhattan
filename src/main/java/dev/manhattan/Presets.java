@@ -31,7 +31,7 @@ final class Presets {
                 "// --- safe area",
                 "protect(\"protect_1\", pos(1859, 64, 1203), pos(1875, 75, 1219))",
                 "",
-                "// --- survival & Baritone options",
+                "// --- survival & Midtown options",
                 "option(\"survival.bed\", bed)",
                 "option(\"survival.supply\", tool_chest)",
                 "option(\"survival.returnChest\", return_chest)",
@@ -138,7 +138,7 @@ final class Presets {
                 "// --- safe area",
                 "protect(\"protect_1\", pos(1859, 64, 1203), pos(1875, 75, 1219))",
                 "",
-                "// --- survival & Baritone options",
+                "// --- survival & Midtown options",
                 "option(\"survival.bed\", bed)",
                 "option(\"survival.supply\", tool_chest)",
                 "option(\"survival.returnChest\", return_chest)",
@@ -335,13 +335,13 @@ final class Presets {
                 "  if now_left == 0 or now_left == left then break end   // done, or nothing more can be built",
                 "  left = now_left",
                 "end",
-                "collect_scaffold()   // the blocks Baritone placed to reach things",
+                "collect_scaffold()   // the blocks Midtown placed to reach things",
                 "schem_check(placement, mode)",
                 "if len(missing) > 0 then print(\"Not in the chests: {join(missing, ', ')}\") end")));
         p.put("Dig an area (top down, 2 layers per pass)", new ArrayList<>(List.of(
                 "// Select the area first (area(\"name\") or #sel pos1 / pos2). clear_area(3) takes 3 layers per pass.",
                 "if clear_area(2) > 0",
-                "  #sel ca            // Baritone finishes what clear_area could not get at",
+                "  #sel ca            // Midtown finishes what clear_area could not get at",
                 "end",
                 "collect_scaffold()")));
         p.put("Mine the entire area", new ArrayList<>(List.of(
@@ -494,7 +494,7 @@ final class Presets {
                 "// Logs, then leaves (select the area first)",
                 "#sel replace oak_log birch_log spruce_log jungle_log acacia_log dark_oak_log mangrove_log cherry_log pale_oak_log air",
                 "#sel replace oak_leaves birch_leaves spruce_leaves jungle_leaves acacia_leaves dark_oak_leaves mangrove_leaves cherry_leaves pale_oak_leaves azalea_leaves flowering_azalea_leaves air",
-                "collect_scaffold()   // take down what Baritone placed to reach the tops")));
+                "collect_scaffold()   // take down what Midtown placed to reach the tops")));
         p.put("Mine the entire area (layers)", new ArrayList<>(List.of(
                 "// Select the area first. Layer by layer, top to bottom.",
                 "#buildInLayers true",
@@ -580,7 +580,7 @@ final class Presets {
             "// Logs, then leaves (select the area first)",
             "#sel replace oak_log birch_log spruce_log jungle_log acacia_log dark_oak_log mangrove_log cherry_log pale_oak_log air",
             "#sel replace oak_leaves birch_leaves spruce_leaves jungle_leaves acacia_leaves dark_oak_leaves mangrove_leaves cherry_leaves pale_oak_leaves azalea_leaves flowering_azalea_leaves air",
-            "collect_scaffold()   // take down what Baritone placed to reach the tops"));
+            "collect_scaffold()   // take down what Midtown placed to reach the tops"));
 
     static Map<String, List<String>> upgrade(Map<String, List<String>> user) {
         Map<String, List<String>> old = v6();

@@ -13,7 +13,7 @@ import java.util.stream.Collectors;
 /**
  * Completions while typing. In code: the language's words, the built-in functions (with what they do) and the names
  * the script defines. Inside quotes: item names, block names, settings ... depending on the function. After '#':
- * Baritone's own completion. And, like /setblock, where a position fits: the block you were looking at.
+ * Midtown's own completion. And, like /setblock, where a position fits: the block you were looking at.
  */
 final class Suggest {
     private Suggest() {}
@@ -66,7 +66,7 @@ final class Suggest {
         String line = before.substring(lineStart);
         String trimmed = line.stripLeading();
 
-        if (trimmed.startsWith("#")) return baritone(trimmed.substring(1), cursor, force);
+        if (trimmed.startsWith("#")) return midtown(trimmed.substring(1), cursor, force);
         if (trimmed.startsWith("//")) return Result.NONE;
         if (trimmed.startsWith("/")) {
             if (target != null && lastWord(line).isEmpty() && line.endsWith(" ")) return new Result(List.of(coords(" ")), cursor);
@@ -251,7 +251,7 @@ final class Suggest {
 
     // ------------------------------------------------------------------ # lines
 
-    private static Result baritone(String line, int cursor, boolean force) {
+    private static Result midtown(String line, int cursor, boolean force) {
         String partial = lastWord(line);
         String lower = line.toLowerCase().stripLeading();
         List<Item> out = new ArrayList<>();

@@ -31,7 +31,7 @@ import static dev.manhattan.Values.error;
 
 /**
  * clear_trees([chest]): the selection's trees one by one, nearest first. For each tree its own small selection and a
- * "#sel replace <its blocks> air" with buildInLayers off (Baritone climbs on dirt where it must), then the drops are
+ * "#sel replace <its blocks> air" with buildInLayers off (Midtown climbs on dirt where it must), then the drops are
  * picked up and the scaffolding is taken down before the next tree. Leaves are left to decay; at the end it waits for
  * them a little and sweeps the area for saplings, sticks and apples. With a chest, a nearly full inventory and the end
  * go into it. Returns what was gained (item -> count, what went into the chest included).
@@ -235,12 +235,12 @@ final class TreeClear {
             net.minecraft.world.item.Items.COBBLED_DEEPSLATE,
             net.minecraft.world.item.Items.SANDSTONE);
 
-    private static final int AROUND = 5;   // how far from the tree Baritone may stand on a pillar
+    private static final int AROUND = 5;   // how far from the tree Midtown may stand on a pillar
 
     private static final Set<Block> GROUND = Set.of(Blocks.GRASS_BLOCK, Blocks.MYCELIUM, Blocks.PODZOL, Blocks.DIRT_PATH, Blocks.FARMLAND);
 
     /**
-     * Scaffolding kinds (Baritone's throwaway blocks) in the boxes, each grown by AROUND sideways and 3 up.
+     * Scaffolding kinds (Midtown's throwaway blocks) in the boxes, each grown by AROUND sideways and 3 up.
      * except == null: a snapshot, which also holds the grass (grass under a pillar turns into dirt: that is ground,
      * not scaffolding). Otherwise: the scaffolding blocks that are not in the snapshot, i.e. new.
      */
@@ -434,7 +434,7 @@ final class TreeClear {
                 BlockPos at = best.blockPosition();
                 String go = "goto " + at.getX() + " " + at.getY() + " " + at.getZ();
                 try {
-                    in.await(() -> new Actions.BaritoneCommand(go), go, line);
+                    in.await(() -> new Actions.MidtownCommand(go), go, line);
                 } catch (Values.ScriptError e) {
                     // no way to it: leave it
                 }
@@ -637,7 +637,7 @@ final class TreeClear {
                 if (!loaded(level, chunk) || chunk.distanceSqXZ(here) > 96.0 * 96.0) {
                     String go = "goto " + at.getX() + " " + at.getZ();
                     long w0 = System.nanoTime();
-                    in.await(() -> new Actions.BaritoneCommand(go), go, line);
+                    in.await(() -> new Actions.MidtownCommand(go), go, line);
                     r.lap("walk", w0);
                 }
                 // what stands here before any pillar: natural ground (also stone) is never scaffolding. The snapshot at the start
@@ -664,7 +664,7 @@ final class TreeClear {
                         String go = "goto " + at.getX() + " " + at.getZ();
                         long w0 = System.nanoTime();
                         try {
-                            in.await(() -> new Actions.BaritoneCommand(go), go, line);
+                            in.await(() -> new Actions.MidtownCommand(go), go, line);
                         } catch (Values.ScriptError e) {
                             // try anyway
                         }
@@ -704,7 +704,7 @@ final class TreeClear {
                         String go = "goto " + t.seed.getX() + " " + t.seed.getZ();
                         long w0 = System.nanoTime();
                         try {
-                            in.await(() -> new Actions.BaritoneCommand(go), go, line);
+                            in.await(() -> new Actions.MidtownCommand(go), go, line);
                         } catch (Values.ScriptError e) {
                             // the mining below tries on
                         }
@@ -714,7 +714,7 @@ final class TreeClear {
                     if (scaffoldCount(player(line)) < 16 && quickFails >= 1) {
                         Util.msg("clear_trees: only " + scaffoldCount(player(line)) + " scaffolding blocks left, mining some dirt.");
                         try {
-                            in.await(() -> new Actions.BaritoneCommand("mine 32 dirt"), "mine 32 dirt", line);
+                            in.await(() -> new Actions.MidtownCommand("mine 32 dirt"), "mine 32 dirt", line);
                         } catch (Values.ScriptError e) {
                             // goes on with what it has
                         }
@@ -723,7 +723,7 @@ final class TreeClear {
                     if (quickFails >= 2 && !wasFar) {
                         String go = "goto " + t.seed.getX() + " " + t.seed.getZ();
                         try {
-                            in.await(() -> new Actions.BaritoneCommand(go), go, line);
+                            in.await(() -> new Actions.MidtownCommand(go), go, line);
                         } catch (Values.ScriptError e) {
                             // the mining below tries on
                         }
@@ -825,7 +825,7 @@ final class TreeClear {
                     if (!drops && !far) continue;
                     if (dx * dx + dz * dz > 10 * 10) {
                         String go = "goto " + at.getX() + " " + at.getZ();
-                        in.await(() -> new Actions.BaritoneCommand(go), go, line);
+                        in.await(() -> new Actions.MidtownCommand(go), go, line);
                     }
                     r.pickup();
                     r.dumpIfFull();

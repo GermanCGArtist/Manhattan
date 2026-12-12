@@ -52,7 +52,7 @@ final class Capture {
         MINE("mine", "mine area", "mine", Kind.AREA, "clear_area() mines it out"),
         FILL("fill", "fill area", "fill", Kind.AREA, "fill_water() fills its water"),
         BUILD("build", "building block area", "build", Kind.AREA, "where blocks are built"),
-        SAFE("safe", "safe area", "protect", Kind.AREA, "Baritone never breaks or places blocks here"),
+        SAFE("safe", "safe area", "protect", Kind.AREA, "Midtown never breaks or places blocks here"),
         SPOT("spot", "other spot (named)", "spot", Kind.POINT, ""),
         AREA("area", "other area (named)", "area", Kind.AREA, ""),
         SCHEMATIC("schematic", "schematic (Litematica)", "schematic", Kind.SCHEMATIC, "schem_build() builds it");
@@ -341,7 +341,7 @@ final class Capture {
         return "Captured " + (ty == Type.SAFE ? "safe area" : "area") + " '" + n + "': " + CaptureSheet.box(b) + ".";
     }
 
-    /** The current Baritone selection (#sel) as boxes of the chosen area role. */
+    /** The current Midtown selection (#sel) as boxes of the chosen area role. */
     static String useSelection() {
         Type ty = type();
         if (ty.kind != Kind.AREA) return "Choose an area role first (mine, fill, building block, safe or other area).";
@@ -502,7 +502,7 @@ final class Capture {
         String version = FabricLoader.getInstance().getModContainer("baritonequeue")
                 .map(c -> c.getMetadata().getVersion().getFriendlyString()).orElse("?");
         sb.append("// === Manhattan context (").append(java.time.LocalDateTime.now().withNano(0).toString().replace('T', ' ')).append(") ===\n");
-        sb.append("// Mod Manhattan ").append(version).append(" (Minecraft script language for Baritone). The script language is described in\n");
+        sb.append("// Mod Manhattan ").append(version).append(" (Minecraft script language for Midtown). The script language is described in\n");
         sb.append("// docs/SCRIPTING.md of the mod; the built-in functions are listed at the end of this text.\n");
         if (mc.player != null && mc.level != null) {
             var p = mc.player.blockPosition();

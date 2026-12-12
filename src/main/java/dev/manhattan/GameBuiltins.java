@@ -231,7 +231,7 @@ final class GameBuiltins {
             for (int k = 0; k < 36; k++) if (p.getInventory().getItem(k).isEmpty()) n++;
             return (double) n;
         });
-        getter(g, "busy", "true while Baritone works on a task", (in, a, l) -> Util.baritoneBusy());
+        getter(g, "busy", "true while Midtown works on a task", (in, a, l) -> Util.midtownBusy());
         getter(g, "mobs", "hostile mobs within 7 blocks that are worth fighting", (in, a, l) -> (double) dev.survivalkit.Api.threats(7));
         def(g, "mobs_near", 1, 1, "mobs_near(blocks)", "hostile mobs within that many blocks", (in, a, l) -> (double) dev.survivalkit.Api.threats(toNum(a.get(0), "mobs_near()", l)));
         getter(g, "restock_needed", "true when a tool is worn out or something on the want-list is below half", (in, a, l) -> dev.survivalkit.Api.restockNeeded());
@@ -280,13 +280,13 @@ final class GameBuiltins {
             double s = toNum(a.get(0), "wait()", l);
             return in.await(() -> new Actions.Wait(s), "wait " + Values.num(s) + " s", l);
         });
-        def(g, "baritone", 1, -1, "baritone(\"command\")", "run a Baritone command and wait for it (same as a # line)", (in, a, l) -> {
+        def(g, "midtown", 1, -1, "midtown(\"command\")", "run a Midtown command and wait for it (same as a # line)", (in, a, l) -> {
             List<String> parts = new ArrayList<>();
             for (Object o : a) parts.add(str(o));
             String c = String.join(" ", parts).trim();
             if (c.startsWith("#")) c = c.substring(1).trim();
             String cmd = c;
-            return in.await(() -> new Actions.BaritoneCommand(cmd), cmd, l);
+            return in.await(() -> new Actions.MidtownCommand(cmd), cmd, l);
         });
         def(g, "chat", 1, 1, "chat(\"/command\")", "run a chat command and wait for it (same as a / line)", (in, a, l) -> {
             String c = str(a.get(0)).trim();
@@ -299,17 +299,17 @@ final class GameBuiltins {
                 int x = toInt(a.get(0), "goto(x, z)", l);
                 int z = toInt(a.get(1), "goto(x, z)", l);
                 String cmd = "goto " + x + " " + z;
-                return in.await(() -> new Actions.BaritoneCommand(cmd), cmd, l);
+                return in.await(() -> new Actions.MidtownCommand(cmd), cmd, l);
             }
             Pos p = toPos(a, 0, "goto()", l);
             String cmd = "goto " + p;
-            return in.await(() -> new Actions.BaritoneCommand(cmd), cmd, l);
+            return in.await(() -> new Actions.MidtownCommand(cmd), cmd, l);
         });
         def(g, "mine", 1, -1, "mine(\"block\", ...)", "mine matching blocks with Midtown", (in, a, l) -> {
             List<String> targets = new ArrayList<>();
             for (Object o : a) targets.add(str(o));
             String cmd = "mine " + String.join(" ", targets);
-            return in.await(() -> new Actions.BaritoneCommand(cmd), cmd, l);
+            return in.await(() -> new Actions.MidtownCommand(cmd), cmd, l);
         });
         def(g, "follow", 0, 1, "follow([\"name\"])", "walk to the nearest entity (optionally matching name) with Midtown", (in, a, l) -> {
             LocalPlayer me = player(l);
@@ -326,7 +326,7 @@ final class GameBuiltins {
             if (best == null) throw error("No matching entity nearby for follow().", l);
             BlockPos dest = best.blockPosition();
             String cmd = "goto " + dest.getX() + " " + dest.getY() + " " + dest.getZ();
-            return in.await(() -> new Actions.BaritoneCommand(cmd), "follow " + best.getName().getString(), l);
+            return in.await(() -> new Actions.MidtownCommand(cmd), "follow " + best.getName().getString(), l);
         });
         def(g, "tunnel", 0, 1, "tunnel([blocks])", "dig a tunnel forward (default 16 blocks) with Midtown", (in, a, l) -> {
             LocalPlayer me = player(l);
@@ -335,7 +335,7 @@ final class GameBuiltins {
             BlockPos dest = me.blockPosition().relative(dir, dist);
             dev.midtown.api.EngineSelector.current().setAllowBreak(true);
             String cmd = "goto " + dest.getX() + " " + dest.getY() + " " + dest.getZ();
-            return in.await(() -> new Actions.BaritoneCommand(cmd), "tunnel " + dist, l);
+            return in.await(() -> new Actions.MidtownCommand(cmd), "tunnel " + dist, l);
         });
         def(g, "cancel", 0, 0, "cancel()", "stop whatever the path engine is doing (like #stop, but the script goes on)", (in, a, l) -> {
             dev.midtown.api.EngineSelector.current().cancel();
@@ -425,7 +425,7 @@ final class GameBuiltins {
                 Util.msg("Another round: " + Values.num(left) + " water left.");
             }
         });
-        def(g, "schem_build", 0, 3, "schem_build([n | \"name\" | \"all\"] [, \"add\" | \"fix\" | \"exact\"] [, \"skip\" | \"strict\"])", "build the Litematica placement n (or all enabled ones) with Baritone's builder, phase by phase (clear, full blocks, shaped, attached, redstone, power); add = only fill empty spots, fix = also replace wrong blocks, exact = also dig out schematic air; skip (default) = blocks you have no item for are left out and the rest is built, strict = stop when an item is missing; waits; returns the blocks still wrong (0 = done)", (in, a, l) -> {
+        def(g, "schem_build", 0, 3, "schem_build([n | \"name\" | \"all\"] [, \"add\" | \"fix\" | \"exact\"] [, \"skip\" | \"strict\"])", "build the Litematica placement n (or all enabled ones) with Midtown's builder, phase by phase (clear, full blocks, shaped, attached, redstone, power); add = only fill empty spots, fix = also replace wrong blocks, exact = also dig out schematic air; skip (default) = blocks you have no item for are left out and the rest is built, strict = stop when an item is missing; waits; returns the blocks still wrong (0 = done)", (in, a, l) -> {
             String[] sm = schemArgs(a, "schem_build()", l, "add");
             QueueMod.schem.skipMissing(!"strict".equals(sm[2]));
             Schem.Mode mode = Schem.Mode.of(sm[1]);
@@ -525,7 +525,7 @@ final class GameBuiltins {
         def(g, "flood", 0, 0, "flood()", "fill the selection WITH water, using buckets (seals the open sides first)", (in, a, l) ->
                 // never chunked: sealing the open sides per chunk would wall off the water at chunk boundaries
                 in.await(GameBuiltins::floodFeature, "flood", l));
-        def(g, "collect_scaffold", 0, 0, "collect_scaffold()", "take down the blocks Baritone placed to reach things, and pick them up", (in, a, l) ->
+        def(g, "collect_scaffold", 0, 0, "collect_scaffold()", "take down the blocks Midtown placed to reach things, and pick them up", (in, a, l) ->
                 in.await(() -> new Actions.Feature(dev.buildtools.Api::collectScaffoldNow, dev.buildtools.Api::collectingScaffold, dev.buildtools.Api::stopCollectingScaffold, () -> true), "collect_scaffold", l));
 
         // --- survival
@@ -1398,7 +1398,7 @@ final class GameBuiltins {
             return out;
         });
         def(g, "areas", 0, 0, "areas()", "the names of the saved areas", (in, a, l) -> new ArrayList<Object>(cfg.areas.keySet()));
-        def(g, "protect", 1, 3, "protect(\"name\" [, corner1, corner2])", "a safe area: Baritone never breaks or places blocks there (no corners: the selection)", (in, a, l) -> {
+        def(g, "protect", 1, 3, "protect(\"name\" [, corner1, corner2])", "a safe area: Midtown never breaks or places blocks there (no corners: the selection)", (in, a, l) -> {
             String name = str(a.get(0));
             String err;
             if (a.size() == 1) err = dev.buildtools.Api.protectSelection(name);
@@ -1531,7 +1531,7 @@ final class GameBuiltins {
             in.runner().setTimeout(a.get(0) == null ? 0 : toNum(a.get(0), "timeout()", l));
             return null;
         });
-        def(g, "stall", 1, 1, "stall(minutes | null)", "a Baritone task without progress for this long is skipped (null: never)", (in, a, l) -> {
+        def(g, "stall", 1, 1, "stall(minutes | null)", "a Midtown task without progress for this long is skipped (null: never)", (in, a, l) -> {
             cfg.stallMinutes = a.get(0) == null ? 0 : Math.max(0, toInt(a.get(0), "stall()", l));
             Config.save();
             return null;

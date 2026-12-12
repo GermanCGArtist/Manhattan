@@ -121,8 +121,8 @@ blocks, highest-then-nearest visible block first, drops picked up along the way,
   (`QueueMod.ledgerChange`) call `Jobs.describe/reset/retry` on the running script's ledger, or the editor tab's
   (`Jobs.useCommandScript`); reset and retry refuse while a script runs. The ledger is never cleared by itself.
 
-## Legacy `#` lines (`Actions.BaritoneCommand`)
-Baritone is gone at runtime; `#` lines are a shim onto the current `PathEngine` (`EngineSelector`, both names map
+## Legacy `#` lines (`Actions.MidtownCommand`)
+Baritone is gone at runtime; `#` lines are a shim onto the current `PathEngine` (`EngineSelector`, which uses Midtown)
 to `MidtownEngine`): goto, mine, stop/cancel, pause/resume, set, sel pos1/pos2/set/clear/ca/replace … air, and engine
 settings. Baritone-only settings (`buildInLayers`, `acceptableThrowawayItems`, `allowInventory`, `layerOrder`) are
 accepted and ignored.
@@ -134,6 +134,6 @@ accepted and ignored.
 - `tests\ingame
 un.bat` – the in-game tests on the "Manhatten Testing" profile, driven through the test-only
   bridge mod in `src/ingame` (see [TESTING.md](TESTING.md)).
-- `install.bat` – into the "26.1.1 AFK" Modrinth profile; refuses while that profile runs. Older jars go to
+- `install.bat` – into the "Bestes_projekt_1.26.3" Modrinth profile; refuses while that profile runs. Older jars go to
   `mods-disabled`.
 - Compiler: Mojang marks `hasChunkAt` and `blocksMotion` deprecated (internal use); they are used on purpose.

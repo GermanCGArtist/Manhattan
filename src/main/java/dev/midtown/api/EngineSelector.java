@@ -10,7 +10,7 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
- * Selects the active {@link PathEngine} from {@code option("engine", ...)} or {@code -Dmanhattan.engine=baritone|midtown}.
+ * Selects the active {@link PathEngine} from {@code option("engine", ...)} or {@code -Dmanhattan.engine=midtown}.
  * <p>
  * Resolution order:
  * <ol>
@@ -22,7 +22,6 @@ import java.util.function.Supplier;
 public final class EngineSelector {
 
     public static final String PROPERTY = "manhattan.engine";
-    public static final String ENGINE_BARITONE = "baritone";
     public static final String ENGINE_MIDTOWN = "midtown";
     public static final String DEFAULT_ENGINE = ENGINE_MIDTOWN;
 
@@ -60,7 +59,7 @@ public final class EngineSelector {
         INSTANCES.remove(key);
     }
 
-    /** Returns the resolved engine name ({@code "baritone"} or {@code "midtown"}). */
+    /** Returns the resolved engine name ({@code "midtown"}). */
     public static String selectedName() {
         String opt = optionOverride;
         if (opt != null) return opt;
@@ -108,7 +107,7 @@ public final class EngineSelector {
             return factory.get();
         }
         String className = switch (key) {
-            case ENGINE_BARITONE, ENGINE_MIDTOWN -> "dev.midtown.exec.MidtownEngine";
+            case ENGINE_MIDTOWN -> "dev.midtown.exec.MidtownEngine";
             default -> throw new IllegalArgumentException("Unknown path engine: " + engineName);
         };
         try {
@@ -119,15 +118,15 @@ public final class EngineSelector {
         }
     }
 
-    /** Validates and normalizes an engine name to {@code "baritone"} or {@code "midtown"}. */
+    /** Validates and normalizes an engine name to {@code "midtown"}. */
     public static String normalizeAndValidate(String engineName) {
         if (engineName == null) {
             throw new IllegalArgumentException("Engine name must not be null");
         }
         String norm = engineName.trim().toLowerCase(Locale.ROOT);
-        if (!ENGINE_BARITONE.equals(norm) && !ENGINE_MIDTOWN.equals(norm)) {
+        if (!ENGINE_MIDTOWN.equals(norm)) {
             throw new IllegalArgumentException(
-                    "Invalid engine '" + engineName + "': expected 'baritone' or 'midtown'");
+                    "Invalid engine '" + engineName + "': expected 'midtown'");
         }
         return norm;
     }

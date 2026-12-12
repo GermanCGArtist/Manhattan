@@ -9,11 +9,11 @@ import java.util.List;
 /**
  * Abstraction over terrain navigation, mining, pause/resume lifecycle, and safety/setting hooks.
  * <p>
- * Implementations include {@code BaritoneEngine} (legacy adapter) and {@code MidtownEngine}.
+ * Implementations include {@code MidtownEngine}.
  */
 public interface PathEngine {
 
-    /** Canonical engine identifier (e.g. {@code "baritone"} or {@code "midtown"}). */
+    /** Canonical engine identifier (e.g. {@code "midtown"}). */
     String name();
 
     /** Starts navigating to {@code goal}, replacing any active goal or mining task. */

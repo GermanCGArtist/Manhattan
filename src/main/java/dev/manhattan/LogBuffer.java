@@ -12,19 +12,19 @@ import java.util.Locale;
 
 /**
  * Ring buffer of Manhattan log lines fed by {@link Util#msg(String)}, {@link Util#warn(String, String)},
- * Baritone actions, and script errors. Supports filtering by All / Errors / Baritone, copying to clipboard,
+ * Midtown actions, and script errors. Supports filtering by All / Errors / Midtown, copying to clipboard,
  * and clearing.
  */
 public final class LogBuffer {
     public static final int CAPACITY = 500;
     private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm:ss");
 
-    public enum Kind { INFO, ERROR, BARITONE }
+    public enum Kind { INFO, ERROR, MIDTOWN }
 
     public enum Filter {
         ALL("All"),
         ERRORS("Errors"),
-        BARITONE("Baritone");
+        MIDTOWN("Midtown");
 
         public final String label;
 
@@ -40,7 +40,7 @@ public final class LogBuffer {
 
     private LogBuffer() {}
 
-    /** Classifies a raw message into INFO, ERROR, or BARITONE. */
+    /** Classifies a raw message into INFO, ERROR, or MIDTOWN. */
     public static Kind classify(String text) {
         if (text == null) return Kind.INFO;
         String lower = text.toLowerCase(Locale.ROOT);
@@ -48,7 +48,8 @@ public final class LogBuffer {
                 || lower.contains("error")
                 || lower.contains("problem:")
                 || lower.contains("stopped:")
-                || lower.contains("unknown baritone")
+                || lower.contains("unknown midtown")
+                || lower.contains("did not accept")
                 || lower.contains("is not defined")
                 || lower.contains("could not ")
                 || lower.contains("no water source")
@@ -56,13 +57,13 @@ public final class LogBuffer {
             return Kind.ERROR;
         }
         if (text.startsWith("#")
-                || text.startsWith("[Baritone]")
-                || lower.startsWith("baritone")
+                || text.startsWith("[Midtown]")
+                || lower.startsWith("midtown")
                 || lower.contains("#sel")
                 || lower.contains("#mine")
                 || lower.contains("#goto")
                 || lower.contains("#build")) {
-            return Kind.BARITONE;
+            return Kind.MIDTOWN;
         }
         return Kind.INFO;
     }
@@ -92,7 +93,7 @@ public final class LogBuffer {
     public static boolean matches(Entry e, Filter filter) {
         if (filter == null || filter == Filter.ALL) return true;
         if (filter == Filter.ERRORS) return e.kind() == Kind.ERROR;
-        if (filter == Filter.BARITONE) return e.kind() == Kind.BARITONE;
+        if (filter == Filter.MIDTOWN) return e.kind() == Kind.MIDTOWN;
         return true;
     }
 

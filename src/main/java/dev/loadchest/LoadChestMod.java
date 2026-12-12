@@ -56,10 +56,10 @@ import java.util.Set;
  *   - hotbar toggle (/loadchest hotbar off    -> never touch hotbar slots)
  *   - mined mode   (/loadchest baseline ... /loadchest mined -> only deposit what was gained since baseline)
  *
- * While Baritone is mining:
+ * While Midtown is mining:
  *   - auto mode    (/loadchest auto on   -> inventory full: go deposit, then mining resumes)
- *   - pickup mode  (/loadchest pickup on -> collect the items that drop from blocks Baritone breaks)
- * Both run as temporary Baritone processes with a higher priority than #mine, so mining is paused, not cancelled.
+ *   - pickup mode  (/loadchest pickup on -> collect the items that drop from blocks Midtown breaks)
+ * Both run as temporary Midtown processes with a higher priority than #mine, so mining is paused, not cancelled.
  */
 public class LoadChestMod implements ClientModInitializer {
 
@@ -72,7 +72,7 @@ public class LoadChestMod implements ClientModInitializer {
         boolean includeHotbar = false;
         boolean auto = false;
         boolean pickup = false;
-        boolean pickupAll = false;   // false: only items from blocks Baritone broke; true: every item nearby
+        boolean pickupAll = false;   // false: only items from blocks Midtown broke; true: every item nearby
         boolean nearBase = true;     // also empty the inventory when passing the base (chests / bed), not only when full
         int baseRadius = 24;
         int pickupBatch = 40;        // start collecting once this many drops are lying around
@@ -115,7 +115,7 @@ public class LoadChestMod implements ClientModInitializer {
         if (INSTANCE != null && INSTANCE.state != State.IDLE) INSTANCE.stop("Stopped.");
     }
 
-    /** One sweep for every dropped item nearby (not only the ones Baritone broke). */
+    /** One sweep for every dropped item nearby (not only the ones Midtown broke). */
     public static void pickupNow() {
         if (INSTANCE != null) INSTANCE.pickupProcess.force();
     }
@@ -230,7 +230,7 @@ public class LoadChestMod implements ClientModInitializer {
                                 .then(ClientCommands.literal("on").executes(ctx -> {
                                     cfg.auto = true;
                                     saveConfig();
-                                    msg("Auto-empty on: when the inventory is full during any Baritone task (#mine, #farm, #build, #sel ...), it deposits into the chest and the task continues.");
+                                    msg("Auto-empty on: when the inventory is full during any Midtown task (#mine, #farm, #build, #sel ...), it deposits into the chest and the task continues.");
                                     return 1;
                                 }))
                                 .then(ClientCommands.literal("off").executes(ctx -> {
@@ -244,7 +244,7 @@ public class LoadChestMod implements ClientModInitializer {
                                 .then(ClientCommands.literal("on").executes(ctx -> {
                                     cfg.nearBase = true;
                                     saveConfig();
-                                    msg("Near-base on: when Baritone passes within " + cfg.baseRadius + " blocks of the chests/bed and the inventory holds "
+                                    msg("Near-base on: when Midtown passes within " + cfg.baseRadius + " blocks of the chests/bed and the inventory holds "
                                             + BASE_MIN_STACKS + "+ stacks of loot, it empties into the chest on the way.");
                                     return 1;
                                 }))
@@ -389,7 +389,7 @@ public class LoadChestMod implements ClientModInitializer {
 
     // ------------------------------------------------------------------ commands
 
-    /** /loadchest pickup on|mined|all: collect only items from blocks Baritone broke, or every item nearby. */
+    /** /loadchest pickup on|mined|all: collect only items from blocks Midtown broke, or every item nearby. */
     private int setPickup(boolean on, boolean all) {
         cfg.pickup = on;
         cfg.pickupAll = all;
@@ -397,7 +397,7 @@ public class LoadChestMod implements ClientModInitializer {
         if (all) {
             msg("Pickup: ALL items within " + cfg.pickupRadius + " blocks, including mob drops and items in item-transport lines.");
         } else {
-            msg("Pickup: only items dropped by blocks Baritone breaks (within " + cfg.pickupRadius + " blocks); mob drops and other items are left alone.");
+            msg("Pickup: only items dropped by blocks Midtown breaks (within " + cfg.pickupRadius + " blocks); mob drops and other items are left alone.");
         }
         return 1;
     }
@@ -475,8 +475,8 @@ public class LoadChestMod implements ClientModInitializer {
 
     // ------------------------------------------------------------------ own drops
     //
-    // Pickup must only collect items that dropped from blocks Baritone itself broke - not mob drops, not items another
-    // player dropped, not items riding a water/ice transport line. So: remember where blocks vanished while Baritone
+    // Pickup must only collect items that dropped from blocks Midtown itself broke - not mob drops, not items another
+    // player dropped, not items riding a water/ice transport line. So: remember where blocks vanished while Midtown
     // was breaking something, and claim item entities that appear right there.
 
     private record Mined(BlockPos pos, long tick) {}
@@ -532,7 +532,7 @@ public class LoadChestMod implements ClientModInitializer {
             dev.midtown.api.RuntimeBus.setLoadChestBusy(false);
             pickupProcess.tick(mc, p);
             // auto mode: check once a second whether the inventory filled up during #mine
-            if (scriptOn("autoempty", cfg.auto) && ++autoCheck % 20 == 0 && baritoneBusy() && inventoryFull(p) && !addonOff("autoempty")) {
+            if (scriptOn("autoempty", cfg.auto) && ++autoCheck % 20 == 0 && midtownBusy() && inventoryFull(p) && !addonOff("autoempty")) {
                 msg("Inventory full - emptying into the chest, mining continues afterwards.");
                 if (start("", null, false) == 1) {
                     autoRun = true;
@@ -544,7 +544,7 @@ public class LoadChestMod implements ClientModInitializer {
             } else if (waiting) {
                 // The chest was full: the task stays paused (other jobs like sleeping or restocking still run) and
                 // the chest is looked at again every couple of minutes.
-                if (!baritoneBusy() || !scriptOn("autoempty", cfg.auto)) {
+                if (!midtownBusy() || !scriptOn("autoempty", cfg.auto)) {
                     waiting = false;   // the task was cancelled or auto-empty switched off
                 } else if (!inventoryFull(p)) {
                     waiting = false;
@@ -555,7 +555,7 @@ public class LoadChestMod implements ClientModInitializer {
                 }
             } else if (baseCooldown > 0) {
                 baseCooldown--;
-            } else if (scriptOn("autoempty", cfg.auto) && cfg.nearBase && cfg.chest != null && ++baseCheck % 20 == 0 && baritoneBusy() && !addonOff("autoempty")
+            } else if (scriptOn("autoempty", cfg.auto) && cfg.nearBase && cfg.chest != null && ++baseCheck % 20 == 0 && midtownBusy() && !addonOff("autoempty")
                     && atBase(p) && lootStacks(p) >= BASE_MIN_STACKS) {
                 // already at the base: emptying now costs a few steps instead of a full trip later
                 msg("Passing the base - emptying the inventory while I am here.");
@@ -780,7 +780,7 @@ public class LoadChestMod implements ClientModInitializer {
 
 
 
-    /** Ends the chest trip; DepositProcess goes inactive and Baritone hands control back (e.g. to #mine). */
+    /** Ends the chest trip; DepositProcess goes inactive and Midtown hands control back (e.g. to #mine). */
     private void stop(String text) {
         state = State.IDLE;
         triedChests.clear();
@@ -905,7 +905,7 @@ public class LoadChestMod implements ClientModInitializer {
     // ------------------------------------------------------------------ helper processes
 
     /** True while any engine task other than LoadChest runs. */
-    private boolean baritoneBusy() {
+    private boolean midtownBusy() {
         return dev.midtown.api.EngineSelector.current().isBusy();
     }
 

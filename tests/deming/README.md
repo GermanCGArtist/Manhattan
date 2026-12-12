@@ -5,7 +5,7 @@ an isolated Fabric 26.1.1 client with `manhattan-<version>.jar` and `manhattan-t
 with `-Dmanhattan.benchmark=<scenario>`: the test bridge opens a flat creative world, sets the scenario up, runs it
 and logs one `BENCHMARK_RESULT ... pass=true|false` line, which is the spec's `log_pattern` rule.
 
-Midtown is the only path engine, so there are no A/B pairs any more (`-Dmanhattan.engine=baritone` is only an alias
+Midtown is the only path engine, so there are no A/B pairs any more.
 for Midtown).
 
 | Spec | Games | What it covers |

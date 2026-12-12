@@ -11,7 +11,7 @@ import java.util.Set;
 /**
  * Test: reads the script without running anything. Finds what is certainly wrong (it does not parse, a name that is
  * never defined, a built-in function with the wrong number of values, an item or block name that does not exist, a #
- * line Baritone does not know) and what is probably a mistake. Whether the world lets it succeed only running shows.
+ * line Midtown does not know) and what is probably a mistake. Whether the world lets it succeed only running shows.
  */
 final class ScriptCheck {
     private ScriptCheck() {}
@@ -67,7 +67,7 @@ final class ScriptCheck {
         String first = l.split("\\s+")[0];
         if (first.equals("sel") || first.equals("mine") || first.equals("goto") || Util.settingName(first) != null
                 || first.equals("set") || first.equals("farm") || first.equals("tunnel") || first.equals("explore")) {
-            return " (Baritone commands start with #, for example: #" + l + ")";
+            return " (Midtown commands start with #, for example: #" + l + ")";
         }
         if (first.equals("chest")) return " (now: take(chest, \"dirt\", 64), take_upto(chest, \"dirt\", 512), put(chest, \"dirt\"), dump(chest))";
         if (first.equals("def_chest")) return " (now: let dirt = pos(x, y, z))";
@@ -146,7 +146,7 @@ final class ScriptCheck {
         else if (s instanceof Ast.FuncDef f) block(f.body);
         else if (s instanceof Ast.Raw r) {
             if (r.chat) add(Level.WARN, s.line, "'/" + rawText(r) + "' is a chat command: it is run, but not checked.");
-            else baritone(rawText(r), s.line, last);
+            else midtown(rawText(r), s.line, last);
         }
     }
 
@@ -177,7 +177,7 @@ final class ScriptCheck {
                     if (ITEM_ARG0.contains(v.name) && n > 0) itemArg(c.args.get(0));
                     if ((v.name.equals("count_blocks")) && n > 0) for (Ast.Expr a : c.args) blockArg(a);
                     if (v.name.equals("set") && n > 0 && c.args.get(0) instanceof Ast.Lit l && l.value instanceof String s && Util.settingName(s) == null) {
-                        add(Level.ERROR, e.line, "'" + s + "' is not a Baritone setting.");
+                        add(Level.ERROR, e.line, "'" + s + "' is not a Midtown setting.");
                     }
                     if (v.name.equals("area") && n > 0 && c.args.get(0) instanceof Ast.Lit l && l.value instanceof String s
                             && !s.equalsIgnoreCase("last") && !Config.cfg.areas.containsKey(s) && !boxAreas.contains(s)) {
@@ -218,7 +218,7 @@ final class ScriptCheck {
             "goto", "mine", "m", "stop", "cancel", "p", "pause", "r", "resume", "unpause",
             "set", "sel", "selection", "follow", "tunnel", "build", "farm", "explore");
 
-    private void baritone(String c, int n, boolean last) {
+    private void midtown(String c, int n, boolean last) {
         String[] w = c.trim().split("\\s+");
         if (w.length == 0 || w[0].isEmpty()) return;
         String label = w[0].toLowerCase();

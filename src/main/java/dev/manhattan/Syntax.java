@@ -20,7 +20,7 @@ final class Syntax {
     static final int VARIABLE = 0xFF9CDCFE;
     static final int NUMBER = 0xFFB5CEA8;     // light green
     static final int TEXT = 0xFFCE9178;       // orange
-    static final int BARITONE = 0xFF569CD6;   // blue: # lines
+    static final int MIDTOWN = 0xFF569CD6;    // blue: # lines
     static final int BLOCK = 0xFF4EC9B0;      // teal: block names in # lines
     static final int CHAT = 0xFFD7BA7D;       // gold: / lines
     static final int ERROR = 0xFFF44747;      // red
@@ -36,7 +36,7 @@ final class Syntax {
             int s = Math.min(t.start(), c.length), e = Math.min(t.end(), c.length);
             switch (t.type()) {
                 case COMMENT -> Arrays.fill(c, s, e, COMMENT);
-                case KEYWORD -> Arrays.fill(c, s, e, CONSTANTS.contains(t.text()) ? BARITONE : KEYWORD);
+                case KEYWORD -> Arrays.fill(c, s, e, CONSTANTS.contains(t.text()) ? MIDTOWN : KEYWORD);
                 case NUM -> Arrays.fill(c, s, e, NUMBER);
                 case STR -> colorText(value, s, e, c);
                 case ERROR -> Arrays.fill(c, s, e, ERROR);
@@ -44,7 +44,7 @@ final class Syntax {
                     Builtins.Builtin b = builtins.get(t.text());
                     Arrays.fill(c, s, e, b == null ? VARIABLE : b.getter ? GETTER : FUNCTION);
                 }
-                case BARITONE -> colorBaritone(value, s, e, c);
+                case MIDTOWN -> colorMidtown(value, s, e, c);
                 case CHAT -> Arrays.fill(c, s, e, CHAT);
                 default -> { }
             }
@@ -67,7 +67,7 @@ final class Syntax {
     }
 
     /** "#sel replace water dirt": the command blue, blocks teal, numbers green, {expr} parts as code. */
-    private static void colorBaritone(String v, int s, int e, int[] c) {
+    private static void colorMidtown(String v, int s, int e, int[] c) {
         int i = s;
         int index = 0;
         String label = "";
@@ -80,7 +80,7 @@ final class Syntax {
             int color;
             if (index == 0) {
                 label = tok.replace("#", "").toLowerCase();
-                color = label.isEmpty() || known(label) ? BARITONE : ERROR;
+                color = label.isEmpty() || known(label) ? MIDTOWN : ERROR;
             } else if (tok.startsWith("{") && tok.endsWith("}")) {
                 color = VARIABLE;
             } else if (tok.matches("-?\\d+(\\.\\d+)?|~-?\\d*")) {

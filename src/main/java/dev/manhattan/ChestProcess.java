@@ -360,6 +360,7 @@ final class ChestProcess {
 
     /** Food a mob drops or that makes you sick: never kept by a dump. */
     private static final java.util.Set<String> JUNK_FOOD = ChestOp.JUNK_FOOD;
+    private static final int JUNK_KEEP = 64;   // junk blocks a dump leaves for sealing water (see keepPlan)
 
     private static final String[] KINDS = {"pickaxe", "shovel", "axe", "hoe", "sword", "crossbow", "bow", "shears",
             "fishing_rod", "trident", "mace", "shield", "helmet", "chestplate", "leggings", "boots", "flint_and_steel",
@@ -410,6 +411,17 @@ final class ChestProcess {
                 keep[i] = true;
                 schemNeed.put(path, schemNeed.get(path) - st.getCount());
             } else keep[i] = ruleKeeps(st, rules, keepLeft);
+        }
+        // while a script, project or dig runs: one stack of junk blocks (cobblestone, dirt, ...) stays, so clear_area
+        // can still seal the water beside its blocks after a dump (with none it cannot, and wet blocks stay for good)
+        if (RunnerView.running() || ClearProcess.isClearWorking()) {
+            int junkLeft = JUNK_KEEP;
+            for (int i = 0; i < 36 && junkLeft > 0; i++) {
+                ItemStack st = p.getInventory().getItem(i);
+                if (keep[i] || st.isEmpty() || !dev.buildtools.Api.isSealBlock(st.getItem())) continue;
+                keep[i] = true;
+                junkLeft -= st.getCount();
+            }
         }
         // best (most uses left) first; worn-out ones last, so a spare fresh tool wins over them
         gear.sort(java.util.Comparator.comparingInt((Integer i) -> {

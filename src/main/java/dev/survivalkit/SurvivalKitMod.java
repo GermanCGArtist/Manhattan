@@ -30,7 +30,7 @@ import static dev.survivalkit.Config.cfg;
  *   sleep    - sleep(): sleeps through the night in the saved bed (getter bed_time)
  *   restock  - restock(): refills food and tools from the supply chest, worn tools to the return chest (restock_needed)
  *   recovery - respawn, resume and reconnect, so the running script comes back after a death or a disconnect
- * Every feature is a temporary Baritone process, so the running task (#mine, #build, #sel ca, ...) is paused and then
+ * Every feature is a temporary Midtown process, so the running task (#mine, #build, #sel ca, ...) is paused and then
  * continues by itself. None of them acts on its own unless switched on with option(...) or enable(...).
  */
 public class SurvivalKitMod implements ClientModInitializer {
@@ -52,7 +52,7 @@ public class SurvivalKitMod implements ClientModInitializer {
                         .then(ClientCommands.literal("status").executes(ctx -> status()))
 
                         .then(toggle("eat", v -> cfg.eat = v, "Auto-eat"))
-                        .then(toggle("always", v -> cfg.always = v, "Working without a running Baritone task"))
+                        .then(toggle("always", v -> cfg.always = v, "Working without a running Midtown task"))
                         .then(toggle("golden", v -> cfg.golden = v, "Golden apple when low on health"))
                         .then(toggle("background", v -> cfg.background = v, "Keep running when the window loses focus"))
                         .then(toggle("debug", v -> Util.debugOn = v, "Debug output"))
@@ -127,7 +127,7 @@ public class SurvivalKitMod implements ClientModInitializer {
                                     return 1;
                                 })))
 
-                        .then(toggle("walkeat", v -> cfg.walkEat = v, "Eating while Baritone keeps walking"))
+                        .then(toggle("walkeat", v -> cfg.walkEat = v, "Eating while Midtown keeps walking"))
                         .then(toggle("topup", v -> cfg.topUp = v, "Top-up when passing the base"))
                         .then(ClientCommands.literal("baseradius")
                                 .then(ClientCommands.argument("blocks", IntegerArgumentType.integer(4, 96)).executes(ctx -> {
@@ -207,7 +207,7 @@ public class SurvivalKitMod implements ClientModInitializer {
         ChestIndex.tick(mc, mc.player);
         // Clicking onto another monitor would make vanilla open the pause menu (and pause singleplayer worlds).
         if (cfg.background && mc.options.pauseOnLostFocus) mc.options.pauseOnLostFocus = false;
-        if (mc.isPaused() && Util.baritoneBusy()) {
+        if (mc.isPaused() && Util.midtownBusy()) {
             Util.warn("paused", "The game is paused (pause menu in a singleplayer world), so nothing can happen. Close the menu.");
         }
         try {
@@ -256,7 +256,7 @@ public class SurvivalKitMod implements ClientModInitializer {
             String where = lastAlivePos == null ? "" : " at " + lastAlivePos.toShortString();
             Session.count("deaths");
             Util.warn("died", "You died" + where + ". " + (cfg.respawn
-                    ? "Respawning; the Baritone task is gone and your items lie where you died."
+                    ? "Respawning; the Midtown task is gone and your items lie where you died."
                     : "Auto-respawn is off (/survival respawn on)."));
         }
         if (cfg.respawn && deadTicks >= 40 && (deadTicks - 40) % 100 == 0) p.respawn();
@@ -501,7 +501,7 @@ public class SurvivalKitMod implements ClientModInitializer {
                 + ", return chest: " + (cfg.returnChest == null ? "not set (worn tools go into the supply chest)" : Util.pos(cfg.returnChest).toShortString()));
         Util.msg("weather bed " + onOff(cfg.weather) + ", reconnect " + onOff(cfg.reconnect) + ", supply chests: "
                 + (cfg.supply == null ? 0 : 1 + cfg.extraSupplies.size()) + ", bed pace " + String.format("%.1f", cfg.ticksPerBlock) + " ticks/block");
-        Util.msg("Active: " + (cfg.always ? "always" : "only while a Baritone task is running") + ".");
+        Util.msg("Active: " + (cfg.always ? "always" : "only while a Midtown task is running") + ".");
         Util.msg("want-list: " + (cfg.want.isEmpty() ? "empty" : cfg.want));
         return 1;
     }

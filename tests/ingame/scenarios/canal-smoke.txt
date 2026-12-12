@@ -1,6 +1,6 @@
 // canal 8: the whole canal script (scripts/canal.txt from "survival" on, unchanged) on a small copy of the canal.
 // run_tests.py builds the world: a dirt plateau, the chests, the bed, a water pocket under trench_a, 2 placements.
-stall(1)     // a Baritone task with no progress for 1 minute is skipped: a stuck test fails fast
+stall(1)     // a Midtown task with no progress for 1 minute is skipped: a stuck test fails fast
 
 // the areas the real run has saved by hand
 select(pos(100, -60, 100), pos(111, -58, 105))
@@ -41,8 +41,8 @@ restock()
 // ------------------------------------------------------------------ 1. dig trench_a, 2 layers at a time
 print("1/5: digging trench_a")
 area("trench_a")
-let left_a = clear_area(2)             // top down, 2 layers per pass (Baritone's #layerOrder top-down gets stuck)
-if left_a > 0                          // Baritone finishes what clear_area could not reach
+let left_a = clear_area(2)             // top down, 2 layers per pass (Midtown's #layerOrder top-down gets stuck)
+if left_a > 0                          // Midtown finishes what clear_area could not reach
   #sel ca
 end
 collect_scaffold()

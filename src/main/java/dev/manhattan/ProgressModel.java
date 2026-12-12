@@ -11,7 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Plain view-model for script progress, step segments, Baritone controller, estimates, and player telemetry.
+ * Plain view-model for script progress, step segments, Midtown controller, estimates, and player telemetry.
  * Read by the workspace tiles ({@link Widgets}) and the closed-state {@link Overlay}.
  */
 public final class ProgressModel {
@@ -174,8 +174,8 @@ public final class ProgressModel {
 
         String stallWarn = "";
         int limit = Runner.stallLimit();
-        if (a instanceof Actions.BaritoneCommand bc && limit > 0 && bc.noProgressTicks() > 1200) {
-            stallWarn = "No progress for " + Estimate.duration(bc.noProgressTicks()) + " - skipping after " + Estimate.duration(limit);
+        if (a instanceof Actions.MidtownCommand mc && limit > 0 && mc.noProgressTicks() > 1200) {
+            stallWarn = "No progress for " + Estimate.duration(mc.noProgressTicks()) + " - skipping after " + Estimate.duration(limit);
         }
 
         List<String> lines = r != null ? r.scriptLines() : Config.cfg.script;
@@ -304,8 +304,8 @@ public final class ProgressModel {
             tailText = tail.toString();
 
             int limit = Runner.stallLimit();
-            if (a instanceof Actions.BaritoneCommand bc && limit > 0 && bc.noProgressTicks() > 1200) {
-                stallWarn = "No progress for " + Estimate.duration(bc.noProgressTicks()) + " - skipping after " + Estimate.duration(limit);
+            if (a instanceof Actions.MidtownCommand mc && limit > 0 && mc.noProgressTicks() > 1200) {
+                stallWarn = "No progress for " + Estimate.duration(mc.noProgressTicks()) + " - skipping after " + Estimate.duration(limit);
             }
         } else {
             String body = !detail.isEmpty() ? detail : taskLabel;

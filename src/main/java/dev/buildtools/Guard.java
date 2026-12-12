@@ -89,7 +89,7 @@ final class Guard {
     static void tick() {
         if (announce) {
             announce = false;
-            Util.warn("guard", "Blocked Baritone from trying to " + what + " at " + where.toShortString()
+            Util.warn("guard", "Blocked Midtown from trying to " + what + " at " + where.toShortString()
                     + " inside the safe area '" + zoneName + "'.");
         }
         if (stop) {
@@ -97,7 +97,7 @@ final class Guard {
             firstBlocked = -1;
             Util.haltQueue("The task was stopped, so the queue stopped too.");
             dev.midtown.api.EngineSelector.current().cancel();
-            Util.msg("PROBLEM: Baritone's route leads through the safe area '" + zoneName + "': it kept trying to " + what
+            Util.msg("PROBLEM: Midtown's route leads through the safe area '" + zoneName + "': it kept trying to " + what
                     + (blockName.isEmpty() ? "" : " (" + blockName + ")") + " at " + where.toShortString()
                     + ". It cannot plan around plain blocks, so I stopped the task. Move the job away from the area, "
                     + "make the area smaller (/buildtools protect remove " + zoneName + "), or switch protection off (/buildtools protect off).");

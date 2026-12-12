@@ -10,7 +10,7 @@ let scaffold_chest = pos(1872, 71, 1211)   // dirt for fill_water
 // --- safe area
 protect("protect_1", pos(1859, 64, 1203), pos(1875, 75, 1219))
 
-// --- survival & Baritone options
+// --- survival & Midtown options
 option("survival.bed", bed)
 option("survival.supply", tool_chest)
 option("survival.returnChest", return_chest)

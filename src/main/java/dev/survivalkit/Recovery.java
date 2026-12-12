@@ -12,7 +12,7 @@ import java.util.List;
 import static dev.survivalkit.Config.cfg;
 
 /**
- * Baritone drops its task when you die. If one was running, this brings it back: after the respawn it first gets
+ * Midtown drops its task when you die. If one was running, this brings it back: after the respawn it first gets
  * you healthy again (eating and fighting are allowed meanwhile), waits until no monster is near, then runs the same
  * command again. Three deaths within ten minutes and it stops trying (maxdeaths 0: never; it then also carries
  * on after ten minutes of waiting instead of giving up).
@@ -117,7 +117,7 @@ final class Recovery {
         if (!cfg.resume) return;
         if (!wasBusy && !queueMode) return;
         if (!queueMode && lastTask == null) {
-            Util.warn("noresume", "I do not know which task was running, so I cannot resume it. Type the Baritone command again.");
+            Util.warn("noresume", "I do not know which task was running, so I cannot resume it. Type the Midtown command again.");
             return;
         }
         deaths.removeIf(t -> now - t > DEATH_WINDOW);
@@ -215,7 +215,7 @@ final class Recovery {
             }
         }
         long now = System.currentTimeMillis();
-        if (Util.baritoneBusy()) {
+        if (Util.midtownBusy()) {
             busyAt = now;
             if (waiting && !queueMode) cancel();   // something else is running again (started by hand)
             return;

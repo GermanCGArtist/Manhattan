@@ -35,7 +35,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Builds a Litematica placement with Baritone's own builder, one phase at a time: the plan is wrapped in an ISchematic
+ * Builds a Litematica placement with Midtown's own builder, one phase at a time: the plan is wrapped in an ISchematic
  * that only "contains" the blocks of the current phase (see Schem.Wrapper), the builder runs on it layer by layer
  * (bottom-up; the clear phase top-down) and when it is done the next phase starts. Never goes through the Litematica
  * printer.
@@ -66,10 +66,10 @@ public final class SchemProcess {
     private Boolean breakBefore;
 
     {
-        // throwaway blocks Baritone places where the schematic wants something else are scaffolding: let buildtools
+        // throwaway blocks Midtown places where the schematic wants something else are scaffolding: let buildtools
         // record them, so collect_scaffold() can take them down after the build
         dev.buildtools.Api.scaffoldOutsideSchematic = (pos, block) -> {
-            // true = the block is OUTSIDE the schematic (scaffolding, if Baritone placed it). With no plan for this
+            // true = the block is OUTSIDE the schematic (scaffolding, if Midtown placed it). With no plan for this
             // world nothing is wanted, so everything counts as outside.
             Plan p = plan;   // the last build's plan stays: its blocks are never scaffolding, even after the build
             if (p == null || planWorld != Minecraft.getInstance().level) return true;
@@ -380,12 +380,12 @@ public final class SchemProcess {
     private volatile java.util.Set<net.minecraft.world.item.Item> missingNow = java.util.Set.of();
     private int restarts;
     private int attemptTodo;   // blocks to do when the builder was last started for this phase
-    /** Cells (plan indices) the builder is told to ignore: it stalled on them. Read by Baritone's path thread: replaced, never changed. */
+    /** Cells (plan indices) the builder is told to ignore: it stalled on them. Read by Midtown's path thread: replaced, never changed. */
     private volatile java.util.Set<Integer> giveUp = java.util.Set.of();
     private int stallsInRow;
 
     /**
-     * Baritone finishes a layer before it starts the next. A cell in it that it cannot reach (boxed in, no spot to stand
+     * Midtown finishes a layer before it starts the next. A cell in it that it cannot reach (boxed in, no spot to stand
      * on, no side to click) keeps it pathing for ever and nothing above is built: on the canal run thousands of blocks
      * "stalled" behind a few cells of the bottom row. After a stall the cells of the lowest unfinished layer are given
      * up (the builder ignores them, the layers above get built) and tried once more at the end. Returns false when
@@ -498,7 +498,7 @@ public final class SchemProcess {
     private void afterLastPhase() {
         Schem.Counts c = Schem.count(plan, mode, Minecraft.getInstance().level, activeChunkBounds);
         {
-            // Once more: a block a later phase was in the way of (water, scaffolding Baritone put into a cell of the
+            // Once more: a block a later phase was in the way of (water, scaffolding Midtown put into a cell of the
             // schematic) can be done now. Only when the first round got something done, so a hopeless rest ends quickly.
             // Also when blocks came back while settling (placements the server turned down): those are not hopeless.
             int done = 0;
@@ -566,7 +566,7 @@ public final class SchemProcess {
 
     /**
      * A fresh plan (schem_check, schem_materials) does not know which cells were open when the last build started, so in
-     * add mode it called a block that Baritone's scaffolding left in a cell "foreign, leave alone" and counted fewer
+     * add mode it called a block that Midtown's scaffolding left in a cell "foreign, leave alone" and counted fewer
      * blocks than the build did. The same placements as the last build take that memory over.
      */
     void inheritOpen(Plan fresh) {

@@ -52,7 +52,7 @@ final class Interp {
         fiber.yieldToGame();
     }
 
-    /** Runs something that takes time in the world (a Baritone task, a chest trip ...) and waits for it. */
+    /** Runs something that takes time in the world (a Midtown task, a chest trip ...) and waits for it. */
     Object await(Supplier<Actions.Action> factory, String text, int line) {
         Actions.Action a = awaitRaw(factory, text, line);
         if (a == null) return null;

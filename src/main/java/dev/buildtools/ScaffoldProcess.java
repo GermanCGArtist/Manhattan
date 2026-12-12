@@ -82,7 +82,7 @@ final class ScaffoldProcess extends Feature {
         }
         if (TreeZoneOptions.isAutoSweepSuppressed()) return;
         if (p == null || mc.level == null || !Util.scriptOn("scaffold", cfg.scaffoldAuto) || cooldown > 0 || ++check % 20 != 0 || Util.addonOff("scaffold")) return;
-        if (!Util.baritoneBusy()) return;
+        if (!Util.midtownBusy()) return;
         if (Scaffold.near(p, 40) >= cfg.scaffoldBatch) start(mc, p, true);
     }
 

@@ -33,8 +33,8 @@ restock()
 // ------------------------------------------------------------------ 1. dig trench_a, 2 layers at a time
 print("1/5: digging trench_a")
 area("trench_a")
-let left_a = clear_area(2)             // top down, 2 layers per pass (Baritone's #layerOrder top-down gets stuck)
-if left_a > 0                          // Baritone finishes what clear_area could not reach
+let left_a = clear_area(2)             // top down, 2 layers per pass (Midtown's #layerOrder top-down gets stuck)
+if left_a > 0                          // Midtown finishes what clear_area could not reach
   #sel ca
 end
 collect_scaffold()

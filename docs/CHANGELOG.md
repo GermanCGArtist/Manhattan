@@ -14,6 +14,17 @@ Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
   reason with positions, numbers and bot names taken out); the B2 Los2 record of 780 KB becomes about 18 KB. It
   also reads the Markdown records saved by "Copy report", so older records work too.
 
+## 2.37.2 – digs keep junk blocks to seal water with; leftovers say why water stayed (2026-12-12)
+From B2 Los2 (job_208): tunnel chunks failed "unchanged after 3 looks" with the same blocks next to water each time
+(3369: 41 left, then three runs with 0 blocks broken and nothing sealed). A dump at the base emptied every junk block,
+and without one `clear_area` cannot seal water, so a chunk whose only leftovers were wet got nothing done again.
+- Fixed: while a script, project or dig runs, a dump keeps one stack (64) of junk blocks (cobblestone, dirt, stone,
+  deepslate, ...) so water can still be sealed after a base trip.
+- New: blocks left next to water say why the bot did not seal it when it could not: "no junk block (cobblestone,
+  dirt, ...) carried to seal the water with" or "placing blocks is off". In the `clear_area` summary and in the
+  fleet's failure records.
+- Not tested in game yet.
+
 ## 2.37.1 – flowing water is stopped at its source, not filled cell by cell (2026-12-12)
 From a trench dug next to a spilling wall: `clear_area` put a junk block into every flowing water cell beside the
 blocks it mined, so a stream through the dig became a row of dirt blocks (and more junk used than needed).

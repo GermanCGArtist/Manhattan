@@ -228,7 +228,7 @@ public class LangTest {
         check("bare call", "func hi()\n  out(\"hi\")\nend\nhi", "hi");
         check("comments", "// top\nlet x = 2 // after\n/* block\ncomment */ out(x)", "2");
         check("semicolons", "let a = 1; let b = 2; out(a + b)", "3");
-        check("baritone line", "let p = pos(1, 2, 3)\n#goto {p}\nout(\"done\")", "done");
+        check("midtown line", "let p = pos(1, 2, 3)\n#goto {p}\nout(\"done\")", "done");
         check("shim goto", "#goto 100 64 200\nout(\"done\")", "done");
         check("shim mine", "#mine iron_ore\nout(\"done\")", "done");
         check("shim stop", "#stop\nout(\"done\")", "done");
@@ -292,7 +292,7 @@ public class LangTest {
         LogBuffer.append("#goto 100 -60 100");
         same("log total", String.valueOf(LogBuffer.count(LogBuffer.Filter.ALL)), "3");
         same("log errors", String.valueOf(LogBuffer.count(LogBuffer.Filter.ERRORS)), "1");
-        same("log baritone", String.valueOf(LogBuffer.count(LogBuffer.Filter.BARITONE)), "1");
+        same("log midtown", String.valueOf(LogBuffer.count(LogBuffer.Filter.MIDTOWN)), "1");
 
         List<dev.survivalkit.Api.IndexedChest> sampleChests = List.of(
                 new dev.survivalkit.Api.IndexedChest("minecraft:overworld", 100, -60, 102, System.currentTimeMillis(), "just now", 8,

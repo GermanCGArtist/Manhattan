@@ -654,7 +654,7 @@ final class Widgets {
             ImGui.setCursorPos(x, y);
             UiTheme.textColored(GUTTER, e.time());
             ImGui.setCursorPos(x + timeW, y);
-            int c = e.kind() == LogBuffer.Kind.ERROR ? ERR : e.kind() == LogBuffer.Kind.BARITONE ? 0x7fc8f0 : FG;
+            int c = e.kind() == LogBuffer.Kind.ERROR ? ERR : e.kind() == LogBuffer.Kind.MIDTOWN ? 0x7fc8f0 : FG;
             UiTheme.textColored(c, fit(e.text(), w - timeW));
         }
         ImGuiManager.popMonoFont();

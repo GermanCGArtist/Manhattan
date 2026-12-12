@@ -1,6 +1,6 @@
 // Canal at bestesproject118: only build the canal schematic, additive. No mining, no water.
-// Nothing that is already there is broken: Baritone may not dig, and the build only fills air and water.
-// The only blocks that come down again are Baritone's own dirt scaffolding (collect_scaffold).
+// Nothing that is already there is broken: Midtown may not dig, and the build only fills air and water.
+// The only blocks that come down again are Midtown's own dirt scaffolding (collect_scaffold).
 // Needs: the canal placements enabled in Litematica (/schem list), food in the tool chest.
 
 // ------------------------------------------------------------------ places (from the capture sheet "main")
@@ -14,7 +14,7 @@ let bed = pos(1791, 74, -839)
 let mat_a = pos(1766, 67, -848)
 let mat_b = pos(1771, 69, -839)
 
-// the base: Baritone never breaks or places blocks in here
+// the base: Midtown never breaks or places blocks in here
 protect("protect_1", pos(1783, 65, -844), pos(1800, 80, -832))
 
 let schem = "all"        // all enabled Litematica placements

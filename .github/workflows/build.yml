@@ -20,12 +20,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-      - name: Fetch the Baritone API jar (libs/ is not in git)
-        shell: bash
-        run: |
-          mkdir -p libs
-          curl -fsSL -o libs/baritone-api-fabric-1.18.0.jar \
-            https://github.com/cabaletta/baritone/releases/download/v1.18.0/baritone-api-fabric-1.18.0.jar
       - name: Build and check
         shell: bash
         run: ./gradlew build --stacktrace

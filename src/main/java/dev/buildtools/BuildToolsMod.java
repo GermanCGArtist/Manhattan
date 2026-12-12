@@ -16,7 +16,7 @@ import static dev.buildtools.Config.cfg;
  *   fill       - flood(): fills the #sel selection with water using buckets (after sealing the open sides)
  *   terminator - fill_water(): fills the water in the selection with blocks, from the bottom up (dives if needed)
  *   scaffold   - collect_scaffold(): picks the scaffolding blocks back up
- *   escape     - gets out of holes Baritone got stuck in
+ *   escape     - gets out of holes Midtown got stuck in
  *   safe areas - protect(): no breaking or placing inside (RegionRules, Guard)
  * The /buildtools command stays for checking and changing things by hand.
  */
@@ -78,7 +78,7 @@ public class BuildToolsMod implements ClientModInitializer {
                                 .then(ClientCommands.literal("on").executes(ctx -> {
                                     cfg.escape = true;
                                     Config.save();
-                                    Util.msg("Water escape on: when Baritone is stuck in water, I swim to dry land.");
+                                    Util.msg("Water escape on: when Midtown is stuck in water, I swim to dry land.");
                                     return 1;
                                 }))
                                 .then(ClientCommands.literal("off").executes(ctx -> {
@@ -120,7 +120,7 @@ public class BuildToolsMod implements ClientModInitializer {
                                         .then(ClientCommands.literal("on").executes(ctx -> {
                                             cfg.scaffoldRecord = true;
                                             Config.save();
-                                            Util.msg("Recording the throwaway blocks Baritone places.");
+                                            Util.msg("Recording the throwaway blocks Midtown places.");
                                             return 1;
                                         }))
                                         .then(ClientCommands.literal("off").executes(ctx -> {
@@ -133,7 +133,7 @@ public class BuildToolsMod implements ClientModInitializer {
                                         .then(ClientCommands.literal("on").executes(ctx -> {
                                             cfg.scaffoldAuto = true;
                                             Config.save();
-                                            Util.msg("Auto-collect on: with " + cfg.scaffoldBatch + " or more scaffolding blocks near you while Baritone works, I take them down.");
+                                            Util.msg("Auto-collect on: with " + cfg.scaffoldBatch + " or more scaffolding blocks near you while Midtown works, I take them down.");
                                             return 1;
                                         }))
                                         .then(ClientCommands.literal("off").executes(ctx -> {
@@ -161,7 +161,7 @@ public class BuildToolsMod implements ClientModInitializer {
                                     cfg.protect = true;
                                     Zones.syncEngines();
                                     Config.save();
-                                    Util.msg("Safe areas on: Baritone can't break or place blocks inside them.");
+                                    Util.msg("Safe areas on: Midtown can't break or place blocks inside them.");
                                     return 1;
                                 }))
                                 .then(ClientCommands.literal("off").executes(ctx -> {
@@ -194,13 +194,13 @@ public class BuildToolsMod implements ClientModInitializer {
                                         .then(ClientCommands.literal("on").executes(ctx -> {
                                             cfg.avoidBlocks = true;
                                             Config.save();
-                                            Util.msg("Baritone now plans around chests, hoppers, beds, furnaces and redstone parts (it never breaks them).");
+                                            Util.msg("Midtown now plans around chests, hoppers, beds, furnaces and redstone parts (it never breaks them).");
                                             return 1;
                                         }))
                                         .then(ClientCommands.literal("off").executes(ctx -> {
                                             cfg.avoidBlocks = false;
                                             Config.save();
-                                            Util.msg("Baritone may plan through chests, hoppers etc. again (only safe areas stop it).");
+                                            Util.msg("Midtown may plan through chests, hoppers etc. again (only safe areas stop it).");
                                             return 1;
                                         })))
                                 .then(ClientCommands.literal("trim")

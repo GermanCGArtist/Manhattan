@@ -118,7 +118,7 @@ public final class Api {
 
     /**
      * Set by the schematic builder: true when a throwaway block placed at this spot is NOT part of the schematic being
-     * built, so it is scaffolding and is recorded even while Baritone's builder runs. null = no schematic build.
+     * built, so it is scaffolding and is recorded even while Midtown's builder runs. null = no schematic build.
      */
     public static volatile java.util.function.BiPredicate<net.minecraft.core.BlockPos, net.minecraft.world.level.block.Block> scaffoldOutsideSchematic;
 
@@ -313,6 +313,12 @@ public final class Api {
             net.minecraft.world.item.Items.ANDESITE, net.minecraft.world.item.Items.DIORITE,
             net.minecraft.world.item.Items.GRANITE, net.minecraft.world.item.Items.TUFF,
             net.minecraft.world.item.Items.STONE, net.minecraft.world.item.Items.DEEPSLATE};
+    }
+
+    /** Is the item one of the junk blocks clear_area seals water or lava with? */
+    public static boolean isSealBlock(net.minecraft.world.item.Item item) {
+        for (var it : SealBlocks.ALL) if (it == item) return true;
+        return false;
     }
 
     /** The junk block the player carries most of (for sealing), or null when it carries none. */

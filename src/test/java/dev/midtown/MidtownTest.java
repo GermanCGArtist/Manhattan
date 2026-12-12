@@ -178,8 +178,8 @@ public class MidtownTest {
         System.out.println("Checking BenchmarkLogger format and validation...");
         same("BenchmarkLogger prefix", BenchmarkLogger.PREFIX, "BENCHMARK_RESULT");
 
-        String formatted = BenchmarkLogger.format("baritone", "nav_flat_obstacle", true, 12500, 120, 0, 3, 0);
-        String expected = "BENCHMARK_RESULT engine=baritone scenario=nav_flat_obstacle pass=true elapsed_ms=12500 blocks_moved=120 stuck_count=0 interrupts_handled=3 deaths=0";
+        String formatted = BenchmarkLogger.format("midtown", "nav_flat_obstacle", true, 12500, 120, 0, 3, 0);
+        String expected = "BENCHMARK_RESULT engine=midtown scenario=nav_flat_obstacle pass=true elapsed_ms=12500 blocks_moved=120 stuck_count=0 interrupts_handled=3 deaths=0";
         same("benchmark line format", formatted, expected);
 
         String sanitized = BenchmarkLogger.format("midtown", "interrupt mid action", false, 4500, 30, 2, 1, 1);
@@ -187,24 +187,24 @@ public class MidtownTest {
         same("benchmark line sanitized", sanitized, expectedSanitized);
 
         BenchmarkLogger.Result result = new BenchmarkLogger.Result(
-                "baritone", "survival_marathon", true, 300000, 450, 0, 10, 0);
+                "midtown", "survival_marathon", true, 300000, 450, 0, 10, 0);
         same("benchmark Result format", BenchmarkLogger.format(result),
-                "BENCHMARK_RESULT engine=baritone scenario=survival_marathon pass=true elapsed_ms=300000 blocks_moved=450 stuck_count=0 interrupts_handled=10 deaths=0");
+                "BENCHMARK_RESULT engine=midtown scenario=survival_marathon pass=true elapsed_ms=300000 blocks_moved=450 stuck_count=0 interrupts_handled=10 deaths=0");
 
         assertThrows("invalid engine", IllegalArgumentException.class,
                 () -> new BenchmarkLogger.Result("unknown", "scenario", true, 0, 0, 0, 0, 0));
         assertThrows("blank scenario", IllegalArgumentException.class,
-                () -> new BenchmarkLogger.Result("baritone", "   ", true, 0, 0, 0, 0, 0));
+                () -> new BenchmarkLogger.Result("midtown", "   ", true, 0, 0, 0, 0, 0));
         assertThrows("negative elapsed", IllegalArgumentException.class,
-                () -> new BenchmarkLogger.Result("baritone", "scenario", true, -1, 0, 0, 0, 0));
+                () -> new BenchmarkLogger.Result("midtown", "scenario", true, -1, 0, 0, 0, 0));
         assertThrows("negative blocks", IllegalArgumentException.class,
-                () -> new BenchmarkLogger.Result("baritone", "scenario", true, 0, -1, 0, 0, 0));
+                () -> new BenchmarkLogger.Result("midtown", "scenario", true, 0, -1, 0, 0, 0));
         assertThrows("negative stuck", IllegalArgumentException.class,
-                () -> new BenchmarkLogger.Result("baritone", "scenario", true, 0, 0, -1, 0, 0));
+                () -> new BenchmarkLogger.Result("midtown", "scenario", true, 0, 0, -1, 0, 0));
         assertThrows("negative interrupts", IllegalArgumentException.class,
-                () -> new BenchmarkLogger.Result("baritone", "scenario", true, 0, 0, 0, -1, 0));
+                () -> new BenchmarkLogger.Result("midtown", "scenario", true, 0, 0, 0, -1, 0));
         assertThrows("negative deaths", IllegalArgumentException.class,
-                () -> new BenchmarkLogger.Result("baritone", "scenario", true, 0, 0, 0, 0, -1));
+                () -> new BenchmarkLogger.Result("midtown", "scenario", true, 0, 0, 0, 0, -1));
     }
 
     private static void testEngineSelector() {
@@ -217,9 +217,9 @@ public class MidtownTest {
             same("default engine", EngineSelector.selectedName(), EngineSelector.DEFAULT_ENGINE);
             same("default engine is midtown", EngineSelector.DEFAULT_ENGINE, "midtown");
 
-            EngineSelector.setOption("baritone");
-            same("option baritone", EngineSelector.selectedName(), "baritone");
-            same("getOption baritone", EngineSelector.getOption(), "baritone");
+            EngineSelector.setOption("midtown");
+            same("option midtown", EngineSelector.selectedName(), "midtown");
+            same("getOption midtown", EngineSelector.getOption(), "midtown");
 
             EngineSelector.setOption("  MIDTOWN  ");
             same("option normalized midtown", EngineSelector.selectedName(), "midtown");
@@ -227,8 +227,8 @@ public class MidtownTest {
             EngineSelector.clearOption();
             same("cleared option default", EngineSelector.selectedName(), "midtown");
 
-            System.setProperty(EngineSelector.PROPERTY, "baritone");
-            same("system property baritone", EngineSelector.selectedName(), "baritone");
+            System.setProperty(EngineSelector.PROPERTY, "midtown");
+            same("system property midtown", EngineSelector.selectedName(), "midtown");
 
             EngineSelector.setOption("midtown");
             same("option overrides property", EngineSelector.selectedName(), "midtown");

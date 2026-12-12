@@ -27,8 +27,8 @@ final class Util {
         if (mc.player != null) mc.player.sendSystemMessage(Component.literal("[SurvivalKit] " + s));
     }
 
-    /** True while any engine task other than ours runs. */
-    static boolean baritoneBusy() {
+    /** True while Midtown is busy. */
+    static boolean midtownBusy() {
         return dev.midtown.api.EngineSelector.current().isBusy();
     }
 
@@ -73,7 +73,7 @@ final class Util {
     /** Features only start while a task is running, unless "always" is switched on. */
     static boolean mayAct() {
         boolean queue = dev.midtown.api.RuntimeBus.isScriptActive() || dev.midtown.api.RuntimeBus.isBuildToolsBusy();
-        return !PauseWatch.isPaused() && (dev.survivalkit.Config.cfg.always || baritoneBusy() || queue || Recovery.waiting);
+        return !PauseWatch.isPaused() && (dev.survivalkit.Config.cfg.always || midtownBusy() || queue || Recovery.waiting);
     }
 
     /** True while LoadChest is walking to / using its chest. */
