@@ -56,6 +56,16 @@ import java.util.concurrent.TimeUnit;
  * | world name [seed] | leave | runfile path | script | stopscript | editor | screen [close] | quit
  */
 public class TestBridge implements ClientModInitializer {
+    // Bridge clients use zero-based GLFW buttons. Minecraft 26.3 consumes SDL.
+    private static int bridgeButton(String[] args) {
+        return switch (args.length > 3 ? Integer.parseInt(args[3]) : 0) {
+            case 0 -> 1;
+            case 1 -> 3;
+            case 2 -> 2;
+            default -> throw new IllegalArgumentException("Invalid mouse button");
+        };
+    }
+
     private static final List<String> chat = Collections.synchronizedList(new ArrayList<>());
 
     private static final String BENCHMARK = System.getProperty("manhattan.benchmark");
@@ -413,43 +423,29 @@ public class TestBridge implements ClientModInitializer {
                 case "move" -> {
                     double x = Double.parseDouble(a[1]);
                     double y = Double.parseDouble(a[2]);
-                    var move = net.minecraft.client.MouseHandler.class.getDeclaredMethod("onMove", long.class, double.class, double.class);
-                    move.setAccessible(true);
-                    move.invoke(mc.mouseHandler, win, x, y);
+                    mc.mouseHandler.onMove(win, x, y, 0, 0);
                 }
                 case "press" -> {
                     double x = Double.parseDouble(a[1]);
                     double y = Double.parseDouble(a[2]);
-                    int btn = a.length > 3 ? Integer.parseInt(a[3]) : 0;
-                    var move = net.minecraft.client.MouseHandler.class.getDeclaredMethod("onMove", long.class, double.class, double.class);
-                    var button = net.minecraft.client.MouseHandler.class.getDeclaredMethod("onButton", long.class, net.minecraft.client.input.MouseButtonInfo.class, int.class);
-                    move.setAccessible(true);
-                    button.setAccessible(true);
-                    move.invoke(mc.mouseHandler, win, x, y);
-                    button.invoke(mc.mouseHandler, win, new net.minecraft.client.input.MouseButtonInfo(btn, 0), 1);
+                    int btn = bridgeButton(a);
+                    mc.mouseHandler.onMove(win, x, y, 0, 0);
+                    mc.mouseHandler.onButton(win, new net.minecraft.client.input.MouseButtonInfo(btn, 0), 1);
                 }
                 case "release" -> {
                     double x = Double.parseDouble(a[1]);
                     double y = Double.parseDouble(a[2]);
-                    int btn = a.length > 3 ? Integer.parseInt(a[3]) : 0;
-                    var move = net.minecraft.client.MouseHandler.class.getDeclaredMethod("onMove", long.class, double.class, double.class);
-                    var button = net.minecraft.client.MouseHandler.class.getDeclaredMethod("onButton", long.class, net.minecraft.client.input.MouseButtonInfo.class, int.class);
-                    move.setAccessible(true);
-                    button.setAccessible(true);
-                    move.invoke(mc.mouseHandler, win, x, y);
-                    button.invoke(mc.mouseHandler, win, new net.minecraft.client.input.MouseButtonInfo(btn, 0), 0);
+                    int btn = bridgeButton(a);
+                    mc.mouseHandler.onMove(win, x, y, 0, 0);
+                    mc.mouseHandler.onButton(win, new net.minecraft.client.input.MouseButtonInfo(btn, 0), 0);
                 }
                 case "click" -> {
                     double x = Double.parseDouble(a[1]);
                     double y = Double.parseDouble(a[2]);
-                    int btn = a.length > 3 ? Integer.parseInt(a[3]) : 0;
-                    var move = net.minecraft.client.MouseHandler.class.getDeclaredMethod("onMove", long.class, double.class, double.class);
-                    var button = net.minecraft.client.MouseHandler.class.getDeclaredMethod("onButton", long.class, net.minecraft.client.input.MouseButtonInfo.class, int.class);
-                    move.setAccessible(true);
-                    button.setAccessible(true);
-                    move.invoke(mc.mouseHandler, win, x, y);
-                    button.invoke(mc.mouseHandler, win, new net.minecraft.client.input.MouseButtonInfo(btn, 0), 1);
-                    button.invoke(mc.mouseHandler, win, new net.minecraft.client.input.MouseButtonInfo(btn, 0), 0);
+                    int btn = bridgeButton(a);
+                    mc.mouseHandler.onMove(win, x, y, 0, 0);
+                    mc.mouseHandler.onButton(win, new net.minecraft.client.input.MouseButtonInfo(btn, 0), 1);
+                    mc.mouseHandler.onButton(win, new net.minecraft.client.input.MouseButtonInfo(btn, 0), 0);
                 }
                 case "resize" -> {
                     int w = Integer.parseInt(a[1]);
@@ -464,16 +460,12 @@ public class TestBridge implements ClientModInitializer {
                 case "clickgui" -> {
                     double gx = Double.parseDouble(a[1]);
                     double gy = Double.parseDouble(a[2]);
-                    int btn = a.length > 3 ? Integer.parseInt(a[3]) : 0;
+                    int btn = bridgeButton(a);
                     double wx = ImGuiManager.guiToWindowX(gx);
                     double wy = ImGuiManager.guiToWindowY(gy);
-                    var move = net.minecraft.client.MouseHandler.class.getDeclaredMethod("onMove", long.class, double.class, double.class);
-                    var button = net.minecraft.client.MouseHandler.class.getDeclaredMethod("onButton", long.class, net.minecraft.client.input.MouseButtonInfo.class, int.class);
-                    move.setAccessible(true);
-                    button.setAccessible(true);
-                    move.invoke(mc.mouseHandler, win, wx, wy);
-                    button.invoke(mc.mouseHandler, win, new net.minecraft.client.input.MouseButtonInfo(btn, 0), 1);
-                    button.invoke(mc.mouseHandler, win, new net.minecraft.client.input.MouseButtonInfo(btn, 0), 0);
+                    mc.mouseHandler.onMove(win, wx, wy, 0, 0);
+                    mc.mouseHandler.onButton(win, new net.minecraft.client.input.MouseButtonInfo(btn, 0), 1);
+                    mc.mouseHandler.onButton(win, new net.minecraft.client.input.MouseButtonInfo(btn, 0), 0);
                 }
                 default -> {
                     return err("unknown imgui subcommand: " + a[0]);

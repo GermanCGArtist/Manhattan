@@ -142,25 +142,25 @@ def test_workspace(t):
         raise Fail("closed workspace must not take input: %s" % st)
 
     # J opens it (in the last layout)
-    t.b("imgui key 74 1 0")
-    t.b("imgui key 74 0 0")
+    t.b("imgui key 13 1 0")
+    t.b("imgui key 13 0 0")
     st = t.b.wait(lambda: (lambda s: s if s["shellOpen"] else None)(t.b("imgui")), 5, step=0.2, what="J to open the workspace")
     if st["gameFocused"]:
         raise Fail("the panels should have the keyboard right after opening: %s" % st)
 
     # E must not reach the game while the panels have the keyboard
-    t.b("imgui key 69 1 0")
-    t.b("imgui key 69 0 0")
+    t.b("imgui key 8 1 0")
+    t.b("imgui key 8 0 0")
     time.sleep(0.3)
     if t.state()["screen"] != "":
         raise Fail("E leaked into the game while the panels had the keyboard (opened %s)" % t.state()["screen"])
 
-    # Ctrl+P opens the command palette, Esc closes it
-    t.b("imgui key 80 1 2")
-    t.b("imgui key 80 0 2")
-    t.b.wait(lambda: t.b("imgui")["paletteOpen"], 5, step=0.2, what="Ctrl+P to open the command palette")
-    t.b("imgui key 256 1 0")
-    t.b("imgui key 256 0 0")
+    # Ctrl+Shift+P opens the Manhattan command palette (26.3 SDL scancodes), Esc closes it
+    t.b("imgui key 19 1 195")
+    t.b("imgui key 19 0 195")
+    t.b.wait(lambda: t.b("imgui")["paletteOpen"], 5, step=0.2, what="Ctrl+Shift+P to open the command palette")
+    t.b("imgui key 41 1 0")
+    t.b("imgui key 41 0 0")
     t.b.wait(lambda: not t.b("imgui")["paletteOpen"], 5, step=0.2, what="Esc to close the command palette")
 
     # palette commands: Monitor layout, a drawer
@@ -205,8 +205,8 @@ def test_workspace(t):
 
     # J (panels have the keyboard, no text field) closes it again
     t.b("imgui click 24 %d 0" % (h0 - 40))
-    t.b("imgui key 74 1 0")
-    t.b("imgui key 74 0 0")
+    t.b("imgui key 13 1 0")
+    t.b("imgui key 13 0 0")
     st = t.b.wait(lambda: (lambda s: s if not s["shellOpen"] else None)(t.b("imgui")), 5, step=0.2, what="J to close the workspace")
     if st["vpX"] != 0.0 or st["vpW"] != float(w0):
         raise Fail("closed workspace should give the game the whole window: %s" % st)
@@ -233,8 +233,8 @@ def test_viewport(t):
     st = t.b("imgui")
     if st["gameFocused"]:
         raise Fail("clicking the panels did not take the keyboard from the game: %s" % st)
-    t.b("imgui key 69 1 0")
-    t.b("imgui key 69 0 0")
+    t.b("imgui key 8 1 0")
+    t.b("imgui key 8 0 0")
     time.sleep(0.25)
     if t.state()["screen"] != "":
         raise Fail("E leaked to the game while the panels had the keyboard: screen=%s" % t.state()["screen"])
@@ -244,8 +244,8 @@ def test_viewport(t):
     st = t.b("imgui")
     if not st["gameFocused"]:
         raise Fail("clicking the game did not give it the keyboard: %s" % st)
-    t.b("imgui key 69 1 0")
-    t.b("imgui key 69 0 0")
+    t.b("imgui key 8 1 0")
+    t.b("imgui key 8 0 0")
     t.b.wait(lambda: t.state()["screen"].endswith("InventoryScreen"), 5, step=0.2, what="InventoryScreen to open")
     t.b("screen close")
     t.b.wait(lambda: t.state()["screen"] == "", 5, step=0.2, what="InventoryScreen to close")
@@ -254,9 +254,9 @@ def test_viewport(t):
     t.cmd("/tp @s 100.5 -60 100.5 0 0")
     time.sleep(0.3)
     z0 = t.state()["z"]
-    t.b("imgui key 87 1 0")
+    t.b("imgui key 26 1 0")
     time.sleep(0.6)
-    t.b("imgui key 87 0 0")
+    t.b("imgui key 26 0 0")
     time.sleep(0.2)
     z1 = t.state()["z"]
     if z1 - z0 < 0.8:
@@ -479,8 +479,8 @@ def test_panels(t):
         raise Fail("Capture Aim in world did not enter aiming mode: %s" % p2)
     st_im = t.b.wait(lambda: (lambda s: s if not s["shellOpen"] and s["overlayVisible"] else None)(t.b("imgui")), 5, step=0.2,
                      what="Aim in world to close the workspace and show the aiming hint")
-    t.b("imgui key 74 1 0")
-    t.b("imgui key 74 0 0")
+    t.b("imgui key 13 1 0")
+    t.b("imgui key 13 0 0")
     t.b.wait(lambda: (lambda s: s if not s["captureAiming"] else None)(t.b("panels")), 5, step=0.2, what="J to capture and end aiming")
     st_im = t.b.wait(lambda: (lambda s: s if s["shellOpen"] and s["drawer"] == "CAPTURE" else None)(t.b("imgui")), 5, step=0.2,
                      what="the workspace to come back on the Capture drawer")
