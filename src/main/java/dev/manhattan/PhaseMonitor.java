@@ -55,7 +55,7 @@ final class PhaseMonitor {
             ImGui.endCombo();
         }
         var tasks=groups.get(operation);
-        float w=Math.max(10,ImGui.getContentRegionAvailX()), h=260;
+        float w=Math.max(10,ImGui.getContentRegionAvailX()), h=Math.clamp(ImGui.getContentRegionAvailY()-110f,110f,520f);
         if (selected.isEmpty() || ImGui.button("Fit map")) {
             IntSummaryStatistics xs=new IntSummaryStatistics(), zs=new IntSummaryStatistics();
             for (var t : tasks) for (var box : p.places.areas.get(t.areaName)) {

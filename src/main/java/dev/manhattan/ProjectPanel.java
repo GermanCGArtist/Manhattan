@@ -159,7 +159,7 @@ final class ProjectPanel {
 
         ImGui.sameLine(0f, 6f * s);
         ImGui.setNextItemWidth(130f * s);
-        ImGui.inputTextWithHint("##ProjNewName", "New project...", newProjectInput);
+        ImGui.inputTextWithHint("##ProjNewName", "New folder...", newProjectInput);
         ImGui.sameLine(0f, 4f * s);
         if (Widgets.button("Create##ProjCreate", 0)) {
             String raw = newProjectInput.get().trim();
@@ -167,6 +167,10 @@ final class ProjectPanel {
                 setNotice("Enter a project name first.", true);
             } else {
                 String id = ProjectStore.sanitizeId(raw);
+                if (ids.stream().anyMatch(id::equalsIgnoreCase)) {
+                    setNotice("This folder already exists. Choose a different name.",true);
+                    return;
+                }
                 Project created = rt.createProject(id, raw);
                 newProjectInput.set("");
                 setNotice("Created project '" + (created != null ? created.id : id) + "'.", false);
@@ -184,7 +188,7 @@ final class ProjectPanel {
             ImGui.setTooltip("Imports bed, tool/return/dump/scaffold/material chests and protected areas from Capture (K).");
         }
 
-        ImGui.sameLine(0f, 8f * s);
+        if (ImGui.getContentRegionAvailX()>825f*s) ImGui.sameLine(0f, 8f*s);
         boolean running = rt.running();
         ProjectQueue pq = rt.projectQueue();
         boolean hasLayers = pq != null && pq.enabledCount() > 0;
@@ -213,7 +217,7 @@ final class ProjectPanel {
                     }
                 }
             } else {
-                if (Widgets.button("Run Queue##ProjRunQueue", 1)) {
+                if (Widgets.button("Run folder##ProjRunQueue", 1)) {
                     String err = rt.startQueue();
                     if (err != null && !err.isBlank()) {
                         setNotice(err, true);

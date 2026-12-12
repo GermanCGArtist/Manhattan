@@ -427,13 +427,20 @@ final class Shell {
         float w = Math.min(Math.max(520f * s, W * 0.36f), W - a - 40f);
         if (mode == Mode.EDIT) w = Math.min(Math.max(w, (gameX - a) * 0.7f), gameX - a);
         ImGui.setNextWindowPos(a, y);
-        ImGui.setNextWindowSize(w, H - y - sb);
+        boolean jobs = drawer == Drawer.PROJECTS;
+        float available = Math.max(100f, W-a-8f);
+        if (jobs) {
+            float height = H-y-sb;
+            ImGui.setNextWindowSize(Math.min(available,Math.max(710f*s,W*.58f)),height,imgui.flag.ImGuiCond.FirstUseEver);
+            ImGui.setNextWindowSizeConstraints(Math.min(available,460f*s),height,available,height);
+        } else ImGui.setNextWindowSize(w,H-y-sb);
         ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding, 14f * s, 10f * s);
         ImGui.pushStyleVar(ImGuiStyleVar.WindowBorderSize, 1f);
         ImGui.pushStyleColor(ImGuiCol.WindowBg, r(PANEL2), g(PANEL2), b(PANEL2), 1f);
         int flags = ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoMove
                 | ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.NoSavedSettings;
-        if (ImGui.begin("##drawer", flags)) {
+        if (jobs) flags &= ~(ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoSavedSettings);
+        if (ImGui.begin(jobs ? "##jobsDrawer" : "##drawer", flags)) {
             ImGui.popStyleColor();
             ImGui.popStyleVar(2);
             UiTheme.push(UiTheme.numM);
