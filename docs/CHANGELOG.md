@@ -2,6 +2,18 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## 2.38.0 – the MCP bridge can read the fleet (2026-12-11)
+- New: the client mirrors what it knows about the fleet into `<game dir>/manhattan-fleet/` for the local MCP
+  bridge (`mcp/`): `status.json` (the job queue and every bot, every 15 s) and `failures/<job>.json` (each failure
+  record the server sends, as JSON). The fleet server runs elsewhere, so the client is the MCP's way in.
+- New: the MCP can ask the client for a job's failure record by dropping a request file into
+  `manhattan-fleet/requests/`; the client answers within 2 s. Only read requests exist (status, failures,
+  failures_all), and failure records still need Editor rights.
+- MCP bridge 1.1.0: new tools `fleet_status`, `request_failure_record`, `list_failure_records`, `failure_summary`,
+  `get_chunk_history` and `search_events`. `failure_summary` groups a job's failures by signature (category and
+  reason with positions, numbers and bot names taken out); the B2 Los2 record of 780 KB becomes about 18 KB. It
+  also reads the Markdown records saved by "Copy report", so older records work too.
+
 ## 2.37.4 – leftover blocks say why they were left (2026-12-12)
 From B2 Los2 (job_208): stairs at x 3168 / 3155, y 62 kept being left "it could not get at" with 0 blocks broken, and
 the log could not tell whether the bot ran 2.37.3 or why the stairs were passed over.

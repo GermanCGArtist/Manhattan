@@ -12,10 +12,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
+import { makeFleetTools } from "./fleet.mjs";
 
 const SERVER_INFO = {
   name: "manhattan-mcp",
-  version: "1.0.0",
+  version: "1.1.0",
 };
 
 const PROTOCOL_VERSION = "2024-11-05";
@@ -605,6 +606,7 @@ const TOOLS = [
     },
     handler: toolGetLatestIncident,
   },
+  ...makeFleetTools(resolveProfileDir),
 ];
 
 const TOOL_MAP = new Map(TOOLS.map((t) => [t.name, t]));
@@ -665,25 +667,24 @@ function handleMessage(msg) {
         });
         return;
       }
-      try {
-        const result = tool.handler(params?.arguments || {});
-        send({
+      // fleet tools may wait for the game (request_failure_record), so every handler may return a promise
+      Promise.resolve()
+        .then(() => tool.handler(params?.arguments || {}))
+        .then((result) => send({
           jsonrpc: "2.0",
           id,
           result: {
             content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
           },
-        });
-      } catch (err) {
-        send({
+        }))
+        .catch((err) => send({
           jsonrpc: "2.0",
           id,
           result: {
             isError: true,
             content: [{ type: "text", text: `Error: ${err.message || String(err)}` }],
           },
-        });
-      }
+        }));
       return;
     }
 

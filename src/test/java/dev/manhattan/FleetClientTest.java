@@ -39,6 +39,7 @@ public final class FleetClientTest {
         testFailureContextFoldsAndFilters();
         testFailureReportFormat();
         testReportedLeasesLateCopyOnlyUntilAck();
+        testFleetMirrorFilesAndRequests();
         System.out.println("FleetClientTest: ALL " + passed + " tests passed.");
     }
 
@@ -495,6 +496,63 @@ public final class FleetClientTest {
         assertTrue(BotWindowGuard.shouldBlockMouseGrab(false, false, true, true, true),
                 "ModsUndBots Worker-mode bot blocks mouse grab");
         passed++;
+    }
+
+    /**
+     * The MCP bridge reads the fleet through the client's mirror folder (the fleet server runs elsewhere): status and
+     * failure records land as JSON, and its requests are read once, deleted, and answered.
+     */
+    private static void testFleetMirrorFilesAndRequests() {
+        try {
+            java.nio.file.Path dir = TestDirs.create("fleet-mirror").resolve("manhattan-fleet");
+            dev.manhattan.fleet.FleetMirror m = new dev.manhattan.fleet.FleetMirror(dir);
+            long now = 1_796_000_000_000L;
+            assertTrue(m.statusDue(now), "status is due on the first tick");
+            FleetProtocol.FleetSnapshot snap = new FleetProtocol.FleetSnapshot();
+            FleetProtocol.JobSummary job = new FleetProtocol.JobSummary();
+            job.jobId = "job_204";
+            job.totalChunks = 300;
+            snap.jobs.add(job);
+            m.writeStatus(snap, new dev.manhattan.fleet.FleetMirror.ClientInfo("2.35.3", true, "EDITOR_WORKER", true,
+                    "w", "", false, 0, "job_204", "b2/1,2"), now);
+            assertTrue(!m.statusDue(now + 1_000L), "status waits after a write");
+            assertTrue(m.statusDue(now + 15_000L), "status is due again after 15 s");
+            com.google.gson.JsonObject status = com.google.gson.JsonParser.parseString(
+                    java.nio.file.Files.readString(dir.resolve("status.json"))).getAsJsonObject();
+            assertTrue(status.getAsJsonObject("client").get("manhattanVersion").getAsString().equals("2.35.3"),
+                    "status names the client version");
+            assertTrue(status.getAsJsonObject("snapshot").getAsJsonArray("jobs").size() == 1, "status holds the jobs");
+
+            FleetProtocol.FailureLog log = new FleetProtocol.FailureLog();
+            log.jobId = "job_204";
+            log.failedChunks = 1;
+            m.writeFailureLog(log, now);
+            com.google.gson.JsonObject fl = com.google.gson.JsonParser.parseString(
+                    java.nio.file.Files.readString(dir.resolve("failures/job_204.json"))).getAsJsonObject();
+            assertTrue(fl.get("failedChunks").getAsInt() == 1 && fl.get("receivedAtMs").getAsLong() == now,
+                    "failure record saved as JSON with its time");
+
+            java.nio.file.Path req = dir.resolve("requests");
+            java.nio.file.Files.createDirectories(req);
+            java.nio.file.Files.writeString(req.resolve("r1.json"), "{\"action\":\"failures\",\"jobId\":\"job_204\"}");
+            java.nio.file.Files.writeString(req.resolve("r2.json"), "not json");
+            long t = System.currentTimeMillis();
+            List<dev.manhattan.fleet.FleetMirror.Request> got = m.takeRequests(t);
+            assertTrue(got.size() == 1 && got.get(0).action().equals("failures") && got.get(0).jobId().equals("job_204"),
+                    "a request is read: " + got);
+            assertTrue(!java.nio.file.Files.exists(req.resolve("r1.json")) && !java.nio.file.Files.exists(req.resolve("r2.json")),
+                    "requests are deleted once read");
+            assertTrue(java.nio.file.Files.exists(dir.resolve("responses/r2.json")), "a broken request is answered");
+            java.nio.file.Files.writeString(req.resolve("r3.json"), "{\"action\":\"status\"}");
+            assertTrue(m.takeRequests(t + 500L).isEmpty(), "polls at most every 2 s");
+            assertTrue(m.takeRequests(t + 2_000L).size() == 1, "the next poll reads it");
+            m.respond("r3", true, "ok");
+            assertTrue(java.nio.file.Files.readString(dir.resolve("responses/r3.json")).contains("\"ok\":true"),
+                    "responses are written");
+            passed++;
+        } catch (java.io.IOException e) {
+            throw new AssertionError("fleet mirror test I/O: " + e, e);
+        }
     }
 
     private static void assertTrue(boolean cond, String msg) {
