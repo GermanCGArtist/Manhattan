@@ -18,7 +18,7 @@ build the scenario and start its script or project. When it ends, one line goes 
 BENCHMARK_RESULT engine=midtown scenario=<name> pass=<true|false> elapsed_ms=<int> blocks_moved=<int> stuck_count=<int> interrupts_handled=<int> deaths=<int>
 ```
 
-`engine` is always `midtown` (`-Dmanhattan.engine=baritone` is only an alias). Each spec instance's `log_pattern`
+`engine` is always `midtown`. Each spec instance's `log_pattern`
 rule passes on `BENCHMARK_RESULT engine=midtown scenario=<name> pass=true` and fails on `pass=false` or `FATAL`;
 an instance that logs neither before the spec's `timeout_secs` fails too. An unknown scenario name logs `pass=false`
 at once.

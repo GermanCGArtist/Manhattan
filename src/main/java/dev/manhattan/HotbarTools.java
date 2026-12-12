@@ -12,7 +12,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * While a script runs, the tools on the want-list live in the hotbar: Baritone only uses tools from the hotbar, and
+ * While a script runs, the tools on the want-list live in the hotbar: Midtown only uses tools from the hotbar, and
  * restocking, dumping and picking things up would otherwise leave them anywhere in the inventory. Once a second, a
  * wanted tool that is only in the main inventory is swapped into the hotbar: into an empty slot, else into a slot
  * holding blocks or other things (never food, another wanted tool, the selected slot or a slot hotbar() pinned).

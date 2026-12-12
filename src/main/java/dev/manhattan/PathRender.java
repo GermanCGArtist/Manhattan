@@ -14,7 +14,7 @@ import net.minecraft.world.phys.Vec3;
 import java.util.List;
 
 /**
- * The planned path in the world, like Baritone's: a red line from the bot along the nodes still ahead (a pale
+ * The planned path in the world: a red line from the bot along the nodes still ahead (a pale
  * one for the part already walked), green boxes on blocks it will break, orange on blocks it will place and a
  * blue box on the end of the path. Off with {@code showPath} in the config file.
  */

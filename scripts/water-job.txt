@@ -8,7 +8,7 @@ let tool_chest   = pos(1787, 74, -841)
 let return_chest = pos(1789, 74, -841)
 let bed          = pos(1791, 74, -839)
 
-// the base: Baritone never breaks or places blocks in here (same name = the old box is replaced)
+// the base: Midtown never breaks or places blocks in here (same name = the old box is replaced)
 protect("protect_01", pos(1797, 68, -844), pos(1779, 80, -832))
 
 option("survival.supply", tool_chest)        // restock() takes from here (want-list: /survival want ... or want("item", n))
@@ -18,7 +18,7 @@ option("survival.respawn", true)             // after a death: respawn, get heal
 option("survival.resume", true)
 option("survival.reconnect", true)
 option("survival.bedLead", 5)                 // seconds of slack on the way to bed (less waiting at the bed)
-set("allowBreak", true)                      // Baritone may dig its way out of holes (the safe area at the base stays protected)
+set("allowBreak", true)                      // Midtown may dig its way out of holes (the safe area at the base stays protected)
 set("allowPlace", false)                     // but never bridges over the water being filled
 
 // --- tools: what restock() keeps with you, and when a tool counts as worn out

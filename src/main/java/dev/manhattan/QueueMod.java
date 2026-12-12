@@ -39,7 +39,7 @@ import java.util.function.Supplier;
 import static dev.manhattan.Config.cfg;
 
 /**
- * Baritone scripts: a small programming language whose lines can be Baritone commands (#sel ca), and whose functions
+ * Manhattan scripts: a small programming language whose lines can be Midtown commands (#sel ca), and whose functions
  * reach the helpers that used to be separate addons (fill_water, take, dump, sleep, restock, unload ...).
  * Edit it on screen (key J, changeable in the controls); start it with Run or /queue run.
  */
@@ -448,7 +448,7 @@ public class QueueMod implements ClientModInitializer {
                         .then(ClientCommands.literal("stall")
                                 .executes(ctx -> {
                                     Util.msg(cfg.stallMinutes > 0
-                                            ? "A Baritone task with no progress for " + cfg.stallMinutes + " min is skipped. /queue stall <minutes|off> changes it."
+                                            ? "A Midtown task with no progress for " + cfg.stallMinutes + " min is skipped. /queue stall <minutes|off> changes it."
                                             : "Stall check is off. /queue stall <minutes> turns it on.");
                                     return 1;
                                 })
@@ -461,7 +461,7 @@ public class QueueMod implements ClientModInitializer {
                                 .then(ClientCommands.argument("minutes", IntegerArgumentType.integer(1, 600)).executes(ctx -> {
                                     cfg.stallMinutes = IntegerArgumentType.getInteger(ctx, "minutes");
                                     Config.save();
-                                    Util.msg("A Baritone task with no progress for " + cfg.stallMinutes + " min is now skipped.");
+                                    Util.msg("A Midtown task with no progress for " + cfg.stallMinutes + " min is now skipped.");
                                     return 1;
                                 })))
                         .then(ClientCommands.literal("ui")

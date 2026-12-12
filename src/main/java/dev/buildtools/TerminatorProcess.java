@@ -42,7 +42,7 @@ import static dev.buildtools.Config.cfg;
  *   - dry ground, or water one block deep with the head dry (wading): it reaches about 3 blocks down;
  *   - dive mode (option buildtools.dive, on by default) for what is deeper: it picks a spot on the bottom next to the
  *     cell, with open water straight up to the surface (never under a roof), swims there along the surface, sinks
- *     down, places blocks while its air lasts, and comes up again. Baritone does not steer in the water: it got stuck
+ *     down, places blocks while its air lasts, and comes up again. Midtown does not steer in the water: it got stuck
  *     there before; this process holds the movement keys itself.
  * The next cell is looked for in the whole selection (nearest first), so a long area is worked through to the end, and
  * after an interruption (bed, eating, a fight) it simply walks back.

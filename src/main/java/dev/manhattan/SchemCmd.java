@@ -144,7 +144,7 @@ final class SchemCmd {
                     + "   have " + have + (miss > 0 ? ", MISSING " + miss : ", ok"));
         }
         if (items.size() > 40) Util.msg("  ... and " + (items.size() - 40) + " more kinds");
-        if (c.noItem > 0) Util.msg("  " + c.noItem + " blocks have no item (crops, fire ...): they cannot be placed by Baritone");
+        if (c.noItem > 0) Util.msg("  " + c.noItem + " blocks have no item (crops, fire ...): they cannot be placed by Midtown");
         Util.msg(items.isEmpty() ? "Nothing more is needed." : missingTotal == 0 ? "The inventory has everything." : missingTotal + " items are missing from the inventory.");
         return missingTotal;
     }

@@ -17,7 +17,7 @@ final class Config {
     boolean defence = true;
     boolean respawn = true;
 
-    /** After dying with a task running: get healthy, then run the same Baritone command again. */
+    /** After dying with a task running: get healthy, then run the same Midtown command again. */
     boolean resume = true;
 
     /** Deaths within 10 minutes that are still resumed; one more stops the task. 0 = never stop (keep-inventory servers). */
@@ -46,15 +46,15 @@ final class Config {
     int eatBelow = 14;
 
     /**
-     * Off (default): every feature stays idle unless a Baritone task is running (#mine, #farm, #build, ...), so the
-     * bot never interferes with you playing by hand. On: also act when Baritone is idle.
+     * Off (default): every feature stays idle unless a Midtown task is running (#mine, #farm, #build, ...), so the
+     * bot never interferes with you playing by hand. On: also act when Midtown is idle.
      */
     boolean always = false;
 
     /** At the base (within baseRadius of a chest or the bed) also top up stock that is only somewhat low. */
     boolean topUp = true;
 
-    /** Eat while Baritone keeps walking (plain walking only) instead of stopping. */
+    /** Eat while Midtown keeps walking (plain walking only) instead of stopping. */
     boolean walkEat = true;
     int baseRadius = 24;
 

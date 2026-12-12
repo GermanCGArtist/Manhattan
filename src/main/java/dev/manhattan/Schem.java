@@ -24,7 +24,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * A Litematica placement turned into something Baritone's builder can build: the plan (every block of the schematic in
+ * A Litematica placement turned into something Midtown's builder can build: the plan (every block of the schematic in
  * world space), the wrapper ISchematic that answers for one mode and one phase, the material list and the diff.
  */
 final class Schem {
@@ -60,7 +60,7 @@ final class Schem {
     // ------------------------------------------------------------------ what kind of block is it
 
 
-    /** Blocks whose state depends on how a player places them: Baritone knows one orientation per item, so it must not place these. */
+    /** Blocks whose state depends on how a player places them: Midtown knows one orientation per item, so it must not place these. */
     static boolean oriented(BlockState st) {
         for (var prop : st.getProperties()) {
             String n = prop.getName();
@@ -71,7 +71,7 @@ final class Schem {
     }
 
     /**
-     * The phase for a spot, given what is there now. Baritone's builder will not place into water (it stops the whole
+     * The phase for a spot, given what is there now. Midtown's builder will not place into water (it stops the whole
      * layer with "Unreplaceable liquids", so nothing above gets built): full and shaped blocks wanted where water is
      * now go to our own placer, which clicks a neighbour like a player and replaces the water.
      */
@@ -83,7 +83,7 @@ final class Schem {
 
     /**
      * phaseAt() for a cell of the plan: a block in a cell that was open when the build started was put there during the
-     * build (Baritone's scaffolding goes into any cell that wants a different block). Baritone would break it and put it
+     * build (Midtown's scaffolding goes into any cell that wants a different block). Midtown would break it and put it
      * back again and again to stand on; our placer takes it away and places the right block once, at the end.
      */
     static Phase phaseAt(Plan plan, int i, BlockState want, BlockState now) {
@@ -127,7 +127,7 @@ final class Schem {
         BitSet excluded;
         /**
          * Cells that were open (air, liquid, replaceable) when the build started. In add mode a block that is there now
-         * was put there during the build - Baritone's scaffolding goes into any cell that wants a different block - so
+         * was put there during the build - Midtown's scaffolding goes into any cell that wants a different block - so
          * it is replaced like air, not kept as "a block that was already there". null: not known (counted as not open).
          */
         BitSet open;

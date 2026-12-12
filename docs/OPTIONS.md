@@ -146,4 +146,4 @@ Scaffolding (bridges, pillars) uses dirt, cobblestone, stone, cobbled deepslate,
 inventory.
 
 `option("engine", ...)` and the JVM property `-Dmanhattan.engine=` exist for benchmarks. Both names (`midtown`,
-`baritone`) currently run Midtown.
+`midtown`) runs Midtown.

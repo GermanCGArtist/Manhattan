@@ -121,8 +121,8 @@ blocks, highest-then-nearest visible block first, drops picked up along the way,
   (`QueueMod.ledgerChange`) call `Jobs.describe/reset/retry` on the running script's ledger, or the editor tab's
   (`Jobs.useCommandScript`); reset and retry refuse while a script runs. The ledger is never cleared by itself.
 
-## Legacy `#` lines (`Actions.BaritoneCommand`)
-Baritone is gone at runtime; `#` lines are a shim onto the current `PathEngine` (`EngineSelector`, both names map
+## Legacy `#` lines (`Actions.MidtownCommand`)
+Baritone is gone at runtime; `#` lines are a shim onto the current `PathEngine` (`EngineSelector`, which uses Midtown)
 to `MidtownEngine`): goto, mine, stop/cancel, pause/resume, set, sel pos1/pos2/set/clear/ca/replace … air, and engine
 settings. Baritone-only settings (`buildInLayers`, `acceptableThrowawayItems`, `allowInventory`, `layerOrder`) are
 accepted and ignored.

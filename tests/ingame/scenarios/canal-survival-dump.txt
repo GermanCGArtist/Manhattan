@@ -1,5 +1,5 @@
 // canal 7a: a full inventory triggers dump(storage); keep("dirt", 256) stays with us; the task goes on afterwards
-stall(1)     // a Baritone task with no progress for 1 minute is skipped: a stuck test fails fast
+stall(1)     // a Midtown task with no progress for 1 minute is skipped: a stuck test fails fast
 option("survival.bed", pos(96, -60, 95))
 option("survival.supply", pos(96, -60, 97))
 option("survival.returnChest", pos(96, -60, 96))

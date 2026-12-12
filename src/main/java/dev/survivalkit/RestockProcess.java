@@ -124,7 +124,7 @@ final class RestockProcess extends Feature {
         }
         if (!Util.scriptOn("restock", cfg.restock)) return;
         if (cooldown > 0) return;
-        if (!Util.mayAct()) return;   // no Baritone task running (and "always" is off): stay out of the way
+        if (!Util.mayAct()) return;   // no Midtown task running (and "always" is off): stay out of the way
 
         // Passing the base already: refilling now costs a few steps instead of a separate trip later, so stock that
         // is only a bit low (under 75%) counts too. Not while LoadChest is on its way, and at most every 3 minutes.
@@ -641,7 +641,7 @@ final class RestockProcess extends Feature {
             }
 
             // Worn-out tools go back into the chest first (to be repaired). That frees their hotbar slot, and a
-            // shift-click from the chest fills the hotbar first - Baritone only picks tools from the hotbar.
+            // shift-click from the chest fills the hotbar first - Midtown only picks tools from the hotbar.
             int handedIn = 0;
             for (Slot s : mine) {
                 if (handedIn >= tools || freeSupply <= 0) break;

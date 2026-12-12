@@ -34,7 +34,7 @@ if len(chests) == 0 then
   stop("No chests in the material area.")
 end
 
-// Baritone may only use the scaffold item to bridge and pillar
+// Midtown may only use the scaffold item to bridge and pillar
 #acceptableThrowawayItems {scaffold_item}
 
 // Take what the build still needs (minus what is built and what you carry), as far as it fits.

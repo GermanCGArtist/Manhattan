@@ -100,7 +100,7 @@ final class EscapeProcess extends Feature {
         if (p.isInWater()) wetRecently = true;
         if (state != State.AIR && p.isUnderWater() && p.getAirSupply() < p.getMaxAirSupply() / 2
                 && !BuildToolsMod.terminator.busy() && !p.isSleeping()
-                && (Util.baritoneBusy() || dev.midtown.api.RuntimeBus.isScriptActive())) {   // never while swimming by hand   // the water fill dives on its own terms
+                && (Util.midtownBusy() || dev.midtown.api.RuntimeBus.isScriptActive())) {   // never while swimming by hand   // the water fill dives on its own terms
             if (state == State.ESCAPING) finish();
             state = State.AIR;
             airTicks = 0;
@@ -124,7 +124,7 @@ final class EscapeProcess extends Feature {
         boolean inWater = p.isInWater();
         if (!inWater && !wetRecently) return;
         if (!inWater) { wetRecently = false; return; }   // only act while actually in the water
-        if (!Util.baritoneBusy() || p.isSleeping() || p.containerMenu != p.inventoryMenu) return;
+        if (!Util.midtownBusy() || p.isSleeping() || p.containerMenu != p.inventoryMenu) return;
         if (BuildToolsMod.drain.busy() || BuildToolsMod.fill.busy() || BuildToolsMod.terminator.busy()) return;
         if (mc.gameMode != null && mc.gameMode.isDestroying()) return;   // mining something underwater is progress
         // Filling or clearing water is the job: standing in it and placing blocks under your feet looks like "stuck".

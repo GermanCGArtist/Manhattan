@@ -35,7 +35,7 @@ import static dev.manhattan.Config.cfg;
  *   <li>Bottom-Left: {@code Chests} (searchable, sortable table over {@link ChestIndexView}, category filters,
  *       low-stock filter, detail pane with Show in world, Copy {@code pos(...)}, Go there),
  *       {@code Areas}, and {@code Capture}.</li>
- *   <li>Bottom-Right: {@code Log} ({@link LogBuffer} ring buffer with All / Errors / Baritone filters, Copy, Clear,
+ *   <li>Bottom-Right: {@code Log} ({@link LogBuffer} ring buffer with All / Errors / Midtown filters, Copy, Clear,
  *       and disabled Send error to Assistant button) and {@code Assistant} (empty tab stub).</li>
  * </ul>
  */
@@ -1299,7 +1299,7 @@ public final class DockedPanels {
                 ChestIndexView.copyPos(sel.x(), sel.y(), sel.z());
             }
             ImGui.sameLine(0f, 6f);
-            if (ImGui.button("Go there (Baritone)##ChestGoThere")) {
+            if (ImGui.button("Go there (Midtown)##ChestGoThere")) {
                 ChestIndexView.goThere(sel.x(), sel.y(), sel.z());
             }
         }
@@ -1544,7 +1544,7 @@ public final class DockedPanels {
         else UiTheme.textColored(UiTheme.WARN, Alerts.shorten("Check: " + String.join("; ", stale), 160));
     }
 
-    /** 6. Bottom-Right Tab 1: Log (LogBuffer ring buffer, filters All/Errors/Baritone, Copy, Clear, disabled Send error to Assistant). */
+    /** 6. Bottom-Right Tab 1: Log (LogBuffer ring buffer, filters All/Errors/Midtown, Copy, Clear, disabled Send error to Assistant). */
     public static void renderLogPanel() {
         for (LogBuffer.Filter f : LogBuffer.Filter.values()) {
             if (f != LogBuffer.Filter.ALL) ImGui.sameLine(0f, 4f);
@@ -1585,7 +1585,7 @@ public final class DockedPanels {
                     String lineText = "[" + e.time() + "] " + e.text();
                     if (e.kind() == LogBuffer.Kind.ERROR) {
                         ImGui.pushStyleColor(ImGuiCol.Text, 0.95f, 0.38f, 0.38f, 1.0f);
-                    } else if (e.kind() == LogBuffer.Kind.BARITONE) {
+                    } else if (e.kind() == LogBuffer.Kind.MIDTOWN) {
                         ImGui.pushStyleColor(ImGuiCol.Text, 0.34f, 0.68f, 0.92f, 1.0f);
                     } else {
                         ImGui.pushStyleColor(ImGuiCol.Text, 0.88f, 0.89f, 0.92f, 1.0f);

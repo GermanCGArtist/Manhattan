@@ -17,7 +17,7 @@ import static dev.manhattan.Config.cfg;
 /**
  * View-model over {@code dev.survivalkit.ChestIndex} ({@link Api#indexedChests()}) for the Stage 3 Chests panel
  * and unit/in-game tests: searchable, sortable rows (item, count, chest, status), category filters, low-stock filter,
- * and detail pane actions (Show in world, Copy position as pos(...), Go there via Baritone).
+ * and detail pane actions (Show in world, Copy position as pos(...), Go there via Midtown).
  */
 public final class ChestIndexView {
     public static final int LOW_STOCK_THRESHOLD = 16;

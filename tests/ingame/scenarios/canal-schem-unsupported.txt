@@ -1,4 +1,4 @@
-// canal 7: cells Baritone cannot reach must not hold up the rest of the build (it finishes a layer before the next one),
+// canal 7: cells Midtown cannot reach must not hold up the rest of the build (it finishes a layer before the next one),
 // and the end report must say how many are left and why (run_tests.py canal_schem_unsupported)
 stall(1)
 // the settings of scripts/canal-build.txt

@@ -658,7 +658,7 @@ public class TestBridge implements ClientModInitializer {
                 + ",\"logFilter\":" + q(lf.name())
                 + ",\"logTotal\":" + LogBuffer.count(LogBuffer.Filter.ALL)
                 + ",\"logErrors\":" + LogBuffer.count(LogBuffer.Filter.ERRORS)
-                + ",\"logBaritone\":" + LogBuffer.count(LogBuffer.Filter.BARITONE)
+                + ",\"logMidtown\":" + LogBuffer.count(LogBuffer.Filter.MIDTOWN)
                 + ",\"logFiltered\":" + LogBuffer.entries(lf).size()
                 + ",\"selectedLogCount\":" + DockedPanels.selectedLogCount()
                 + ",\"lastCopiedLog\":" + q(DockedPanels.lastCopiedLog()));

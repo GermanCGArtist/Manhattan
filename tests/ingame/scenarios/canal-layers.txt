@@ -1,5 +1,5 @@
 // canal 1: trench_a of 8 ADJACENT boxes (4 and 3 deep, like the real one) dug INTO a dirt plateau (run_tests.py builds it), clear_area(2): top down, 2 layers per pass
-stall(1)     // a Baritone task with no progress for 1 minute is skipped: a stuck test fails fast
+stall(1)     // a Midtown task with no progress for 1 minute is skipped: a stuck test fails fast
 select(pos(100, -61, 99), pos(101, -58, 101))
 add_box(pos(102, -60, 99), pos(103, -58, 101))
 add_box(pos(104, -61, 99), pos(105, -58, 101))

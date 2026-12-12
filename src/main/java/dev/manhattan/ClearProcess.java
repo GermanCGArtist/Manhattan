@@ -28,14 +28,14 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * clear_area(): mines out the selection without Baritone's builder.
+ * clear_area(): mines out the selection without Midtown's builder.
  *
  * It works from the top down in passes three blocks thick (feet, head and the block above the head). In each pass it
  * walks lanes along the long side, six blocks apart, and stops every three blocks. At each stop it breaks everything
  * in reach before moving on, one block per tick when the block breaks at once (Haste + Efficiency), otherwise as fast
- * as the game allows. Short steps on level ground it walks itself; longer or awkward moves go to Baritone (which may
+ * as the game allows. Short steps on level ground it walks itself; longer or awkward moves go to Midtown (which may
  * dig while this runs). Drops near the lane are picked up on the way. Blocks next to water or lava are left alone, so
- * nothing floods; protected areas and Baritone's do-not-break list are respected. What is left at the end can be
+ * nothing floods; protected areas and Midtown's do-not-break list are respected. What is left at the end can be
  * finished with #sel ca. At the end it says where the time went.
  *
  * An "on" block (eating, a fight, a trip to the bed or the dump chest) only pauses it: afterwards it walks back to the
@@ -68,7 +68,7 @@ public final class ClearProcess {
     private boolean scaffoldCleanupPass;
     private List<int[]> pausedBoxes;
     private int resumes, travelFails;
-    private double travelBest;       // closest Baritone has got to the stop it travels to
+    private double travelBest;       // closest Midtown has got to the stop it travels to
     private long workTicks;
     private State state = State.NEXT;
     private final List<int[]> boxes = new ArrayList<>();
@@ -238,7 +238,7 @@ public final class ClearProcess {
         state = State.NEXT;
         breaking = null;
         item = null;
-        // the way between stops may need digging: Baritone may break blocks while this runs
+        // the way between stops may need digging: Midtown may break blocks while this runs
         breakBefore = dev.buildtools.Api.setOwnBreak(true);   // near a safe area it still stays off there
         working = true;
         activeClear = true;
@@ -1982,7 +1982,7 @@ public final class ClearProcess {
         Util.msg("clear_area done: " + broken + " blocks broken in " + Estimate.duration(secs * 20) + ", " + left + " left"
                 + (left == 0 ? "." : ": " + wet + " next to water or lava (left alone so nothing floods)"
                 + (guarded > 0 ? ", " + guarded + " protected" : "") + ", " + open + " it could not get at."));
-        Util.msg("Time: breaking " + pct(tBreak, total) + ", walking " + pct(tWalk, total) + ", Baritone paths " + pct(tTravel, total)
+        Util.msg("Time: breaking " + pct(tBreak, total) + ", walking " + pct(tWalk, total) + ", Midtown paths " + pct(tTravel, total)
                 + ", picking up " + pct(tPick, total) + ", planning " + pct(tOther, total) + "."
                 + (resumes > 0 ? " Paused " + resumes + " times for other things (eating, fights, bed, chests): "
                         + Estimate.duration(Math.max(0, secs * 20 - workTicks)) + " of it." : ""));

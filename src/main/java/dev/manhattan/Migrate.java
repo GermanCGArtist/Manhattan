@@ -115,7 +115,7 @@ final class Migrate {
             }
             return c;
         }
-        return "#" + c;   // a Baritone command (or a setting typed like one)
+        return "#" + c;   // a Midtown command (or a setting typed like one)
     }
 
     private static String chest(String[] w, String c, Map<String, String> chestVars) {

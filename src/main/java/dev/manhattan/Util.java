@@ -98,8 +98,8 @@ final class Util {
         return c;
     }
 
-    /** True while the active PathEngine is busy. */
-    static boolean baritoneBusy() {
+    /** True while Midtown is busy. */
+    static boolean midtownBusy() {
         return dev.midtown.api.EngineSelector.current().isBusy();
     }
 

@@ -30,19 +30,19 @@ final class Config {
      */
     boolean fillBelow = true;
 
-    /** Swim to dry land when Baritone is stuck going in circles in water. */
+    /** Swim to dry land when Midtown is stuck going in circles in water. */
     boolean escape = true;
 
-    /** Safe areas: Baritone may walk through them but can never break or place blocks inside them. */
+    /** Safe areas: Midtown may walk through them but can never break or place blocks inside them. */
     boolean protect = true;
 
-    /** While safe areas are on: Baritone plans around chests, hoppers, beds, furnaces, redstone parts (never breaks them). */
+    /** While safe areas are on: Midtown plans around chests, hoppers, beds, furnaces, redstone parts (never breaks them). */
     boolean avoidBlocks = true;
 
-    /** Remember the throwaway blocks Baritone places (bridges, pillars) so they can be picked up in one sweep. */
+    /** Remember the throwaway blocks Midtown places (bridges, pillars) so they can be picked up in one sweep. */
     boolean scaffoldRecord = true;
 
-    /** Pick them up by itself once this many are standing near you while Baritone is busy (see scaffoldBatch). */
+    /** Pick them up by itself once this many are standing near you while Midtown is busy (see scaffoldBatch). */
     boolean scaffoldAuto = true;
     int scaffoldBatch = 25;
 
@@ -71,7 +71,7 @@ final class Config {
         String group;   // null = its own name
         int x1, y1, z1, x2, y2, z2;
 
-        /** May Baritone break / place blocks inside, and while you are inside or near (reach) the area? false = no. */
+        /** May Midtown break / place blocks inside, and while you are inside or near (reach) the area? false = no. */
         boolean allowBreak = false, allowPlace = false;
         /** Also apply the two rules above while you are within reach of the area, not only inside it. */
         boolean reach = true;

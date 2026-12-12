@@ -6,7 +6,7 @@ import java.util.List;
 import static dev.manhattan.Config.cfg;
 
 /**
- * View-model over saved areas ({@link Config#areas}, {@link Config#lastArea}, and active Baritone selection)
+ * View-model over saved areas ({@link Config#areas}, {@link Config#lastArea}, and active Midtown selection)
  * for the Stage 3 Areas panel.
  */
 public final class AreasView {

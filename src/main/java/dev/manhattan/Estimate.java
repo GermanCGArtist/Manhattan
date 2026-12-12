@@ -15,7 +15,7 @@ import java.util.Set;
 import java.util.function.Predicate;
 
 /**
- * How far one step of the script is. Baritone does not report progress, so it is worked out from the world:
+ * How far one step of the script is. Midtown does not report progress, so it is worked out from the world:
  * "sel ca / replace / set" count the blocks in the selection that still have to change (a little each tick, so big
  * selections cost nothing), "goto" uses the distance, "wait" the clock. Everything else is unknown (-1) and only
  * counts once it is finished.

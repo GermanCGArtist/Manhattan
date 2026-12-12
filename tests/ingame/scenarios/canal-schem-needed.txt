@@ -1,5 +1,5 @@
 // canal 6: schem_needed, then take_upto from a barrel, a shulker box and a chest (run_tests.py fills them)
-stall(1)     // a Baritone task with no progress for 1 minute is skipped: a stuck test fails fast
+stall(1)     // a Midtown task with no progress for 1 minute is skipped: a stuck test fails fast
 let barrel = pos(96, -60, 98)
 let shulker = pos(97, -60, 98)
 let chest = pos(98, -60, 98)

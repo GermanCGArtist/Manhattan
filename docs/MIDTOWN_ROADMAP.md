@@ -63,10 +63,9 @@ The Deming benchmarks that compared both engines now run Midtown only and pass o
 
 ## Still open
 
-- `-Dmanhattan.engine=baritone` and `option("engine", "baritone")` are accepted as aliases for Midtown
-  (`EngineSelector.ENGINE_BARITONE`), so old scripts and specs keep working. They can go once nothing uses them.
-- Names from the Baritone days remain in the code: `Actions.BaritoneCommand` (runs the translated `#` lines), the
-  BARITONE filter of the log panel, `colorBaritone` in the theme, and wording in `tests/ingame/run_tests.py`.
+- `EngineSelector` now only accepts `midtown` (`ENGINE_BARITONE` has been removed).
+- Legacy Baritone names in the code (`Actions.MidtownCommand`, `LogBuffer.Filter.MIDTOWN`, `Syntax.colorMidtown`,
+  and `tests/ingame/run_tests.py`) have been renamed to Midtown.
   Renaming them is cosmetic; the log filter name is also checked by an in-game test.
 - The system properties between the packages (`baritonequeue.active`, `baritonequeue.step`, ... in
   [DESIGN.md](DESIGN.md)) and the asset folder `assets/baritonequeue` keep their old names.

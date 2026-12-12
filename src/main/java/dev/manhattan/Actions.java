@@ -11,7 +11,7 @@ import static dev.manhattan.Config.cfg;
 /**
  * Things the script waits for. The game thread makes one, calls start(), then tick() every game tick until done.
  * When an "on" block or a respawn interrupts, suspend() is called and later resume() (by default: cancel, then
- * start again from scratch, which is right for Baritone tasks that look at the world afresh).
+ * start again from scratch, which is right for Midtown tasks that look at the world afresh).
  */
 final class Actions {
     private Actions() {}
@@ -40,7 +40,7 @@ final class Actions {
         /** Whether the general timeout (timeout(seconds) in the script) applies. */
         boolean timed() { return true; }
 
-        /** The stall check: true while it should count (Baritone is busy). */
+        /** The stall check: true while it should count (Midtown is busy). */
         boolean stalled() { return false; }
 
         void finish(Object result) {
@@ -105,10 +105,10 @@ final class Actions {
         @Override boolean timed() { return false; }
     }
 
-    // ------------------------------------------------------------------ Baritone
+    // ------------------------------------------------------------------ Midtown
 
-    /** A Baritone command; done when Baritone has been idle for 2 seconds. Stuck tasks are restarted, then skipped. */
-    static class BaritoneCommand extends Action {
+    /** A Midtown command; done when Midtown has been idle for 2 seconds. Stuck tasks are restarted, then skipped. */
+    static class MidtownCommand extends Action {
         private static final int START_WAIT = 2;
         private static final int KICK_TICKS = 20 * 60 * 3;
         private static final int MAX_KICKS = 3;
@@ -129,24 +129,24 @@ final class Actions {
         private final boolean legacy;
 
         /** Used by the native script functions (goto(), mine(), clear_trees() ...): no deprecation warning. */
-        BaritoneCommand(String command) {
+        MidtownCommand(String command) {
             this(command, false);
         }
 
         /** A literal "#cmd" line typed in a script: runs the same, but warns that it is deprecated. */
-        static BaritoneCommand legacy(String command) {
-            return new BaritoneCommand(command, true);
+        static MidtownCommand legacy(String command) {
+            return new MidtownCommand(command, true);
         }
 
-        private BaritoneCommand(String command, boolean legacy) {
+        private MidtownCommand(String command, boolean legacy) {
             this(command, legacy, Estimate.of(command));
         }
 
-        protected BaritoneCommand(String label, Estimate estimate) {
+        protected MidtownCommand(String label, Estimate estimate) {
             this(label, false, estimate);
         }
 
-        private BaritoneCommand(String command, boolean legacy, Estimate estimate) {
+        private MidtownCommand(String command, boolean legacy, Estimate estimate) {
             this.command = command;
             this.legacy = legacy;
             this.estimate = estimate != null ? estimate : new Estimate();
@@ -167,7 +167,7 @@ final class Actions {
             still = 0;
             anchored = false;
             wasBusyOnSuspend = false;
-            if (!dispatch(legacy)) fail("Baritone did not accept " + displayName() + " (check the spelling).");
+            if (!dispatch(legacy)) fail("Midtown did not accept " + displayName() + " (check the spelling).");
         }
 
         static boolean execute(String command, boolean warnLegacy) {
@@ -289,7 +289,7 @@ final class Actions {
         void tick() {
             estimate.tick();
             if (++sinceStart < START_WAIT) return;
-            if (Util.baritoneBusy() || QueueMod.clear.working()) {
+            if (Util.midtownBusy() || QueueMod.clear.working()) {
                 idle = 0;
                 if (stuck()) {
                     Util.warn("queue", displayName() + " made no progress for " + cfg.stallMinutes
@@ -356,7 +356,7 @@ final class Actions {
 
         @Override
         void suspend() {
-            wasBusyOnSuspend = Util.baritoneBusy() && !QueueMod.clear.working();
+            wasBusyOnSuspend = Util.midtownBusy() && !QueueMod.clear.working();
             if (wasBusyOnSuspend) {
                 dev.midtown.api.EngineSelector.current().cancel();
             } else {
@@ -376,7 +376,7 @@ final class Actions {
     }
 
     /** Mines matching blocks inside an explicit {@link dev.midtown.api.Area} directly without mutating global selection. */
-    static final class MineArea extends BaritoneCommand {
+    static final class MineArea extends MidtownCommand {
         private final dev.midtown.api.BlockFilter filter;
         private final dev.midtown.api.Area box;
 
@@ -550,7 +550,7 @@ final class Actions {
     // ------------------------------------------------------------------ the built-in helpers (sleep, fill water ...)
 
     /**
-     * A feature that runs as its own Baritone process: start it, then wait while it is busy.
+     * A feature that runs as its own Midtown process: start it, then wait while it is busy.
      * start returns an error text or null; result is read when it ends.
      */
     static final class Feature extends Action {

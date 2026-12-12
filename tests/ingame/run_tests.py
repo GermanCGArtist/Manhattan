@@ -214,7 +214,7 @@ def test_workspace(t):
 
 
 def test_viewport(t):
-    """The game inside the workspace: letterboxed game area, focus gating, walking, Baritone, Pick block, chest clicks, resize."""
+    """The game inside the workspace: letterboxed game area, focus gating, walking, Midtown, Pick block, chest clicks, resize."""
     reset_area(t)
     ui_reset(t)
     t.b("imgui open edit")
@@ -262,14 +262,14 @@ def test_viewport(t):
     if z1 - z0 < 0.8:
         raise Fail("walking forward in the game view did not move the player: z0=%.2f z1=%.2f" % (z0, z1))
 
-    # 4. Baritone mining while the workspace is open
+    # 4. Midtown mining while the workspace is open
     t.cmd("/tp @s 100.5 -60 100.5 0 0", "/setblock 102 -60 100 coal_ore", "/give @s diamond_pickaxe 1")
     time.sleep(0.3)
     t.run("viewport-mine.txt")
     t.wait_chat("TEST viewport mine done", 30)
     t.script_done(10)
     if "air" not in t.block((102, -60, 100)):
-        raise Fail("Baritone mining with the workspace open failed: block=%s" % t.block((102, -60, 100)))
+        raise Fail("Midtown mining with the workspace open failed: block=%s" % t.block((102, -60, 100)))
 
     # 5. Pick block: middle-click in the game view, and the editor's Pick block button (inserts at the cursor)
     t.cmd("/clear @s", "/setblock 100 -60 102 gold_block", "/item replace entity @s inventory.0 with minecraft:gold_block 1",
@@ -327,7 +327,7 @@ def test_viewport(t):
         raise Fail("closed workspace should give the game the whole window: %s" % st)
     t.b("imgui open edit")
     t.b("imgui close")
-    return "Edit game area %.0fx%.0f (fitted, not stretched), focus gating, walking, Baritone, Pick block at cursor, chest clicks, resize, Monitor, closed ok" % (st["vpW"], st["vpH"])
+    return "Edit game area %.0fx%.0f (fitted, not stretched), focus gating, walking, Midtown, Pick block at cursor, chest clicks, resize, Monitor, closed ok" % (st["vpW"], st["vpH"])
 
 
 def test_monitor(t):
@@ -462,7 +462,7 @@ def test_panels(t):
     t.cmd("/setblock 106 -60 100 chest", "/tp @s 100.5 -60 100.5 0 0")
     time.sleep(0.3)
     t.b("panels chestgoto 106 -60 100")
-    t.b.wait(lambda: t.state()["x"] > 103.0, 15, step=0.2, what="Baritone #goto from Chests detail pane")
+    t.b.wait(lambda: t.state()["x"] > 103.0, 15, step=0.2, what="Midtown #goto from Chests detail pane")
     t.cmd("/setblock 106 -60 100 air", "/tp @s 100.5 -60 100.5 0 25")
 
     # 3. Capture: Fetch looked-at; Aim in world closes the workspace, J captures and brings it back
@@ -490,8 +490,8 @@ def test_panels(t):
     # 4. Log
     t.b("imgui drawer LOG")
     p_log = t.b("panels logfilter ALL")
-    if p_log["logTotal"] < 3 or p_log["logErrors"] < 1 or p_log["logBaritone"] < 1:
-        raise Fail("expected LogBuffer to have INFO, ERROR, and BARITONE entries: %s" % p_log)
+    if p_log["logTotal"] < 3 or p_log["logErrors"] < 1 or p_log["logMidtown"] < 1:
+        raise Fail("expected LogBuffer to have INFO, ERROR, and MIDTOWN entries: %s" % p_log)
     p_sel = t.b("panels logselect 0,1")
     if p_sel.get("selectedLogCount") != 2:
         raise Fail("expected selectedLogCount == 2 after logselect 0,1: %s" % p_sel)
@@ -501,9 +501,9 @@ def test_panels(t):
     p_err = t.b("panels logfilter ERRORS")
     if p_err["logFiltered"] != p_err["logErrors"]:
         raise Fail("LogBuffer ERRORS filter count mismatch: %s" % p_err)
-    p_bar = t.b("panels logfilter BARITONE")
-    if p_bar["logFiltered"] != p_bar["logBaritone"]:
-        raise Fail("LogBuffer BARITONE filter count mismatch: %s" % p_bar)
+    p_bar = t.b("panels logfilter MIDTOWN")
+    if p_bar["logFiltered"] != p_bar["logMidtown"]:
+        raise Fail("LogBuffer MIDTOWN filter count mismatch: %s" % p_bar)
     t.b("panels logcopy")
     p_clr = t.b("panels logclear")
     if p_clr["logTotal"] != 0:
@@ -1655,7 +1655,7 @@ def test_dump(t):
     return "kept 1 diamond shovel, bread and the golden apple; junk and the hotbar's cobblestone went into the chest"
 
 
-# ------------------------------------------------------------------ schematic builder (Litematica placement + Baritone)
+# ------------------------------------------------------------------ schematic builder (Litematica placement + Midtown)
 
 SCHEM_ORIGIN = (108, -60, 108)
 SCHEM_SIZE = (5, 3, 5)
@@ -1996,7 +1996,7 @@ def test_canal_layers(t, scen="canal-layers.txt", topdown=True):
 
 
 def test_canal_pillar_scaffold(t):
-    """PILLAR test, not a canal dig: #sel ca on a stone patch floating in the air; Baritone builds dirt up to it, and
+    """PILLAR test, not a canal dig: #sel ca on a stone patch floating in the air; Midtown builds dirt up to it, and
     collect_scaffold() takes the dirt back down."""
     new_world(t, "canal-pillar-scaffold")
     fill(t, (103, -56, 103, 105, -56, 105), "stone")
@@ -2374,7 +2374,7 @@ def test_canal_flood_wide(t):
         raise Fail("%d trench cells are not sources, e.g. %s (%s)" % (len(not_source), not_source[:3], line))
     above = sum(layers(t, [(95, -60, 95, 113, -40, 115)])["solid"])
     if above:
-        raise Fail("%d blocks above the trench: Baritone pillared or bridged while filling" % above)
+        raise Fail("%d blocks above the trench: Midtown pillared or bridged while filling" % above)
     stilts = [l for l in t.lines() if "temporary blocks" in l]
     return "198 sources in %.0f s, nothing outside%s" % (secs, ", temporary blocks used" if stilts else "")
 
@@ -2447,7 +2447,7 @@ WATER_MODEL.update({(x, 1, 0): "minecraft:smooth_stone" for x in range(5)})
 
 
 def test_canal_schem_water(t):
-    """The live canal run: water had leaked into the trench, Baritone stopped at the bottom layer ("Unreplaceable liquids")
+    """The live canal run: water had leaked into the trench, Midtown stopped at the bottom layer ("Unreplaceable liquids")
     and nothing above it was built. A 5x3 floor with water in it and a row on top: everything must be built,
     the water cells by our own placer."""
     new_world(t, "canal-schem-water", [("floor", WATER_SCHEM[1], WATER_SCHEM[0], WATER_MODEL)])
@@ -2473,7 +2473,7 @@ UNSUP_ISLAND_MODEL = {(0, 0, 0): "minecraft:stone_bricks", (1, 0, 0): "minecraft
 
 
 def test_canal_schem_unsupported(t):
-    """The live canal run: Baritone builds one layer at a time, and cells it could not reach in the bottom row kept it
+    """The live canal run: Midtown builds one layer at a time, and cells it could not reach in the bottom row kept it
     pathing for ever, so every layer above them was never started (thousands of blocks "stalled", the script went on and
     ended with "done"). Here a wall 3 wide, 3 high, 24 long is built next to two bricks in the bottom layer that sit in a
     hole in a stone box (nothing can be reached or clicked). The wall must be built completely although those two never
@@ -3076,7 +3076,7 @@ FOREST = [("oak", (92, -60, 92)), ("birch", (102, -60, 92)), ("fancy_oak", (114,
 
 # the forest is planted in four groups, each its own test on its own game: the same checks as one big forest, in a quarter of the time
 FOREST_GROUPS = {
-    "spruce": (["mega_spruce"], 40),                                         # 2x2 spruce: Baritone stalls on it for minutes
+    "spruce": (["mega_spruce"], 40),                                         # 2x2 spruce: Midtown stalls on it for minutes
     "jungle": (["jungle_tree", "fancy_oak"], 6),                            # vines
     "dark": (["dark_oak", "mangrove"], 25),                                  # roots
     "mixed": (["oak", "birch", "huge_red_mushroom", "huge_brown_mushroom"], 6),    # bee nest, mushrooms
@@ -3287,7 +3287,7 @@ def enter_world(b):
 
 TEST_TIMEOUT = 600          # seconds; a test that takes longer fails and its game is restarted
 RAM_PER_CLIENT_GB = 3.5     # a game with its 3 GB heap (MANHATTAN_XMX) and its own memory
-TEST_TIMEOUTS = {**{"trees_bench_%d" % k: 1500 for k in range(1, 17)}, **{"trees_far_%d" % k: 3000 for k in range(1, 17)}, "trees_forest_spruce": 1200, "trees_forest_jungle": 1200, "colossal_canal": 1500, "colossal_schem": 1200, "canal_smoke": 1200}   # Baritone stalls on the 2x2 spruce (2 min a try); --test-timeout can only raise it
+TEST_TIMEOUTS = {**{"trees_bench_%d" % k: 1500 for k in range(1, 17)}, **{"trees_far_%d" % k: 3000 for k in range(1, 17)}, "trees_forest_spruce": 1200, "trees_forest_jungle": 1200, "colossal_canal": 1500, "colossal_schem": 1200, "canal_smoke": 1200}   # Midtown stalls on the 2x2 spruce (2 min a try); --test-timeout can only raise it
 MAX_WORKERS = 16            # bridge ports 25700+N for worker N: 25701..25716 (the other harness uses 25599 and 25601..25603)
 LONG_FIRST = ["trees_forest_spruce", "trees_small", "clear_resume", "schem_exact", "schem_fix_wrong", "schem_fix", "fill_water", "schem_add"]   # start the slow ones first
 
@@ -3458,7 +3458,7 @@ def worker(claim, keep, attach, timeout, tag=""):
                 ok, info, dt, hung = False, "could not set the test up: %s" % e, 0.0, True   # treated like a stuck game: restarted
             tries = 0
             while not ok and not hung and tries < RETRIES:
-                # Baritone-driven tests (trees, schematics, floods) occasionally leave one block or lose a race even alone: one
+                # Midtown-driven tests (trees, schematics, floods) occasionally leave one block or lose a race even alone: one
                 # more try on a fresh world; a pass is reported as "PASSED ON RETRY" with the first failure, never hidden
                 tries += 1
                 first = str(info).splitlines()[0][:200] if str(info) else ""

@@ -39,7 +39,7 @@ final class Util {
     }
 
     /** True while any engine task other than ours runs. */
-    static boolean baritoneBusy() {
+    static boolean midtownBusy() {
         return EngineSelector.current().isBusy();
     }
 

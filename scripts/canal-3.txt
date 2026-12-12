@@ -14,7 +14,7 @@ area_box("build_1", pos(1766, 67, -848), pos(1771, 69, -839))
 let mat_a = pos(1766, 67, -848)
 let mat_b = pos(1771, 69, -839)
 
-// the base: Baritone never breaks or places blocks in here
+// the base: Midtown never breaks or places blocks in here
 protect("protect_1", pos(1783, 65, -844), pos(1800, 80, -832))
 
 let schem = "all"        // all enabled Litematica placements; put the placement's name here to build only that one
@@ -132,7 +132,7 @@ let left = -1
 let now_left = 0
 let stuck = 0
 building = true
-set("allowBreak", false)        // add mode: Baritone may not dig through blocks that are already there
+set("allowBreak", false)        // add mode: Midtown may not dig through blocks that are already there
 loop
   take_upto(scaffold_chest, scaffold, 128)
   fetch()

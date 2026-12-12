@@ -63,7 +63,7 @@ All movement goes through **Midtown**, Manhattan's own path engine (see [DESIGN.
 | `tunnel([blocks])` | waits; digs a tunnel straight ahead (default 16 blocks) |
 | `cancel()` | stops whatever the path engine is doing; the script goes on |
 | `wait(seconds)` | waits; does nothing for a while. Also written `wait 30` and `wait until <condition>` |
-| `baritone("command")` | waits; the same as a `#` line, with a text you built (see [legacy # lines](SCRIPTING.md#legacy--lines)) |
+| `midtown("command")` | waits; the same as a `#` line, with a text you built (see [legacy # lines](SCRIPTING.md#legacy--lines)) |
 | `chat("/command")` | waits; the same as a `/` line: runs a chat command (server or client) |
 | `disconnect([reason])` | stops the script cleanly, switches off automatic reconnect and leaves the server or world |
 | `stop([text])` | ends the script here (with a message) |

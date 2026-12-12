@@ -12,7 +12,7 @@ import java.util.Map;
 import static dev.manhattan.Config.cfg;
 
 /**
- * Runs the script. The program runs on a fiber; whenever it waits for an action (a Baritone task, a chest trip ...)
+ * Runs the script. The program runs on a fiber; whenever it waits for an action (a Midtown task, a chest trip ...)
  * this class drives the action on the game thread, tick by tick, and wakes the program when it is finished.
  * "on" blocks are checked every half second; when one fires, the running action is suspended, the block runs, and the
  * action carries on afterwards. They nest by order: while one runs, only the "on" blocks written above it can interrupt

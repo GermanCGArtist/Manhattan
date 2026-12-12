@@ -11,7 +11,7 @@ import static dev.survivalkit.Config.cfg;
 
 /**
  * The server dropped the connection (timeout, restart, kick): reconnect after a growing pause, wait until the world
- * is there again, then bring the task back (the queue's current step, or the last Baritone command).
+ * is there again, then bring the task back (the queue's current step, or the last Midtown command).
  * Only the "Disconnected" screen starts this - leaving through the menu yourself does nothing. Gives up after 8 tries.
  */
 final class Reconnect {
