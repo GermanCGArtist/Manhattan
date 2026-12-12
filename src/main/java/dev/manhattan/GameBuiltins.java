@@ -550,8 +550,12 @@ final class GameBuiltins {
     }
 
     static Actions.Action clearFeature(int layers, List<int[]> explicitBoxes) {
+        return clearFeature(layers,explicitBoxes,null);
+    }
+
+    static Actions.Action clearFeature(int layers, List<int[]> explicitBoxes,dev.midtown.api.BlockFilter filter) {
         return new Actions.Feature(
-                () -> QueueMod.clear.begin(layers, explicitBoxes),
+                () -> QueueMod.clear.begin(layers, explicitBoxes,filter),
                 QueueMod.clear::working,
                 QueueMod.clear::cancel,
                 () -> QueueMod.clear.failure() != null ? new Modules.Failure(QueueMod.clear.failure()) : (Object) QueueMod.clear.result())

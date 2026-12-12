@@ -23,6 +23,25 @@ import java.util.TreeMap;
 public final class ChunkGrid {
     private ChunkGrid() {}
 
+    /** Worker keys for visual phases are Minecraft chunk origins, even for partial edge selections. */
+    static List<ColumnBox> assignments(String task,List<int[]> boxes,int size,int height,int gap) {
+        if (task==null || !task.startsWith("phase_")) return split(boxes,size,height,gap);
+        List<ColumnBox> columns = new ArrayList<>();
+        var plan = dev.manhattan.jobs.Work.plan(boxes.stream().map(dev.manhattan.jobs.Work.Box::of).toList(),
+                List.of(),1,1);
+        for (var phase : plan) {
+            var c = phase.chunks().getFirst();
+            int x = c.position().x()*16, z = c.position().z()*16;
+            int y = Integer.MAX_VALUE, top = Integer.MIN_VALUE;
+            for (var piece : c.pieces()) {
+                y = Math.min(y,piece.y());
+                top = Math.max(top,piece.top());
+            }
+            columns.add(new ColumnBox(columns.size(),x>>4,z>>4,new BlockPos(x,y,z),new BlockPos(x+15,top,z+15)));
+        }
+        return columns;
+    }
+
     public enum OrderStrategy {
         SERPENTINE,
         NEAREST;

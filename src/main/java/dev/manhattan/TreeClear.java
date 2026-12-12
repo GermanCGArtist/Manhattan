@@ -557,7 +557,7 @@ final class TreeClear {
             int gap = fleetMode ? -1 : (chunked ? Config.cfg.chunkGap : -1);
             // Full-height columns, no bands in Y: trees stand on the ground, and with bands the bot walked the whole footprint
             // once per band (a 250 high selection = dozens of passes over mostly empty sky). Air-only sections are skipped by the scan.
-            List<ChunkGrid.ColumnBox> rawChunks = ChunkGrid.split(boxes, size, 0, gap);
+            List<ChunkGrid.ColumnBox> rawChunks = ChunkGrid.assignments(taskIdPrefix,boxes,size,0,gap);
             List<ChunkGrid.ColumnBox> chunks = fleetMode
                     ? rawChunks
                     : ChunkGrid.orderSerpentine(rawChunks, p.blockPosition());

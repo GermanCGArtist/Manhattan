@@ -101,7 +101,7 @@ final class JavaScriptJobs {
             if (!Set.of(ProjectTask.Kind.CLEAR_AREA,ProjectTask.Kind.MINE,ProjectTask.Kind.CLEAR_TREES,
                     ProjectTask.Kind.FLOOD,ProjectTask.Kind.DRAIN).contains(kind))
                 throw new IllegalArgumentException("Unsupported operation");
-            keys(op,"kind","area","minY","maxY","phaseSize","after","blocks");
+            keys(op,"kind","area","minY","maxY","phaseSize","after","blocks","preserve");
             String area = op.get("area").getAsString();
             var saved = Areas.getBoxes(area);
             if (saved==null || saved.isEmpty()) throw new IllegalArgumentException("Unknown area: "+area);
@@ -122,7 +122,16 @@ final class JavaScriptJobs {
                 for (var id : op.getAsJsonArray("blocks")) blocks.add(id.getAsString());
                 if (blocks.isEmpty()) throw new IllegalArgumentException("Missing mining targets");
             } else if (op.has("blocks")) throw new IllegalArgumentException("Use mine() for selective mining");
+            int from = p.tasks.size();
             PhaseTasks.append(p,kind,kind+" "+area,phases,blocks);
+            if (op.has("preserve")) {
+                if (kind!=ProjectTask.Kind.CLEAR_AREA) throw new IllegalArgumentException("Only excavation supports preserve");
+                for (var block : op.getAsJsonArray("preserve")) {
+                    String id = block.getAsString();
+                    if (QueueMod.projectResolveItem(id)==null) throw new IllegalArgumentException("Unknown protected block "+id);
+                    for (int i=from;i<p.tasks.size();i++) p.tasks.get(i).preserve.add(id);
+                }
+            }
         }
         if (p.tasks.isEmpty()) throw new IllegalArgumentException("Empty job");
         return p;

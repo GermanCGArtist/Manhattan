@@ -299,7 +299,7 @@ public class ChunkRunner extends Actions.Action {
             savedSelection = null;
         }
 
-        List<ChunkGrid.ColumnBox> raw = ChunkGrid.split(fullBounds, chunkSize, chunkSizeY, gap);
+        List<ChunkGrid.ColumnBox> raw = ChunkGrid.assignments(taskIdPrefix,fullBounds,chunkSize,chunkSizeY,gap);
         if (raw.isEmpty()) {
             finishCleanly(0.0);
             return;

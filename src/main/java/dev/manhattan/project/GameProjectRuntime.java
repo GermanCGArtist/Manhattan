@@ -1496,7 +1496,7 @@ public final class GameProjectRuntime implements PriorityScheduler.Env {
         if (boxes == null || boxes.isEmpty()) {
             return failedHandle("No area/selection available for CLEAR_AREA task '" + task.displayLabel() + "'.");
         }
-        PriorityScheduler.ActionHandle mainHandle = QueueMod.projectCreateClearAreaHandle(task.layers, boxes, task.id);
+        PriorityScheduler.ActionHandle mainHandle = QueueMod.projectExcavation(task.layers,boxes,task.id,task.preserve);
         // Fleet workers exit ChunkRunner between layers/jobs; P3_LOGISTICS handles dumping when inventory fills up,
         // so skip per-exit dumpAfter to avoid pointless 300-block round trips to base with a nearly-empty inventory.
         boolean runDumpAfter = task.dumpAfter && proj.places.hasAnyDumpStorage()
@@ -1536,7 +1536,7 @@ public final class GameProjectRuntime implements PriorityScheduler.Env {
         if (boxes == null || boxes.isEmpty()) {
             return failedHandle("No area/selection available for FLOOD task '" + task.displayLabel() + "'.");
         }
-        return QueueMod.projectCreateFloodHandle(boxes);
+        return QueueMod.projectCreateFloodHandle(boxes,task.id);
     }
 
     private PriorityScheduler.ActionHandle startDrainTask(ProjectTask task) {
@@ -1549,7 +1549,7 @@ public final class GameProjectRuntime implements PriorityScheduler.Env {
 
     private PriorityScheduler.ActionHandle startMineTask(ProjectTask task) {
         List<int[]> boxes = (task.areaName != null && !task.areaName.isBlank()) ? resolveTaskBoxes(task) : null;
-        return QueueMod.projectCreateMineHandle(task.mineBlocks, boxes);
+        return QueueMod.projectCreateMineHandle(task.mineBlocks, boxes,task.id);
     }
 
     private PriorityScheduler.ActionHandle startRestockTask(Project proj) {

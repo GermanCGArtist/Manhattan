@@ -57,6 +57,7 @@ public final class ProjectTask {
     public String placement;
     public String schemMode = "add";
     public String schemMissing = "skip";
+    public List<String> preserve = new ArrayList<>();
     public List<String> mineBlocks = new ArrayList<>();
     public boolean collectScaffoldAfter = false;
     public boolean pickupAfter = false;
@@ -98,6 +99,7 @@ public final class ProjectTask {
         if (kind == null) kind = Kind.CLEAR_AREA;
         if (schemMode == null || schemMode.isBlank()) schemMode = "add";
         if (schemMissing == null || schemMissing.isBlank()) schemMissing = "skip";
+        if (preserve == null) preserve = new ArrayList<>();
         if (mineBlocks == null) mineBlocks = new ArrayList<>();
         if (requiresDone == null) requiresDone = new ArrayList<>();
         if (params == null) params = new LinkedHashMap<>();

@@ -165,11 +165,18 @@ public final class ClearProcess {
     }
 
     /** Starts clearing {@code explicitBoxes} (or the current selection when null) without mutating global Areas selection. */
+    private dev.midtown.api.BlockFilter filter;
+
     public String begin(int layers, List<int[]> explicitBoxes) {
+        return begin(layers,explicitBoxes,null);
+    }
+
+    String begin(int layers,List<int[]> explicitBoxes,dev.midtown.api.BlockFilter requested) {
         pass = Math.max(1, Math.min(3, layers));
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.level == null) return "Not in a world.";
         if (working) return "clear_area is already running.";
+        filter = requested;
         paused = false;
         boxes.clear();
         if (explicitBoxes != null) {
@@ -190,7 +197,8 @@ public final class ClearProcess {
         Shaft.stopClimb();
         keepShaft();
         if (boxes.isEmpty()) return "Select the area first: area(\"name\") or select(corner1, corner2).";
-        boundary = new WorkBoundary(boxes, pos -> true, Action.BREAK,Action.PLACE);
+        boundary = requested==null ? new WorkBoundary(boxes, pos -> true, Action.BREAK,Action.PLACE)
+                : new WorkBoundary(boxes,pos -> requested.matches(mc.level.getBlockState(pos)),Action.BREAK);
         yTop = Integer.MIN_VALUE;
         yBottom = Integer.MAX_VALUE;
         for (int[] b : boxes) { yTop = Math.max(yTop, b[4]); yBottom = Math.min(yBottom, b[1]); }
@@ -277,13 +285,13 @@ public final class ClearProcess {
     String carryOn() {
         Minecraft mc = Minecraft.getInstance();
         if (!paused || mc.player == null || mc.level == null) {
-            return usingExplicitBoxes && pausedBoxes != null ? begin(pass, pausedBoxes) : begin(pass);
+            return usingExplicitBoxes && pausedBoxes != null ? begin(pass, pausedBoxes,filter) : begin(pass,null,filter);
         }
         if (!usingExplicitBoxes) {
             List<int[]> now = Areas.read();
             boolean same = now.size() == pausedBoxes.size();
             for (int i = 0; same && i < now.size(); i++) same = java.util.Arrays.equals(now.get(i), pausedBoxes.get(i));
-            if (!same) { paused = false; return begin(pass); }
+            if (!same) { paused = false; return begin(pass,null,filter); }
         }
         paused = false;
         failure = null;
@@ -963,6 +971,7 @@ public final class ClearProcess {
         } else if (!inSelection(p) && !(inSelection(p, 2) && dev.buildtools.Api.isScaffold(level, p))) return false;
         BlockState s = level.getBlockState(p);
         if (s.isAir() || !s.getFluidState().isEmpty()) return false;
+        if (filter != null && !filter.matches(s)) return false;
         if (tunnel != null && isTorch(s)) return false;   // the tunnel's lights stay
         float hard = s.getDestroySpeed(level, p);
         if (hard < 0) return false;
@@ -2134,6 +2143,10 @@ public final class ClearProcess {
     }
 
     public static int countSolid(Level level, List<int[]> boxes) {
+        return countSolid(level,boxes,null);
+    }
+
+    static int countSolid(Level level, List<int[]> boxes, dev.midtown.api.BlockFilter filter) {
         if (level == null || boxes == null || boxes.isEmpty()) return 0;
         int count = 0;
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
@@ -2149,6 +2162,7 @@ public final class ClearProcess {
                         if (!level.hasChunkAt(pos)) continue;
                         if (Shaft.inFootprint(Shaft.current, pos) && !Shaft.isCarve(Shaft.current, pos, y0)) continue;   // the stair shaft is meant to stay
                         BlockState s = level.getBlockState(pos);
+                        if (filter != null && !filter.matches(s)) continue;
                         if (s.isAir() || !s.getFluidState().isEmpty() || isTorch(s)) continue;   // a torch is no block left to dig (tunnels keep theirs)
                         if (s.is(net.minecraft.world.level.block.Blocks.BEDROCK)
                                 || s.is(net.minecraft.world.level.block.Blocks.END_PORTAL_FRAME)) continue;

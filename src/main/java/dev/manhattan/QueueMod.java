@@ -1603,15 +1603,14 @@ public class QueueMod implements ClientModInitializer {
             List<int[]> boxes = null;
             int chunkSizeY = 0;
             int gap = -1;
-            if (task.kind == ProjectTask.Kind.CLEAR_AREA) {
+            if (task.kind == ProjectTask.Kind.CLEAR_AREA || task.kind==ProjectTask.Kind.MINE) {
                 boxes = resolveProjectBoxes(project, task);
                 chunkSizeY = effectiveSizeY;
                 gap = cfg.chunkGap;
             } else if (task.kind == ProjectTask.Kind.FILL_WATER
                     || task.kind == ProjectTask.Kind.DRAIN
                     || task.kind == ProjectTask.Kind.FLOOD
-                    || task.kind == ProjectTask.Kind.CLEAR_TREES
-                    || task.kind == ProjectTask.Kind.MINE) {
+                    || task.kind == ProjectTask.Kind.CLEAR_TREES) {
                 boxes = resolveProjectBoxes(project, task);
             } else if (task.kind == ProjectTask.Kind.SCHEM_BUILD) {
                 String[] err = new String[1];
@@ -1638,7 +1637,7 @@ public class QueueMod implements ClientModInitializer {
                 project.places.areas.put(task.areaName, boxes);
             }
             List<int[]> effectiveBoxes = task.expand == 0 ? boxes : expandBoxesHorizontal(boxes, task.expand);
-            List<ChunkGrid.ColumnBox> cols = ChunkGrid.split(effectiveBoxes, effectiveSize, chunkSizeY, gap);
+            List<ChunkGrid.ColumnBox> cols = ChunkGrid.assignments(task.id,effectiveBoxes,effectiveSize,chunkSizeY,gap);
             for (ChunkGrid.ColumnBox c : cols) {
                 String key = ChunkRunner.chunkKey(task.id, c);
                 BlockPos center = c.centerXZ(c.minY());
@@ -1779,7 +1778,18 @@ public class QueueMod implements ClientModInitializer {
 
     public static PriorityScheduler.ActionHandle projectCreateClearAreaHandle(
             int layers, List<int[]> boxes, String taskId) {
-        Shaft.current = Shaft.find(boxes);
+        return projectCreateClearAreaHandle(layers,boxes,taskId,(BlockFilter)null);
+    }
+
+    public static PriorityScheduler.ActionHandle projectExcavation(int layers,List<int[]> boxes,String taskId,List<String> preserve) {
+        if (preserve==null || preserve.isEmpty()) return projectCreateClearAreaHandle(layers,boxes,taskId);
+        BlockFilter protectedBlocks = BlockFilter.ofNames(preserve);
+        return projectCreateClearAreaHandle(layers,boxes,taskId,BlockFilter.matching(s->!protectedBlocks.matches(s)));
+    }
+
+    private static PriorityScheduler.ActionHandle projectCreateClearAreaHandle(
+            int layers,List<int[]> boxes,String taskId,BlockFilter filter) {
+        Shaft.current = filter==null ? Shaft.find(boxes) : null;
         if (Shaft.current != null) {
             Util.msg("Stair shaft '" + Shaft.current.name() + "' stays standing; its steps are carved as the hole gets deeper.");
         }
@@ -1787,20 +1797,19 @@ public class QueueMod implements ClientModInitializer {
         int csy = effectiveChunkSizeY();
         Actions.Action act;
         // a tunnel is dug from its end as a whole: never cut into chunks (nor shared out across a fleet)
-        boolean tunnel = ClearProcess.isTunnel(boxes);
-        if (tunnel && hasActiveFleetLease()) System.out.println("[Queue] clear_area: a tunnel, dug by this bot alone (no fleet chunks)");
+        boolean tunnel = !hasActiveFleetLease() && filter==null && ClearProcess.isTunnel(boxes);
         if (!tunnel && (hasActiveFleetLease() || ChunkGrid.shouldChunk(boxes, cs, csy, cfg.chunkGap, cfg.chunkEnabled))) {
             act = new ChunkRunner(new ChunkRunner.ChunkWorkload() {
-                @Override public String actionKind() { return "clear_area"; }
+                @Override public String actionKind() { return filter==null?"clear_area":"mine"; }
                 @Override public boolean usesSelectionNarrowing() { return false; }
                 @Override public boolean skipWhenEmpty() { return true; }
                 @Override public List<int[]> fullBounds() { return boxes; }
                 @Override public Actions.Action createChunkAction(ChunkGrid.ColumnBox chunk, List<int[]> clippedBoxes) {
-                    return GameBuiltins.clearFeature(layers, clippedBoxes);
+                    return GameBuiltins.clearFeature(layers, clippedBoxes,filter);
                 }
                 @Override public int countRemaining(ChunkGrid.ColumnBox chunk, List<int[]> clippedBoxes) {
                     Minecraft mc = Minecraft.getInstance();
-                    return mc == null || mc.level == null ? 0 : ClearProcess.countSolid(mc.level, clippedBoxes);
+                    return mc == null || mc.level == null ? 0 : ClearProcess.countSolid(mc.level, clippedBoxes,filter);
                 }
                 @Override public String unfinishedReason(ChunkGrid.ColumnBox chunk, List<int[]> clippedBoxes) {
                     Minecraft mc = Minecraft.getInstance();
@@ -1809,11 +1818,11 @@ public class QueueMod implements ClientModInitializer {
             }, cs, ChunkGrid.OrderStrategy.parse(cfg.chunkOrder)).withGeometry(csy, cfg.chunkGap).withTaskPrefix(taskId);
             attachFleetLease((ChunkRunner) act);
         } else {
-            act = GameBuiltins.clearFeature(layers, boxes);
+            act = GameBuiltins.clearFeature(layers, boxes,filter);
         }
         return wrapAction(act, () -> {
             Minecraft mc = Minecraft.getInstance();
-            return mc == null || mc.level == null ? 0 : ClearProcess.countSolid(mc.level, boxes);
+            return mc == null || mc.level == null ? 0 : ClearProcess.countSolid(mc.level, boxes,filter);
         }, null);
     }
 
@@ -1896,8 +1905,30 @@ public class QueueMod implements ClientModInitializer {
         }, null);
     }
 
-    public static PriorityScheduler.ActionHandle projectCreateFloodHandle(List<int[]> boxes) {
-        return wrapAction(GameBuiltins.floodFeature(boxes), () -> 0, null);
+    public static PriorityScheduler.ActionHandle projectCreateFloodHandle(List<int[]> boxes, String taskId) {
+        int cs = effectiveChunkSize();
+        Actions.Action act;
+        if (hasActiveFleetLease() || ChunkGrid.shouldChunk(boxes, cs, cfg.chunkEnabled)) {
+            act = new ChunkRunner(new ChunkRunner.ChunkWorkload() {
+                @Override public String actionKind() { return "flood"; }
+                @Override public boolean usesSelectionNarrowing() { return false; }
+                @Override public List<int[]> fullBounds() { return boxes; }
+                @Override public Actions.Action createChunkAction(ChunkGrid.ColumnBox chunk, List<int[]> clippedBoxes) {
+                    return GameBuiltins.floodFeature(clippedBoxes);
+                }
+                @Override public int countRemaining(ChunkGrid.ColumnBox chunk, List<int[]> clippedBoxes) {
+                    Minecraft mc = Minecraft.getInstance();
+                    return mc == null || mc.level == null ? 0 : dev.buildtools.FillProcess.countUnflooded(mc.level, clippedBoxes);
+                }
+            }, cs, ChunkGrid.OrderStrategy.parse(cfg.chunkOrder)).withTaskPrefix(taskId);
+            attachFleetLease((ChunkRunner) act);
+        } else {
+            act = GameBuiltins.floodFeature(boxes);
+        }
+        return wrapAction(act, () -> {
+            Minecraft mc = Minecraft.getInstance();
+            return mc == null || mc.level == null ? 0 : dev.buildtools.FillProcess.countUnflooded(mc.level, boxes);
+        }, null);
     }
 
     public static PriorityScheduler.ActionHandle projectCreateSchemBuildHandle(
@@ -2033,66 +2064,13 @@ public class QueueMod implements ClientModInitializer {
         return most != null ? net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(most).getPath() : "dirt";
     }
 
-    public static PriorityScheduler.ActionHandle projectCreateMineHandle(List<String> mineBlocks, List<int[]> boxes) {
-        if (mineBlocks == null || mineBlocks.isEmpty()) {
-            Actions.Action failAct = new Actions.Wait(0.05);
-            failAct.fail("MINE task requires at least one block in mineBlocks.");
-            return wrapAction(failAct, () -> 0, null);
+    public static PriorityScheduler.ActionHandle projectCreateMineHandle(List<String> mineBlocks,List<int[]> boxes,String taskId) {
+        if (mineBlocks==null || mineBlocks.isEmpty() || boxes==null || boxes.isEmpty()) {
+            Actions.Action failed = new Actions.Wait(0.05);
+            failed.fail("MINE needs explicit bounds and block names.");
+            return wrapAction(failed,()->0,null);
         }
-        BlockFilter filter = BlockFilter.ofNames(mineBlocks.toArray(new String[0]));
-        Area area = null;
-        if (boxes != null && !boxes.isEmpty()) {
-            int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
-            int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
-            for (int[] b : boxes) {
-                minX = Math.min(minX, Math.min(b[0], b[3]));
-                minY = Math.min(minY, Math.min(b[1], b[4]));
-                minZ = Math.min(minZ, Math.min(b[2], b[5]));
-                maxX = Math.max(maxX, Math.max(b[0], b[3]));
-                maxY = Math.max(maxY, Math.max(b[1], b[4]));
-                maxZ = Math.max(maxZ, Math.max(b[2], b[5]));
-            }
-            area = new Area(minX, minY, minZ, maxX, maxY, maxZ);
-        }
-        Area finalArea = area;
-        return new PriorityScheduler.ActionHandle() {
-            private boolean started, done;
-            private String error;
-            private int idleTicks;
-
-            private void startMine() {
-                if (finalArea != null) EngineSelector.current().mine(filter, finalArea);
-                else EngineSelector.current().mine(filter);
-                started = true;
-                idleTicks = 0;
-            }
-
-            @Override public boolean isDone() { return done; }
-            @Override public String error() { return error; }
-            @Override public int remainingWork() { return 0; }
-            @Override public void cancel() { EngineSelector.current().cancel(); done = true; }
-            @Override public void suspend() { EngineSelector.current().cancel(); }
-            @Override public void resume() { if (!done) startMine(); }
-
-            @Override
-            public void tick() {
-                if (done) return;
-                if (!started) {
-                    startMine();
-                    return;
-                }
-                EngineStatus st = EngineSelector.current().status();
-                if (st == EngineStatus.DONE) {
-                    done = true;
-                } else if (st == EngineStatus.FAILED) {
-                    done = true;
-                } else if (!EngineSelector.current().isBusy()) {
-                    if (++idleTicks > 20) done = true;
-                } else {
-                    idleTicks = 0;
-                }
-            }
-        };
+        return projectCreateClearAreaHandle(3,boxes,taskId,BlockFilter.ofNames(mineBlocks));
     }
 
     public static PriorityScheduler.ActionHandle projectCreateDumpHandle(BlockPos chestPos) {
