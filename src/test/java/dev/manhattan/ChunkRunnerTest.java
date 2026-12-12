@@ -155,6 +155,7 @@ public class ChunkRunnerTest {
         testBandsAndEmptyChunks();
         testMapLayersRegistrationAndState();
         testSupplyShortReasons();
+        testFleetDoneChunksAreProtected();
 
         System.out.println("ChunkRunnerTest: " + passes + " passed, " + fails + " failed.");
         if (fails > 0) System.exit(1);
@@ -312,6 +313,67 @@ public class ChunkRunnerTest {
         eq("capped chunk 1 ran 3 times max", cappedRuns.get(1), 3);
         eq("capped result reports remaining 4.0", capped.result, 4.0);
         eq("retryPass capped at 2", capped.retryPass(), 2);
+    }
+
+    /**
+     * Dig B22 job_210 (2026-12-12): bots that did not know another bot had finished a chunk built dirt bridges over its
+     * trench. Chunks the lease names as DONE by the fleet are protected like the bot's own, except the leased one.
+     */
+    private static void testFleetDoneChunksAreProtected() throws Exception {
+        freshLedger("fleet-done");
+        FakeEnv env = new FakeEnv();
+        env.playerPos = new BlockPos(5, 60, 5);
+        List<int[]> bounds = List.of(new int[]{0, 60, 0, 35, 63, 11}); // 3 chunks: t/0,0  t/12,0  t/24,0
+        List<String> grants = new ArrayList<>(List.of("t/12,0", "t/0,0"));
+        List<String> reports = new ArrayList<>();
+        Map<String, List<Area>> protectionDuring = new LinkedHashMap<>();
+        // the server says t/0,0 is done (another bot) and, for the second lease, opened it again after a fill
+        Set<String>[] fleetDone = new Set[]{Set.of("t/0,0")};
+
+        ChunkRunner runner = new ChunkRunner(new ChunkRunner.ChunkWorkload() {
+            @Override public String actionKind() { return "clear_area"; }
+            @Override public List<int[]> fullBounds() { return bounds; }
+            @Override public boolean usesSelectionNarrowing() { return false; }
+
+            @Override
+            public Actions.Action createChunkAction(ChunkGrid.ColumnBox chunk, List<int[]> clippedBoxes) {
+                protectionDuring.put(ChunkRunner.chunkKey("t", chunk),
+                        env.protectedAreas.getOrDefault(ChunkRunner.PROTECTED_AREA_NAME, List.of()));
+                return new Actions.Now(() -> 0.0);
+            }
+
+            @Override
+            public int countRemaining(ChunkGrid.ColumnBox chunk, List<int[]> clippedBoxes) {
+                return protectionDuring.containsKey(ChunkRunner.chunkKey("t", chunk)) ? 0 : 1;
+            }
+        }, 12, ChunkGrid.OrderStrategy.SERPENTINE, env).withTaskPrefix("t").withLeaseProvider(new dev.manhattan.fleet.ChunkLeaseProvider() {
+            @Override
+            public ClaimResult pollNextChunk() {
+                if (grants.isEmpty()) return ClaimResult.noWork();
+                String k = grants.remove(0);
+                if (k.equals("t/0,0")) fleetDone[0] = Set.of("t/12,0");   // reopened: no longer in the done list
+                return ClaimResult.granted(k);
+            }
+
+            @Override
+            public void reportChunk(String chunkKey, String outcome, String reason) {
+                reports.add(chunkKey + " " + outcome);
+            }
+
+            @Override
+            public Set<String> doneChunkKeys() {
+                return fleetDone[0];
+            }
+        });
+
+        runToCompletion(runner, 500);
+        check("fleet run finished", runner.done);
+        eq("both leases reported done", reports, List.of("t/12,0 DONE", "t/0,0 DONE"));
+        eq("while digging t/12,0 the chunk another bot finished is protected",
+                protectionDuring.get("t/12,0"), List.of(new Area(0, 60, 0, 11, 63, 11)));
+        eq("a reopened chunk is not protected while it is dug again; the bot's own done chunk is",
+                protectionDuring.get("t/0,0"), List.of(new Area(12, 60, 0, 23, 63, 11)));
+        check("protection cleared on finish", !env.protectedAreas.containsKey(ChunkRunner.PROTECTED_AREA_NAME));
     }
 
     private static void testVerificationReRunsDamagedChunkAndProtectionLifecycle() throws Exception {

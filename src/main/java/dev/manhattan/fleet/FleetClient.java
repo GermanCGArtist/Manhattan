@@ -89,6 +89,9 @@ public final class FleetClient {
 
     // Worker lease state
     private WorkGrant activeGrant;
+    /** The fleet's DONE chunks of the last lease's task, and the job they belong to. */
+    private volatile java.util.Set<String> fleetDoneKeys = java.util.Set.of();
+    private volatile String fleetDoneJobId;
     private volatile Project lastFleetProject;
     private boolean claimInFlight;
     private String pendingClaimId;
@@ -277,6 +280,8 @@ public final class FleetClient {
         serverClearsErrors = false;
         worldId = "";
         activeGrant = null;
+        fleetDoneKeys = java.util.Set.of();
+        fleetDoneJobId = null;
         lastFleetProject = null;
         claimInFlight = false;
         pendingClaimId = null;
@@ -770,6 +775,11 @@ public final class FleetClient {
             @Override
             public void reportChunk(String chunkKey, String outcome, String reason) {
                 FleetClient.this.reportChunk(expectedJobId, chunkKey, outcome, reason);
+            }
+
+            @Override
+            public java.util.Set<String> doneChunkKeys() {
+                return expectedJobId.equals(fleetDoneJobId) ? fleetDoneKeys : java.util.Set.of();
             }
         };
     }
@@ -1325,6 +1335,8 @@ public final class FleetClient {
         }
         grantEpochs.put(grant.jobId + "|" + grant.chunkKey, grant.leaseEpoch);
         while (grantEpochs.size() > 256) grantEpochs.remove(grantEpochs.keySet().iterator().next());
+        fleetDoneKeys = grant.doneChunkKeys == null ? java.util.Set.of() : java.util.Set.copyOf(grant.doneChunkKeys);
+        fleetDoneJobId = grant.jobId;
         activeGrant = grant;
     }
 

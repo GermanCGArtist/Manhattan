@@ -35,4 +35,12 @@ public interface ChunkLeaseProvider {
 
     /** Reports outcome of a previously leased chunk ({@code "DONE"}, {@code "DEFERRED"}, or {@code "FAILED"}). */
     void reportChunk(String chunkKey, String outcome, String reason);
+
+    /**
+     * Chunk keys the fleet has finished (by any bot), as of the last lease. {@code ChunkRunner} keeps its blocks out of
+     * them like out of the chunks it finished itself, so a bot does not bridge or pillar over another bot's trench.
+     */
+    default java.util.Set<String> doneChunkKeys() {
+        return java.util.Set.of();
+    }
 }

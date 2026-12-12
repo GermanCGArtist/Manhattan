@@ -2,6 +2,22 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## 2.37.0 – finished trenches stay dug: fills over them are dug out again, no bridges over other bots' chunks (2026-12-12)
+From U1 East Airport (job_206) and dig B22 (job_210): finished trenches had dirt mounds overgrown with grass where
+river water had flowed in, and thin dirt bridges and pillars over them, while the failure records showed those chunks
+as DONE. A DONE dig chunk was never looked at again.
+- Fixed: when a water-fill chunk is done, the fleet server opens the DONE dig chunks of the same job over the same
+  columns again (at most twice each), and the next bot there digs out the dirt the fill put into the trench. A fill
+  that had nothing to do ("already empty") opens nothing. The spatial gate lets the fills nearby finish first.
+- Fixed: a bot kept its blocks out of only the chunks it had finished itself, so bots that did not know another bot
+  had finished a chunk built dirt bridges and pillars over its trench while walking. Each lease now names the fleet's
+  DONE chunks of its task, and the bot keeps out of those too (except the chunk it is leased, which the server may
+  have opened again).
+- Needs manhattan-fleet-server 0.10.0 (older servers send no done list and open nothing; everything else works).
+- Tested: new unit tests (fleet server: a fill over a done dig opens it again, bounded, a late DONE for the old lease
+  does not close it, every lease names its task's done chunks; ChunkRunner: chunks the lease names as done are
+  protected, the leased chunk is not). Not tested in game yet.
+
 ## 2.36.2 – fleet bots get to far chunks (2026-12-12)
 From dig B22 (job_210), run overnight on 2026-12-11: not one block dug. B22 lies about 1200 blocks from the base, and
 every chunk came back as "could not reach the chunk: stuck 700-900 blocks away".

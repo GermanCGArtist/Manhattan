@@ -400,6 +400,9 @@ public class ChunkRunner extends Actions.Action {
                 return;
             }
             currentLeaseKey = claim.chunkKey();
+            // the lease names the chunks the fleet has finished: keep out of them, but not out of this one (the server
+            // may have opened it again after this bot finished it)
+            syncProtectedCompletedAreas(next.index());
             if (nothingToDo(next)) {
                 String unfinished = workload.unfinishedReason(next, clippedByChunk.getOrDefault(next.index(), List.of()));
                 if (unfinished == null) {
@@ -809,12 +812,19 @@ public class ChunkRunner extends Actions.Action {
     /** Farther from its chunk than this, a bot did not get there (render distance 6+ loads the chunk well before). */
     static final double UNREACHED_DISTANCE = 64.0;
 
+    /**
+     * Keeps blocks out of finished chunks: the ones this bot finished and, in fleet mode, the ones the fleet server
+     * says are DONE (dig B22 job_210, 2026-12-12: bots that did not know another bot had finished a chunk built dirt
+     * bridges and pillars over its trench).
+     */
     private void syncProtectedCompletedAreas(Integer excludedChunkIndex) {
+        java.util.Set<String> fleetDone = leaseProvider != null ? leaseProvider.doneChunkKeys() : java.util.Set.of();
         List<Area> completedAreas = new ArrayList<>();
         for (ChunkGrid.ColumnBox c : chunks) {
             if (excludedChunkIndex != null && c.index() == excludedChunkIndex) continue;
             Jobs.Node node = nodeByChunk.get(c.index());
-            if (node != null && node.state == Ledger.State.DONE) {
+            if ((node != null && node.state == Ledger.State.DONE)
+                    || (!fleetDone.isEmpty() && fleetDone.contains(chunkKey(taskIdPrefix, c)))) {
                 completedAreas.add(c.toMidtownArea());
             }
         }
