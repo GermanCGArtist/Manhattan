@@ -379,6 +379,32 @@ public class TestBridge implements ClientModInitializer {
         long win = mc.getWindow().handle();
         if (a.length > 0) {
             switch (a[0]) {
+                case "phasecheck" -> {
+                    var rt = GameProjectRuntime.instance();
+                    if (rt.running() || mc.level==null) throw new IllegalStateException("Need idle test world");
+                    var project=rt.createProject("test_"+java.util.UUID.randomUUID(),"Station excavation");
+                    var box=new dev.manhattan.jobs.Work.Box(96,-60,96,111,-59,111);
+                    var phases=dev.manhattan.jobs.Work.plan(List.of(box),List.of(),1,1);
+                    PhaseTasks.append(project,ProjectTask.Kind.CLEAR_AREA,"Excavation",phases,List.of());
+                    rt.saveActive();
+                    var pos=new BlockPos(100,-60,100);
+                    var action=dev.manhattan.jobs.Work.Action.BREAK;
+                    if (WorkBoundary.permits(pos,action)) throw new IllegalStateException("Travel obtained write access");
+                    var boundary=new WorkBoundary(List.of(box.bounds()),p->true,action);
+                    boundary.run(()->{
+                        if (!WorkBoundary.permits(pos,action) || WorkBoundary.permits(pos.below(),action)
+                                || WorkBoundary.permits(pos,dev.manhattan.jobs.Work.Action.PLACE))
+                            throw new IllegalStateException("Wrong scoped block permission");
+                        var zone=new dev.manhattan.jobs.Protection.Zone("test",mc.level.dimension().identifier().toString(),
+                                List.of(new dev.manhattan.jobs.Work.Box(100,-62,100,100,-62,100)));
+                        try {
+                            PhaseLocks.receive(dev.manhattan.jobs.Protection.empty().update(0,zone,true),true);
+                            if (WorkBoundary.permits(pos,action) || rt.phaseAvailable(project,project.tasks.getFirst()))
+                                throw new IllegalStateException("Active write survived lock");
+                        } finally { PhaseLocks.reset(); }
+                    });
+                    if (WorkBoundary.permits(pos,action)) throw new IllegalStateException("Leaked grant");
+                }
                 case "toggle" -> ImGuiManager.toggleShell();
                 case "open" -> ImGuiManager.openShell(a.length > 1 && a[1].equalsIgnoreCase("monitor") ? Shell.Mode.MONITOR
                         : a.length > 1 && a[1].equalsIgnoreCase("edit") ? Shell.Mode.EDIT : Shell.lastMode());

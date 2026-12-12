@@ -61,6 +61,11 @@ public class ProjectQueueTest {
     }
 
     private static void testPhases() {
+        var columns = ChunkGrid.assignments("phase_test",List.of(
+                new int[]{-1,-12,-1,0,45,0},new int[]{-1,60,-1,-1,70,-1}),32,4,-1);
+        if (columns.size()!=4 || columns.getFirst().minX()!=-16 || columns.getFirst().minY()!=-12
+                || columns.getFirst().maxY()!=70 || columns.getFirst().ySlices()!=1)
+            throw new AssertionError("Worker grid lost world alignment or split vertically");
         var p = new Project("p","phases","world");
         var area = new dev.manhattan.jobs.Work.Box(0,0,0,63,100,15);
         var dig = dev.manhattan.jobs.Work.plan(List.of(area),List.of(),2,1);

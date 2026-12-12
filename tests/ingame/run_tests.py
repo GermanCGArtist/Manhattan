@@ -127,6 +127,23 @@ def ui_reset(t):
     t.b("imgui guiscale 0")
 
 
+def test_phase_protection(t):
+    reset_area(t)
+    ui_reset(t)
+    t.b("imgui phasecheck")
+    t.b("imgui open monitor")
+    try:
+        t.b.wait(lambda: t.b("imgui")["drawer"] == "PROJECTS", 5, what="Jobs page on open")
+        time.sleep(2)
+        out = os.path.join(mc.REPO, "tmp", "ingame", "screens")
+        os.makedirs(out, exist_ok=True)
+        t.b("imgui shot " + os.path.join(out, "phase-monitor.png"))
+        t.b.wait(lambda: t.b("imgui")["lastShot"].endswith(".png"), 10, what="phase monitor screenshot")
+    finally:
+        t.b("imgui close")
+    return "scope, action, Y boundary, active lock, Jobs page"
+
+
 def test_workspace(t):
     """J opens and closes the workspace; keys do not leak to the game while the panels have them; Ctrl+P palette;
     Edit/Monitor switch; overlay while closed; resize; the Stop button stops the script."""
@@ -210,7 +227,7 @@ def test_workspace(t):
     st = t.b.wait(lambda: (lambda s: s if not s["shellOpen"] else None)(t.b("imgui")), 5, step=0.2, what="J to close the workspace")
     if st["vpX"] != 0.0 or st["vpW"] != float(w0):
         raise Fail("closed workspace should give the game the whole window: %s" % st)
-    return "J open/close, no key leaks, Ctrl+P palette (layouts, drawers), resize, scale 125%, Stop button ok"
+    return "J open/close, no key leaks, Ctrl+Shift+P palette (layouts, drawers), resize, scale 125%, Stop button ok"
 
 
 def test_viewport(t):
@@ -543,7 +560,7 @@ def test_ui_screens(t):
         path = os.path.join(out, "%s.png" % name)
         t.b("imgui shot %s" % path)
         st = t.b.wait(lambda: (lambda s: s if s["lastShot"] else None)(t.b("imgui")), 10, step=0.2, what="screenshot %s" % name)
-        if st["lastShot"].startswith("error"):
+        if st["lastShot"] != path or not os.path.isfile(path):
             raise Fail("screenshot failed: %s" % st["lastShot"])
         shots.append(path)
     t.b("stopscript")
@@ -3248,7 +3265,7 @@ print("TEST far done secs={secs} left={left} dirt_carried={dirt_carried} blocks=
 FAR_TESTS = [("trees_far_%d" % k, (lambda k: lambda t: run_far(t, k))(k)) for k in range(1, 17)]
 
 
-TESTS = [("smoke", test_smoke), ("workspace", test_workspace), ("viewport", test_viewport), ("monitor", test_monitor), ("panels", test_panels), ("ui_screens", test_ui_screens), ("fill_water", test_fill_water), ("fill_water_deep", test_fill_water_deep), ("fill_water_shaft", test_fill_water_shaft), ("fill_water_submerged_shaft", test_fill_water_submerged_shaft), ("fill_water_submerged_pocket", test_fill_water_submerged_pocket), ("fill_water_floor_shaft", test_fill_water_floor_shaft), ("fill_water_floor_shaft_l", test_fill_water_floor_shaft_l), ("fill_water_floor_shaft_cross", test_fill_water_floor_shaft_cross), ("fill_water_corridor_shaft", test_fill_water_corridor_shaft), ("fill_water_corridor_shaft_nodive", test_fill_water_corridor_shaft_nodive), ("fill_water_sealed_pocket", test_fill_water_sealed_pocket), ("fill_water_pocket_buried", test_fill_water_pocket_buried), ("fill_water_pocket_ledge", test_fill_water_pocket_ledge), ("fill_water_under_rim", test_fill_water_under_rim), ("fill_water_tunnel_rise", test_fill_water_tunnel_rise), ("eat", test_eat), ("trade_iron", test_trade_iron), ("trade_iron_inventory", test_trade_iron_inventory), ("trade_iron_menu", test_trade_iron_menu), ("compact_many", test_compact_many), ("unpack_many", test_unpack_many), ("compact_rounds", test_compact_rounds), ("craft_pistons", test_craft_pistons), ("craft_note_blocks", test_craft_note_blocks), ("craft_observers", test_craft_observers), ("westside_dispensers", test_westside_dispensers), ("westside_chain", test_westside_chain), ("task_progress", test_task_progress), ("take_food", test_take_food), ("bot_chat", test_bot_chat), ("defend", test_defend), ("spawn_at_bed", test_spawn_at_bed), ("death_recover", test_death_recover), ("death_unlimited", test_death_unlimited),("clear_resume", test_clear_resume), ("clear_shaft", test_clear_shaft), ("clear_overnight_stress", test_clear_overnight_stress), ("dump", test_dump), ("chest_index", test_chest_index), ("hotbar_tools", test_hotbar_tools), ("air", test_air), ("clear_wet", test_clear_wet),
+TESTS = [("phase_protection", test_phase_protection), ("smoke", test_smoke), ("workspace", test_workspace), ("viewport", test_viewport), ("monitor", test_monitor), ("panels", test_panels), ("ui_screens", test_ui_screens), ("fill_water", test_fill_water), ("fill_water_deep", test_fill_water_deep), ("fill_water_shaft", test_fill_water_shaft), ("fill_water_submerged_shaft", test_fill_water_submerged_shaft), ("fill_water_submerged_pocket", test_fill_water_submerged_pocket), ("fill_water_floor_shaft", test_fill_water_floor_shaft), ("fill_water_floor_shaft_l", test_fill_water_floor_shaft_l), ("fill_water_floor_shaft_cross", test_fill_water_floor_shaft_cross), ("fill_water_corridor_shaft", test_fill_water_corridor_shaft), ("fill_water_corridor_shaft_nodive", test_fill_water_corridor_shaft_nodive), ("fill_water_sealed_pocket", test_fill_water_sealed_pocket), ("fill_water_pocket_buried", test_fill_water_pocket_buried), ("fill_water_pocket_ledge", test_fill_water_pocket_ledge), ("fill_water_under_rim", test_fill_water_under_rim), ("fill_water_tunnel_rise", test_fill_water_tunnel_rise), ("eat", test_eat), ("trade_iron", test_trade_iron), ("trade_iron_inventory", test_trade_iron_inventory), ("trade_iron_menu", test_trade_iron_menu), ("compact_many", test_compact_many), ("unpack_many", test_unpack_many), ("compact_rounds", test_compact_rounds), ("craft_pistons", test_craft_pistons), ("craft_note_blocks", test_craft_note_blocks), ("craft_observers", test_craft_observers), ("westside_dispensers", test_westside_dispensers), ("westside_chain", test_westside_chain), ("task_progress", test_task_progress), ("take_food", test_take_food), ("bot_chat", test_bot_chat), ("defend", test_defend), ("spawn_at_bed", test_spawn_at_bed), ("death_recover", test_death_recover), ("death_unlimited", test_death_unlimited),("clear_resume", test_clear_resume), ("clear_shaft", test_clear_shaft), ("clear_overnight_stress", test_clear_overnight_stress), ("dump", test_dump), ("chest_index", test_chest_index), ("hotbar_tools", test_hotbar_tools), ("air", test_air), ("clear_wet", test_clear_wet),
          ("schem_list", test_schem_list), ("schem_add", test_schem_add), ("schem_fix", test_schem_fix), ("schem_fix_wrong", test_schem_fix_wrong), ("schem_exact", test_schem_exact),
          ("colossal_schem", test_colossal_schem)]
 

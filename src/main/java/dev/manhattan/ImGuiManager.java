@@ -287,7 +287,15 @@ public final class ImGuiManager {
 
     /** Screenshot hook kept for TestBridge compatibility. */
     public static void requestScreenshot(Path p) {
-        shotDone = "unsupported on RenderPearl";
+        shotDone = "";
+        net.minecraft.client.Screenshot.takeScreenshot(Minecraft.getInstance().gameRenderer.mainRenderTarget(), image -> {
+            try (image) {
+                image.writeToFile(p);
+                shotDone = p.toString();
+            } catch (Exception failure) {
+                shotDone = "error: "+failure.getMessage();
+            }
+        });
     }
 
     public static String lastShot() {
