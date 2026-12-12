@@ -892,6 +892,100 @@ def test_fill_water_sealed_pocket(t):
     return "5 sealed-in cells filled through the wall and the floor, both closed again (%d dirt)" % used
 
 
+def _solid(b):
+    return not any(k in b for k in ("air", "water"))
+
+
+def test_fill_water_pocket_buried(t):
+    """U1 East Airport 2026-12-11, 3403,1233: two cells of water sealed in the ground, the only stands beside them in an
+    air bubble sealed in the ground as well; the bot stands on the surface 13 blocks above. v2.36.0 announced the
+    opening, found no path to the bubble and gave up ("0 cells filled"). Now the walk to the stand may dig (never next
+    to water): both cells are filled through the holes and the holes closed again."""
+    reset_area(t)
+    t.cmd("/fill 98 -45 94 112 -40 108 air", "/fill 100 -63 96 110 -46 106 stone",
+          "/fill 105 -58 101 106 -58 101 water", "/fill 105 -57 102 106 -56 102 air",
+          "/give @s dirt 64", "/give @s diamond_pickaxe 1", "/tp @s 103 -45 101 -90 0")
+    time.sleep(1)
+    cells = [(105, -58, 101), (106, -58, 101)]
+    if any("water" not in t.block(c) for c in cells):
+        raise Fail("pocket setup failed")
+    wet, msg, done, used = _fill_narrow(t, "fill-water-pocket-buried.txt", "fill_water_pocket_buried", cells, timeout=240)
+    if wet:
+        raise Fail("cells still wet: %s (%s / %s)" % (wet, msg, done))
+    if not msg or "left=0" not in msg:
+        raise Fail("script did not report left=0: %s / %s" % (msg, done))
+    holes = [c for c in [(105, -58, 102), (106, -58, 102), (105, -57, 101), (106, -57, 101)] if not _solid(t.block(c))]
+    if holes:
+        raise Fail("left open next to the filled cells: %s" % holes)
+    return "2 cells sealed in the ground filled from a bubble dug down to (%d dirt)" % used
+
+
+def test_fill_water_pocket_ledge(t):
+    """U1 East Airport 2026-12-11, 3259,1249: water sealed in the pit wall behind a ledge 6 blocks above the pit floor;
+    the only stands are on the ledge. v2.36.0 could not walk there ("0 cells filled, 13 still water"). Now the walk may
+    pillar up (as the player allows placing): the cell is filled and the wall closed again."""
+    reset_area(t)
+    t.cmd("/fill 98 -45 94 112 -40 108 air", "/fill 100 -63 96 110 -46 106 stone", "/fill 102 -59 98 106 -45 104 air",
+          "/fill 103 -54 104 105 -54 104 stone", "/setblock 104 -54 105 water",
+          "/give @s dirt 64", "/give @s diamond_pickaxe 1", "/tp @s 104 -59 101 0 0")
+    time.sleep(1)
+    cells = [(104, -54, 105)]
+    if any("water" not in t.block(c) for c in cells):
+        raise Fail("pocket setup failed")
+    wet, msg, done, used = _fill_narrow(t, "fill-water-pocket-ledge.txt", "fill_water_pocket_ledge", cells, timeout=240)
+    if wet:
+        raise Fail("cells still wet: %s (%s / %s)" % (wet, msg, done))
+    if not msg or "left=0" not in msg:
+        raise Fail("script did not report left=0: %s / %s" % (msg, done))
+    holes = [c for c in [(104, -54, 104), (104, -53, 105), (103, -54, 105), (105, -54, 105)] if not _solid(t.block(c))]
+    if holes:
+        raise Fail("left open next to the filled cell: %s" % holes)
+    return "a cell sealed in the wall behind a ledge 6 up filled (%d dirt)" % used
+
+
+def test_fill_water_under_rim(t):
+    """U1 East Airport 2026-12-11, 2843,1233: a 3x3 block of water under the pit's rim (its top row in the selection's
+    floor layer, the rest under it), the rim over it solid. v2.36.0 tried no opening at all ("0 cells filled, 14 still
+    water" in 0 s). Now the rim block over each column is broken, the column filled from the bottom up through it and
+    the rim put back."""
+    reset_area(t)
+    t.cmd("/fill 98 -45 94 112 -40 108 air", "/fill 100 -63 96 110 -46 106 stone", "/fill 102 -59 98 106 -45 104 air",
+          "/fill 103 -62 105 105 -60 105 water",
+          "/give @s dirt 64", "/give @s diamond_pickaxe 1", "/tp @s 104 -59 102 0 0")
+    time.sleep(1)
+    cells = [(x, y, 105) for x in (103, 104, 105) for y in (-62, -61, -60)]
+    if any("water" not in t.block(c) for c in cells):
+        raise Fail("pocket setup failed")
+    wet, msg, done, used = _fill_narrow(t, "fill-water-under-rim.txt", "fill_water_under_rim", cells, timeout=300)
+    if wet:
+        raise Fail("cells still wet: %s (%s / %s)" % (wet, msg, done))
+    if not msg or "left=0" not in msg:
+        raise Fail("script did not report left=0: %s / %s" % (msg, done))
+    rim = [(x, -59, 105) for x in (103, 104, 105) if not _solid(t.block((x, -59, 105)))]
+    if rim:
+        raise Fail("the rim was left open at %s" % rim)
+    return "3x3 water under the rim filled column by column, the rim closed again (%d dirt)" % used
+
+
+def test_fill_water_tunnel_rise(t):
+    """U1 East Airport 2026-12-11, 2443,1249 (bots drowned there ~20 times): in a water tunnel under the pit floor, a
+    block over the head, the way up one block aside behind a solid block at the feet. v2.36.0 pushed against that block
+    until it drowned. Now, not getting anywhere, it breaks what is in the way and comes up."""
+    reset_area(t)
+    t.cmd("/fill 98 -45 94 112 -40 108 air", "/fill 100 -63 96 110 -46 106 stone", "/fill 102 -59 98 106 -45 104 air",
+          "/setblock 104 -60 101 water", "/fill 104 -61 102 104 -60 104 water", "/fill 104 -59 102 104 -59 104 stone",
+          "/give @s dirt 64", "/give @s diamond_pickaxe 1", "/tp @s 104.5 -61 102.5 180 0")
+    time.sleep(1)
+    deaths0 = sum(1 for l in t.b("chatlog 0")["lines"] if "drowned" in l)
+    cells = [(104, -60, 101), (104, -61, 102), (104, -60, 102)]
+    wet, msg, done, used = _fill_narrow(t, "fill-water-tunnel-rise.txt", "fill_water_tunnel_rise", cells, timeout=150)
+    if any("Could not come up" in l for l in t.lines()) or sum(1 for l in t.b("chatlog 0")["lines"] if "drowned" in l) > deaths0:
+        raise Fail("did not come up from the tunnel: %s" % done)
+    if t.state().get("health", 20) <= 0:
+        raise Fail("dead")
+    return "came up out of the tunnel (%s)" % done.split("Water fill done:")[-1].strip()
+
+
 def test_eat(t):
     """on food < 14 ... eat() fires and eats bread."""
     reset_area(t)
@@ -3154,7 +3248,7 @@ print("TEST far done secs={secs} left={left} dirt_carried={dirt_carried} blocks=
 FAR_TESTS = [("trees_far_%d" % k, (lambda k: lambda t: run_far(t, k))(k)) for k in range(1, 17)]
 
 
-TESTS = [("smoke", test_smoke), ("workspace", test_workspace), ("viewport", test_viewport), ("monitor", test_monitor), ("panels", test_panels), ("ui_screens", test_ui_screens), ("fill_water", test_fill_water), ("fill_water_deep", test_fill_water_deep), ("fill_water_shaft", test_fill_water_shaft), ("fill_water_submerged_shaft", test_fill_water_submerged_shaft), ("fill_water_submerged_pocket", test_fill_water_submerged_pocket), ("fill_water_floor_shaft", test_fill_water_floor_shaft), ("fill_water_floor_shaft_l", test_fill_water_floor_shaft_l), ("fill_water_floor_shaft_cross", test_fill_water_floor_shaft_cross), ("fill_water_corridor_shaft", test_fill_water_corridor_shaft), ("fill_water_corridor_shaft_nodive", test_fill_water_corridor_shaft_nodive), ("fill_water_sealed_pocket", test_fill_water_sealed_pocket), ("eat", test_eat), ("trade_iron", test_trade_iron), ("trade_iron_inventory", test_trade_iron_inventory), ("trade_iron_menu", test_trade_iron_menu), ("compact_many", test_compact_many), ("unpack_many", test_unpack_many), ("compact_rounds", test_compact_rounds), ("craft_pistons", test_craft_pistons), ("craft_note_blocks", test_craft_note_blocks), ("craft_observers", test_craft_observers), ("westside_dispensers", test_westside_dispensers), ("westside_chain", test_westside_chain), ("task_progress", test_task_progress), ("take_food", test_take_food), ("bot_chat", test_bot_chat), ("defend", test_defend), ("spawn_at_bed", test_spawn_at_bed), ("death_recover", test_death_recover), ("death_unlimited", test_death_unlimited),("clear_resume", test_clear_resume), ("clear_shaft", test_clear_shaft), ("clear_overnight_stress", test_clear_overnight_stress), ("dump", test_dump), ("chest_index", test_chest_index), ("hotbar_tools", test_hotbar_tools), ("air", test_air), ("clear_wet", test_clear_wet),
+TESTS = [("smoke", test_smoke), ("workspace", test_workspace), ("viewport", test_viewport), ("monitor", test_monitor), ("panels", test_panels), ("ui_screens", test_ui_screens), ("fill_water", test_fill_water), ("fill_water_deep", test_fill_water_deep), ("fill_water_shaft", test_fill_water_shaft), ("fill_water_submerged_shaft", test_fill_water_submerged_shaft), ("fill_water_submerged_pocket", test_fill_water_submerged_pocket), ("fill_water_floor_shaft", test_fill_water_floor_shaft), ("fill_water_floor_shaft_l", test_fill_water_floor_shaft_l), ("fill_water_floor_shaft_cross", test_fill_water_floor_shaft_cross), ("fill_water_corridor_shaft", test_fill_water_corridor_shaft), ("fill_water_corridor_shaft_nodive", test_fill_water_corridor_shaft_nodive), ("fill_water_sealed_pocket", test_fill_water_sealed_pocket), ("fill_water_pocket_buried", test_fill_water_pocket_buried), ("fill_water_pocket_ledge", test_fill_water_pocket_ledge), ("fill_water_under_rim", test_fill_water_under_rim), ("fill_water_tunnel_rise", test_fill_water_tunnel_rise), ("eat", test_eat), ("trade_iron", test_trade_iron), ("trade_iron_inventory", test_trade_iron_inventory), ("trade_iron_menu", test_trade_iron_menu), ("compact_many", test_compact_many), ("unpack_many", test_unpack_many), ("compact_rounds", test_compact_rounds), ("craft_pistons", test_craft_pistons), ("craft_note_blocks", test_craft_note_blocks), ("craft_observers", test_craft_observers), ("westside_dispensers", test_westside_dispensers), ("westside_chain", test_westside_chain), ("task_progress", test_task_progress), ("take_food", test_take_food), ("bot_chat", test_bot_chat), ("defend", test_defend), ("spawn_at_bed", test_spawn_at_bed), ("death_recover", test_death_recover), ("death_unlimited", test_death_unlimited),("clear_resume", test_clear_resume), ("clear_shaft", test_clear_shaft), ("clear_overnight_stress", test_clear_overnight_stress), ("dump", test_dump), ("chest_index", test_chest_index), ("hotbar_tools", test_hotbar_tools), ("air", test_air), ("clear_wet", test_clear_wet),
          ("schem_list", test_schem_list), ("schem_add", test_schem_add), ("schem_fix", test_schem_fix), ("schem_fix_wrong", test_schem_fix_wrong), ("schem_exact", test_schem_exact),
          ("colossal_schem", test_colossal_schem)]
 

@@ -117,7 +117,8 @@ put(chests, "stone_bricks")                  // leftovers go back to a chest tha
 - Water **sealed in** by solid blocks (a pocket the dig left in the wall or floor of a pit) is opened: it breaks one
   block of the selection beside or over the cell (never under it, never in a protected zone, never one that would let
   other water in), fills the cell through the hole and puts a block back into the hole right away. At most 12 such
-  openings per fill.
+  openings per fill. A column of water under the floor or rim is filled bottom-up through the block over its top.
+  The walk to a stand for that may dig and pillar (never next to water); after 2 failed walks it stops opening.
 - Sand and gravel sink to the bottom by themselves: `fill_water("sand", chest)`.
 - With a chest it fetches `per_trip` blocks (default 512) whenever it runs out.
 - It returns the wet cells it could not get at (0 = done).

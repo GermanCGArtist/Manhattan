@@ -1,0 +1,4 @@
+// fill_water_pocket_buried: water sealed in the ground (x 105..106, y -58, z 101), the only stands next to it in an air bubble sealed in the ground too (as at 3415,54,1241); the bot on the surface 13 above
+select(pos(102, -60, 98), pos(109, -46, 104))
+let left = fill_water("dirt")
+print("TEST fill_water_pocket_buried left={left}")

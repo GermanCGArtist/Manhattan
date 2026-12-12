@@ -1,0 +1,4 @@
+// fill_water_pocket_ledge: water sealed in the pit wall (104, -54, 105) behind a ledge 6 above the pit floor (as at 3266,60,1256); the bot on the floor
+select(pos(101, -60, 97), pos(107, -46, 105))
+let left = fill_water("dirt")
+print("TEST fill_water_pocket_ledge left={left}")

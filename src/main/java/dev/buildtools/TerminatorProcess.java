@@ -95,7 +95,13 @@ public final class TerminatorProcess extends Feature {
 
     private enum OpenPhase { NONE, WALK, BREAK, FILL, CLOSE, SETTLE }
 
-    private record Opening(BlockPos wet, BlockPos hole, BlockPos stand) {}
+    /** {@code cells}: what is filled through the hole, bottom first (the wet cell, or the whole column under the hole). */
+    private record Opening(BlockPos wet, BlockPos hole, BlockPos stand, List<BlockPos> cells) {}
+
+    /** Walks to opening stands that failed (no way there, or only through water) before the fill stops opening. */
+    static final int MAX_OPEN_WALK_FAILS = 2;
+    /** The planner's no-break boxes while walking to an opening: every block touching water near it. */
+    private static final String OPEN_NO_BREAK = "terminator-opening-water";
 
     private OpenPhase openPhase = OpenPhase.NONE;
     private BlockPos openWet, openHole, openStand;
@@ -105,10 +111,25 @@ public final class TerminatorProcess extends Feature {
     private final List<BlockPos> leftOpen = new ArrayList<>();
     private int nudgeTicks;
     private boolean sneakHold;
+    private final List<BlockPos> openCells = new ArrayList<>();
+    private BlockPos openCur;
+    private int openWalkFails, openCenterTicks;
+    private final Set<BlockPos> openAnnounced = new HashSet<>();
+    private Boolean openBreakBefore, openPlaceBefore;   // the engine's own break/place, given back after the walk
+    // rising: whether it gets anywhere (U1 East Airport, 2026-12-11: pushing at a block at the feet until it drowned)
+    private double riseBestY, riseBestDist;
+    private int riseStall;
+    private boolean riseBroke;
 
     private void setState(State next) {
         if (state != next) {
             LOGGER.info("[Terminator] state {} -> {}", state, next);
+            if (next == State.RISE) {
+                riseStall = 0;
+                riseBroke = false;
+                riseBestY = -Double.MAX_VALUE;
+                riseBestDist = Double.MAX_VALUE;
+            }
             state = next;
         }
     }
@@ -203,6 +224,10 @@ public final class TerminatorProcess extends Feature {
         openings = 0;
         openTried.clear();
         leftOpen.clear();
+        openCells.clear();
+        openCur = null;
+        openWalkFails = 0;
+        openAnnounced.clear();
         nudgeTicks = 0;
         sneakHold = false;
         breakBefore = RegionRules.setOwnBreak(false);
@@ -290,6 +315,7 @@ public final class TerminatorProcess extends Feature {
     void cancel() {
         LOGGER.info("[Terminator] cancel");
         EngineSelector.current().cancel();
+        openWalkDone();
         giveBackBreak();
         working = false;
         current = null;
@@ -769,7 +795,7 @@ public final class TerminatorProcess extends Feature {
 
         // a block next to sealed-in water is being opened, the water filled through the hole, the hole closed
         if (openPhase != OpenPhase.NONE) {
-            if (p.isUnderWater() || state != State.WORK && state != State.WALK) endOpening(level, "under water");
+            if (p.isUnderWater() || state != State.WORK && state != State.WALK) endOpening(level, "the way there went under water");
             else {
                 tickOpening(mc, p, level);
                 return;
@@ -946,7 +972,7 @@ public final class TerminatorProcess extends Feature {
                     return;
                 }
             }
-            if (openings < MAX_OPENINGS && !falling) {
+            if (openings < MAX_OPENINGS && !falling && openWalkFails < MAX_OPEN_WALK_FAILS) {
                 Opening o = planOpening(p, level);
                 if (o != null) {
                     startOpening(level, p, o);
@@ -1113,8 +1139,10 @@ public final class TerminatorProcess extends Feature {
                     for (int y = b[1]; y <= b[4]; y++) {
                         BlockPos pos = new BlockPos(x, y, z);
                         if (!level.hasChunkAt(pos)) break;
-                        if (wet(level, pos) && !openTried.contains(pos) && failures.getOrDefault(pos, 0) < 3
-                                && columnBelowDry(level, pos)) cand.add(pos);
+                        if (!wet(level, pos) || openTried.contains(pos) || failures.getOrDefault(pos, 0) >= 3) continue;
+                        // a cell with no water under it, or the top of a column of water (filled bottom-up through
+                        // the block over it: U1 East Airport, 2026-12-11, water under the pit's rim and floor)
+                        if (columnBelowDry(level, pos) || !wet(level, pos.above())) cand.add(pos);
                     }
                 }
             }
@@ -1124,14 +1152,34 @@ public final class TerminatorProcess extends Feature {
         int tried = 0;
         for (BlockPos w : cand) {
             if (++tried > 64 || System.nanoTime() > deadline) break;
+            boolean column = !columnBelowDry(level, w);
+            List<BlockPos> cells = column ? columnUnder(level, w) : List.of(w);
+            if (cells == null) continue;
             for (Direction d : new Direction[]{Direction.UP, Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST}) {
+                if (column && d != Direction.UP) break;   // only from above can a whole column be filled
                 BlockPos hole = w.relative(d);
                 if (!openable(level, hole, w)) continue;
-                BlockPos s = standToOpen(level, p, w, hole);
-                if (s != null) return new Opening(w, hole, s);
+                BlockPos s = standToOpen(level, p, cells.get(0), hole);
+                if (s != null) return new Opening(w, hole, s, cells);
             }
         }
         return null;
+    }
+
+    /**
+     * The wet cells of the selection from {@code top} straight down, bottom first, or null when water goes on under the
+     * last of them (filling would seal it in).
+     */
+    private List<BlockPos> columnUnder(Level level, BlockPos top) {
+        List<BlockPos> run = new ArrayList<>();
+        BlockPos c = top;
+        while (run.size() < FILL_BELOW_MAX + 64 && inSelection(c) && wet(level, c)) {
+            run.add(c);
+            c = c.below();
+        }
+        if (run.isEmpty() || wet(level, c)) return null;
+        java.util.Collections.reverse(run);
+        return run;
     }
 
     /** A block of the selection that may be broken to get at the wet cell {@code w} beside it. */
@@ -1176,6 +1224,10 @@ public final class TerminatorProcess extends Feature {
         openWet = o.wet();
         openHole = o.hole();
         openStand = o.stand();
+        openCells.clear();
+        openCells.addAll(o.cells());
+        openCur = null;
+        openCenterTicks = 0;
         openTicks = 0;
         openPhase = OpenPhase.WALK;
         fruitless = 0;
@@ -1186,10 +1238,59 @@ public final class TerminatorProcess extends Feature {
         sneakHold = false;
         releaseKeys();
         setState(State.WORK);
-        LOGGER.info("[Terminator] opening: wet={} hole={} stand={}", openWet.toShortString(), openHole.toShortString(), openStand.toShortString());
-        Util.msg("Water shut in at " + openWet.toShortString() + " with nothing to place against: opening " + openHole.toShortString()
-                + " to fill it through, then closing it again.");
-        if (!p.blockPosition().equals(openStand)) EngineSelector.current().goTo(GoalSpec.exact(openStand));
+        LOGGER.info("[Terminator] opening: wet={} hole={} stand={} cells={}", openWet.toShortString(), openHole.toShortString(),
+                openStand.toShortString(), openCells.size());
+        if (openAnnounced.add(openWet)) {
+            Util.msg("Water shut in at " + openWet.toShortString() + (openCells.size() > 1 ? " (" + openCells.size() + " cells deep)" : "")
+                    + " with nothing to place against: opening " + openHole.toShortString() + " to fill it through, then closing it again.");
+        }
+        if (!p.blockPosition().equals(openStand)) {
+            openWalkStart(level);
+            EngineSelector.current().goTo(GoalSpec.exact(openStand));
+        }
+    }
+
+    /**
+     * The stand may be cut off (an air bubble in the ground, a ledge high on the pit wall: U1 East Airport, 2026-12-11,
+     * "could not walk there" every time): the walk to it may dig and pillar, as far as the player allows that, but never
+     * break a block touching water near the pocket (nor the block to open), so nothing runs out on the way.
+     */
+    private void openWalkStart(Level level) {
+        openWalkDone();
+        var engine = EngineSelector.current();
+        engine.setNoBreakArea(OPEN_NO_BREAK, waterGuard(level, openHole));
+        if (Boolean.TRUE.equals(breakBefore)) openBreakBefore = RegionRules.setOwnBreak(true);
+        if (Boolean.TRUE.equals(placeBefore) && !escapeWalk) openPlaceBefore = RegionRules.setOwnPlace(true);
+    }
+
+    /** Gives the engine back what {@link #openWalkStart} changed. */
+    private void openWalkDone() {
+        var engine = EngineSelector.current();
+        engine.setNoBreakArea(OPEN_NO_BREAK, null);
+        if (openBreakBefore != null) {
+            RegionRules.setOwnBreak(openBreakBefore);
+            openBreakBefore = null;
+        }
+        if (openPlaceBefore != null) {
+            RegionRules.setOwnPlace(openPlaceBefore);
+            openPlaceBefore = null;
+        }
+    }
+
+    /** Every dry block touching water within 8 blocks of the hole, and the hole itself, as one-block boxes. */
+    private static List<dev.midtown.api.Area> waterGuard(Level level, BlockPos hole) {
+        Set<BlockPos> out = new HashSet<>();
+        out.add(hole);
+        for (BlockPos q : BlockPos.betweenClosed(hole.offset(-8, -8, -8), hole.offset(8, 8, 8))) {
+            if (!level.hasChunkAt(q) || level.getFluidState(q).isEmpty()) continue;
+            for (Direction d : Direction.values()) {
+                BlockPos n = q.relative(d);
+                if (level.getFluidState(n).isEmpty()) out.add(n.immutable());
+            }
+        }
+        List<dev.midtown.api.Area> boxes = new ArrayList<>();
+        for (BlockPos c : out) boxes.add(dev.midtown.api.Area.of(c.getX(), c.getY(), c.getZ(), c.getX(), c.getY(), c.getZ()));
+        return boxes;
     }
 
     private void tickOpening(Minecraft mc, LocalPlayer p, Level level) {
@@ -1199,28 +1300,35 @@ public final class TerminatorProcess extends Feature {
                 EngineStatus st = EngineSelector.current().status();
                 if (p.blockPosition().equals(openStand) || st == EngineStatus.DONE) {
                     EngineSelector.current().cancel();
-                    releaseKeys();
+                    openWalkDone();
+                    if (openCenterTicks == 0) releaseKeys();
                     Vec3 eye = p.getEyePosition();
-                    if (!Placer.breakableFrom(level, p, eye, openHole) || !Placer.placeableFrom(level, p, eye, openWet, openHole)) {
-                        markBadStand(openStand);
-                        endOpening(level, "not from where it stands");
+                    if (!Placer.breakableFrom(level, p, eye, openHole) || !Placer.placeableFrom(level, p, eye, openCells.get(0), openHole)) {
+                        // the stand was judged from its middle: step there first, sneaking (it may be a ledge)
+                        double cx = openStand.getX() + 0.5 - p.getX(), cz = openStand.getZ() + 0.5 - p.getZ();
+                        if (p.blockPosition().equals(openStand) && cx * cx + cz * cz > 0.15 * 0.15 && ++openCenterTicks <= 30) {
+                            double dist = face(p, openStand.getX() + 0.5, openStand.getZ() + 0.5);
+                            hold(dist > 0.1 && aligned, false, true);
+                            return;
+                        }
+                        endOpening(level, p.blockPosition().equals(openStand) ? "it cannot be reached from the stand " + openStand.toShortString()
+                                : "the walk ended at " + p.blockPosition().toShortString() + ", not at " + openStand.toShortString());
                         return;
                     }
+                    releaseKeys();
                     opener.start(openHole, Placer.Mode.BREAK);
                     openPhase = OpenPhase.BREAK;
                     openTicks = 0;
                     return;
                 }
                 if (st == EngineStatus.FAILED || openTicks > WALK_TIMEOUT) {
-                    markBadStand(openStand);
-                    endOpening(level, "could not walk there");
+                    endOpening(level, "no way to the stand " + openStand.toShortString() + (st == EngineStatus.FAILED ? "" : " in time"));
                 }
             }
             case BREAK -> {
                 if (!Util.isSolid(level, openHole)) {
                     mc.gameMode.stopDestroyBlock();
-                    if (!wet(level, openWet)) { startClose(); return; }
-                    placer.start(openWet, Placer.Mode.BLOCK);
+                    openCur = null;
                     openPhase = OpenPhase.FILL;
                     openTicks = 0;
                     return;
@@ -1234,18 +1342,26 @@ public final class TerminatorProcess extends Feature {
                 }
             }
             case FILL -> {
-                if (!wet(level, openWet)) {
+                if (openCur != null && !wet(level, openCur)) {
                     placed++;
                     fruitless = 0;
-                    startClose();
+                    openCur = null;
+                }
+                if (openCur == null) {   // the next cell through the hole, bottom first
+                    for (BlockPos c : openCells) if (wet(level, c)) { openCur = c; break; }
+                    if (openCur == null) { startClose(); return; }
+                    placer.start(openCur, Placer.Mode.BLOCK);
+                    openTicks = 0;
                     return;
                 }
                 BodyController.INSTANCE.acquire(mc, MOTOR_OWNER);
                 Placer.Status s = placer.tick(mc, p);
                 if (s == Placer.Status.FAILED || openTicks > 20 * 8) {
                     openTried.add(openWet);
-                    failures.merge(openWet, 1, Integer::sum);
-                    LOGGER.info("[Terminator] opening: could not fill {} ({})", openWet.toShortString(), placer.failure());
+                    failures.merge(openCur, 1, Integer::sum);
+                    LOGGER.info("[Terminator] opening: could not fill {} ({})", openCur.toShortString(), placer.failure());
+                    Util.msg("Could not fill " + openCur.toShortString() + " through " + openHole.toShortString() + ": " + placer.failure()
+                            + ". Closing it again.");
                     startClose();
                 }
             }
@@ -1276,11 +1392,24 @@ public final class TerminatorProcess extends Feature {
     }
 
     private void endOpening(Level level, String why) {
-        if (why != null) LOGGER.info("[Terminator] opening of {} for {} given up: {}", openHole.toShortString(), openWet.toShortString(), why);
+        openWalkDone();
+        if (why != null) {
+            LOGGER.info("[Terminator] opening of {} for {} given up: {}", openHole.toShortString(), openWet.toShortString(), why);
+            Util.msg("Could not open " + openHole.toShortString() + " for the water shut in at " + openWet.toShortString() + ": " + why + ".");
+        }
         if (openPhase.ordinal() > OpenPhase.BREAK.ordinal() && openPhase != OpenPhase.SETTLE
                 && openHole != null && !Util.isSolid(level, openHole) && !leftOpen.contains(openHole)) leftOpen.add(openHole);
-        if (why != null && openPhase != OpenPhase.WALK) openTried.add(openWet);   // a bad stand only: another may do
+        if (why != null && openPhase == OpenPhase.WALK) {
+            // the stand only: another may do; but a fill does not walk in vain again and again
+            markBadStand(openStand);
+            if (++openWalkFails >= MAX_OPEN_WALK_FAILS) {
+                LOGGER.info("[Terminator] opening: {} walks to a stand failed, no more openings", openWalkFails);
+            }
+        } else if (why != null) {
+            openTried.add(openWet);
+        }
         openPhase = OpenPhase.NONE;
+        openCur = null;
         EngineSelector.current().cancel();
         releaseKeys();
     }
@@ -1435,15 +1564,48 @@ public final class TerminatorProcess extends Feature {
             }
         }
         if (open != null) {
-            double dist = face(p, open.getX() + 0.5, open.getZ() + 0.5);
-            hold(dist > 0.3 && aligned, true, false);
-            return;
+            double dx = (open.getX() + 0.5) - p.getX(), dz = (open.getZ() + 0.5) - p.getZ();
+            double hd = Math.sqrt(dx * dx + dz * dz);
+            if (p.getY() > riseBestY + 0.1 || hd < riseBestDist - 0.1) {
+                riseBestY = Math.max(riseBestY, p.getY());
+                riseBestDist = Math.min(riseBestDist, hd);
+                riseStall = 0;
+            } else riseStall++;
+            if (riseStall <= 30) {
+                double dist = face(p, open.getX() + 0.5, open.getZ() + 0.5);
+                hold(dist > 0.3 && aligned, true, false);
+                return;
+            }
+            // not getting there (a block at the feet between it and the way up, a ceiling over the head: U1 East
+            // Airport, 2026-12-11, bots drowned pushing at it): break what is in the way at the feet, else the roof
+            if (open.getX() != feet.getX() || open.getZ() != feet.getZ()) {
+                BlockPos block = new BlockPos(open.getX(), feet.getY(), open.getZ());
+                BlockState bs = level.getBlockState(block);
+                if (!bs.getCollisionShape(level, block).isEmpty() && bs.getDestroySpeed(level, block) >= 0 && !protectedAt(block)) {
+                    if (riseStall == 31) LOGGER.info("[Terminator] rise stuck at {}: breaking {} on the way to {}",
+                            feet.toShortString(), block.toShortString(), open.toShortString());
+                    hold(false, false, true);   // on the bottom: breaking while floating is five times slower
+                    dev.midtown.body.HotbarController.selectBestTool(mc, p, bs, 0);   // by hand, under water: minutes
+                    if (Util.aimAt(p, Vec3.atCenterOf(block))) BodyController.INSTANCE.breakBlockTick(mc, block);
+                    riseBroke = true;
+                    return;
+                }
+                if (riseBroke) {   // it is gone: on towards the way up
+                    riseBroke = false;
+                    riseStall = 0;
+                    riseBestDist = Double.MAX_VALUE;
+                    hold(true, true, false);
+                    return;
+                }
+            }
+            if (riseStall == 31) LOGGER.info("[Terminator] rise stuck at {}: breaking the roof", feet.toShortString());
         }
-        // nowhere open nearby: break the block above the head
+        // nowhere open nearby (or no getting there): break the block above the head
         BlockPos roof = BlockPos.containing(p.getEyePosition()).above();
         BlockState rs = level.getBlockState(roof);
         if (!rs.getCollisionShape(level, roof).isEmpty() && rs.getDestroySpeed(level, roof) >= 0) {
             hold(false, true, false);
+            dev.midtown.body.HotbarController.selectBestTool(mc, p, rs, 0);
             if (Util.aimAt(p, Vec3.atCenterOf(roof))) {
                 BodyController.INSTANCE.breakBlockTick(mc, roof);
             }
@@ -1503,6 +1665,7 @@ public final class TerminatorProcess extends Feature {
         lastResult = new int[]{placed, left, notLoaded};
         lastReason = reason == null ? "" : reason;
         EngineSelector.current().cancel();
+        openWalkDone();
         giveBackBreak();
         working = false;
         current = null;
