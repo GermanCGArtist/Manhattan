@@ -1,4 +1,6 @@
 package dev.buildtools;
+import dev.manhattan.WorkBoundary;
+import dev.manhattan.jobs.Work.Action;
 
 import dev.midtown.api.EngineSelector;
 import dev.midtown.api.GoalSpec;
@@ -165,6 +167,7 @@ public final class FillProcess extends Feature {
         Level level = mc.level;
 
         List<int[]> boxes = boxes(p, explicitBoxes);
+        boundary = new WorkBoundary(boxes,pos -> true,Action.BREAK,Action.PLACE,Action.FLUID);
         if (level.dimension() == Level.NETHER) { Util.msg("Water evaporates in the Nether."); return; }
 
         targets.clear();
@@ -277,13 +280,15 @@ public final class FillProcess extends Feature {
         return null;
     }
 
+    private WorkBoundary boundary;
+
     @Override
     void tick() {
         if (state == State.IDLE) return;
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer p = mc.player;
         if (p == null || mc.level == null || mc.gameMode == null) { setState(State.IDLE); return; }
-        stepInternal(mc, p);
+        boundary.run(() -> stepInternal(mc,p));
     }
 
     // ------------------------------------------------------------------ filling

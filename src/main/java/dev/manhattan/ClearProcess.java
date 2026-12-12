@@ -1,4 +1,6 @@
 package dev.manhattan;
+import dev.manhattan.WorkBoundary;
+import dev.manhattan.jobs.Work.Action;
 
 import dev.midtown.api.Area;
 import dev.midtown.api.EngineSelector;
@@ -188,6 +190,7 @@ public final class ClearProcess {
         Shaft.stopClimb();
         keepShaft();
         if (boxes.isEmpty()) return "Select the area first: area(\"name\") or select(corner1, corner2).";
+        boundary = new WorkBoundary(boxes, pos -> true, Action.BREAK,Action.PLACE);
         yTop = Integer.MIN_VALUE;
         yBottom = Integer.MAX_VALUE;
         for (int[] b : boxes) { yTop = Math.max(yTop, b[4]); yBottom = Math.min(yBottom, b[1]); }
@@ -1329,6 +1332,7 @@ public final class ClearProcess {
     }
 
     /** Every client tick: drives clear_area when active, or releases keys if paused. */
+    private WorkBoundary boundary;
     private boolean mayMine(BlockPos target) {
         if (!working || target == null || dev.buildtools.Api.protectedAt(target)) return false;
         for (int[] b : boxes) {
@@ -1348,7 +1352,7 @@ public final class ClearProcess {
         if (working) {
             stepTick = tickCount;
             try {
-                step();
+                boundary.run(this::step);
             } catch (Throwable t) {
                 t.printStackTrace();
                 failure = "clear_area hit an error (" + t + "). Details are in the game log.";
@@ -1484,11 +1488,11 @@ public final class ClearProcess {
                 if (!aim(p, hit.getLocation())) {
                     // still turning: the game's pause between two blocks counts down meanwhile, as it does for a
                     // player who keeps the button held while moving the mouse (nothing is sent while it counts)
-                    if (mayMine(b) && destroyDelay(mc) > 0) mc.gameMode.continueDestroyBlock(b, hit.getDirection());
+                    if (mayMine(b) && WorkBoundary.permits(b,Action.BREAK) && destroyDelay(mc) > 0) mc.gameMode.continueDestroyBlock(b, hit.getDirection());
                     return;
                 }
                 if (s.getDestroyProgress(p, level, b) >= 1.0f) {   // breaks at once: one per tick
-                    if (!mayMine(b)) return;
+                    if (!mayMine(b) || !WorkBoundary.permits(b,Action.BREAK)) return;
                     mc.gameMode.startDestroyBlock(b, hit.getDirection());
                     p.swing(InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT, false);
                     if (level.getBlockState(b).isAir()) dev.buildtools.Api.forgetScaffold(b);
@@ -1561,7 +1565,7 @@ public final class ClearProcess {
                     return;
                 }
                 if (!aim(p, torchAim)) return;
-                if (!mayMine(torchWall.relative(torchFace))) return;
+                if (!WorkBoundary.permits(torchWall.relative(torchFace),Action.PLACE)) return;
                 mc.gameMode.useItemOn(p, InteractionHand.MAIN_HAND, new BlockHitResult(torchAim, torchFace, torchWall, false));
                 p.swing(InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT, false);
                 torchClicks++;

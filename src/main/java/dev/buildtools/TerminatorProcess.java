@@ -1,4 +1,6 @@
 package dev.buildtools;
+import dev.manhattan.WorkBoundary;
+import dev.manhattan.jobs.Work.Action;
 
 import dev.midtown.api.EngineSelector;
 import dev.midtown.api.EngineStatus;
@@ -200,6 +202,7 @@ public final class TerminatorProcess extends Feature {
             }
         }
         if (boxes.isEmpty()) return "Select the area first: area(\"name\"), select(corner1, corner2).";
+        boundary = new WorkBoundary(boxes, pos -> true,Action.BREAK,Action.PLACE,Action.FLUID);
         preferred = item;
         falling = item instanceof BlockItem bi && bi.getBlock() instanceof FallingBlock;
         Placer.preferred = item;
@@ -349,6 +352,8 @@ public final class TerminatorProcess extends Feature {
         keysHeld = false;
     }
 
+    private WorkBoundary boundary;
+
     @Override
     void tick() {
         tickCount++;
@@ -357,7 +362,7 @@ public final class TerminatorProcess extends Feature {
             return;
         }
         stepTick = tickCount;
-        stepInternal();
+        boundary.run(this::stepInternal);
     }
 
     // ------------------------------------------------------------------ geometry

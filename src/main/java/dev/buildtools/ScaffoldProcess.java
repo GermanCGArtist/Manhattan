@@ -1,4 +1,6 @@
 package dev.buildtools;
+import dev.manhattan.WorkBoundary;
+import dev.manhattan.jobs.Work.Action;
 
 import dev.manhattan.ClearProcess;
 import dev.midtown.api.EngineSelector;
@@ -332,7 +334,10 @@ final class ScaffoldProcess extends Feature {
         ClearProcess.equipFor(mc, p, state);
         if (Util.aimAt(p, hit.getLocation())) {
             dropTypes.add(state.getBlock().asItem());
-            BodyController.INSTANCE.breakBlockTick(mc, target);
+            if (Scaffold.valid(level,target)) {
+                new WorkBoundary(dev.manhattan.Areas.read(), pos -> Scaffold.valid(level,pos), Action.BREAK)
+                        .run(() -> BodyController.INSTANCE.breakBlockTick(mc,target));
+            }
         }
     }
 

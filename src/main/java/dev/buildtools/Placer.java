@@ -1,4 +1,6 @@
 package dev.buildtools;
+import dev.manhattan.WorkBoundary;
+import dev.manhattan.jobs.Work.Action;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -263,9 +265,11 @@ final class Placer {
         }
         if (++actTicks > ACT_TIMEOUT + (mode == Mode.BREAK ? 20 * 10 : 0)) return fail("nothing happened at " + target.toShortString());
 
-        if (dev.manhattan.PhaseLocks.locked(target)) {
+        Action requested = mode==Mode.BREAK || mode==Mode.PICKUP ? Action.BREAK
+                : mode==Mode.WATER ? Action.FLUID : Action.PLACE;
+        if (!WorkBoundary.permits(target,requested)) {
             if (breaking) mc.gameMode.stopDestroyBlock();
-            return fail("Phase locked at " + target.toShortString());
+            return fail(WorkBoundary.lastDenial());
         }
         if (mode == Mode.BREAK) {
             if (!breaking) selectBestTool(mc, p, mc.level.getBlockState(target));

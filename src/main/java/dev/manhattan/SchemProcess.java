@@ -1,4 +1,6 @@
 package dev.manhattan;
+import dev.manhattan.WorkBoundary;
+import dev.manhattan.jobs.Work.Action;
 
 import dev.manhattan.Schem.Mode;
 import dev.manhattan.Schem.Phase;
@@ -47,6 +49,7 @@ public final class SchemProcess {
 
     private boolean working, paused;
     private Plan plan;
+    private WorkBoundary boundary;
     private Mode mode;
     private ChunkGrid.ColumnBox activeChunkBounds;
     private static List<SchemSource.Placement> preparedPlacements;
@@ -254,6 +257,12 @@ public final class SchemProcess {
         settleUntil = 0;
         todoAtRoundStart = c.todoTotal();
         plan = p;
+        int x0=p.min.getX(), y0=p.min.getY(), z0=p.min.getZ();
+        boundary = new WorkBoundary(List.of(new int[]{x0,y0,z0,x0+p.sx-1,y0+p.sy-1,z0+p.sz-1}), pos -> {
+            int x=pos.getX()-x0, y=pos.getY()-y0, z=pos.getZ()-z0;
+            return x>=0 && x<p.sx && y>=0 && y<p.sy && z>=0 && z<p.sz
+                    && !p.excluded.get(p.idx(x,y,z)) && (activeChunkBounds==null || activeChunkBounds.contains(pos));
+        }, Action.PLACE,Action.BREAK);
         planWorld = Minecraft.getInstance().level;
         this.mode = mode;
         for (String n : p.notes) Util.msg("Note: " + n);
@@ -446,7 +455,10 @@ public final class SchemProcess {
     }
 
     void tick() {
-        if (!working) return;
+        if (working) boundary.run(this::stepAuthorized);
+    }
+
+    private void stepAuthorized() {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null) return;
         if (settleUntil > 0) {
@@ -742,7 +754,7 @@ public final class SchemProcess {
             } else {
                 mtAim(p, Vec3.atCenterOf(mtBreakPos));
                 ClearProcess.equipFor(mc, p, bs);
-                if (!PhaseLocks.locked(mtBreakPos)) mc.gameMode.continueDestroyBlock(mtBreakPos, Direction.UP);
+                if (WorkBoundary.permits(mtBreakPos,Action.BREAK)) mc.gameMode.continueDestroyBlock(mtBreakPos, Direction.UP);
                 p.swing(InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT, false);
                 return;
             }
@@ -824,7 +836,7 @@ public final class SchemProcess {
                 mtBreakTicks = 0;
                 mtAim(p, Vec3.atCenterOf(mtCur));
                 ClearProcess.equipFor(mc, p, now);
-                if (!PhaseLocks.locked(mtCur)) mc.gameMode.startDestroyBlock(mtCur, Direction.UP);
+                if (WorkBoundary.permits(mtCur,Action.BREAK)) mc.gameMode.startDestroyBlock(mtCur, Direction.UP);
                 p.swing(InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT, false);
                 return;
             }
@@ -937,7 +949,8 @@ public final class SchemProcess {
                     p.setShiftKeyDown(true);
                     return; // let shift=true sync to server before useItemOn
                 }
-                if (PhaseLocks.locked(hit.getBlockPos().relative(hit.getDirection())) || PhaseLocks.locked(mtCur)) return;
+                if (!WorkBoundary.permits(mtCur,Action.PLACE) ||
+                        !WorkBoundary.permits(hit.getBlockPos().relative(hit.getDirection()),Action.PLACE)) return;
                 mc.gameMode.useItemOn(p, InteractionHand.MAIN_HAND, hit);
                 p.swing(InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT, false);
                 if (sneak) {
@@ -1454,7 +1467,7 @@ public final class SchemProcess {
             mtMoving = false;
         }
         if (mtAim(p, hit.getLocation())) {
-            if (PhaseLocks.locked(pos) || PhaseLocks.locked(hit.getBlockPos().relative(hit.getDirection()))) return false;
+            if (!WorkBoundary.permits(pos,Action.PLACE) || !WorkBoundary.permits(hit.getBlockPos().relative(hit.getDirection()),Action.PLACE)) return false;
             mc.gameMode.useItemOn(p, InteractionHand.MAIN_HAND, hit);
             p.swing(InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT, false);
             Block b = ((BlockItem) scaffoldItem).getBlock();

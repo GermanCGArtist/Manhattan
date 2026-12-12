@@ -1,4 +1,6 @@
 package dev.buildtools;
+import dev.manhattan.WorkBoundary;
+import dev.manhattan.jobs.Work.Action;
 
 import dev.midtown.api.EngineSelector;
 import dev.midtown.api.GoalSpec;
@@ -50,6 +52,8 @@ public final class DrainProcess extends Feature {
         return working;
     }
 
+    private WorkBoundary boundary;
+
     @Override
     void tick() {
         Minecraft mc = Minecraft.getInstance();
@@ -57,7 +61,7 @@ public final class DrainProcess extends Feature {
         if (cooldown > 0) cooldown--;
         if (!working) return;
         if (p == null || mc.level == null || mc.gameMode == null) return;
-        stepInternal(mc, p);
+        boundary.run(() -> stepInternal(mc,p));
     }
 
     /** /buildtools drain now */
@@ -98,6 +102,7 @@ public final class DrainProcess extends Feature {
 
     private void start(Minecraft mc, LocalPlayer p, boolean auto) {
         List<Task> found = scan(mc, p);
+        boundary = new WorkBoundary(boxes(p),pos -> true,Action.BREAK,Action.PLACE,Action.FLUID);
         if (found.isEmpty()) {
             if (auto) Util.warn("drain-none", "No water found to remove.");
             else Util.msg("No water found in the selection (or within 8 blocks of you).");

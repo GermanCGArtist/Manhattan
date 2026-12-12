@@ -613,7 +613,8 @@ public class QueueMod implements ClientModInitializer {
             if (Shell.isOpen()) ImGuiManager.closeShell();   // left the world: the title screen gets the whole window
             Capture.tick(mc);   // ends aiming
             // a dropped connection that the reconnect helper brings back: keep the script and carry on afterwards
-            if (runner.running() && (RuntimeBus.isRecovering() || ++noPlayer < 60)) runner.holdForReconnect();
+            if (!RuntimeBus.isRecovering() && noPlayer < 60) noPlayer++;
+            if (runner.running() && (RuntimeBus.isRecovering() || noPlayer < 60)) runner.holdForReconnect();
             else runner.reset();
             if (GameProjectRuntime.instance().running() && !RuntimeBus.isRecovering() && noPlayer >= 60) {
                 GameProjectRuntime.instance().stopQueue("Disconnected.");
