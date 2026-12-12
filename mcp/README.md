@@ -23,7 +23,7 @@ Zero-dependency Node.js MCP server (`stdio` JSON-RPC 2.0) that connects AI assis
 
 ## Fleet diagnostics
 
-The fleet server runs on another machine, so the fleet tools go through the Manhattan client (2.37.0+) on this
+The fleet server runs on another machine, so the fleet tools go through the Manhattan client (2.38.0+) on this
 PC. It writes `<profile>/manhattan-fleet/`:
 
 - `status.json`: the latest fleet snapshot plus the client's version and connection, every 15 s;

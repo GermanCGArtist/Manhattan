@@ -118,6 +118,8 @@ public final class FleetProtocol {
         public long leaseEpoch;
         /** Echo of the claim this grant answers; null for a hand-off after a report. */
         public String claimId;
+        /** DONE chunks of the leased chunk's task, by any bot (fleet server 0.10.0+; empty from older servers). */
+        public List<String> doneChunkKeys = new ArrayList<>();
     }
 
     public static final class BotInfo {

@@ -89,7 +89,7 @@ function createTempProfile() {
   fs.writeFileSync(path.join(dir, "manhattan-fleet", "status.json"), JSON.stringify({
     schema: 1,
     writtenAtMs: Date.now(),
-    client: { manhattanVersion: "2.37.0", connected: true, mode: "EDITOR_WORKER", editor: true },
+    client: { manhattanVersion: "2.38.0", connected: true, mode: "EDITOR_WORKER", editor: true },
     snapshot: {
       jobs: [{ jobId: "job_7", projectName: "Canal Dig", status: "RUNNING", queueIndex: 1, totalChunks: 3,
         doneChunks: 2, failedChunks: 1, failReasons: ["1x no dirt"] }],

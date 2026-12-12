@@ -147,6 +147,7 @@ public class ChunkRunnerTest {
         testDeferredRetryPassesAndCap();
         testVerificationReRunsDamagedChunkAndProtectionLifecycle();
         testWalkAndChunkLoadTimeouts();
+        testLongWalkBudgetAndReissue();
         testCheckNeedsAndSuspendResume();
         testCancelRestoresSelectionAndClearsProtection();
         testLedgerResumeSkipsDoneChunks();
@@ -154,6 +155,7 @@ public class ChunkRunnerTest {
         testBandsAndEmptyChunks();
         testMapLayersRegistrationAndState();
         testSupplyShortReasons();
+        testFleetDoneChunksAreProtected();
 
         System.out.println("ChunkRunnerTest: " + passes + " passed, " + fails + " failed.");
         if (fails > 0) System.exit(1);
@@ -313,6 +315,67 @@ public class ChunkRunnerTest {
         eq("retryPass capped at 2", capped.retryPass(), 2);
     }
 
+    /**
+     * Dig B22 job_210 (2026-12-12): bots that did not know another bot had finished a chunk built dirt bridges over its
+     * trench. Chunks the lease names as DONE by the fleet are protected like the bot's own, except the leased one.
+     */
+    private static void testFleetDoneChunksAreProtected() throws Exception {
+        freshLedger("fleet-done");
+        FakeEnv env = new FakeEnv();
+        env.playerPos = new BlockPos(5, 60, 5);
+        List<int[]> bounds = List.of(new int[]{0, 60, 0, 35, 63, 11}); // 3 chunks: t/0,0  t/12,0  t/24,0
+        List<String> grants = new ArrayList<>(List.of("t/12,0", "t/0,0"));
+        List<String> reports = new ArrayList<>();
+        Map<String, List<Area>> protectionDuring = new LinkedHashMap<>();
+        // the server says t/0,0 is done (another bot) and, for the second lease, opened it again after a fill
+        Set<String>[] fleetDone = new Set[]{Set.of("t/0,0")};
+
+        ChunkRunner runner = new ChunkRunner(new ChunkRunner.ChunkWorkload() {
+            @Override public String actionKind() { return "clear_area"; }
+            @Override public List<int[]> fullBounds() { return bounds; }
+            @Override public boolean usesSelectionNarrowing() { return false; }
+
+            @Override
+            public Actions.Action createChunkAction(ChunkGrid.ColumnBox chunk, List<int[]> clippedBoxes) {
+                protectionDuring.put(ChunkRunner.chunkKey("t", chunk),
+                        env.protectedAreas.getOrDefault(ChunkRunner.PROTECTED_AREA_NAME, List.of()));
+                return new Actions.Now(() -> 0.0);
+            }
+
+            @Override
+            public int countRemaining(ChunkGrid.ColumnBox chunk, List<int[]> clippedBoxes) {
+                return protectionDuring.containsKey(ChunkRunner.chunkKey("t", chunk)) ? 0 : 1;
+            }
+        }, 12, ChunkGrid.OrderStrategy.SERPENTINE, env).withTaskPrefix("t").withLeaseProvider(new dev.manhattan.fleet.ChunkLeaseProvider() {
+            @Override
+            public ClaimResult pollNextChunk() {
+                if (grants.isEmpty()) return ClaimResult.noWork();
+                String k = grants.remove(0);
+                if (k.equals("t/0,0")) fleetDone[0] = Set.of("t/12,0");   // reopened: no longer in the done list
+                return ClaimResult.granted(k);
+            }
+
+            @Override
+            public void reportChunk(String chunkKey, String outcome, String reason) {
+                reports.add(chunkKey + " " + outcome);
+            }
+
+            @Override
+            public Set<String> doneChunkKeys() {
+                return fleetDone[0];
+            }
+        });
+
+        runToCompletion(runner, 500);
+        check("fleet run finished", runner.done);
+        eq("both leases reported done", reports, List.of("t/12,0 DONE", "t/0,0 DONE"));
+        eq("while digging t/12,0 the chunk another bot finished is protected",
+                protectionDuring.get("t/12,0"), List.of(new Area(0, 60, 0, 11, 63, 11)));
+        eq("a reopened chunk is not protected while it is dug again; the bot's own done chunk is",
+                protectionDuring.get("t/0,0"), List.of(new Area(12, 60, 0, 23, 63, 11)));
+        check("protection cleared on finish", !env.protectedAreas.containsKey(ChunkRunner.PROTECTED_AREA_NAME));
+    }
+
     private static void testVerificationReRunsDamagedChunkAndProtectionLifecycle() throws Exception {
         freshLedger("verify");
         FakeEnv env = new FakeEnv();
@@ -357,6 +420,51 @@ public class ChunkRunnerTest {
                 protectionDuringChunk0Verify,
                 List.of(new Area(12, 60, 0, 23, 63, 11)));
         check("protected area cleared on finish", !env.protectedAreas.containsKey(ChunkRunner.PROTECTED_AREA_NAME));
+    }
+
+    /** Dig B22 (2026-12-12): a 1200-block walk must not be cut off after 3 minutes, and a partial path is sent on. */
+    private static void testLongWalkBudgetAndReissue() throws Exception {
+        eq("near chunk keeps 3 min", ChunkRunner.walkBudgetFor(100.0 * 100.0), 3600);
+        check("1200 blocks get more than 3 min", ChunkRunner.walkBudgetFor(1200.0 * 1200.0) > 3600 * 5);
+        eq("capped at 30 min", ChunkRunner.walkBudgetFor(1.0e9 * 1.0e9), 36000);
+
+        freshLedger("longwalk");
+        FakeEnv env = new FakeEnv();
+        env.autoFinishWalk = false;
+        env.playerPos = new BlockPos(1200, 60, 0);
+        AtomicInteger ran = new AtomicInteger();
+        ChunkRunner runner = new ChunkRunner(new ChunkRunner.ChunkWorkload() {
+            @Override public String actionKind() { return "drain"; }
+            @Override public List<int[]> fullBounds() { return List.of(new int[]{0, 60, 0, 11, 63, 11}); }
+            @Override public boolean usesSelectionNarrowing() { return false; }
+            @Override public Actions.Action createChunkAction(ChunkGrid.ColumnBox chunk, List<int[]> clippedBoxes) {
+                ran.incrementAndGet();
+                return new Actions.Now(() -> 0.0);
+            }
+            @Override public int countRemaining(ChunkGrid.ColumnBox chunk, List<int[]> clippedBoxes) { return 0; }
+        }, 12, ChunkGrid.OrderStrategy.SERPENTINE, env);
+        runner.start();
+        runner.tick();
+        eq("issued goTo", env.goToCalls, 1);
+        // walk steadily west (1 block every 10 ticks) for 4 minutes: past the old 3-minute cap
+        for (int i = 0; i < 4800; i++) {
+            if (i % 10 == 0) env.playerPos = env.playerPos.offset(-1, 0, 0);
+            runner.tick();
+        }
+        eq("still walking after 4 min of progress", runner.step(), ChunkRunner.Step.WALK_TO_CHUNK);
+        eq("no cancel while getting closer", env.cancelCalls, 0);
+        // the engine stops at the end of a partial path, still ~700 blocks out: the runner sends it on
+        env.status = EngineStatus.DONE;
+        env.busy = false;
+        runner.tick();
+        eq("re-issued goTo after a partial path", env.goToCalls, 2);
+        eq("still walking", runner.step(), ChunkRunner.Step.WALK_TO_CHUNK);
+        // arriving: the fake finishes walks from here on
+        env.autoFinishWalk = true;
+        env.status = EngineStatus.DONE;
+        env.playerPos = new BlockPos(5, 60, 5);
+        for (int i = 0; i < 200 && !runner.done; i++) runner.tick();
+        check("ran the chunk after arriving", ran.get() == 1 && runner.done);
     }
 
     private static void testWalkAndChunkLoadTimeouts() throws Exception {

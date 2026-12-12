@@ -30,6 +30,14 @@ public class ChunkRunner extends Actions.Action {
     public static final String PROTECTED_AREA_NAME = "manhattan_completed_chunks";
     static final int WALK_TIMEOUT_TICKS = 200;
     static final int MAX_WALK_TICKS = 20 * 180;
+    /**
+     * The slowest average speed (blocks per second) a walk to a far chunk is allowed before it counts as stuck. A fixed
+     * 3-minute cap failed every trip to dig B22 (2026-12-12): 1200 blocks from the base, partly swimming, each walk
+     * was cut off 700-900 blocks short and the chunk handed back as "could not reach" - all night, nothing done.
+     */
+    static final double MIN_WALK_SPEED = 1.2;
+    /** How often a walk that ended (or failed) short of a far chunk is sent off again, as long as each leg got closer. */
+    static final int MAX_WALK_REISSUES = 8;
     static final int CHUNK_LOAD_TIMEOUT_TICKS = 60;
     static final int MAX_DEFERRED_PASSES = 2;
 
@@ -213,6 +221,9 @@ public class ChunkRunner extends Actions.Action {
     private double walkBestDistSq;
     private int waitLoadTicks;
     private boolean walkIssued;
+    private int walkBudgetTicks = MAX_WALK_TICKS;
+    private int walkReissues;
+    private double walkLegStartDistSq;
     private boolean needsCheckedForAttempt;
     private int remAtRunStart = -1;   // what the chunk had left when its action started (-1: not counted)
     private dev.manhattan.fleet.ChunkLeaseProvider leaseProvider;
@@ -389,6 +400,9 @@ public class ChunkRunner extends Actions.Action {
                 return;
             }
             currentLeaseKey = claim.chunkKey();
+            // the lease names the chunks the fleet has finished: keep out of them, but not out of this one (the server
+            // may have opened it again after this bot finished it)
+            syncProtectedCompletedAreas(next.index());
             if (nothingToDo(next)) {
                 String unfinished = workload.unfinishedReason(next, clippedByChunk.getOrDefault(next.index(), List.of()));
                 if (unfinished == null) {
@@ -539,9 +553,19 @@ public class ChunkRunner extends Actions.Action {
         BlockPos walkTarget = chunk.centerXZ(chunk.minY());
         BlockPos playerPos = env.playerBlockPos();
         walkBestDistSq = playerPos != null ? chunk.distanceSqXZ(playerPos) : Double.MAX_VALUE;
+        walkLegStartDistSq = walkBestDistSq;
         walkStallTicks = 0;
+        walkReissues = 0;
+        walkBudgetTicks = walkTicks + walkBudgetFor(walkBestDistSq);
         env.goTo(GoalSpec.xz(walkTarget.getX(), walkTarget.getZ()));
         walkIssued = true;
+    }
+
+    /** Ticks a walk over this distance may take: three minutes, or longer for far chunks (at {@link #MIN_WALK_SPEED}). */
+    static int walkBudgetFor(double distSq) {
+        if (distSq == Double.MAX_VALUE || distSq <= 0) return MAX_WALK_TICKS;
+        double ticks = Math.sqrt(distSq) / MIN_WALK_SPEED * 20.0;
+        return (int) Math.max(MAX_WALK_TICKS, Math.min(ticks, 20.0 * 60 * 30));
     }
 
     private void tickWalkToChunk() {
@@ -564,13 +588,31 @@ public class ChunkRunner extends Actions.Action {
         } else {
             walkStallTicks++;
         }
-        if (walkStallTicks >= WALK_TIMEOUT_TICKS || walkTicks >= MAX_WALK_TICKS) {
+        EngineStatus st = env.pathStatus();
+        // a long path is planned in parts: planning time is not "standing still"
+        if (st == EngineStatus.PLANNING && walkStallTicks > 0) walkStallTicks--;
+        if (walkStallTicks >= WALK_TIMEOUT_TICKS || walkTicks >= walkBudgetTicks) {
             env.cancelPath();
             step = Step.WAIT_CHUNK_LOAD;
             return;
         }
-        EngineStatus st = env.pathStatus();
         if (st == EngineStatus.DONE || st == EngineStatus.FAILED || (walkTicks >= 2 && !env.isPathBusy())) {
+            // The path engine gave up (out of replans) or stopped at the end of a partial path, far from the chunk.
+            // As long as that leg got the bot closer, send it off again from where it stands instead of handing the
+            // chunk back as "could not reach" from hundreds of blocks away.
+            if (playerPos != null && currentChunk != null && walkReissues < MAX_WALK_REISSUES) {
+                double distSq = currentChunk.distanceSqXZ(playerPos);
+                boolean stillFar = distSq > UNREACHED_DISTANCE * UNREACHED_DISTANCE;
+                boolean legGotCloser = distSq < walkLegStartDistSq - 16.0 * 16.0;
+                if (stillFar && legGotCloser) {
+                    walkReissues++;
+                    walkLegStartDistSq = distSq;
+                    walkStallTicks = 0;
+                    BlockPos walkTarget = currentChunk.centerXZ(currentChunk.minY());
+                    env.goTo(GoalSpec.xz(walkTarget.getX(), walkTarget.getZ()));
+                    return;
+                }
+            }
             step = Step.WAIT_CHUNK_LOAD;
             tickWaitChunkLoad();
         }
@@ -770,12 +812,19 @@ public class ChunkRunner extends Actions.Action {
     /** Farther from its chunk than this, a bot did not get there (render distance 6+ loads the chunk well before). */
     static final double UNREACHED_DISTANCE = 64.0;
 
+    /**
+     * Keeps blocks out of finished chunks: the ones this bot finished and, in fleet mode, the ones the fleet server
+     * says are DONE (dig B22 job_210, 2026-12-12: bots that did not know another bot had finished a chunk built dirt
+     * bridges and pillars over its trench).
+     */
     private void syncProtectedCompletedAreas(Integer excludedChunkIndex) {
+        java.util.Set<String> fleetDone = leaseProvider != null ? leaseProvider.doneChunkKeys() : java.util.Set.of();
         List<Area> completedAreas = new ArrayList<>();
         for (ChunkGrid.ColumnBox c : chunks) {
             if (excludedChunkIndex != null && c.index() == excludedChunkIndex) continue;
             Jobs.Node node = nodeByChunk.get(c.index());
-            if (node != null && node.state == Ledger.State.DONE) {
+            if ((node != null && node.state == Ledger.State.DONE)
+                    || (!fleetDone.isEmpty() && fleetDone.contains(chunkKey(taskIdPrefix, c)))) {
                 completedAreas.add(c.toMidtownArea());
             }
         }

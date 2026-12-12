@@ -385,7 +385,7 @@ export function makeFleetTools(resolveProfileDir) {
     const file = path.join(fleetDir(profileDir), "status.json");
     const st = readJson(file);
     if (!st) {
-      return { found: false, file, hint: "No status.json yet. It is written by Manhattan 2.37+ every 15 s while the game runs." };
+      return { found: false, file, hint: "No status.json yet. It is written by Manhattan 2.38+ every 15 s while the game runs." };
     }
     const ageS = Math.round((Date.now() - (st.writtenAtMs || 0)) / 1000);
     const snap = st.snapshot || {};
@@ -527,7 +527,7 @@ export function makeFleetTools(resolveProfileDir) {
     }
     if (!response) {
       try { fs.unlinkSync(reqFile); } catch { /* the client took it after all */ }
-      return { ok: false, message: "The client did not answer. Is Minecraft running with Manhattan 2.37+ and this profile?" };
+      return { ok: false, message: "The client did not answer. Is Minecraft running with Manhattan 2.38+ and this profile?" };
     }
     try { fs.unlinkSync(respFile); } catch { /* fine */ }
     if (!response.ok || all) return { ok: response.ok, message: response.message };

@@ -118,6 +118,10 @@ A job ends **DONE** once every chunk is done or failed. The Server Job Queue sho
   (`.corrupt-<time>`), the backup is used, and nothing is overwritten. Projects are stored once per hash in
   `manhattan-fleet-projects/`. Held workers, tags, shared hazards and chest stock come back after a restart.
 - **No idling between chunks.** A finished chunk is answered with the next lease in the same round trip.
+- **Finished chunks stay finished.** Every lease names the chunks of its task the fleet has done, and the bot keeps
+  its blocks out of them, also those another bot finished (no bridges or pillars over a finished trench). When a
+  water fill places blocks over a done `clear_area` chunk of the same job, that chunk opens again (at most twice) and
+  the dirt is dug out (manhattan-fleet-server 0.10.0+, Manhattan 2.37.0+).
 
 ## Bots that see each other
 

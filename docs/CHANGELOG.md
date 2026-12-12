@@ -2,7 +2,7 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
-## 2.37.0 – the MCP bridge can read the fleet (2026-12-11)
+## 2.38.0 – the MCP bridge can read the fleet (2026-12-11)
 - New: the client mirrors what it knows about the fleet into `<game dir>/manhattan-fleet/` for the local MCP
   bridge (`mcp/`): `status.json` (the job queue and every bot, every 15 s) and `failures/<job>.json` (each failure
   record the server sends, as JSON). The fleet server runs elsewhere, so the client is the MCP's way in.
@@ -14,6 +14,36 @@ Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
   reason with positions, numbers and bot names taken out); the B2 Los2 record of 780 KB becomes about 18 KB. It
   also reads the Markdown records saved by "Copy report", so older records work too.
 - Not tested in game yet.
+
+## 2.37.0 – finished trenches stay dug: fills over them are dug out again, no bridges over other bots' chunks (2026-12-12)
+From U1 East Airport (job_206) and dig B22 (job_210): finished trenches had dirt mounds overgrown with grass where
+river water had flowed in, and thin dirt bridges and pillars over them, while the failure records showed those chunks
+as DONE. A DONE dig chunk was never looked at again.
+- Fixed: when a water-fill chunk is done, the fleet server opens the DONE dig chunks of the same job over the same
+  columns again (at most twice each), and the next bot there digs out the dirt the fill put into the trench. A fill
+  that had nothing to do ("already empty") opens nothing. The spatial gate lets the fills nearby finish first.
+- Fixed: a bot kept its blocks out of only the chunks it had finished itself, so bots that did not know another bot
+  had finished a chunk built dirt bridges and pillars over its trench while walking. Each lease now names the fleet's
+  DONE chunks of its task, and the bot keeps out of those too (except the chunk it is leased, which the server may
+  have opened again).
+- Needs manhattan-fleet-server 0.10.0 (older servers send no done list and open nothing; everything else works).
+- Tested: new unit tests (fleet server: a fill over a done dig opens it again, bounded, a late DONE for the old lease
+  does not close it, every lease names its task's done chunks; ChunkRunner: chunks the lease names as done are
+  protected, the leased chunk is not). Not tested in game yet.
+
+## 2.36.2 – fleet bots get to far chunks (2026-12-12)
+From dig B22 (job_210), run overnight on 2026-12-11: not one block dug. B22 lies about 1200 blocks from the base, and
+every chunk came back as "could not reach the chunk: stuck 700-900 blocks away".
+- Fixed: the walk to a chunk was cut off after 3 minutes, however far the chunk was. A bot that respawns at the base
+  (or swims part of the way) needs longer than that for 1200 blocks, so it never arrived and handed every chunk back.
+  The time allowed now grows with the distance (at least 1.2 blocks a second, 30 minutes at most); being stuck in one
+  place for 10 s still ends the walk as before.
+- Fixed: when the path engine stopped at the end of a partial path, or gave up after its replans, still far from the
+  chunk, the bot waited for an unloaded chunk instead of walking on. Now it is sent off again from where it stands, up
+  to 8 times, as long as each leg brought it at least 16 blocks closer.
+- Time spent planning a long path no longer counts as standing still.
+- Tested: new unit test (a 4-minute walk that keeps getting closer is not cut off; a partial path is walked on).
+  Not tested in game yet.
 
 ## 2.36.1 – sealed-in water gets filled in the field; no drowning in tunnels under the floor (2026-12-12)
 From U1 East Airport, 2026-12-11 (job_206): 2.36.0 announced its openings, then filled nothing, and the bots drowned
