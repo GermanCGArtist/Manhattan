@@ -102,6 +102,10 @@ final class ProjectPanel {
 
         ImGui.separator();
         if (ImGui.beginTabBar("##ProjectPanelTabs")) {
+            if (ImGui.beginTabItem("Monitor")) {
+                PhaseMonitor.draw(active,rt);
+                ImGui.endTabItem();
+            }
             if (ImGui.beginTabItem("Create job")) {
                 PhaseEditor.draw(active,rt);
                 ImGui.endTabItem();

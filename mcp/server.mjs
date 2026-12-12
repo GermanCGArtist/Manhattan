@@ -196,6 +196,13 @@ function validateProject(project) {
       } else {
         seenIds.add(t.id);
       }
+      if (t.requiresDone != null && (!Array.isArray(t.requiresDone) ||
+          t.requiresDone.some(id => typeof id !== "string" || id === t.id || !project.tasks.some(prior => prior?.id === id)))) {
+        errors.push(`tasks[${idx}] references an invalid prerequisite.`);
+      }
+      if (t.operationId && !project.places?.areas?.[t.areaName]?.length) {
+        errors.push(`tasks[${idx}] has no embedded phase bounds.`);
+      }
       if (!VALID_TASK_KINDS.has(t.kind)) {
         errors.push(`tasks[${idx}] has invalid kind '${t.kind}'. Expected one of: ${[...VALID_TASK_KINDS].join(", ")}.`);
       }
