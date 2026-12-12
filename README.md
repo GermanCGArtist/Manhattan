@@ -1,5 +1,7 @@
 # Manhattan
 
+> **3.0 development branch** — Start with the [Jobs, Fleet, protection and JavaScript guide](docs/MANHATTAN3.md). See [verification and known gaps](docs/REWRITE.md) before testing. The remaining reference describes the legacy workflow.
+
 A script language and project automation suite for Minecraft 26.3 (Fabric client mod, mod id `manhattan`), built on [Liskov](https://github.com/GermanCGArtist/Liskov).
 
 Everything the bot does is one script: variables, `if`/`while`/`for`, functions, `try`/`catch`, resumable `job`
