@@ -2,6 +2,19 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## 2.38.0 – the MCP bridge can read the fleet (2026-12-11)
+- New: the client mirrors what it knows about the fleet into `<game dir>/manhattan-fleet/` for the local MCP
+  bridge (`mcp/`): `status.json` (the job queue and every bot, every 15 s) and `failures/<job>.json` (each failure
+  record the server sends, as JSON). The fleet server runs elsewhere, so the client is the MCP's way in.
+- New: the MCP can ask the client for a job's failure record by dropping a request file into
+  `manhattan-fleet/requests/`; the client answers within 2 s. Only read requests exist (status, failures,
+  failures_all), and failure records still need Editor rights.
+- MCP bridge 1.1.0: new tools `fleet_status`, `request_failure_record`, `list_failure_records`, `failure_summary`,
+  `get_chunk_history` and `search_events`. `failure_summary` groups a job's failures by signature (category and
+  reason with positions, numbers and bot names taken out); the B2 Los2 record of 780 KB becomes about 18 KB. It
+  also reads the Markdown records saved by "Copy report", so older records work too.
+- Not tested in game yet.
+
 ## 2.37.0 – finished trenches stay dug: fills over them are dug out again, no bridges over other bots' chunks (2026-12-12)
 From U1 East Airport (job_206) and dig B22 (job_210): finished trenches had dirt mounds overgrown with grass where
 river water had flowed in, and thin dirt bridges and pillars over them, while the failure records showed those chunks
