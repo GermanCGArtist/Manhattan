@@ -20,13 +20,28 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
+      - uses: actions/checkout@v4
+        with:
+          repository: GermanCGArtist/Liskov
+          ref: fbf3a1ee021e95be0d754f7d7692735e28b7821d
+          path: tmp/liskov
+          persist-credentials: false
+      - name: Build pinned Liskov into Maven Local
+        working-directory: tmp/liskov
+        shell: bash
+        run: bash gradlew publishToMavenLocal --stacktrace
       - name: Build and check
         shell: bash
         run: ./gradlew build --stacktrace
       - uses: actions/upload-artifact@v4
         if: matrix.os == 'ubuntu-latest'
         with:
-          name: manhattan-jar
-          path: |
-            build/libs/manhattan-3*.jar
-            fleet-server/build/libs/manhattan-fleet-server-*.jar
+          name: manhattan-client
+          path: build/libs/manhattan-3.0.0.jar
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: matrix.os == 'ubuntu-latest'
+        with:
+          name: manhattan-fleet-server
+          path: fleet-server/build/libs/manhattan-fleet-server-1.0.0.jar
+          if-no-files-found: error
