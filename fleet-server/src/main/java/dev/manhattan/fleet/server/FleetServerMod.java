@@ -127,6 +127,7 @@ public final class FleetServerMod implements ModInitializer {
                 locks = java.nio.file.Files.notExists(lockFile) ? Protection.empty()
                         : GSON.fromJson(java.nio.file.Files.readString(lockFile),Protection.class);
             } catch (Exception ex) { LOG.error("Fleet disabled: cannot read phase locks",ex); }
+            if (locks != null) manager.setProtection(locks);
             store = new FleetStore(statePath);
             FleetStore.LoadResult res = store.load();
             if (res.ok()) {
@@ -283,6 +284,8 @@ public final class FleetServerMod implements ModInitializer {
                     var next = locks.update(body.get("revision").getAsLong(),zone,body.get("lock").getAsBoolean());
                     Protection.write(lockFile,GSON.toJson(next));
                     locks = next;
+                    for (String worker : manager.setProtection(next))
+                        sendWorkerStop(server,worker,"","Work area locked by "+name);
                     waiting.addAll(acceptedPeers);
                     broadcastLocks(server);
                 } catch (Exception ex) { sendError(player,"Lock edit failed: "+ex.getMessage()); }

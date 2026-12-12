@@ -94,6 +94,7 @@ final class JavaScriptJobs {
                 ProjectTask t = new ProjectTask("build_"+index,"Build "+placement,kind);
                 t.placement = placement;
                 t.waitForPrevious = true;
+                for (ProjectTask prior : p.tasks) t.requiresDone.add(prior.id);
                 p.tasks.add(t);
                 continue;
             }
@@ -121,7 +122,7 @@ final class JavaScriptJobs {
                 for (var id : op.getAsJsonArray("blocks")) blocks.add(id.getAsString());
                 if (blocks.isEmpty()) throw new IllegalArgumentException("Missing mining targets");
             } else if (op.has("blocks")) throw new IllegalArgumentException("Use mine() for selective mining");
-            PhaseEditor.append(p,kind,kind+" "+area,phases,blocks);
+            PhaseTasks.append(p,kind,kind+" "+area,phases,blocks);
         }
         if (p.tasks.isEmpty()) throw new IllegalArgumentException("Empty job");
         return p;

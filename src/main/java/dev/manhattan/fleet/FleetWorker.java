@@ -166,7 +166,11 @@ public final class FleetWorker {
         }
         if (!matched) return;
         for (ProjectTask t : p.tasks) {
-            if (t != null) t.enabled = leasedTaskId.equals(t.id);
+            if (t != null) {
+                t.enabled = leasedTaskId.equals(t.id);
+                // The server validated cross-worker prerequisites against the shared ledger.
+                if (t.enabled) t.requiresDone = new java.util.ArrayList<>();
+            }
         }
     }
 

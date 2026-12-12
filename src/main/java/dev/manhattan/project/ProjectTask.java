@@ -44,6 +44,8 @@ public final class ProjectTask {
 
     public String id;
     public String label;
+    public String operationId;
+    public List<String> requiresDone = new ArrayList<>();
     public boolean enabled = true;
     public Kind kind = Kind.CLEAR_AREA;
 
@@ -97,6 +99,7 @@ public final class ProjectTask {
         if (schemMode == null || schemMode.isBlank()) schemMode = "add";
         if (schemMissing == null || schemMissing.isBlank()) schemMissing = "skip";
         if (mineBlocks == null) mineBlocks = new ArrayList<>();
+        if (requiresDone == null) requiresDone = new ArrayList<>();
         if (params == null) params = new LinkedHashMap<>();
         if (overrides == null) overrides = new ScopedOverrides();
         overrides.ensureInitialized();

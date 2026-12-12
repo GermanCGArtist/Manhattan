@@ -35,6 +35,16 @@ public final class PhaseLocks {
             error = null;
         } catch (Exception ex) { error = "Cannot read locks. Work blocked: "+ex.getMessage(); }
     }
+    public static boolean overlaps(List<int[]> boxes) {
+        if (local == null || remote == null) return true;
+        for (var snapshot : List.of(local,remote)) for (var zone : snapshot.zones()) {
+            if (!zone.dimension().equals(dimension)) continue;
+            for (var protectedBox : zone.footprint()) for (int[] raw : boxes)
+                if (protectedBox.overlapsXZ(Work.Box.of(raw))) return true;
+        }
+        return false;
+    }
+
     public static boolean locked(BlockPos pos) {
         var mc = Minecraft.getInstance();
         if (mc == null || mc.level == null) return false;
@@ -46,10 +56,23 @@ public final class PhaseLocks {
                 || grant.leaseExpiresAtMs <= System.currentTimeMillis())) return true;
         return local.locked(dimension,pos.getX(),pos.getZ()) || remote.locked(dimension,pos.getX(),pos.getZ());
     }
+    private static void stopAffected() {
+        var runtime = GameProjectRuntime.instance();
+        var project = runtime.runningProject();
+        if (project == null || !runtime.running()) return;
+        String id = runtime.telemetry().taskId();
+        for (var task : project.tasks) if (task.id.equals(id) && task.areaName != null) {
+            var boxes = project.places.areas.get(task.areaName);
+            if (boxes != null && overlaps(boxes)) runtime.stopQueue("Phase locked: "+task.displayLabel());
+            break;
+        }
+    }
+
     public static void reset() { remote = Protection.empty(); pending = false; }
     public static void receive(Protection next, boolean waiting) {
         remote = Objects.requireNonNull(next);
         pending = waiting;
+        if (!next.zones().isEmpty()) stopAffected();
         var mc = Minecraft.getInstance();
         if (mc != null && mc.gameMode != null && mc.gameMode.isDestroying() && !next.zones().isEmpty())
             mc.gameMode.stopDestroyBlock();
@@ -90,6 +113,7 @@ public final class PhaseLocks {
                 var next = local.update(local.revision(),zone,lock);
                 Protection.write(file,JSON.toJson(next));
                 local = next;
+                if (lock) stopAffected();
                 if (lock && Minecraft.getInstance().gameMode != null)
                     Minecraft.getInstance().gameMode.stopDestroyBlock();
             }

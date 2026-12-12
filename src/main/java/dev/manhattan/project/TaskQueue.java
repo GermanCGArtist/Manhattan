@@ -197,8 +197,14 @@ public final class TaskQueue {
      * or {@link TaskLedger.State#RUNNING} for crash-resume), or {@code null} if no runnable tasks remain.
      */
     public ProjectTask nextRunnableTask() {
+        return nextRunnableTask(t -> true);
+    }
+
+    public ProjectTask nextRunnableTask(java.util.function.Predicate<ProjectTask> eligible) {
         for (ProjectTask task : project.tasks) {
-            if (task == null || !task.enabled) continue;
+            if (task == null || !task.enabled || !eligible.test(task)) continue;
+            if (task.requiresDone != null && task.requiresDone.stream().anyMatch(id ->
+                    stateOf(id) != TaskLedger.State.DONE)) continue;
             TaskLedger.State st = stateOf(task.id);
             if (st == TaskLedger.State.PENDING || st == TaskLedger.State.RUNNING) {
                 return task;

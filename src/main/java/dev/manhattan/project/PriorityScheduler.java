@@ -75,6 +75,8 @@ public final class PriorityScheduler {
 
     /** Environment seam connecting the pure-Java scheduler to Minecraft or a headless test harness. */
     public interface Env {
+        default boolean phaseAvailable(Project project, ProjectTask task) { return true; }
+
         boolean isRecovering();
 
         boolean isEmergencyNeeded();
@@ -414,7 +416,7 @@ public final class PriorityScheduler {
 
         // P4: Project work (only start when stack is empty)
         if (stack.isEmpty()) {
-            ProjectTask next = queue.nextRunnableTask();
+            ProjectTask next = queue.nextRunnableTask(t -> env.phaseAvailable(project,t));
             if (next == null) {
                 finishQueue();
                 return;
@@ -508,6 +510,10 @@ public final class PriorityScheduler {
         TaskQueue.TaskLedger.EntryView prev = queue.ledger().get(task.id);
         int tries = (prev != null ? prev.tries() : 0) + 1;
 
+        if (remaining > task.partialThreshold && task.operationId != null) {
+            handleTaskError(task, remaining + " targets left in phase", remaining);
+            return;
+        }
         if (remaining > task.partialThreshold) {
             handlePartialCompletion(task, tries, remaining);
             return;
@@ -539,7 +545,8 @@ public final class PriorityScheduler {
                 }
             }
             case SKIP -> {
-                queue.ledger().set(task.id, TaskQueue.TaskLedger.State.DEFERRED, tries, remaining, "skipped: " + err);
+                queue.ledger().set(task.id, task.operationId == null ? TaskQueue.TaskLedger.State.DEFERRED
+                          : TaskQueue.TaskLedger.State.FAILED, tries, remaining, "skipped: " + err);
                 env.onLog("Task error on " + task.displayLabel() + " (SKIP): " + err);
             }
             case PAUSE -> {
@@ -592,7 +599,8 @@ public final class PriorityScheduler {
     private void finishQueue() {
         boolean anyFailed = false;
         for (ProjectTask t : project.tasks) {
-            if (t != null && t.enabled && queue.stateOf(t.id) == TaskQueue.TaskLedger.State.FAILED) {
+            if (t != null && t.enabled && (queue.stateOf(t.id) == TaskQueue.TaskLedger.State.FAILED
+                    || (t.operationId != null && queue.stateOf(t.id) != TaskQueue.TaskLedger.State.DONE))) {
                 anyFailed = true;
                 break;
             }

@@ -60,7 +60,25 @@ public class ProjectQueueTest {
         }
     }
 
+    private static void testPhases() {
+        var p = new Project("p","phases","world");
+        var area = new dev.manhattan.jobs.Work.Box(0,0,0,63,100,15);
+        var dig = dev.manhattan.jobs.Work.plan(List.of(area),List.of(),2,1);
+        var next = dev.manhattan.jobs.Work.plan(List.of(area),List.of(),1,1);
+        PhaseTasks.append(p,ProjectTask.Kind.CLEAR_AREA,"Dig",dig,List.of());
+        PhaseTasks.append(p,ProjectTask.Kind.DRAIN,"Follow",next,List.of());
+        var ledger = new TaskQueue.InMemoryTaskLedger();
+        var queue = new TaskQueue(p,ledger);
+        ledger.set(p.tasks.get(0).id,TaskQueue.TaskLedger.State.FAILED,1,1,"blocked");
+        ledger.set(p.tasks.get(1).id,TaskQueue.TaskLedger.State.DONE,1,0,null);
+        if (queue.nextRunnableTask()!=p.tasks.get(4)) throw new AssertionError("Wrong overlap dependency");
+        if (queue.nextRunnableTask(t->t!=p.tasks.get(4))!=p.tasks.get(5)) throw new AssertionError("Locked phase ran");
+        ledger.set(p.tasks.get(0).id,TaskQueue.TaskLedger.State.DONE,2,0,null);
+        if (queue.nextRunnableTask()!=p.tasks.get(2)) throw new AssertionError("Recovered phase remained blocked");
+    }
+
     public static void main(String[] args) throws Exception {
+        testPhases();
         testScopedOverrides();
         testProjectTaskForAreaRole();
         testProjectStoreRoundTrip();

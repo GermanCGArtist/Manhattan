@@ -51,7 +51,28 @@ public final class FleetManager {
 
     private static final int DEFAULT_CHUNK_SIZE = 16;
 
-    private record TaskMeta(String id, String kind, Boolean waitForPrevious) {}
+    private record TaskMeta(String id, String kind, Boolean waitForPrevious, List<String> requiresDone,
+                            List<dev.manhattan.jobs.Work.Box> footprint) {}
+    private dev.manhattan.jobs.Protection protection = dev.manhattan.jobs.Protection.empty();
+    List<String> setProtection(dev.manhattan.jobs.Protection next) {
+        protection = next;
+        List<String> revoked = new ArrayList<>();
+        for (BotRecord bot : bots.values()) {
+            if (bot.activeJobId == null || bot.activeChunkKey == null) continue;
+            var job = jobs.get(bot.activeJobId);
+            if (job == null) continue;
+            var task = projectMetaFor(job).tasks().get(taskIdOf(bot.activeChunkKey));
+            if (locked(job,task)) revoked.add(bot.uuid);
+        }
+        for (String id : revoked) stopWorker(id,false);
+        return revoked;
+    }
+
+    private boolean locked(FleetJob job, TaskMeta task) {
+        if (task == null) return false;
+        return protection.zones().stream().anyMatch(zone -> zone.dimension().equals(job.dimension)
+                && zone.footprint().stream().anyMatch(a -> task.footprint().stream().anyMatch(a::overlapsXZ)));
+    }
 
     private record ProjectMeta(int chunkSize, Map<String, TaskMeta> tasks) {}
 
@@ -2071,7 +2092,16 @@ public final class FleetManager {
     private ChunkEntry pickChunkForBot(BotRecord bot, FleetJob job, long nowMs, boolean anyDistance) {
         ProjectMeta meta = projectMetaFor(job);
         List<EligibleTask> eligible = eligibleTasks(job, meta);
+        Set<String> complete = new HashSet<>(), incomplete = new HashSet<>();
+        for (var c : job.chunks.values()) {
+            String id = taskIdOf(c.chunkKey);
+            if (c.state == ChunkState.DONE) complete.add(id);
+            else incomplete.add(id);
+        }
+        complete.removeAll(incomplete);
         for (EligibleTask task : eligible) {
+            var def = meta.tasks().get(task.taskId());
+            if (def != null && (!complete.containsAll(def.requiresDone()) || locked(job,def))) continue;
             ChunkEntry picked = pickChunkInTask(bot, job, task, meta.chunkSize(), nowMs, anyDistance);
             if (picked != null) return picked;
         }
@@ -2158,7 +2188,24 @@ public final class FleetManager {
                     if (obj.has("waitForPrevious") && !obj.get("waitForPrevious").isJsonNull()) {
                         waitPrev = obj.get("waitForPrevious").getAsBoolean();
                     }
-                    parsed.put(id, new TaskMeta(id, kind, waitPrev));
+                    List<String> requires = new ArrayList<>();
+                    if (obj.has("requiresDone") && obj.get("requiresDone").isJsonArray())
+                        for (var dep : obj.getAsJsonArray("requiresDone")) requires.add(dep.getAsString());
+                    var footprint = new ArrayList<dev.manhattan.jobs.Work.Box>();
+                    if (obj.has("areaName") && obj.get("areaName").isJsonPrimitive()
+                            && root.has("places") && root.get("places").isJsonObject()) {
+                        var places = root.getAsJsonObject("places");
+                        String area = obj.get("areaName").getAsString();
+                        if (places.has("areas") && places.get("areas").isJsonObject()) {
+                            var boxes = places.getAsJsonObject("areas").get(area);
+                            if (boxes != null && boxes.isJsonArray()) for (var raw : boxes.getAsJsonArray()) {
+                                int[] box = new int[6];
+                                for (int k=0;k<6;k++) box[k] = raw.getAsJsonArray().get(k).getAsInt();
+                                footprint.add(dev.manhattan.jobs.Work.Box.of(box));
+                            }
+                        }
+                    }
+                    parsed.put(id, new TaskMeta(id, kind, waitPrev, requires,footprint));
                 }
             }
         } catch (Exception e) {

@@ -265,6 +265,12 @@ public final class GameProjectRuntime implements PriorityScheduler.Env {
         return true;
     }
 
+    @Override public boolean phaseAvailable(Project project, ProjectTask task) {
+        if (task.operationId == null) return true;
+        var boxes = project.places.areas.get(task.areaName);
+        return boxes != null && !boxes.isEmpty() && !dev.manhattan.PhaseLocks.overlaps(boxes);
+    }
+
     public Project activeProject() {
         ensureLoaded();
         return activeProject;
