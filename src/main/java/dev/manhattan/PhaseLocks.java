@@ -1,0 +1,99 @@
+package dev.manhattan;
+
+import com.google.gson.Gson;
+import dev.manhattan.fleet.FleetClient;
+import dev.manhattan.jobs.Protection;
+import dev.manhattan.jobs.Work;
+import dev.manhattan.project.GameProjectRuntime;
+import net.minecraft.client.Minecraft;
+import net.minecraft.core.BlockPos;
+import java.nio.file.*;
+import java.util.*;
+
+/** Main-thread cache. Unreadable protection data must block automated edits. */
+public final class PhaseLocks {
+    private static final Gson JSON = new Gson();
+    private static volatile Protection local = Protection.empty(), remote = Protection.empty();
+    private static Object level;
+    private static Path file;
+    private static String dimension = "";
+    private static boolean pending;
+    private static String error;
+    private PhaseLocks() {}
+
+    public static void tick(Minecraft mc) {
+        if (level == mc.level) return;
+        level = mc.level;
+        local = null;
+        if (level == null) return;
+        dimension = mc.level.dimension().identifier().toString();
+        String key = UUID.nameUUIDFromBytes(GameProjectRuntime.world().getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+        file = mc.gameDirectory.toPath().resolve("manhattan-locks").resolve(key+".json");
+        try {
+            local = Files.notExists(file) ? Protection.empty() :
+                    Objects.requireNonNull(JSON.fromJson(Files.readString(file),Protection.class));
+            error = null;
+        } catch (Exception ex) { error = "Cannot read locks. Work blocked: "+ex.getMessage(); }
+    }
+    public static boolean locked(BlockPos pos) {
+        var mc = Minecraft.getInstance();
+        if (mc == null || mc.level == null) return false;
+        if (mc.level != level || local == null || remote == null) return true;
+        var fleet = FleetClient.instance();
+        var grant = fleet.activeGrant();
+        if (dev.manhattan.fleet.FleetWorker.instance().state() == dev.manhattan.fleet.FleetWorker.State.WORKING
+                && (!fleet.isWorkerActive() || grant == null || grant.idle || grant.leaseEpoch <= 0
+                || grant.leaseExpiresAtMs <= System.currentTimeMillis())) return true;
+        return local.locked(dimension,pos.getX(),pos.getZ()) || remote.locked(dimension,pos.getX(),pos.getZ());
+    }
+    public static void reset() { remote = Protection.empty(); pending = false; }
+    public static void receive(Protection next, boolean waiting) {
+        remote = Objects.requireNonNull(next);
+        pending = waiting;
+        var mc = Minecraft.getInstance();
+        if (mc != null && mc.gameMode != null && mc.gameMode.isDestroying() && !next.zones().isEmpty())
+            mc.gameMode.stopDestroyBlock();
+    }
+    static void controls(dev.manhattan.project.Project project) {
+        if (error != null) imgui.ImGui.textWrapped(error);
+        if (local == null || remote == null || file == null) return;
+        FleetClient fleet = FleetClient.instance();
+        boolean online = fleet.isConnected();
+        if (pending) imgui.ImGui.textWrapped("Protection update pending worker confirmation.");
+        if (online && !fleet.isEditorAllowed()) imgui.ImGui.textWrapped("Fleet editor permission required to change locks.");
+        if (!imgui.ImGui.collapsingHeader("Phase locks / full height")) return;
+        var current = online ? remote : local;
+        for (var zone : current.zones()) {
+            if (!zone.dimension().equals(dimension)) continue;
+            if (imgui.ImGui.button("Unlock##"+zone.id())) change(zone,false,online);
+            imgui.ImGui.sameLine();
+            var first = zone.footprint().getFirst();
+            imgui.ImGui.text("Locked at "+first.x()+", "+first.z()+" ("+zone.footprint().size()+" boxes)");
+        }
+        for (var task : project.tasks) {
+            if (task == null || task.id == null || !task.id.startsWith("phase_")) continue;
+            var boxes = project.places.areas.get(task.areaName);
+            if (boxes == null || boxes.isEmpty()) continue;
+            if (current.zones().stream().anyMatch(z -> z.id().equals(task.id) && z.dimension().equals(dimension))) continue;
+            if (imgui.ImGui.button("Lock##"+task.id)) change(new Protection.Zone(task.id,dimension,
+                    boxes.stream().map(Work.Box::of).toList()),true,online);
+            imgui.ImGui.sameLine();
+            imgui.ImGui.text(task.label);
+        }
+    }
+    private static void change(Protection.Zone zone, boolean lock, boolean online) {
+        try {
+            if (online) {
+                if (!pending && FleetClient.instance().isEditorAllowed())
+                    FleetClient.instance().editLock(remote.revision(),zone,lock);
+            } else {
+                var next = local.update(local.revision(),zone,lock);
+                Protection.write(file,JSON.toJson(next));
+                local = next;
+                if (lock && Minecraft.getInstance().gameMode != null)
+                    Minecraft.getInstance().gameMode.stopDestroyBlock();
+            }
+            error = null;
+        } catch (Exception ex) { error = ex.getMessage(); }
+    }
+}

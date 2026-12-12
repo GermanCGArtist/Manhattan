@@ -1561,6 +1561,7 @@ public final class ClearProcess {
                     return;
                 }
                 if (!aim(p, torchAim)) return;
+                if (!mayMine(torchWall.relative(torchFace))) return;
                 mc.gameMode.useItemOn(p, InteractionHand.MAIN_HAND, new BlockHitResult(torchAim, torchFace, torchWall, false));
                 p.swing(InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT, false);
                 torchClicks++;

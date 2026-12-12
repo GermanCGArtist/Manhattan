@@ -600,6 +600,7 @@ public class QueueMod implements ClientModInitializer {
     }
 
     private void tick(Minecraft mc) {
+        PhaseLocks.tick(mc);
         Util.flush();
         HarlemWindow.get().tick(mc);
         dev.manhattan.headless.HeadlessContainers.tick(mc);

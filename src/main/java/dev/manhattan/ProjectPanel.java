@@ -98,6 +98,7 @@ final class ProjectPanel {
             return;
         }
         active.ensureInitialized();
+        PhaseLocks.controls(active);
 
         ImGui.separator();
         if (ImGui.beginTabBar("##ProjectPanelTabs")) {

@@ -29,6 +29,14 @@ public final class WorkTest {
         }
         check(volume == 50*21*19-12);
         check(Work.plan(List.of(hole),List.of(),1,1).getFirst().overlaps(plan.get(2)));
+        var zone = new Protection.Zone("phase","end",List.of(hole));
+        var locks = Protection.empty().update(0,zone,true);
+        check(locks.locked("end",0,0) && !locks.locked("overworld",0,0));
+        check(!locks.update(1,zone,false).locked("end",0,0));
+        try {
+            locks.update(0,zone,false);
+            throw new AssertionError("A stale unlock was accepted");
+        } catch (IllegalStateException expected) {}
         UUID id = UUID.randomUUID();
         Assignment a = new Assignment(w,id,3,100,Set.of(Action.BREAK),List.of(area),List.of(hole));
         check(a.permits(w,id,3,99,Action.BREAK,0,-8,0,List.of()));

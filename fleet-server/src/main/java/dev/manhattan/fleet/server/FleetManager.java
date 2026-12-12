@@ -436,6 +436,14 @@ public final class FleetManager {
      * Heartbeat including optional Flashback recording state. Returns why the bot must stop when it names a chunk it
      * no longer holds (see {@link #lostLeaseReason}), else null.
      */
+    long confirmedExpiry(String uuid, String jobId, String key, long epoch) {
+        if (jobId == null || key == null || epoch <= 0) return 0;
+        var job = jobs.get(jobId);
+        var chunk = job == null ? null : job.chunks.get(key);
+        return chunk != null && chunk.state == ChunkState.CLAIMED && uuid.equals(chunk.ownerUuid)
+                && epoch == chunk.leaseEpoch ? chunk.leaseExpiresAtMs : 0;
+    }
+
     public String updateHeartbeat(String uuid, String dimension, int x, int y, int z,
                                 double health, int food, int freeSlots, boolean inDanger,
                                 String activeJobId, String activeChunkKey, String phase,

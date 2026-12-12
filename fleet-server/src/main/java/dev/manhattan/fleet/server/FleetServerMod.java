@@ -28,6 +28,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.storage.LevelResource;
+import dev.manhattan.jobs.Protection;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -60,6 +61,18 @@ public final class FleetServerMod implements ModInitializer {
     private boolean snapshotDirty;
     private int ticksSinceSnapshot;
     /** botUuid -> [window start ms, intents in window] for the path-intent rate limit. */
+    private Path lockFile;
+    private Protection locks;
+    private final java.util.Set<String> waiting = new java.util.HashSet<>();
+
+    private void broadcastLocks(MinecraftServer server) {
+        JsonObject snapshot = new JsonObject();
+        snapshot.add("locks", GSON.toJsonTree(locks));
+        snapshot.addProperty("pending",!waiting.isEmpty());
+        for (ServerPlayer peer : server.getPlayerList().getPlayers())
+            if (acceptedPeers.contains(peer.getUUID().toString())) send(peer,"phase_sync",snapshot);
+    }
+
     private final java.util.Set<String> acceptedPeers = new java.util.HashSet<>();
     private final Map<String, long[]> intentRate = new HashMap<>();
     private final FleetWire.PacketReassembler packetReassembler = new FleetWire.PacketReassembler();
@@ -106,6 +119,14 @@ public final class FleetServerMod implements ModInitializer {
 
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
             Path statePath = server.getWorldPath(LevelResource.ROOT).resolve("data").resolve("manhattan-fleet.json");
+            acceptedPeers.clear();
+            waiting.clear();
+            lockFile = statePath.resolveSibling("manhattan-phase-locks.json");
+            locks = null;
+            try {
+                locks = java.nio.file.Files.notExists(lockFile) ? Protection.empty()
+                        : GSON.fromJson(java.nio.file.Files.readString(lockFile),Protection.class);
+            } catch (Exception ex) { LOG.error("Fleet disabled: cannot read phase locks",ex); }
             store = new FleetStore(statePath);
             FleetStore.LoadResult res = store.load();
             if (res.ok()) {
@@ -133,6 +154,7 @@ public final class FleetServerMod implements ModInitializer {
             ServerPlayer player = handler.getPlayer();
             String uuid = player.getUUID().toString();
             acceptedPeers.remove(uuid);
+            if (waiting.remove(uuid) && waiting.isEmpty()) broadcastLocks(server);
             intentRate.remove(uuid);
             packetReassembler.clearSender(uuid);
             WestsideState.clear(player.getUUID());
@@ -250,7 +272,27 @@ public final class FleetServerMod implements ModInitializer {
                 }
             }
 
+            case "phase_edit" -> {
+                if (!isEditorAllowed(player) || !waiting.isEmpty()) {
+                    sendError(player,"Editor permission and completed lock synchronization required.");
+                    return;
+                }
+                try {
+                    var zone = GSON.fromJson(body.get("zone"),Protection.Zone.class);
+                    if (!zone.dimension().equals(dim)) throw new IllegalArgumentException("Wrong dimension");
+                    var next = locks.update(body.get("revision").getAsLong(),zone,body.get("lock").getAsBoolean());
+                    Protection.write(lockFile,GSON.toJson(next));
+                    locks = next;
+                    waiting.addAll(acceptedPeers);
+                    broadcastLocks(server);
+                } catch (Exception ex) { sendError(player,"Lock edit failed: "+ex.getMessage()); }
+            }
+            case "phase_ack" -> {
+                if (body.has("revision") && body.get("revision").getAsLong()==locks.revision()
+                        && waiting.remove(uuid) && waiting.isEmpty()) broadcastLocks(server);
+            }
             case FleetWire.HELLO -> {
+                if (locks == null) { sendError(player,"Fleet protection data unavailable."); return; }
                 ClientMode mode = parseEnum(ClientMode.class, getStr(body, "mode", "LOCAL"), ClientMode.LOCAL);
                 List<String> tags = body.has("tags") ? GSON.fromJson(body.get("tags"), STRING_LIST) : List.of();
                 int[] localBed = body.has("localBed") && !body.get("localBed").isJsonNull()
@@ -274,6 +316,8 @@ public final class FleetServerMod implements ModInitializer {
                         hasFlashback, flashbackVersion, recordingJobId, recordingSlotId, recordingElapsedSec);
 
                 JsonObject welcome = new JsonObject();
+                welcome.add("locks",GSON.toJsonTree(locks));
+                welcome.addProperty("pending",!waiting.isEmpty());
                 welcome.addProperty("protocolVersion", FleetWire.PROTOCOL_VERSION);
                 welcome.addProperty("schema", FleetWire.SCHEMA);
                 welcome.addProperty("release", FleetWire.RELEASE);
@@ -500,6 +544,15 @@ public final class FleetServerMod implements ModInitializer {
                     LOG.info("[Fleet] {}: {}", name, lostLease);
                     sendWorkerStop(server, uuid, activeJobId, lostLease);
                     snapshotDirty = true;
+                }
+                long expiry = manager.confirmedExpiry(uuid,activeJobId,activeChunkKey,epoch);
+                if (expiry > 0 && lostLease == null) {
+                    var renewal = new JsonObject();
+                    renewal.addProperty("job",activeJobId);
+                    renewal.addProperty("key",activeChunkKey);
+                    renewal.addProperty("epoch",epoch);
+                    renewal.addProperty("expires",expiry);
+                    send(player,"lease_renewal",renewal);
                 }
                 if (body.has("step")) manager.setBotStep(uuid, getStr(body, "step", ""));
             }

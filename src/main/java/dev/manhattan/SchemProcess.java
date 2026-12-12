@@ -742,7 +742,7 @@ public final class SchemProcess {
             } else {
                 mtAim(p, Vec3.atCenterOf(mtBreakPos));
                 ClearProcess.equipFor(mc, p, bs);
-                mc.gameMode.continueDestroyBlock(mtBreakPos, Direction.UP);
+                if (!PhaseLocks.locked(mtBreakPos)) mc.gameMode.continueDestroyBlock(mtBreakPos, Direction.UP);
                 p.swing(InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT, false);
                 return;
             }
@@ -824,7 +824,7 @@ public final class SchemProcess {
                 mtBreakTicks = 0;
                 mtAim(p, Vec3.atCenterOf(mtCur));
                 ClearProcess.equipFor(mc, p, now);
-                mc.gameMode.startDestroyBlock(mtCur, Direction.UP);
+                if (!PhaseLocks.locked(mtCur)) mc.gameMode.startDestroyBlock(mtCur, Direction.UP);
                 p.swing(InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT, false);
                 return;
             }
@@ -937,6 +937,7 @@ public final class SchemProcess {
                     p.setShiftKeyDown(true);
                     return; // let shift=true sync to server before useItemOn
                 }
+                if (PhaseLocks.locked(hit.getBlockPos().relative(hit.getDirection())) || PhaseLocks.locked(mtCur)) return;
                 mc.gameMode.useItemOn(p, InteractionHand.MAIN_HAND, hit);
                 p.swing(InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT, false);
                 if (sneak) {
@@ -1453,6 +1454,7 @@ public final class SchemProcess {
             mtMoving = false;
         }
         if (mtAim(p, hit.getLocation())) {
+            if (PhaseLocks.locked(pos) || PhaseLocks.locked(hit.getBlockPos().relative(hit.getDirection()))) return false;
             mc.gameMode.useItemOn(p, InteractionHand.MAIN_HAND, hit);
             p.swing(InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT, false);
             Block b = ((BlockItem) scaffoldItem).getBlock();

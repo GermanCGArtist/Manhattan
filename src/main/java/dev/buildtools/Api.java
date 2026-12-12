@@ -280,6 +280,7 @@ public final class Api {
 
     /** Inside a safe area (and safe areas are on). */
     public static boolean protectedAt(net.minecraft.core.BlockPos p) {
+        if (dev.manhattan.PhaseLocks.locked(p)) return true;
         if (!cfg.protect) return false;
         if (dev.midtown.api.EngineSelector.current().isProtectedAt(p)) return true;
         for (var z : cfg.zones) if (z.contains(p)) return true;

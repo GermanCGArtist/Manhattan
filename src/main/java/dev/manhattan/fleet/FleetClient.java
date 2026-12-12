@@ -272,7 +272,17 @@ public final class FleetClient {
         }
     }
 
+    public void editLock(long revision, dev.manhattan.jobs.Protection.Zone zone, boolean lock) {
+        if (!isEditorAllowed()) return;
+        JsonObject body = new JsonObject();
+        body.addProperty("revision",revision);
+        body.addProperty("lock",lock);
+        body.add("zone",FleetProtocol.GSON.toJsonTree(zone));
+        send("phase_edit",body);
+    }
+
     private void resetSession() {
+        dev.manhattan.PhaseLocks.reset();
         westsideShiftActive = false;
         dev.westside.recipe.Recipes.setServerRecipes(null);   // another server may have other recipes
         serverConnected = false;
@@ -1133,6 +1143,24 @@ public final class FleetClient {
                 }
             }
 
+            case "lease_renewal" -> {
+                var g = activeGrant;
+                if (serverConnected && g != null && !g.idle && g.jobId.equals(body.get("job").getAsString())
+                        && g.chunkKey.equals(body.get("key").getAsString())
+                        && g.leaseEpoch == body.get("epoch").getAsLong())
+                    g.leaseExpiresAtMs = Math.max(g.leaseExpiresAtMs,body.get("expires").getAsLong());
+            }
+            case "phase_sync" -> {
+                if (!serverConnected) return;
+                var snapshot = FleetProtocol.GSON.fromJson(body.get("locks"),dev.manhattan.jobs.Protection.class);
+                boolean pending = body.get("pending").getAsBoolean();
+                dev.manhattan.PhaseLocks.receive(snapshot,pending);
+                if (pending) {
+                    JsonObject ack = new JsonObject();
+                    ack.addProperty("revision",snapshot.revision());
+                    send("phase_ack",ack);
+                }
+            }
             case FleetWire.WELCOME -> {
                 String release = body.has("release") ? body.get("release").getAsString() : "unknown";
                 if (!FleetWire.matches(release, body.has("policy") ? body.get("policy").getAsString() : "",
@@ -1141,6 +1169,9 @@ public final class FleetClient {
                     setNotice("Client only. Fleet server " + release + ", required " + FleetWire.RELEASE, true);
                     return;
                 }
+                if (!body.has("locks")) { serverConnected = false; return; }
+                dev.manhattan.PhaseLocks.receive(FleetProtocol.GSON.fromJson(body.get("locks"),
+                        dev.manhattan.jobs.Protection.class),body.get("pending").getAsBoolean());
                 serverConnected = true;
                 editorAllowed = body.has("editorAllowed") && body.get("editorAllowed").getAsBoolean();
                 worldId = body.has("worldId") ? body.get("worldId").getAsString() : "";

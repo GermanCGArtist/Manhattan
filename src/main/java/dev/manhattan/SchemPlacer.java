@@ -685,6 +685,10 @@ final class SchemPlacer {
                 if (!aim(p, chosen.yaw(), chosen.pitch())) { turned = 0; return false; }
                 if (++turned < (sneak ? 3 : 2)) return false;   // let rotation + sneak packet reach server before clicking
                 turned = 0;
+                if (PhaseLocks.locked(chosen.against().relative(chosen.face())) || PhaseLocks.locked(chosen.against())) {
+                    setSneak(mc,p,false);
+                    return false;
+                }
                 mc.gameMode.useItemOn(p, InteractionHand.MAIN_HAND, new BlockHitResult(chosen.hit(), chosen.face(), chosen.against(), false));
                 p.swing(InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT, false);
                 setSneak(mc, p, false);
@@ -827,6 +831,7 @@ final class SchemPlacer {
         Vec3 at = hit.hit();
         if (!aim(p, BodyController.yawTo(at.x - eye.x, at.z - eye.z), BodyController.pitchTo(at.x - eye.x, at.y - eye.y, at.z - eye.z))) return;
         Block placedBlock = p.getMainHandItem().getItem() instanceof net.minecraft.world.item.BlockItem bi ? bi.getBlock() : null;
+        if (PhaseLocks.locked(s) || PhaseLocks.locked(hit.against().relative(hit.face()))) return;
         mc.gameMode.useItemOn(p, InteractionHand.MAIN_HAND, new BlockHitResult(at, hit.face(), hit.against(), false));
         p.swing(InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT, false);
         if (placedBlock != null) dev.buildtools.Api.addScaffold(s, placedBlock);   // collect_scaffold() finds it if we leave it
