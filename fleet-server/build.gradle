@@ -2,6 +2,7 @@ plugins {
     id 'net.fabricmc.fabric-loom' version "${loom_version}"
 }
 
+base { archivesName = 'manhattan-fleet-server' }
 version = project.mod_version
 group = project.maven_group
 
@@ -68,3 +69,6 @@ tasks.named('test') {
 tasks.named('check') {
     dependsOn 'fleetTest'
 }
+
+dependencies { implementation project(':common') }
+tasks.named('jar') { from project(':common').sourceSets.main.output }

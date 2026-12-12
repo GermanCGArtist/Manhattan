@@ -27,4 +27,6 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         with:
           name: manhattan-jar
-          path: build/libs/*.jar
+          path: |
+            build/libs/manhattan-3*.jar
+            fleet-server/build/libs/manhattan-fleet-server-*.jar

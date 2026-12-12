@@ -28,7 +28,7 @@ public final class FleetClientTest {
         testProtocolEnvelopeRoundTrip();
         testProjectBedPoolBackwardCompat();
         testChunkRunnerWithLeaseProvider();
-        testWireContractMatchesServer();
+
         testOutboxResendBackoffAckAndPersistence();
         testOutboxSurvivesCorruptFile();
         testWorkerScopesToLeasedTask();
@@ -146,27 +146,7 @@ public final class FleetClientTest {
         passed++;
     }
 
-    /** The wire contract must be byte-identical with manhattan-fleet-server's copy (when that checkout exists). */
-    private static void testWireContractMatchesServer() {
-        try {
-            java.nio.file.Path mine = java.nio.file.Path.of("src/main/java/dev/manhattan/fleet/wire/FleetWire.java");
-            java.nio.file.Path theirs = java.nio.file.Path.of(
-                    "../manhattan-fleet-server/src/main/java/dev/manhattan/fleet/wire/FleetWire.java");
-            assertTrue(java.nio.file.Files.exists(mine), "FleetWire.java exists");
-            if (java.nio.file.Files.exists(theirs)) {
-                String a = java.nio.file.Files.readString(mine).replace("\r\n", "\n");
-                String b = java.nio.file.Files.readString(theirs).replace("\r\n", "\n");
-                assertTrue(a.equals(b), "FleetWire.java differs between Manhattan and manhattan-fleet-server; copy it over");
-            } else {
-                System.out.println("  (no ../manhattan-fleet-server checkout: wire contract comparison skipped)");
-            }
-            assertTrue(FleetProtocol.PROTOCOL_VERSION == dev.manhattan.fleet.wire.FleetWire.PROTOCOL_VERSION,
-                    "client protocol version comes from the wire contract");
-        } catch (java.io.IOException e) {
-            throw new AssertionError(e);
-        }
-        passed++;
-    }
+
 
     private static java.nio.file.Path tmp(String prefix) {
         try {

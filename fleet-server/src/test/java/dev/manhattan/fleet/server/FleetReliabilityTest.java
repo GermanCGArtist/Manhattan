@@ -21,7 +21,7 @@ final class FleetReliabilityTest {
 
     static int runAll() throws Exception {
         passed = 0;
-        testWireContractMatchesClient();
+
         testStaleEpochRejectedAfterLeaseExpiry();
         testDuplicateReportIsIdempotent();
         testExpiredLeaseStillReportableWhenUntaken();
@@ -56,20 +56,7 @@ final class FleetReliabilityTest {
 
     // ------------------------------------------------------------------ contract
 
-    /** The wire contract must be byte-identical in both repositories (when the sibling checkout exists). */
-    private static void testWireContractMatchesClient() throws IOException {
-        Path mine = Path.of("src/main/java/dev/manhattan/fleet/wire/FleetWire.java");
-        Path theirs = Path.of("../Manhattan/src/main/java/dev/manhattan/fleet/wire/FleetWire.java");
-        check(Files.exists(mine), "FleetWire.java must exist");
-        if (Files.exists(theirs)) {
-            String a = Files.readString(mine, StandardCharsets.UTF_8).replace("\r\n", "\n");
-            String b = Files.readString(theirs, StandardCharsets.UTF_8).replace("\r\n", "\n");
-            check(a.equals(b), "FleetWire.java differs between manhattan-fleet-server and Manhattan; copy it over");
-        } else {
-            System.out.println("  (no ../Manhattan checkout: wire contract comparison skipped)");
-        }
-        passed++;
-    }
+
 
     // ------------------------------------------------------------------ epochs & reports
 
