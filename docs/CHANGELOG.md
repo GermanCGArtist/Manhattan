@@ -13,6 +13,16 @@ Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
   `get_chunk_history` and `search_events`. `failure_summary` groups a job's failures by signature (category and
   reason with positions, numbers and bot names taken out); the B2 Los2 record of 780 KB becomes about 18 KB. It
   also reads the Markdown records saved by "Copy report", so older records work too.
+
+## 2.37.1 – flowing water is stopped at its source, not filled cell by cell (2026-12-12)
+From a trench dug next to a spilling wall: `clear_area` put a junk block into every flowing water cell beside the
+blocks it mined, so a stream through the dig became a row of dirt blocks (and more junk used than needed).
+- Changed: a block next to flowing water or lava now follows the stream upstream (up falling columns, sideways to
+  cells that hold more) and seals the source cell that feeds it, the nearest one it can reach. The stream then runs
+  dry by itself and the blocks beside it are mined dry. A source out of reach: the current is blocked beside the
+  block, as before.
+- Changed: a stream no source feeds any more (it is running dry) is waited for at that stop, up to 10 s, instead of
+  being filled; the blocks it wet are mined once it is gone.
 - Not tested in game yet.
 
 ## 2.37.0 – finished trenches stay dug: fills over them are dug out again, no bridges over other bots' chunks (2026-12-12)

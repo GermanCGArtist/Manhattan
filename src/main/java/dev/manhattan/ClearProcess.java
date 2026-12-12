@@ -106,6 +106,11 @@ public final class ClearProcess {
     private final java.util.Map<BlockPos, BlockPos> plugGaveUp = new java.util.HashMap<>();   // refilled block -> the stand it was tried from      // in skipped only because no seal could be placed from that stop
     private BlockPos sealCell;
     private int sealsHere, sealStop = -1, sealed;
+    // a stream with no source left that runs dry by itself: the blocks it wets wait for it (per stop, a while)
+    private boolean draining;
+    private int drainWait, drainStop = -1;
+    private static final int DRAIN_WAIT_TICKS = 20 * 10;   // lava runs dry slowly (a level each 1.5 s)
+    private static final int UPSTREAM_MAX = 512;
 
     // tunnel mode (see TunnelPlan): dug from the way in, a slice at a time; the rest of the tunnel is off limits meanwhile
     private TunnelPlan tunnel;
@@ -1001,21 +1006,50 @@ public final class ClearProcess {
      * then left as before ("next to water or lava").
      */
     private boolean startSeal(LocalPlayer p, Level level) {
+        draining = false;
         if (wetInReach.isEmpty()) return false;
         Vec3 eye = p.getEyePosition();
         wetInReach.sort((a, b) -> b.getY() - a.getY());
+        if (drainStop != stop) { drainStop = stop; drainWait = 0; }
+        List<BlockPos> dryingWet = new ArrayList<>();
         for (BlockPos w : wetInReach) {
+            boolean onlyDraining = true, anyDraining = false;
             for (Direction d : Direction.values()) {
                 if (d == Direction.DOWN) continue;
                 BlockPos f = w.relative(d);
-                if (level.getBlockState(f).getFluidState().isEmpty() || sealFailed.contains(f)) continue;
-                if (dev.buildtools.Api.protectedAt(f) || !level.hasChunkAt(f)) continue;
-                if (!dev.buildtools.Api.canFillFrom(level, p, eye, f)) continue;
-                filler.start(f, dev.buildtools.Api.sealBlock(p));
-                sealCell = f;
+                var fs = level.getBlockState(f).getFluidState();
+                if (fs.isEmpty() || sealFailed.contains(f)) continue;
+                // flowing water or lava: the source that feeds it gets the block, not the current (one block dries
+                // the whole stream instead of a block per flowing cell). A stream no source feeds any more drains by
+                // itself: waited for. A source out of reach: the current is blocked here, as before.
+                BlockPos target = f;
+                if (!fs.isSource()) {
+                    List<BlockPos> sources = new ArrayList<>();
+                    boolean known = upstreamSources(level, f, sources);
+                    if (known && sources.isEmpty()) { anyDraining = true; continue; }
+                    sources.sort(java.util.Comparator.comparingDouble(s -> eye.distanceToSqr(Vec3.atCenterOf(s))));
+                    for (BlockPos s : sources) {
+                        if (sealFailed.contains(s) || dev.buildtools.Api.protectedAt(s) || !level.hasChunkAt(s)) continue;
+                        if (!dev.buildtools.Api.canFillFrom(level, p, eye, s)) continue;
+                        target = s;
+                        break;
+                    }
+                    if (SEAL_DEBUG) System.out.println("[seal] flow " + f.toShortString() + " sources=" + sources.size() + " known=" + known + " -> " + target.toShortString());
+                }
+                onlyDraining = false;
+                if (dev.buildtools.Api.protectedAt(target) || !level.hasChunkAt(target)) continue;
+                if (!dev.buildtools.Api.canFillFrom(level, p, eye, target)) continue;
+                filler.start(target, dev.buildtools.Api.sealBlock(p));
+                sealCell = target;
                 sealsHere++;
                 return true;
             }
+            if (onlyDraining && anyDraining) dryingWet.add(w);
+        }
+        // blocks wet only from a stream that is running dry: left alone a little while, mined once it is gone
+        if (!dryingWet.isEmpty() && drainWait < DRAIN_WAIT_TICKS) {
+            wetInReach.removeAll(dryingWet);
+            draining = true;
         }
         // the fluid hides behind the block (a wall of water or lava): mine the block, then plug the fluid through the
         // hole straight away, before more than a cell's worth flows in. Only when every fluid cell beside it can be
@@ -1093,6 +1127,41 @@ public final class ClearProcess {
     /** The eye is right beside the block (at most a block away sideways): the cleanup pass's stop for it. */
     private static boolean close(Vec3 eye, BlockPos w) {
         return Math.abs(eye.x - (w.getX() + 0.5)) <= 1.6 && Math.abs(eye.z - (w.getZ() + 0.5)) <= 1.6;
+    }
+
+    /**
+     * The source cells that feed the flowing fluid at {@code f}, followed upstream: up a falling column, sideways to a
+     * neighbour of the same fluid that holds more. False when the search ran out (too far, an unloaded chunk): the
+     * sources found are then not all of them, and an empty list does not mean the stream is running dry.
+     */
+    private static boolean upstreamSources(Level level, BlockPos f, List<BlockPos> out) {
+        var type = level.getFluidState(f).getType();
+        java.util.ArrayDeque<BlockPos> queue = new java.util.ArrayDeque<>();
+        Set<BlockPos> seen = new HashSet<>();
+        queue.add(f);
+        seen.add(f);
+        boolean complete = true;
+        while (!queue.isEmpty()) {
+            BlockPos c = queue.poll();
+            var cs = level.getFluidState(c);
+            if (cs.isSource()) { out.add(c); continue; }
+            boolean falling = cs.hasProperty(net.minecraft.world.level.material.FlowingFluid.FALLING)
+                    && cs.getValue(net.minecraft.world.level.material.FlowingFluid.FALLING);
+            for (Direction d : Direction.values()) {
+                if (d == Direction.DOWN || (falling && d != Direction.UP)) continue;   // a falling cell is fed from above
+                BlockPos n = c.relative(d);
+                if (seen.contains(n)) continue;
+                if (!level.hasChunkAt(n)) { complete = false; continue; }
+                var ns = level.getFluidState(n);
+                if (ns.isEmpty() || !ns.getType().isSame(type)) continue;
+                if (d != Direction.UP && !ns.isSource() && ns.getAmount() <= cs.getAmount()) continue;   // downstream or level
+                if (seen.size() >= UPSTREAM_MAX || Math.abs(n.getX() - f.getX()) > 16 || Math.abs(n.getZ() - f.getZ()) > 16
+                        || n.getY() - f.getY() > 48) { complete = false; continue; }
+                seen.add(n);
+                queue.add(n);
+            }
+        }
+        return complete;
     }
 
     /** A fluid cell that keeps feeding the dig: a source, or flowing fluid from outside the selection. */
@@ -1375,6 +1444,7 @@ public final class ClearProcess {
                 if (hit == null) {
                     if (startSeal(p, level)) { state = State.SEAL; stateTicks = 0; return; }
                     if (plugAfter != null) return;   // a wall block to mine and plug: next tick
+                    if (draining) { drainWait++; return; }   // a stream running dry: mined once it is gone
                     state = State.PICK; stateTicks = 0; item = null; return;
                 }
                 BodyController.INSTANCE.acquire(mc, MOTOR_OWNER);
