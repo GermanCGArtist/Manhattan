@@ -134,6 +134,6 @@ accepted and ignored.
 - `tests\ingame
 un.bat` – the in-game tests on the "Manhatten Testing" profile, driven through the test-only
   bridge mod in `src/ingame` (see [TESTING.md](TESTING.md)).
-- `install.bat` – into the "26.1.1 AFK" Modrinth profile; refuses while that profile runs. Older jars go to
+- `install.bat` – into the "Bestes_projekt_1.26.3" Modrinth profile; refuses while that profile runs. Older jars go to
   `mods-disabled`.
 - Compiler: Mojang marks `hasChunkAt` and `blocksMotion` deprecated (internal use); they are used on purpose.

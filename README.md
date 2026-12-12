@@ -78,7 +78,7 @@ build.bat
 install.bat
 ```
 
-`install.bat` copies the jar into the "26.1.1 AFK" Modrinth profile and moves older copies, Baritone and the old
+`install.bat` copies the jar into the "Bestes_projekt_1.26.3" Modrinth profile and moves older copies, Baritone and the old
 addon jars to `mods-disabled`. It refuses while that profile is running.
 
 In-game tests start the game on the "Manhatten Testing" profile, run scripts, check the world and close it:
