@@ -1257,8 +1257,24 @@ public final class ClearProcess {
             Vec3 to = shape.isEmpty() ? Vec3.atCenterOf(b) : shape.bounds().getCenter().add(b.getX(), b.getY(), b.getZ());
             BlockHitResult hit = level.clip(new ClipContext(eye, to, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, p));
             if (hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(b)) return hit;
+            // the line to the middle runs into something else (grass or a slab on the cell above a block at the
+            // feet): an open face of the block may still be in sight. B2 Los2, 2026-12-12: a row of stairs at the
+            // feet along a trench's edge was left "could not get at" in every chunk, the bot standing right beside it.
+            if (exposed(level, b)) {
+                hit = clipTo(p, level, b);
+                if (hit != null) return hit;
+            }
         }
         return null;
+    }
+
+    /** Has the block a face open to the air (a neighbour that is not a full block)? Buried blocks are skipped. */
+    private static boolean exposed(Level level, BlockPos b) {
+        for (Direction d : Direction.values()) {
+            BlockPos n = b.relative(d);
+            if (!net.minecraft.world.level.block.Block.isShapeFullBlock(level.getBlockState(n).getShape(level, n))) return true;
+        }
+        return false;
     }
 
     // ------------------------------------------------------------------ tools
