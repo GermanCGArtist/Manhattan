@@ -14,6 +14,15 @@ Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
   reason with positions, numbers and bot names taken out); the B2 Los2 record of 780 KB becomes about 18 KB. It
   also reads the Markdown records saved by "Copy report", so older records work too.
 
+## 2.37.4 – leftover blocks say why they were left (2026-12-12)
+From B2 Los2 (job_208): stairs at x 3168 / 3155, y 62 kept being left "it could not get at" with 0 blocks broken, and
+the log could not tell whether the bot ran 2.37.3 or why the stairs were passed over.
+- New: each `clear_area left:` line ends with `| ...`: whether the dig still wanted the block (and why not), how far
+  the bot ended from it and whether it was in sight (or what hid it), the best stand within reach (or a pillar spot, or
+  "no stand") and what lies on the line from that stand to it, and the six neighbours.
+- New: the `clear_area done, left=...` line ends with `v=<version>`, the Manhattan version the bot ran.
+- Not tested in game yet (log lines only).
+
 ## 2.37.3 – a block whose middle is out of sight is mined through an open face (2026-12-12)
 From B2 Los2 (job_208): in eleven Autobahn Trench chunks a row of `stone_brick_stairs` at the feet (x 3168 and 3155,
 y 62) was left "it could not get at" on every try, 0 blocks broken, with the bot standing right beside it.

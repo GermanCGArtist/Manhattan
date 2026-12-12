@@ -44,6 +44,9 @@ works only on that job, whatever its place in the queue, its range, tags or *max
 deaths, reconnects and server restarts. The pin ends when the job is finished, cancelled or cleared, or when you
 pick **Queue (top job first)** for the bot again. Pinned bots show as *(assigned)* on the job and **ASSIGNED** on
 the bot. A bot busy on another job finishes its chunk there first.
+While its job is running but has nothing to hand out (its last chunks wait for a retry, or are all in work), a pinned
+bot helps the queue and comes back after that chunk once its job has work again (fleet server 0.10.2+). A paused
+pinned job keeps its bots waiting.
 
 Before 0.3.0 assigning only moved the bot once: after its next death or reconnect it went back to its old job,
 which is why an assigned bot could look like it ignored the assignment.

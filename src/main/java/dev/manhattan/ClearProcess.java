@@ -1960,6 +1960,10 @@ public final class ClearProcess {
         EngineSelector.current().setSoftNoPlaceArea(CLEARED, new ArrayList<>(cleared));
     }
 
+    /** This jar's version, on the "done" line so a failure record shows which build the bot ran. */
+    private static final String VERSION = net.fabricmc.loader.api.FabricLoader.getInstance().getModContainer("manhattan")
+            .map(m -> m.getMetadata().getVersion().getFriendlyString()).orElse("?");
+
     private void finish(Level level) {
         rememberCleared(level);
         int left = 0, wet = 0, guarded = 0;
@@ -1979,7 +1983,8 @@ public final class ClearProcess {
                         else if (nextToFluid(level, pos)) wet++;
                         else if (left - wet - guarded <= 10) System.out.println("[Queue] clear_area left: " + pos.toShortString() + " "
                                 + net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(s.getBlock()).getPath()
-                                + (skipped.contains(pos) ? " skipped" : "") + (pos.getY() < feetY ? " below feet " + feetY : ""));
+                                + (skipped.contains(pos) ? " skipped" : "") + (pos.getY() < feetY ? " below feet " + feetY : "")
+                                + whyLeft(level, pos));
                         if (left > 200_000) break outer;
                     }
                 }
@@ -2002,7 +2007,59 @@ public final class ClearProcess {
                 + ", picking up " + pct(tPick, total) + ", planning " + pct(tOther, total) + "."
                 + (resumes > 0 ? " Paused " + resumes + " times for other things (eating, fights, bed, chests): "
                         + Estimate.duration(Math.max(0, secs * 20 - workTicks)) + " of it." : ""));
-        report("done, left=" + left + " wet=" + wet + " protected=" + guarded + " open=" + open);
+        report("done, left=" + left + " wet=" + wet + " protected=" + guarded + " open=" + open + " v=" + VERSION);
+    }
+
+    /**
+     * Why a block was left "it could not get at", for the game log: whether the dig still wanted it, how far the bot
+     * ended from it and what its eye saw, and the best stand within reach and what lies on the line from there to it.
+     * B2 Los2, 2026-12-12: rows of stairs beside the bot were left with 0 blocks broken and nothing in the log to say why.
+     */
+    private String whyLeft(Level level, BlockPos pos) {
+        StringBuilder r = new StringBuilder(" |");
+        try {
+            if (!wanted(level, pos)) {
+                r.append(" not wanted");
+                if (dev.midtown.plan.PeerTraffic.protectsBreakHere(Minecraft.getInstance(), pos)) r.append(" (a bot stands on it)");
+                else if (tunnel != null && tunnel.slice(pos.getX(), pos.getY(), pos.getZ()) == TunnelPlan.NONE) r.append(" (outside the tunnel)");
+                else if (shaft != null && Shaft.inFootprint(shaft, pos)) r.append(" (shaft)");
+            }
+            LocalPlayer p = Minecraft.getInstance().player;
+            if (p != null) {
+                Vec3 eye = p.getEyePosition();
+                double d = eye.distanceTo(Vec3.atCenterOf(pos));
+                r.append(String.format(java.util.Locale.ROOT, " bot %.1f away", d));
+                if (d <= reach(p)) r.append(clipTo(p, level, pos) != null ? " in sight" : " hidden by " + lineTo(level, p, eye, pos));
+            }
+            BlockPos stand = findStand(level, pos, 4.4 * 4.4);
+            if (stand == null) {
+                BlockPos pillar = pillarStand(level, pos, 4.4);
+                r.append(pillar == null ? " no stand" : " pillar " + pillar.toShortString());
+            } else {
+                r.append(" stand ").append(stand.toShortString());
+                if (p != null) r.append(" line ").append(lineTo(level, p, new Vec3(stand.getX() + 0.5, stand.getY() + 1.62, stand.getZ() + 0.5), pos));
+            }
+            r.append(" nbr ");
+            for (Direction dir : Direction.values()) {
+                BlockState n = level.getBlockState(pos.relative(dir));
+                r.append(dir.getName().charAt(0)).append('=').append(n.isAir() ? "air"
+                        : net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(n.getBlock()).getPath()).append(dir == Direction.EAST ? "" : ",");
+            }
+        } catch (RuntimeException e) {
+            r.append(" (").append(e.getClass().getSimpleName()).append(')');
+        }
+        return r.toString();
+    }
+
+    /** What the line from {@code eye} to the middle of {@code b}'s outline runs into: "clear", "nothing" or the block. */
+    private static String lineTo(Level level, LocalPlayer p, Vec3 eye, BlockPos b) {
+        var shape = level.getBlockState(b).getShape(level, b);
+        Vec3 to = shape.isEmpty() ? Vec3.atCenterOf(b) : shape.bounds().getCenter().add(b.getX(), b.getY(), b.getZ());
+        BlockHitResult hit = level.clip(new ClipContext(eye, to, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, p));
+        if (hit.getType() != HitResult.Type.BLOCK) return "nothing";
+        if (hit.getBlockPos().equals(b)) return "clear";
+        return net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(level.getBlockState(hit.getBlockPos()).getBlock()).getPath()
+                + "@" + hit.getBlockPos().toShortString();
     }
 
     /** One line in the game log: what it has done so far and where the time went (ticks it was in control). */
