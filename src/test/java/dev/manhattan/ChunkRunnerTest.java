@@ -147,6 +147,7 @@ public class ChunkRunnerTest {
         testDeferredRetryPassesAndCap();
         testVerificationReRunsDamagedChunkAndProtectionLifecycle();
         testWalkAndChunkLoadTimeouts();
+        testLongWalkBudgetAndReissue();
         testCheckNeedsAndSuspendResume();
         testCancelRestoresSelectionAndClearsProtection();
         testLedgerResumeSkipsDoneChunks();
@@ -357,6 +358,51 @@ public class ChunkRunnerTest {
                 protectionDuringChunk0Verify,
                 List.of(new Area(12, 60, 0, 23, 63, 11)));
         check("protected area cleared on finish", !env.protectedAreas.containsKey(ChunkRunner.PROTECTED_AREA_NAME));
+    }
+
+    /** Dig B22 (2026-12-12): a 1200-block walk must not be cut off after 3 minutes, and a partial path is sent on. */
+    private static void testLongWalkBudgetAndReissue() throws Exception {
+        eq("near chunk keeps 3 min", ChunkRunner.walkBudgetFor(100.0 * 100.0), 3600);
+        check("1200 blocks get more than 3 min", ChunkRunner.walkBudgetFor(1200.0 * 1200.0) > 3600 * 5);
+        eq("capped at 30 min", ChunkRunner.walkBudgetFor(1.0e9 * 1.0e9), 36000);
+
+        freshLedger("longwalk");
+        FakeEnv env = new FakeEnv();
+        env.autoFinishWalk = false;
+        env.playerPos = new BlockPos(1200, 60, 0);
+        AtomicInteger ran = new AtomicInteger();
+        ChunkRunner runner = new ChunkRunner(new ChunkRunner.ChunkWorkload() {
+            @Override public String actionKind() { return "drain"; }
+            @Override public List<int[]> fullBounds() { return List.of(new int[]{0, 60, 0, 11, 63, 11}); }
+            @Override public boolean usesSelectionNarrowing() { return false; }
+            @Override public Actions.Action createChunkAction(ChunkGrid.ColumnBox chunk, List<int[]> clippedBoxes) {
+                ran.incrementAndGet();
+                return new Actions.Now(() -> 0.0);
+            }
+            @Override public int countRemaining(ChunkGrid.ColumnBox chunk, List<int[]> clippedBoxes) { return 0; }
+        }, 12, ChunkGrid.OrderStrategy.SERPENTINE, env);
+        runner.start();
+        runner.tick();
+        eq("issued goTo", env.goToCalls, 1);
+        // walk steadily west (1 block every 10 ticks) for 4 minutes: past the old 3-minute cap
+        for (int i = 0; i < 4800; i++) {
+            if (i % 10 == 0) env.playerPos = env.playerPos.offset(-1, 0, 0);
+            runner.tick();
+        }
+        eq("still walking after 4 min of progress", runner.step(), ChunkRunner.Step.WALK_TO_CHUNK);
+        eq("no cancel while getting closer", env.cancelCalls, 0);
+        // the engine stops at the end of a partial path, still ~700 blocks out: the runner sends it on
+        env.status = EngineStatus.DONE;
+        env.busy = false;
+        runner.tick();
+        eq("re-issued goTo after a partial path", env.goToCalls, 2);
+        eq("still walking", runner.step(), ChunkRunner.Step.WALK_TO_CHUNK);
+        // arriving: the fake finishes walks from here on
+        env.autoFinishWalk = true;
+        env.status = EngineStatus.DONE;
+        env.playerPos = new BlockPos(5, 60, 5);
+        for (int i = 0; i < 200 && !runner.done; i++) runner.tick();
+        check("ran the chunk after arriving", ran.get() == 1 && runner.done);
     }
 
     private static void testWalkAndChunkLoadTimeouts() throws Exception {

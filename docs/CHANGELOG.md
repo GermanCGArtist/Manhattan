@@ -2,6 +2,20 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## 2.36.2 – fleet bots get to far chunks (2026-12-12)
+From dig B22 (job_210), run overnight on 2026-12-11: not one block dug. B22 lies about 1200 blocks from the base, and
+every chunk came back as "could not reach the chunk: stuck 700-900 blocks away".
+- Fixed: the walk to a chunk was cut off after 3 minutes, however far the chunk was. A bot that respawns at the base
+  (or swims part of the way) needs longer than that for 1200 blocks, so it never arrived and handed every chunk back.
+  The time allowed now grows with the distance (at least 1.2 blocks a second, 30 minutes at most); being stuck in one
+  place for 10 s still ends the walk as before.
+- Fixed: when the path engine stopped at the end of a partial path, or gave up after its replans, still far from the
+  chunk, the bot waited for an unloaded chunk instead of walking on. Now it is sent off again from where it stands, up
+  to 8 times, as long as each leg brought it at least 16 blocks closer.
+- Time spent planning a long path no longer counts as standing still.
+- Tested: new unit test (a 4-minute walk that keeps getting closer is not cut off; a partial path is walked on).
+  Not tested in game yet.
+
 ## 2.36.1 – sealed-in water gets filled in the field; no drowning in tunnels under the floor (2026-12-12)
 From U1 East Airport, 2026-12-11 (job_206): 2.36.0 announced its openings, then filled nothing, and the bots drowned
 about 20 times at 2443,1249. The bot logs showed why.
