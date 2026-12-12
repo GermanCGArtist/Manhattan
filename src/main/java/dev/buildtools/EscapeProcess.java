@@ -311,21 +311,8 @@ final class EscapeProcess extends Feature {
         }
         mc.options.keyUp.setDown(false);
         mc.options.keyJump.setDown(true);
-        if (column == null) {   // closed in: break the block over the head
-            BlockPos head = BlockPos.containing(p.getEyePosition());
-            BlockPos up = head.above();
-            if (!passable(level, up) && !Api.protectedAt(up) && level.getBlockState(up).getDestroySpeed(level, up) >= 0 && mc.gameMode != null) {
-                Util.aimAt(p, Vec3.atCenterOf(up));
-                bestTool(p, level.getBlockState(up));
-                if (!up.equals(breakingUp)) { mc.gameMode.startDestroyBlock(up, net.minecraft.core.Direction.DOWN); breakingUp = up; }
-                else mc.gameMode.continueDestroyBlock(up, net.minecraft.core.Direction.DOWN);
-                p.swing(net.minecraft.world.InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT, false);
-                if (passable(level, up)) breakingUp = null;
-            }
-        } else {
-            breakingUp = null;
-            p.setXRot(-90);   // straight up
-        }
+        // No excavation during a recovery swim, even if air is running out.
+        if (column != null) p.setXRot(-90);
     }
 
     private BlockPos breakingUp;

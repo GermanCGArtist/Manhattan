@@ -1329,6 +1329,14 @@ public final class ClearProcess {
     }
 
     /** Every client tick: drives clear_area when active, or releases keys if paused. */
+    private boolean mayMine(BlockPos target) {
+        if (!working || target == null || dev.buildtools.Api.protectedAt(target)) return false;
+        for (int[] b : boxes) {
+            if (dev.manhattan.jobs.Work.Box.of(b).covers(target.getX(), target.getY(), target.getZ())) return true;
+        }
+        return false;
+    }
+
     void tick() {
         tickCount++;
         Shaft.tick();
@@ -1424,6 +1432,11 @@ public final class ClearProcess {
             } else {
                 BodyController.INSTANCE.acquire(mc, MOTOR_OWNER);
                 aim(p, Vec3.atCenterOf(breaking));
+                if (!mayMine(breaking)) {
+                    BodyController.INSTANCE.stopBreaking(mc);
+                    breaking = null;
+                    return;
+                }
                 BodyController.INSTANCE.breakBlockTick(mc, breaking);
                 return;
             }
@@ -1471,10 +1484,11 @@ public final class ClearProcess {
                 if (!aim(p, hit.getLocation())) {
                     // still turning: the game's pause between two blocks counts down meanwhile, as it does for a
                     // player who keeps the button held while moving the mouse (nothing is sent while it counts)
-                    if (destroyDelay(mc) > 0) mc.gameMode.continueDestroyBlock(b, hit.getDirection());
+                    if (mayMine(b) && destroyDelay(mc) > 0) mc.gameMode.continueDestroyBlock(b, hit.getDirection());
                     return;
                 }
                 if (s.getDestroyProgress(p, level, b) >= 1.0f) {   // breaks at once: one per tick
+                    if (!mayMine(b)) return;
                     mc.gameMode.startDestroyBlock(b, hit.getDirection());
                     p.swing(InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT, false);
                     if (level.getBlockState(b).isAir()) dev.buildtools.Api.forgetScaffold(b);
@@ -1482,7 +1496,7 @@ public final class ClearProcess {
                 } else {
                     breaking = b;
                     breakTicks = 0;
-                    BodyController.INSTANCE.breakBlockTick(mc, b);
+                    if (mayMine(b)) BodyController.INSTANCE.breakBlockTick(mc, b);
                 }
                 return;
             }

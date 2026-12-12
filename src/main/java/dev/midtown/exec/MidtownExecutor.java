@@ -53,81 +53,19 @@ public final class MidtownExecutor {
         double dz = targetZ - player.getZ();
         double horizDist = Math.hypot(dx, dz);
 
-        boolean attack = false;
-        boolean blockBreakingWait = false;
-        boolean landingMissing = false;
-        boolean placingLanding = false;
+        // A stale path must never perform work, even after a settings or road change.
+        body.stopBreaking(mc);
+        boolean landingMissing = target.action() == PathNode.ActionType.PARKOUR
+                && target.targetBlock() != null && (mc.level == null
+                || mc.level.getBlockState(target.targetBlock()).canBeReplaced());
+        if (landingMissing || target.action() == PathNode.ActionType.BREAK_THROUGH
+                || target.action() == PathNode.ActionType.BRIDGE
+                || target.action() == PathNode.ActionType.PILLAR) {
+            releaseAllInputs(mc);
+            return;
+        }
         BlockPos aimBlock = target.action() == PathNode.ActionType.PARKOUR ? null : target.targetBlock();
-
-        if (placeCooldown > 0) placeCooldown--;
-
-        if (mc.level != null && !target.targetBlocks().isEmpty()) {
-            if (target.action() == PathNode.ActionType.BREAK_THROUGH) {
-                for (BlockPos tb : target.targetBlocks()) {
-                    BlockState state = mc.level.getBlockState(tb);
-                    if (!state.isAir() && state.getFluidState().isEmpty()) {
-                        aimBlock = tb;
-                        HotbarController.selectBestTool(mc, player, state, itemSaverThreshold);
-                        attack = true;
-                        blockBreakingWait = true;
-                        break;
-                    }
-                }
-            } else if (target.action() == PathNode.ActionType.PARKOUR) {
-                // Parkour onto a landing that needs a block: place it from the takeoff block, never mid-air,
-                // and hold still until it is there (the jump waits for it, see shouldJump).
-                BlockPos tb = target.targetBlock();
-                if (tb != null && mc.level.getBlockState(tb).canBeReplaced()) {
-                    landingMissing = true;
-                    if (player.onGround()) {
-                        placingLanding = true;
-                        aimBlock = tb;
-                        if (placeCooldown == 0 && HotbarController.selectExpendableBlock(mc, player)
-                                && body.placeBlock(mc, player, tb, true)) {
-                            placeCooldown = 4;
-                        }
-                    }
-                }
-            } else if (target.action() == PathNode.ActionType.BRIDGE) {
-                BlockPos tb = target.targetBlock();
-                if (tb != null && placeCooldown == 0 && player.onGround()
-                        && mc.level.getBlockState(tb).canBeReplaced()
-                        && HotbarController.selectExpendableBlock(mc, player)) {
-                    if (body.placeBlock(mc, player, tb, true)) {
-                        placeCooldown = 4;
-                    }
-                }
-            } else if (target.action() == PathNode.ActionType.PILLAR) {
-                BlockPos tb = target.targetBlock();
-                if (tb != null
-                        && placeCooldown == 0
-                        && mc.level.getBlockState(tb).canBeReplaced()
-                        && player.getY() >= tb.getY() + 1.0
-                        && HotbarController.selectExpendableBlock(mc, player)) {
-                    if (body.placePillarBlock(mc, player, tb)) {
-                        placeCooldown = 4;
-                    }
-                }
-            }
-        }
-
-        if (blockBreakingWait && aimBlock != null) {
-            body.breakBlockTick(mc, aimBlock);
-        } else {
-            body.stopBreaking(mc);
-        }
-
-        float aimYaw = player.getYRot();
-        if (blockBreakingWait && aimBlock != null) {
-            double bx = aimBlock.getX() + 0.5 - player.getX();
-            double bz = aimBlock.getZ() + 0.5 - player.getZ();
-            if (Math.hypot(bx, bz) > 1e-4) {
-                aimYaw = BodyController.yawTo(bx, bz);
-            }
-        } else if (horizDist > 1e-4) {
-            aimYaw = BodyController.yawTo(dx, dz);
-        }
-
+        float aimYaw = horizDist > 1e-4 ? BodyController.yawTo(dx, dz) : player.getYRot();
         float desiredPitch = computeDesiredPitch(player, target, aimBlock, horizDist);
         body.aimSmooth(player, aimYaw, desiredPitch, maxYawStep, maxPitchStep);
 
@@ -137,7 +75,7 @@ public final class MidtownExecutor {
 
         boolean isPillar = target.action() == PathNode.ActionType.PILLAR;
         double moveThresh = isPillar ? 0.25 : 0.12;
-        boolean moveAllowed = !blockBreakingWait && !placingLanding;
+        boolean moveAllowed = true;
         boolean forward = moveAllowed && horizDist > moveThresh && Math.abs(relAngle) <= 65.0f;
         boolean back = moveAllowed && horizDist > moveThresh && Math.abs(relAngle) >= 135.0f;
         boolean left = moveAllowed && horizDist > moveThresh && relAngle < -25.0f && relAngle > -155.0f;
@@ -161,7 +99,7 @@ public final class MidtownExecutor {
         boolean sneak = target.sneak() || needsSneakForPlace;
         boolean sprint = target.sprint() && forward && !sneak && !player.isInWater();
 
-        body.setKeys(mc, forward, back, left, right, jump, sneak, sprint, attack, false);
+        body.setKeys(mc, forward, back, left, right, jump, sneak, sprint, false, false);
         inputsActive = true;
     }
 

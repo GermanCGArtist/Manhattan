@@ -82,8 +82,8 @@ public final class MidtownEngine implements PathEngine {
     private volatile Area pendingMineBox;
     private int lookaheadTickCounter;
 
-    private volatile boolean allowBreak = true;
-    private volatile boolean allowPlace = true;
+    private volatile boolean allowBreak = false;
+    private volatile boolean allowPlace = false;
     // Off by default: a landing block 2-4 blocks away is placed from the takeoff, which needs a free
     // face in reach; bridging the gap is slower but never jumps onto air. setting allowParkourPlace.
     private volatile boolean allowParkourPlace = false;
@@ -890,7 +890,8 @@ public final class MidtownEngine implements PathEngine {
 
     @Override
     public void setAllowBreak(boolean allow) {
-        this.allowBreak = allow;
+        // Global toggles cannot grant an unbounded navigation write.
+        this.allowBreak = false;
     }
 
     @Override
@@ -900,7 +901,8 @@ public final class MidtownEngine implements PathEngine {
 
     @Override
     public void setAllowPlace(boolean allow) {
-        this.allowPlace = allow;
+        // Global toggles cannot grant an unbounded navigation write.
+        this.allowPlace = false;
     }
 
     @Override
@@ -910,7 +912,8 @@ public final class MidtownEngine implements PathEngine {
 
     @Override
     public void setAllowParkourPlace(boolean allow) {
-        this.allowParkourPlace = allow;
+        // Global toggles cannot grant an unbounded navigation write.
+        this.allowParkourPlace = false;
     }
 
     @Override
