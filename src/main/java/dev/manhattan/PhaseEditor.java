@@ -141,22 +141,26 @@ final class PhaseEditor {
         if (title.get().isBlank() || (kind==ProjectTask.Kind.MINE && mine.isEmpty())) {
             message = "Enter a job name and mining targets."; return;
         }
+        append(owner,kind,title.get(),phases,mine);
+        runtime.saveActive();
+        message = "Added "+phases.size()+" phases to "+owner.name+".";
+        phases.clear();
+        selected.clear();
+    }
+
+    static void append(Project owner, ProjectTask.Kind kind, String label, List<Work.Phase> phases, List<String> mine) {
         int n=0;
         String job = UUID.randomUUID().toString();
         for (var phase : phases) {
             String id = "phase_"+job+"_"+(++n);
-            var task = new ProjectTask(id,title.get()+" / "+n,kind);
+            var task = new ProjectTask(id,label+" / "+n,kind);
             task.areaName = id;
-            task.waitForPrevious = false;
+            task.waitForPrevious = n==1 && !owner.tasks.isEmpty();
             task.errorPolicy = ProjectTask.ErrorPolicy.SKIP;
             if (kind==ProjectTask.Kind.MINE) task.mineBlocks.addAll(mine);
             owner.places.areas.put(id,phase.chunks().stream().flatMap(c->c.pieces().stream())
                     .map(Work.Box::bounds).toList());
             owner.tasks.add(task);
         }
-        runtime.saveActive();
-        message = "Added "+n+" phases to "+owner.name+".";
-        phases.clear();
-        selected.clear();
     }
 }

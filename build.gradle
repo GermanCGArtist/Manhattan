@@ -190,3 +190,12 @@ java {
 
 dependencies { implementation project(':common') }
 tasks.named('jar') { from project(':common').sourceSets.main.output }
+evaluationDependsOn(':client:javascript')
+tasks.named('processResources') {
+    from project(':client:javascript').tasks.named('engine')
+}
+tasks.register('scriptCompilerTest', JavaExec) {
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.manhattan.ScriptCompilerTest'
+}
+tasks.named('check') { dependsOn 'scriptCompilerTest' }

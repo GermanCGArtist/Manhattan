@@ -106,6 +106,10 @@ final class ProjectPanel {
                 PhaseEditor.draw(active,rt);
                 ImGui.endTabItem();
             }
+            if (ImGui.beginTabItem("JavaScript")) {
+                JavaScriptJobs.draw(rt);
+                ImGui.endTabItem();
+            }
             ProjectQueue pq = rt.projectQueue();
             int layerCount = pq != null ? pq.snapshot().size() : 0;
             String layersTabTitle = (layerCount > 0 ? "Layers (" + layerCount + ")" : "Layers") + "###ProjTabLayers";

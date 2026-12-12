@@ -1,0 +1,18 @@
+plugins { id 'java' }
+repositories { mavenCentral() }
+dependencies {
+    implementation 'org.graalvm.polyglot:polyglot:25.0.2'
+    runtimeOnly 'org.graalvm.polyglot:js-community:25.0.2'
+}
+tasks.register('engine', Zip) {
+    archiveFileName = 'manhattan-js.zip'
+    from(configurations.runtimeClasspath) { include '*.jar' }
+    from tasks.jar
+}
+tasks.named('test') { enabled = false }
+tasks.register('engineTest', JavaExec) {
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.manhattan.js.EngineTest'
+    maxHeapSize = '128m'
+}
+tasks.named('check') { dependsOn 'engineTest' }
