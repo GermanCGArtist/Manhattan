@@ -2,6 +2,29 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## 2.36.1 – sealed-in water gets filled in the field; no drowning in tunnels under the floor (2026-12-12)
+From U1 East Airport, 2026-12-11 (job_206): 2.36.0 announced its openings, then filled nothing, and the bots drowned
+about 20 times at 2443,1249. The bot logs showed why.
+- Fixed: the stand to open from was picked by shape only. In the field it was an air bubble sealed in the ground or
+  the top of a ledge high on the pit wall, so the walk there found no path ("could not walk there"), or the path went
+  through water under the floor. The walk to an opening's stand may now dig and pillar, as far as the player allows
+  breaking and placing, but never breaks a block touching water near the pocket, nor the block to be opened.
+- Fixed: water under the pit's rim or floor (the selection's bottom layer and the cells under it) got no opening at
+  all. Now the block over the top of such a column is broken, the column filled from the bottom up through the hole,
+  and the block put back.
+- Fixed: a block can be broken when only part of it is visible (the rim over that water, at the feet of a bot on the
+  floor, shows only its lower half); before, only its middle was tried.
+- Fixed (drowning): coming up from a water tunnel under the floor, with the way up one block aside and a block at the
+  feet in between, the bot pushed against that block until it drowned. Getting nowhere for 1.5 s, it now breaks the
+  block in the way (with the right tool, standing on the bottom), else the one over its head.
+- An opening that fails says why in chat ("Could not open X for the water shut in at Y: no way to the stand Z"). After
+  2 failed walks to stands a fill stops opening, and "Water shut in at ..." is said once per cell.
+- On arrival the bot steps to the middle of the stand before it decides the hole cannot be reached from there.
+- Tested in game: new tests fill_water_pocket_buried (as at 3403,1233), fill_water_pocket_ledge (3259,1249),
+  fill_water_under_rim (2843,1233) and fill_water_tunnel_rise (2443,1249) all failed on 2.36.0 the way the field did
+  and pass now, with every earlier fill_water, air, clear_wet, canal_water, canal_schem_water and canal_flood test.
+  The walk may leave a dug shaft or a pillar of dirt in the selection on its way to a stand.
+
 ## 2.36.0 – water fill gets at sealed-in water and down narrow holes (2026-12-11)
 From U1 East Airport, 2026-12-11: after the dig, 6 fill chunks ended "0 cells filled, N still water" within 2 s,
 with the bots standing right next to the water.

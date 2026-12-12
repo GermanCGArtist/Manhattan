@@ -115,10 +115,27 @@ final class Placer {
 
     /** Could the block in the cell be broken from an eye at this point? */
     static boolean breakableFrom(Level level, LocalPlayer p, Vec3 eye, BlockPos cell) {
+        return breakAim(level, p, eye, cell, REACH - 0.15) != null;
+    }
+
+    /**
+     * A point of the block to aim at for breaking it: its middle, or else any visible point of a face (U1 East Airport,
+     * 2026-12-11: the pit's rim over water under the floor, at the feet of a bot on the floor, shows only the lower part
+     * of its side; its middle is behind the block over it).
+     */
+    static Vec3 breakAim(Level level, LocalPlayer p, Vec3 eye, BlockPos cell, double maxReach) {
         Vec3 aim = Vec3.atCenterOf(cell);
-        if (eye.distanceTo(aim) > REACH - 0.15) return false;
-        BlockHitResult hit = level.clip(new ClipContext(eye, aim, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, p));
-        return hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(cell);
+        if (eye.distanceTo(aim) <= maxReach) {
+            BlockHitResult hit = level.clip(new ClipContext(eye, aim, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, p));
+            if (hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(cell)) return aim;
+        }
+        for (Direction face : Direction.values()) {
+            Vec3 c = Vec3.atCenterOf(cell).add(face.getStepX() * 0.5, face.getStepY() * 0.5, face.getStepZ() * 0.5);
+            if (c.subtract(eye).dot(new Vec3(face.getStepX(), face.getStepY(), face.getStepZ())) >= 0) continue;   // its back
+            Vec3 a = findFaceAim(level, p, eye, cell, face, maxReach);
+            if (a != null) return a;
+        }
+        return null;
     }
 
     /** Returns a visible aim point on {@code face} of {@code n} within {@code maxReach}, or null. */
@@ -192,7 +209,8 @@ final class Placer {
             return hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(target) ? new Click(target, null, aim) : null;
         }
         if (mode == Mode.BREAK) {
-            return breakableFrom(level, p, eye, target) ? new Click(target, null, Vec3.atCenterOf(target)) : null;
+            Vec3 aim = breakAim(level, p, eye, target, REACH - 0.15);
+            return aim != null ? new Click(target, null, aim) : null;
         }
 
         Click best = null;

@@ -1,0 +1,4 @@
+// fill_water_tunnel_rise: the bot starts in a water tunnel under the pit floor, its way up one block aside (as at 2454,47,1255)
+select(pos(102, -60, 98), pos(106, -50, 104))
+let left = fill_water("dirt")
+print("TEST fill_water_tunnel_rise left={left}")

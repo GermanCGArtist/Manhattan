@@ -1,0 +1,4 @@
+// fill_water_under_rim: water under the rim of the pit (x 103..105, y -62..-60, z 105), its top in the selection's floor layer, the rim over it solid (as at 2843,46..48,1241)
+select(pos(101, -60, 97), pos(107, -50, 105))
+let left = fill_water("dirt")
+print("TEST fill_water_under_rim left={left}")
