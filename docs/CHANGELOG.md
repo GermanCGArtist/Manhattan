@@ -2,6 +2,15 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## 2.37.3 – a block whose middle is out of sight is mined through an open face (2026-12-12)
+From B2 Los2 (job_208): in eleven Autobahn Trench chunks a row of `stone_brick_stairs` at the feet (x 3168 and 3155,
+y 62) was left "it could not get at" on every try, 0 blocks broken, with the bot standing right beside it.
+`clear_area` only looked along the line to the middle of a block; when something outside the area sat on that line,
+the block was never picked.
+- Fixed: when the line to the middle is blocked, `clear_area` also tries points spread over the block's faces turned to
+  the eye (as sealing already did), for blocks with at least one face open to the air.
+- Not tested in game yet.
+
 ## 2.37.2 – digs keep junk blocks to seal water with; leftovers say why water stayed (2026-12-12)
 From B2 Los2 (job_208): tunnel chunks failed "unchanged after 3 looks" with the same blocks next to water each time
 (3369: 41 left, then three runs with 0 blocks broken and nothing sealed). A dump at the base emptied every junk block,
