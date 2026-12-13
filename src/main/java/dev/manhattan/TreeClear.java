@@ -491,6 +491,31 @@ final class TreeClear {
         return true;
     }
 
+    // A movement goal cannot create its own support. On a retry, build only
+    // inside the cleared trunk, leaving the last log within mining reach.
+    private static void climbTrunk(Interp in, int line, Level level, Tree tree, List<int[]> clipped) {
+        BlockPos foot = tree.seed;
+        int lowest = Integer.MAX_VALUE;
+        for (BlockPos log : tree.blocks) {
+            if (log.getX() != foot.getX() || log.getZ() != foot.getZ()) return;
+            lowest = Math.min(lowest, log.getY());
+        }
+        int height = lowest - foot.getY() - 5;
+        if (height <= 0 || height > scaffoldCount(player(line)) || !dev.buildtools.Api.solid(level, foot.below())) return;
+        for (int i = 0; i < lowest - foot.getY(); i++) {
+            BlockPos pos = foot.above(i);
+            if (!inside(clipped, pos.getX(), pos.getY(), pos.getZ()) || !ScaffoldZones.inAny(pos)
+                    || !level.getBlockState(pos).isAir()) return;
+        }
+        String go = "goto " + foot.getX() + " " + foot.getY() + " " + foot.getZ();
+        try {
+            in.await(() -> new Actions.MidtownCommand(go), go, line);
+            in.await(() -> new Actions.Pillar(foot.above(height)), "climb cleared trunk", line);
+        } catch (Values.ScriptError e) {
+            Util.msg("clear_trees: could not climb the trunk: " + e.getMessage());
+        }
+    }
+
     static Object run(Interp in, int line, BlockPos chest, String chestText) {
         return run(in, line, chest, chestText, null, null, true, null, 0);
     }
@@ -732,7 +757,7 @@ final class TreeClear {
                     long tryStart = System.nanoTime();
                     Util.msg("Tree " + (cleared + gaveUp + 1) + "/" + total + (t.tries > 1 ? " (second try)" : "") + ": " + n + " blocks ("
                             + String.join(", ", kinds) + ") at " + t.seed.getX() + " " + t.seed.getY() + " " + t.seed.getZ());
-                    List<int[]> box = List.of(new int[]{x0, y0 - 2, z0, x1, y1, z1});
+                    List<int[]> box = List.of(new int[]{x0, Math.min(t.seed.getY(), y0 - 2), z0, x1, y1, z1});
                     ScaffoldZones.Zone zone = ScaffoldZones.add(x0, y0, z0, x1, y1, z1);   // scaffolding comes down only in here
                     zone.current = true;
                     zone.pending = true;
@@ -751,6 +776,7 @@ final class TreeClear {
                         if (part[0] <= part[3] && part[1] <= part[4] && part[2] <= part[5]) targets.add(part);
                     }
                     long m0 = System.nanoTime();
+                    if (t.tries > 1 && !fleetMode) climbTrunk(in, line, level, t, clipped);
                     in.await(() -> GameBuiltins.clearFeature(3, targets, filter), "mine tree", line);
                     r.lap("mining + pillars", m0);
                     BlockPos mid = new BlockPos((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);

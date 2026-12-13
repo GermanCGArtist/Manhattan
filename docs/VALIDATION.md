@@ -52,3 +52,4 @@ archived inputs. Both streaks remain zero. These fixes await a separate build an
   sync, retaining the original deadline.
 * `clear_trees/090db60545` and `1095280066` left three logs near (106, -54, 96).
   Both client and server saw the first birch log. Investigation open.
+  The same pattern occurred in 004fa5d8cf. Logs show alternating one-step partial paths at ground level toward a stand five blocks higher. Travel alone cannot build support. On retry the bot now attempts a short pillar in the cleared trunk only inside both the selection and tree scaffold zone. Offline compilation passed. In-game verification pending.
