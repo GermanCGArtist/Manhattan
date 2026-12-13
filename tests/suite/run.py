@@ -145,7 +145,7 @@ def run_chunk(cases, run_dir, attempt, a, base, ver, cfg, tag):
     env.setdefault("SDL_WINDOW_ACTIVATE_WHEN_SHOWN", "0")
     env.setdefault("SDL_WINDOW_ACTIVATE_WHEN_RAISED", "0")
     with open(os.path.join(run_dir, "jobs", "%s.result.json" % tag), "w") as out:
-        subprocess.call([waves.DEMING_DEFAULT, "--json", "--config", cfg, "run", "submit", spec_path],
+        code = subprocess.call([waves.DEMING_DEFAULT, "--json", "--config", cfg, "run", "submit", spec_path],
                         stdout=out, cwd=REPO, env=env)
     status = {}
     try:
@@ -153,10 +153,21 @@ def run_chunk(cases, run_dir, attempt, a, base, ver, cfg, tag):
         status = {i["instance_id"]: i for i in res.get("instances", [])}
     except (OSError, ValueError):
         pass
+    job_error = None
+    if a.no_retry:
+        if set(status) != {i["id"] for i in inst} or len(res["instances"]) != len(inst):
+            job_error = "missing or duplicated Deming results"
+        elif all(i.get("passed") for i in status.values()) and (code or res.get("status") != "passed"):
+            job_error = "Deming job failed despite passing instances (exit %d)" % code
     results = []
     for (case, path), gd in zip(cases, games):
         r, err = parse_log(gd)
         st = status.get(os.path.basename(path)[:-5], {})
+        if r and r["id"] != case["id"]:
+            r, err = None, "wrong case result " + r["id"]
+        if a.no_retry and r and r["pass"] and (job_error or not st.get("passed") or st.get("state") != "passed"):
+            r["pass"] = False
+            r["reason"] = job_error or "Deming failure: %s" % st.get("reason", "missing status")
         if r is None:
             r = {"id": case["id"], "pass": False, "script_pass": False, "checks": "none", "elapsed_ms": -1,
                  "blocks_moved": -1, "stuck_count": -1, "interrupts_handled": -1, "deaths": -1,
@@ -194,10 +205,14 @@ def main():
         return
 
     run_dir = os.path.join(REPO, "tmp", "suite", "runs", a.run or time.strftime("%Y%m%d-%H%M%S"))
-    os.makedirs(run_dir, exist_ok=True)
+    if not 1 <= a.j <= 32 or a.chunk < 1:
+        ap.error("expected 1 to 32 instances and a positive chunk size")
+    os.makedirs(run_dir, exist_ok=False)
     paths = sorted(glob.glob(os.path.join(a.cases, "*.json")))
     cases = [(json.load(open(p, encoding="utf-8")), p) for p in paths]
     cases = [(c, p) for c, p in cases if not a.only or a.only in c["id"]]
+    if not cases or len({c["id"] for c, _ in cases}) != len(cases):
+        ap.error("empty suite or duplicate case IDs")
     # snapshot of the cases this run used
     shutil.copytree(a.cases, os.path.join(run_dir, "cases"), dirs_exist_ok=True)
     cases = [(c, os.path.join(run_dir, "cases", os.path.basename(p))) for c, p in cases]
@@ -263,6 +278,8 @@ def main():
     json.dump(meta, open(os.path.join(run_dir, "meta.json"), "w"), indent=1)
     path = report.write(run_dir)
     print("report: %s" % path, flush=True)
+    if a.no_retry and (failed or len(by_id) != len(cases)):
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

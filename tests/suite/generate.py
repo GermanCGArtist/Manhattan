@@ -1062,6 +1062,30 @@ def generate(total, smoke=False, only=None):
     return cases
 
 
+def randomized_cases(fixed, run_seed):
+    """Cover every family first, then sample in proportion to fixed coverage."""
+    rng = random.Random(run_seed)
+    names = [c["family"] for c in fixed]
+    schedule = sorted(set(names))
+    count = round(len(fixed) / 10)
+    if count < len(schedule):
+        raise ValueError("10% sample too small for all families")
+    schedule.extend(rng.choices(names, k=count - len(schedule)))
+    seen = {c["id"] for c in fixed}
+    for name in schedule:
+        family = FAMILIES[name]
+        for _ in range(500):
+            params = {k: rng.choice(v) for k, v in family["params"].items()}
+            case = make_case(family, params, rng.getrandbits(63))
+            if case and case["id"] not in seen:
+                seen.add(case["id"])
+                case["random_batch"] = str(run_seed)
+                yield case
+                break
+        else:
+            raise RuntimeError("Could not sample " + name)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--total", type=int, default=2500)
@@ -1069,12 +1093,18 @@ def main():
     ap.add_argument("--only", help="only families whose name contains this")
     ap.add_argument("--out", default=os.path.join(REPO, "tmp", "suite", "cases"))
     ap.add_argument("--list", action="store_true")
+    ap.add_argument("--validation", action="store_true", help="add 10 percent fresh cases")
+    ap.add_argument("--batch-seed", type=int, help="replay a validation sample")
     a = ap.parse_args()
     if a.list:
         for f in FAMILIES.values():
             print("%-16s %-12s %s" % (f["name"], f["area"], ", ".join("%s=%s" % kv for kv in f["params"].items())))
         return
     cases = generate(a.total, a.smoke, a.only)
+    if a.validation or a.batch_seed is not None:
+        seed = a.batch_seed if a.batch_seed is not None else random.SystemRandom().getrandbits(63)
+        print("Validation batch seed", seed)
+        cases.extend(list(randomized_cases(cases, seed)))
     os.makedirs(a.out, exist_ok=True)
     for old in os.listdir(a.out):
         if old.endswith(".json"):
