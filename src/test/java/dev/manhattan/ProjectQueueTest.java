@@ -60,7 +60,37 @@ public class ProjectQueueTest {
         }
     }
 
+    private static void testDraft() {
+        var d=new PhaseDraft();
+        d.width=d.depth=1;
+        var area=new dev.manhattan.jobs.Work.Box(-16,-10,0,15,30,15);
+        var cut=new dev.manhattan.jobs.Work.Box(-1,0,1,2,5,4);
+        d.generate(List.of(area,area),List.of(cut));
+        if (d.parts.size()!=2) throw new AssertionError("Wrong phase count");
+        var original=d.parts;
+        d.edit(Set.of(0,1),"Merge","");
+        if (d.parts.size()!=1 || d.boxes().stream().anyMatch(b->b.covers(0,1,3)))
+            throw new AssertionError("Merge filled excluded blocks");
+        d.edit(Set.of(0),"Rename","West");
+        d.edit(Set.of(0),"Split","");
+        d.edit(Set.of(1),"Exclude","");
+        if (d.parts.size()!=1 || !d.undo() || d.parts.size()!=2 || !d.undo())
+            throw new AssertionError("Undo lost selection");
+        d.preserve="diamond_ore, gold_ore"; d.workers=7;
+        var gson=new com.google.gson.Gson();
+        var copy=gson.fromJson(gson.toJson(d),PhaseDraft.class);
+        if (!copy.parts.equals(d.parts) || copy.workers!=7 || copy.undo())
+            throw new AssertionError("Draft round-trip failed");
+        var p=new Project("folder","Test","world");
+        copy.append(p);
+        var task=p.tasks.getFirst();
+        if (!task.label.endsWith("West") || task.preserve.size()!=2 || p.tasks.size()!=1)
+            throw new AssertionError("Draft options lost");
+        if (!d.undo() || !d.undo() || !d.parts.equals(original)) throw new AssertionError("Geometry changed");
+    }
+
     private static void testPhases() {
+        testDraft();
         var columns = ChunkGrid.assignments("phase_test",List.of(
                 new int[]{-1,-12,-1,0,45,0},new int[]{-1,60,-1,-1,70,-1}),32,4,-1);
         if (columns.size()!=4 || columns.getFirst().minX()!=-16 || columns.getFirst().minY()!=-12
