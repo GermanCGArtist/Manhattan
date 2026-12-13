@@ -10,7 +10,7 @@ GitHub returned no registered self-hosted runners for Manhattan. Execution is lo
 
 | Batch | Fixed | Fresh | Batch seed | Status |
 | --- | ---: | ---: | --- | --- |
-| validation-001 | 3076 | 308 | 3205265981131695430 | Generated, pending smoke gate |
+| validation-001 | 3076 | 308 | 3205265981131695430 | Running at 20 instances on fe64530 |
 
 Run `python tests/suite/generate.py --batch-seed 3205265981131695430` to recreate the first batch.
 Use `--validation` instead for a fresh batch. Run with `python tests/suite/run.py -j 32 --no-retry`.
@@ -25,7 +25,7 @@ the same combined 32-instance limit.
 ## Smoke gate · 746df99
 
 The build and offline tests passed. Luna started 32 families at concurrency 20
-with 66.3 GiB available before launch. The smoke run cannot count toward validation.
+with 66.3 GiB available before launch. Smoke finished in 10 minutes with 31 passes and one failure. It does not count toward validation.
 
 ### mine_ores/2c1c6ecfa1 · investigation
 
@@ -36,3 +36,19 @@ pillar provided no safe route back down. Added a four-step stone staircase
 on the north face outside the selection. The original access pillar, ore positions,
 mining permissions and six-coal assertion remain unchanged. Replaying the same
 seed changed only the 91 mining fixtures. In-game verification pending.
+
+### validation-001 · first failures
+
+This batch is diagnostic after first-attempt failures. It continues on the original jars and
+archived inputs. Both streaks remain zero. These fixes await a separate build and replay.
+
+* `dump_overflow/ca1cef0904` and `ff398010d3` retained 64 cobblestone because
+  ChestProcess.keepPlan reserves one stack for sealing during scripts. Give a dedicated
+  dirt reserve first, require it to stay, and verify exact cargo in the free chest as
+  well as zero cargo in the inventory.
+* `combo_clear/b24efc5077` reported a three-minute setup timeout four seconds after
+  joining. The bridge latched an earlier sync while chunks were missing, then treated
+  a false sync after 40 ticks as a timeout. Restart the settling window on loss of
+  sync, retaining the original deadline.
+* `clear_trees/090db60545` and `1095280066` left three logs near (106, -54, 96).
+  Both client and server saw the first birch log. Investigation open.
