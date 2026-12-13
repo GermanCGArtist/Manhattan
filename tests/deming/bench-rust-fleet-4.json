@@ -1,0 +1,54 @@
+{
+  "name": "rust-fleet-4",
+  "engines": [
+    {
+      "id": "engine_a",
+      "workers": [
+        "Rust01",
+        "Rust02"
+      ],
+      "require_fleet": true
+    },
+    {
+      "id": "engine_b",
+      "workers": [
+        "Rust03",
+        "Rust04"
+      ],
+      "require_fleet": true
+    }
+  ],
+  "server": {
+    "mc_version": "26.3",
+    "loader": "fabric",
+    "online_mode": false,
+    "server_properties": {
+      "server-ip": "127.0.0.1",
+      "level-type": "minecraft:flat",
+      "view-distance": "4",
+      "simulation-distance": "4",
+      "enforce-secure-profile": "false",
+      "pause-when-empty-seconds": "0",
+      "difficulty": "peaceful",
+      "white-list": "false",
+      "enforce-whitelist": "false"
+    },
+    "ready_pattern": "Done \\(",
+    "auto_connect_clients": true,
+    "ram_mb": 2048,
+    "loader_version": "0.20.1",
+    "mods": [
+      {
+        "modrinth": {
+          "project_id_or_slug": "fabric-api",
+          "version_id": null
+        }
+      },
+      {
+        "local_path": "fleet-server/build/libs/manhattan-fleet-server-1.0.0.jar"
+      }
+    ]
+  },
+  "timeout_secs": 120,
+  "fail_fast": true
+}

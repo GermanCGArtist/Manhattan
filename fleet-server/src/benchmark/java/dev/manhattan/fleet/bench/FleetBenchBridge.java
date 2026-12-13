@@ -56,6 +56,7 @@ public final class FleetBenchBridge implements ModInitializer {
         int[] east4 = {24, -60, -16, 55, -59, 15};    // 32 x 32 x 2 east of the pen: 4 chunks
         int[] clear25 = {8, -60, 8, 87, -59, 87};     // 80 x 80 x 2: 25 chunks (enough work to scale mid-job)
         return switch (name) {
+            case "rust_leases_4" -> new Scenario(name, 4, clear9, "", "", 90, false);
             case "fleet_clear_4" -> new Scenario(name, 4, clear9, "", "", 900, false);
             case "fleet_clear_8" -> new Scenario(name, 8, clear16, "", "", 900, false);
             case "fleet_kick_4" -> new Scenario(name, 4, clear9, "kick", "FBWorker2", 1200, false);
@@ -204,6 +205,36 @@ public final class FleetBenchBridge implements ModInitializer {
                 resultSaidMs = now;
                 resultRepeats++;
             }
+            return;
+        }
+
+        // A lease-only probe must never report an excavation as complete.
+        if ("rust_leases_4".equals(sc.name())) {
+            if (!terrainDone) return;
+            if (jobId == null) {
+                var policy = new AssignmentPolicy();
+                policy.maxBots = 4;
+                var sections = new java.util.ArrayList<ChunkSpec>();
+                for (int x : new int[]{0, 2}) for (int z : new int[]{0, 2}) {
+                    int ax = 8 + x * 16, az = 8 + z * 16;
+                    sections.add(new ChunkSpec("clear/" + ax + "," + az, x, z, ax + 7, az + 7));
+                }
+                String project = """
+                    {"id":"rust_probe","name":"Lease probe","chunkSize":16,
+                     "tasks":[{"id":"clear","kind":"CLEAR_AREA","areaName":"probe"}],
+                     "places":{"areas":{"probe":[[8,-60,8,55,-58,55]]}}}
+                    """;
+                jobId = fm.submitJob("rust_probe", "Lease probe", project, "minecraft:overworld",
+                        policy, sections, java.util.List.of(), "Deming").jobId;
+                jobStartMs = now;
+            }
+            var owners = new java.util.HashSet<String>();
+            for (ChunkEntry entry : fm.jobsView().get(jobId).chunks.values()) {
+                if (entry.state == ChunkState.CLAIMED && entry.ownerUuid != null
+                        && entry.leaseExpiresAtMs > now) owners.add(entry.ownerUuid);
+            }
+            if (owners.size() == 4) finish(server, true, "four distinct active leases");
+            else if (now - jobStartMs > 80_000L) finish(server, false, "owners=" + owners.size());
             return;
         }
 

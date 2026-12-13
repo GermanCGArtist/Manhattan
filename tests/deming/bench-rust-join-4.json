@@ -1,0 +1,40 @@
+{
+  "name": "rust-join-4",
+  "engines": [
+    {
+      "id": "engine_a",
+      "workers": [
+        "Rust01",
+        "Rust02"
+      ]
+    },
+    {
+      "id": "engine_b",
+      "workers": [
+        "Rust03",
+        "Rust04"
+      ]
+    }
+  ],
+  "server": {
+    "mc_version": "26.3",
+    "loader": "vanilla",
+    "online_mode": false,
+    "server_properties": {
+      "server-ip": "127.0.0.1",
+      "level-type": "minecraft:flat",
+      "view-distance": "4",
+      "simulation-distance": "4",
+      "enforce-secure-profile": "false",
+      "pause-when-empty-seconds": "0",
+      "difficulty": "peaceful",
+      "white-list": "false",
+      "enforce-whitelist": "false"
+    },
+    "ready_pattern": "Done \\(",
+    "auto_connect_clients": true,
+    "ram_mb": 2048
+  },
+  "timeout_secs": 120,
+  "fail_fast": true
+}
