@@ -9,9 +9,10 @@ import java.util.*;
 
 final class PhaseMonitor {
     private static String operation="", selected="", export="";
-    private static double cx,cz;
-    private static float zoom=1;
-    private static Project owner;
+    private static final PhaseMap map=new PhaseMap();
+    private static PhaseMap.Hit hit;
+    private static final imgui.type.ImString rename=new imgui.type.ImString(128);
+    private static String folder;
     private static String state(GameProjectRuntime rt, Project p, ProjectTask t) {
         if (!rt.phaseAvailable(p,t)) return "Locked";
         var s = rt.taskState(t.id);
@@ -25,16 +26,6 @@ final class PhaseMonitor {
             default -> "Pending";
         };
     }
-    private static int color(String s) {
-        return switch (s) {
-            case "Done" -> 0x9939b968;
-            case "Failed" -> 0xaa4346f4;
-            case "Running" -> 0xaaee9346;
-            case "Locked" -> 0xaaed67ae;
-            case "Pending" -> 0x99797572;
-            default -> 0xaa36c4fc;
-        };
-    }
     static void draw(Project p, GameProjectRuntime rt) {
         var mc = Minecraft.getInstance();
         if (mc.level == null) return;
@@ -45,8 +36,9 @@ final class PhaseMonitor {
             ImGui.textWrapped("Add spatial work in Create job to monitor its phases here.");
             return;
         }
-        if (owner!=p || !groups.containsKey(operation)) {
-            owner=p; operation=groups.keySet().iterator().next(); selected=""; export="";
+        String here=p.world+"/"+mc.level.dimension().identifier()+"/"+p.id;
+        if (!here.equals(folder) || !groups.containsKey(operation)) {
+            folder=here; operation=groups.keySet().iterator().next(); selected=""; export="";
         }
         if (ImGui.beginCombo("Operation",groups.get(operation).getFirst().label)) {
             for (var e : groups.entrySet()) if (ImGui.selectable(e.getValue().getFirst().label+"##"+e.getKey())) {
@@ -55,62 +47,43 @@ final class PhaseMonitor {
             ImGui.endCombo();
         }
         var tasks=groups.get(operation);
-        float w=Math.max(10,ImGui.getContentRegionAvailX()), h=Math.clamp(ImGui.getContentRegionAvailY()-110f,110f,520f);
-        if (selected.isEmpty() || ImGui.button("Fit map")) {
-            IntSummaryStatistics xs=new IntSummaryStatistics(), zs=new IntSummaryStatistics();
-            for (var t : tasks) for (var box : p.places.areas.get(t.areaName)) {
-                xs.accept(box[0]); xs.accept(box[3]); zs.accept(box[2]); zs.accept(box[5]);
-            }
-            cx=(xs.getMin()+xs.getMax()+1d)/2;
-            cz=(zs.getMin()+zs.getMax()+1d)/2;
-            zoom=Math.min(w/(xs.getMax()-xs.getMin()+4f),h/(zs.getMax()-zs.getMin()+4f));
-            selected=tasks.getFirst().id;
+        int index=0;
+        var cells=new ArrayList<PhaseMap.Cell>();
+        for (var t:tasks) {
+            if (selected.equals(t.id)) index=cells.size();
+            cells.add(new PhaseMap.Cell(cells.size(),t.label,state(rt,p,t),p.places.areas.get(t.areaName)));
         }
-        float x=ImGui.getCursorScreenPosX(), z=ImGui.getCursorScreenPosY();
-        ImGui.invisibleButton("##livePhases",w,h);
-        boolean hover=ImGui.isItemHovered();
-        if (hover) {
-            float wheel=ImGui.getIO().getMouseWheel();
-            if (wheel!=0) zoom=Math.clamp(zoom*(wheel>0?1.25f:.8f),.001f,32f);
-            if (ImGui.isMouseDragging(0)) {
-                cx-=ImGui.getIO().getMouseDeltaX()/zoom;
-                cz-=ImGui.getIO().getMouseDeltaY()/zoom;
-            }
+        if (!tasks.get(index).id.equals(selected)) {
+            map.reset(); hit=null; selected=tasks.get(index).id; rename.set(tasks.get(index).label);
         }
-        float ox=x+w/2, oz=z+h/2;
-        var dl=ImGui.getWindowDrawList();
-        dl.pushClipRect(x,z,x+w,z+h,true);
-        Terrain.draw(mc.level,dl,ox,oz,w,h,cx,cz,zoom,Integer.MAX_VALUE);
-        ProjectTask focus=tasks.getFirst();
-        int n=0;
-        for (var t : tasks) {
-            n++;
-            String status=state(rt,p,t);
-            boolean label=true;
-            for (int[] raw : p.places.areas.get(t.areaName)) {
-                var b=Work.Box.of(raw);
-                float a=ox+(float)(b.x()-cx)*zoom, c=oz+(float)(b.z()-cz)*zoom;
-                float r=ox+(float)(b.east()+1-cx)*zoom, e=oz+(float)(b.south()+1-cz)*zoom;
-                if (r<x || a>x+w || e<z || c>z+h) continue;
-                if (hover && ImGui.isMouseClicked(0) && ImGui.getMousePosX()>=a && ImGui.getMousePosX()<r
-                        && ImGui.getMousePosY()>=c && ImGui.getMousePosY()<e) selected=t.id;
-                dl.addRectFilled(a,c,r,e,color(status));
-                dl.addRect(a,c,r,e,t.id.equals(selected)?0xffffffff:0x66525149);
-                if (label && r-a>12 && e-c>12) {
-                    dl.addText(a+1,c+1,0xffffffff,n+(status.equals("Failed")?"!":status.equals("Locked")?"L":""));
-                    label=false;
-                }
-            }
-            if (t.id.equals(selected)) focus=t;
+        float height=Math.clamp(ImGui.getContentRegionAvailY()-155,130f,500f);
+        var pick=map.draw("monitor",cells,Set.of(index),p,height);
+        if (pick!=null) {
+            hit=pick;
+            index=pick.id();
+            selected=tasks.get(index).id;
+            rename.set(tasks.get(index).label);
         }
+        ProjectTask focus=tasks.get(index);
         var fleet=FleetClient.instance().snapshot();
-        if (fleet!=null) for (var bot : fleet.bots) {
-            if (!bot.online || !mc.level.dimension().identifier().toString().equals(bot.dimension)) continue;
-            float a=ox+(float)(bot.x-cx)*zoom,b=oz+(float)(bot.z-cz)*zoom;
-            dl.addCircleFilled(a,b,4,0xffffffff);
-            dl.addText(a+5,b,0xffffffff,bot.name);
+        if (hit!=null) {
+            int x=hit.x()>>4,z=hit.z()>>4;
+            ImGui.text("Chunk "+x+", "+z+"   /   X "+hit.x()+"   Z "+hit.z());
+            for (var area:MapLayers.regions()) if (hit.x()>=area.x1() && hit.x()<=area.x2()
+                    && hit.z()>=area.z1() && hit.z()<=area.z2())
+                ImGui.textWrapped(area.label()+" / "+area.state()+" / "+area.detail());
         }
-        dl.popClipRect();
+        PhaseLocks.button(focus.id,p.places.areas.get(focus.areaName));
+        if (!rt.running()) {
+            ImGui.setNextItemWidth(180);
+            ImGui.inputText("##phaseName",rename);
+            ImGui.sameLine();
+            if (ImGui.button("Rename") && !rename.get().isBlank()) {
+                focus.label=rename.get().trim(); rt.saveActive();
+            }
+            ImGui.sameLine();
+            if (ImGui.button("Duplicate job")) { PhaseEditor.duplicate(p,tasks); ProjectPanel.openCreate(); }
+        }
         ImGui.textWrapped(focus.label+" / "+state(rt,p,focus));
         ImGui.textWrapped(Areas.describe(p.places.areas.get(focus.areaName)));
         var record=rt.loadLedgerCached(p.id).get(focus.id);

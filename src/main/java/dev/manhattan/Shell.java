@@ -426,8 +426,9 @@ final class Shell {
         float y = mode == Mode.MONITOR ? topH(s) : 0f;
         float w = Math.min(Math.max(520f * s, W * 0.36f), W - a - 40f);
         if (mode == Mode.EDIT) w = Math.min(Math.max(w, (gameX - a) * 0.7f), gameX - a);
-        ImGui.setNextWindowPos(a, y);
         boolean jobs = drawer == Drawer.PROJECTS;
+        if (jobs && H < 680*s) y=0;
+        ImGui.setNextWindowPos(a,y);
         float available = Math.max(100f, W-a-8f);
         if (jobs) {
             float height = H-y-sb;

@@ -138,10 +138,26 @@ def test_phase_protection(t):
         out = os.path.join(mc.REPO, "tmp", "ingame", "screens")
         os.makedirs(out, exist_ok=True)
         t.b("imgui shot " + os.path.join(out, "phase-monitor.png"))
-        t.b.wait(lambda: t.b("imgui")["lastShot"].endswith(".png"), 10, what="phase monitor screenshot")
+        t.b.wait(lambda: t.b("imgui")["lastShot"].endswith("phase-monitor.png"), 10, what="phase monitor screenshot")
+        t.b("imgui phasepreview")
+        time.sleep(1)
+        state = t.b("imgui")
+        if state["phaseStep"] != 2:
+            raise Fail("Expected Sections before click, got step %d" % state["phaseStep"])
+        point = "%.1f %.1f" % (state["phaseX"], state["phaseZ"])
+        t.b("imgui move " + point)
+        time.sleep(0.2)
+        t.b("imgui press " + point + " 0")
+        time.sleep(0.2)
+        t.b("imgui release " + point + " 0")
+        time.sleep(0.2)
+        t.b("imgui shot " + os.path.join(out, "phase-editor.png"))
+        t.b.wait(lambda: t.b("imgui")["lastShot"].endswith("phase-editor.png"), 10, what="phase editor screenshot")
+        if t.b("imgui")["phaseSelection"] != 1:
+            raise Fail("Expected one selected phase after clicking " + point + ", step %s" % t.b("imgui")["phaseStep"])
     finally:
         t.b("imgui close")
-    return "scope, action, Y boundary, active lock, Jobs page"
+    return "scope, action, Y boundary, active lock, Jobs page, section selection"
 
 
 def test_workspace(t):

@@ -77,6 +77,28 @@ public final class PhaseLocks {
         if (mc != null && mc.gameMode != null && mc.gameMode.isDestroying() && !next.zones().isEmpty())
             mc.gameMode.stopDestroyBlock();
     }
+    static List<Protection.Zone> visible() {
+        var out=new ArrayList<Protection.Zone>();
+        if (local!=null && remote!=null) for (var snapshot : List.of(local,remote))
+            for (var zone : snapshot.zones()) if (zone.dimension().equals(dimension)) out.add(zone);
+        return out;
+    }
+
+    static void button(String id,List<int[]> boxes) {
+        var fleet=FleetClient.instance();
+        boolean online=fleet.isConnected();
+        if (local==null || remote==null || pending || (online && !fleet.isEditorAllowed())) return;
+        for (var zone:(online?remote:local).zones()) {
+            if (zone.id().equals(id) && zone.dimension().equals(dimension)) {
+                if (imgui.ImGui.button("Unlock section##map")) change(zone,false,online);
+                return;
+            }
+        }
+        if (overlaps(boxes)) { imgui.ImGui.textWrapped("Protected by another lock. Inspect Phase locks above."); return; }
+        if (imgui.ImGui.button("Lock full height##map"))
+            change(new Protection.Zone(id,dimension,boxes.stream().map(Work.Box::of).toList()),true,online);
+    }
+
     static void controls(dev.manhattan.project.Project project) {
         if (error != null) imgui.ImGui.textWrapped(error);
         if (local == null || remote == null || file == null) return;

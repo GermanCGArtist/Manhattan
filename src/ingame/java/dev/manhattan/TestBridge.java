@@ -379,6 +379,11 @@ public class TestBridge implements ClientModInitializer {
         long win = mc.getWindow().handle();
         if (a.length > 0) {
             switch (a[0]) {
+                case "phasepreview" -> {
+                    var project=GameProjectRuntime.instance().activeProject();
+                    PhaseEditor.duplicate(project,project.tasks);
+                    ProjectPanel.openCreate();
+                }
                 case "phasecheck" -> {
                     var rt = GameProjectRuntime.instance();
                     if (rt.running() || mc.level==null) throw new IllegalStateException("Need idle test world");
@@ -544,6 +549,9 @@ public class TestBridge implements ClientModInitializer {
                 + ",\"interruptCount\":" + snap.interrupts().size()
                 + ",\"picking\":" + QueueMod.picking
                 + ",\"uiLastMode\":" + q(Config.cfg.uiLastMode)
+                + ",\"phaseX\":" + PhaseEditor.map.centerX() + ",\"phaseZ\":" + PhaseEditor.map.centerZ()
+                + ",\"phaseStep\":" + PhaseEditor.currentStep()
+                + ",\"phaseSelection\":" + PhaseEditor.selectionCount()
                 + ",\"lastShot\":" + q(ImGuiManager.lastShot()));
     }
 

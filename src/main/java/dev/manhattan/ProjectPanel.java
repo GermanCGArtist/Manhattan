@@ -36,6 +36,18 @@ final class ProjectPanel {
     private static final String LAYER_DRAG_TYPE = "MANHATTAN_PROJ_LAYER_IDX";
     private static final ImString newProjectInput = new ImString("", 64);
     private static String addLayerSelection = "";
+    private static boolean createRequested, fleetRequested, monitorRequested;
+    private static boolean baseRequested;
+    static void openBase() { baseRequested=true; }
+    static void openTasks() { focusTasksTab=true; }
+    static void openCreate() { createRequested=true; }
+    static void openMonitor() { monitorRequested=true; }
+    static void fleetSetup(int workers,String tag) {
+        fleetMaxBots.set(workers);
+        fleetPoolTag.set(tag);
+        fleetAssignMode=dev.manhattan.fleet.FleetProtocol.AssignmentMode.AUTO_POOL;
+        fleetRequested=true;
+    }
     private static boolean focusTasksTab = false;
     private static String notice = "";
     private static boolean noticeError = false;
@@ -90,7 +102,10 @@ final class ProjectPanel {
         }
 
         Project active = rt.activeProject();
-        renderTopBar(rt, active, s);
+        boolean compact=ImGui.getContentRegionAvailY()<530*s;
+        if (!compact || active==null || rt.running() ||
+                ImGui.collapsingHeader("Folder controls / "+active.name+"###folderActions"))
+            renderTopBar(rt, active, s);
         renderStatusBanner(rt, s);
 
         if (active == null) {
@@ -102,11 +117,15 @@ final class ProjectPanel {
 
         ImGui.separator();
         if (ImGui.beginTabBar("##ProjectPanelTabs")) {
-            if (ImGui.beginTabItem("Monitor")) {
+            int monitorRequestedFlags=monitorRequested?ImGuiTabItemFlags.SetSelected:0;
+            monitorRequested=false;
+            if (ImGui.beginTabItem("Monitor",monitorRequestedFlags)) {
                 PhaseMonitor.draw(active,rt);
                 ImGui.endTabItem();
             }
-            if (ImGui.beginTabItem("Create job")) {
+            int createRequestedFlags=createRequested?ImGuiTabItemFlags.SetSelected:0;
+            createRequested=false;
+            if (ImGui.beginTabItem("Create job",createRequestedFlags)) {
                 PhaseEditor.draw(active,rt);
                 ImGui.endTabItem();
             }
@@ -127,11 +146,15 @@ final class ProjectPanel {
                 renderQueueTab(rt, active, s);
                 ImGui.endTabItem();
             }
-            if (ImGui.beginTabItem("Base & Survival###ProjTabBase")) {
+            int baseFlags=baseRequested?ImGuiTabItemFlags.SetSelected:0;
+            baseRequested=false;
+            if (ImGui.beginTabItem("Base & Survival###ProjTabBase",baseFlags)) {
                 renderBaseAndSurvivalTab(rt, active, s);
                 ImGui.endTabItem();
             }
-            if (ImGui.beginTabItem("Fleet Submit###ProjTabFleet")) {
+            int fleetRequestedFlags=fleetRequested?ImGuiTabItemFlags.SetSelected:0;
+            fleetRequested=false;
+            if (ImGui.beginTabItem("Fleet Submit###ProjTabFleet",fleetRequestedFlags)) {
                 renderFleetSubmitTab(active, s);
                 ImGui.endTabItem();
             }
