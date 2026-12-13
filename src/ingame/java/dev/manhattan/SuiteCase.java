@@ -249,14 +249,21 @@ final class SuiteCase {
         if (why != null) reason = why + (reason == null ? "" : "; " + reason);
         if (reason == null && !scriptPass) reason = runnerLine == null ? "script never finished" : "script did not pass";
         boolean pass = reason == null && scriptPass;
-        System.out.println("SUITE_RESULT id=" + id() + " pass=" + pass + " script_pass=" + scriptPass
+        String result = "SUITE_RESULT id=" + id() + " pass=" + pass + " script_pass=" + scriptPass
                 + " checks=" + (reason == null ? "ok" : "failed")
                 + " elapsed_ms=" + intField(runnerLine, "elapsed_ms")
                 + " blocks_moved=" + intField(runnerLine, "blocks_moved")
                 + " stuck_count=" + intField(runnerLine, "stuck_count")
                 + " interrupts_handled=" + intField(runnerLine, "interrupts_handled")
                 + " deaths=" + deaths
-                + " reason=" + (reason == null ? "-" : reason.replace('\n', ' ')));
+                + " reason=" + (reason == null ? "-" : reason.replace('\n', ' '));
+        // Deming may terminate the JVM as soon as stdout matches, before Log4j flushes.
+        try {
+            java.nio.file.Files.writeString(mc.gameDirectory.toPath().resolve("suite-result.txt"), result);
+        } catch (java.io.IOException e) {
+            System.err.println("Could not save suite result: " + e);
+        }
+        System.out.println(result);
     }
 
     private static int intField(String line, String key) {

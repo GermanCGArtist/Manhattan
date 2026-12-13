@@ -111,8 +111,16 @@ def fill_material(a, b, mat, rng):
     return cmds
 
 
+def climb_column(x, z, y):
+    return ["goto(%s)" % P((x, Y, z)), "pillar_to(%s)" % P((x, y, z))]
+
+
+def selection(a, b):
+    return "select(%s, %s)" % (P(a), P(b))
+
+
 def clear_job(a, b):
-    return ["select(%s, %s)" % (P(a), P(b)), "clear_area()"]
+    return [selection(a, b), "clear_area()"]
 
 
 def check_air(a, b, label="area cleared", wet_ok=False, tol=0):
@@ -225,7 +233,10 @@ def nav_climb(p, rng):
             setup += fill(tx - 1 - i, Y, O[2] - 1, tx - 1 - i, top - 1 - i, O[2], "cobblestone")
     elif p["approach"] == "overhang":
         setup += fill(tx - 2, top - 1, O[2] - 2, tx + 2, top - 1, O[2] + 2, "stone")
-    return dict(setup=setup, script=["goto(%s)" % P((tx, top, O[2]))], checks=[ALIVE, near((tx, top, O[2]), 1.8)],
+    script = []
+    if p["approach"] != "steps" and p["blocks"]:
+        script = climb_column(tx - (3 if p["approach"] == "overhang" else 2), O[2], top)
+    return dict(setup=setup, script=script + ["goto(%s)" % P((tx, top, O[2]))], checks=[ALIVE, near((tx, top, O[2]), 1.8)],
                 est=20 + p["dist"] * 0.6 + h * 5)
 
 
@@ -243,7 +254,12 @@ def nav_descend(p, rng):
     if p["water_bucket"]:
         setup += give("water_bucket", 1)
     setup.append("tp @p %d %d %d 0 0" % (O[0], Y + h, O[2]))
-    return dict(setup=setup, script=["goto(%s)" % P((tx, Y, O[2]))], checks=[ALIVE, near((tx, Y, O[2]))],
+    # Explicitly carve a descent on the forward edge when the drop is unsafe.
+    script = []
+    if h > 3 and p["landing"] != "water_pool":
+        edge = (O[0] + 1, Y + h, O[2])
+        script = ["goto(%s)" % P(edge)] + clear_job((edge[0], Y, edge[2]), (edge[0], Y + h - 1, edge[2]))
+    return dict(setup=setup, script=script + ["goto(%s)" % P((tx, Y, O[2]))], checks=[ALIVE, near((tx, Y, O[2]))],
                 est=20 + p["dist"] + h * 3)
 
 
@@ -360,7 +376,7 @@ def clear_seal(p, rng):
             setup += fill(x1, Y, z1, x2, Y + p["sy"] - 1, z2, p["fluid"])
     checks = [ALIVE, check_air(a, b, "every block mined, also beside the fluid"),
               {"type": "dry", "from": a, "to": b, "label": "no fluid got in"}]
-    return dict(setup=setup, script=clear_job(a, b), checks=checks,
+    return dict(setup=setup, script=[selection(a, b), 'clear_area(3, "seal")'], checks=checks,
                 est=40 + clear_seconds(vol(a, b), p["material"], "haste") * 1.4)
 
 
@@ -380,11 +396,12 @@ def clear_falling(p, rng):
         extra += fill(a[0], b[1] + 1, a[2], b[0], b[1] + 1, b[2], p["material"])
     else:
         extra += fill(a[0], a[1], a[2], b[0], a[1], b[2], p["material"])
-    # blocks above the selection fall into it; whatever ends up inside must be cleared too
+    # Include the gravity load in the grant, retaining the original air checks.
+    roof = [b[0], b[1] + {"columns_above": 3, "layer_on_top": 1, "under": 0}[p["layout"]], b[2]]
     checks = [ALIVE, check_air(a, b)]
     # a whole layer on top keeps falling onto the cells just cleared: about a second more for each of its blocks
     est = 40 + vol(a, b) * 0.15 + (s * s * 1.0 if p["layout"] == "layer_on_top" else 0)
-    return dict(setup=setup + extra, script=clear_job(a, b), checks=checks, est=est)
+    return dict(setup=setup + extra, script=clear_job(a, roof), checks=checks, est=est)
 
 
 @family("clear_tunnel", "digging", {"length": [8, 16, 32], "w": [1, 2, 3], "h": [2, 3], "material": ["stone", "dirt", "mixed"],
@@ -414,7 +431,12 @@ def clear_tall(p, rng):
     a = [O[0] + 4, Y, O[2] - p["size"] // 2]
     b = [a[0] + p["size"] - 1, Y + p["height"] - 1, a[2] + p["size"] - 1]
     setup = base_setup() + tools("haste") + give("dirt", p["blocks"]) + fill(*a, *b, p["material"])
-    return dict(setup=setup, script=clear_job(a, b), checks=[ALIVE, check_air(a, b)], est=40 + vol(a, b) * 0.25)
+    script = []
+    start = a.copy()
+    if p["height"] > 6 and p["blocks"]:
+        start[0] -= 1
+        script = climb_column(start[0], O[2], b[1] + 1)
+    return dict(setup=setup, script=script + clear_job(start, b), checks=[ALIVE, check_air(a, b)], est=40 + vol(a, b) * 0.25)
 
 
 # --- water ------------------------------------------------------------------
@@ -605,7 +627,9 @@ def drown_escape(p, rng):
         setup += tools("diamond")
     setup += fill(O[0] - 1, GROUND, O[2] - 1, O[0] + 1, Y + d + p["lid"] - 1, O[2] + 1, p["material"])
     setup += fill(O[0], Y, O[2], O[0], Y + d - 1, O[2], "water")
-    return dict(setup=setup, script=["wait 45"], checks=[ALIVE], est=50, max_deaths=0, no_disable=True)
+    lid = (O[0], Y + d, O[2])
+    script = clear_job(lid, (O[0], Y + d + p["lid"] - 1, O[2])) + ["wait 45"]
+    return dict(setup=setup, script=script, checks=[ALIVE], est=50, max_deaths=0, no_disable=True)
 
 
 @family("dump_chest", "logistics", {"junk": [3, 8, 20], "chest_dist": [3, 12, 30], "full_inv": [0, 1],
@@ -710,7 +734,8 @@ def combo_clear(p, rng):
         setup.append("effect give @p hunger 120 10 true")
     for _ in range(p["mobs"]):
         setup.append("summon zombie %d -60 %d" % (O[0] - 6, O[2] + rng.randint(-6, 6)))
-    script = ["on mobs > 0", "  defend()", "end", "on food < 14", "  eat()", "end"] + clear_job(a, b)
+    roof = [b[0], b[1] + (2 if p["sand_above"] else 0), b[2]]
+    script = ["on mobs > 0", "  defend()", "end", "on food < 14", "  eat()", "end"] + clear_job(a, roof)
     return dict(setup=setup, script=script, checks=[ALIVE, check_air(a, b, wet_ok=wet)], est=est, max_deaths=0)
 
 
@@ -904,7 +929,10 @@ def mine_ores(p, rng):
     for x, y, z in sorted(spots):
         setup.append("setblock %d %d %d %s" % (x, y, z, p["kind"]))
     # disable() keeps the pickup helper from acting by itself, so the script picks the drops up
-    script = ["mine(\"%s\")" % p["kind"], "pickup()"]
+    # The ore face is five blocks high. Use an explicit access column and a selective grant.
+    setup += give("dirt", 5)
+    script = climb_column(a[0] - 1, O[2], b[1] + 1)
+    script += [selection(a, b), "mine(\"%s\")" % p["kind"], "pickup()"]
     checks = [ALIVE, {"type": "blocks", "from": a, "to": b, "not": [p["kind"]], "label": "every ore mined"},
               {"type": "item_count", "item": ORE_DROP[p["kind"]], "min": p["ores"], "label": "drops picked up"}]
     return dict(setup=setup, script=script, checks=checks, est=40 + 15 * p["ores"])

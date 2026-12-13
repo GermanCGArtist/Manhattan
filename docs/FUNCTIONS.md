@@ -58,7 +58,8 @@ All movement goes through **Midtown**, Manhattan's own path engine (see [DESIGN.
 | function | |
 |---|---|
 | `goto(position)` / `goto(x, z)` | waits; walks to a block, or to an (x, z) column at any height |
-| `mine("block", ...)` | waits; mines matching blocks nearby |
+| `mine("block", ...)` | With a selection, mines only matching blocks inside it from reachable positions. Without a selection, uses nearby Midtown mining. |
+| `pillar_to(pos)` | In a local script, jumps and places spare building blocks underfoot until standing at the given position. Stand directly below it first. The column remains in the world. |
 | `follow(["name"])` | waits; walks to the nearest entity (only ones whose name matches, if given) |
 | `tunnel([blocks])` | waits; digs a tunnel straight ahead (default 16 blocks) |
 | `cancel()` | stops whatever the path engine is doing; the script goes on |
@@ -76,7 +77,7 @@ into 32x32 chunks and worked chunk by chunk; finished chunks are remembered (see
 | function | |
 |---|---|
 | `fill_water(["block" [, chest [, per_trip]]])` | waits; fills the selection's water, every column strictly bottom-up. With a chest it fetches more blocks whenever they run out (`per_trip`, default 512). Returns the wet cells left (0 = done). [Details](GUIDES.md#filling-water-fill_water) |
-| `clear_area([layers])` | waits; mines out the selection from the top, 3 layers per pass (`clear_area(2)`: 2), picking up drops on the way. Leaves blocks next to water or lava and in safe areas alone. Returns the blocks it could not get at. [Details](GUIDES.md#digging-out-an-area-clear_area) |
+| `clear_area([layers [, "seal"]])` | waits; mines out the selection from the top, 3 layers per pass (`clear_area(2)`: 2), picking up drops on the way. Leaves protected blocks alone. By default, skips blocks beside fluid. In local scripts, `clear_area(3, "seal")` also authorizes placing spare blocks in fluid cells touching the sides or top of the selection. Include any sand or gravel resting on the dig in the selection. Returns the blocks it could not get at. [Details](GUIDES.md#digging-out-an-area-clear_area) |
 | `clear_trees([chest])` | waits; mines every tree in the selection, nearest first, takes its scaffolding down after each tree, then picks up saplings. With a chest, a full inventory goes into it. Returns what was gained as a map item → count. [Details](GUIDES.md#clearing-trees-clear_trees) |
 | `drain()` | waits; removes the flowing water that blocks building (in the selection, or 8 blocks around you) |
 | `flood()` | waits; fills the selection **with** water, using buckets (seals the open sides first) |

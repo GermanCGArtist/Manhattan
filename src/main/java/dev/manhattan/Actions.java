@@ -54,6 +54,69 @@ final class Actions {
         }
     }
 
+    /** Explicit single-column work, independent of movement path permissions. */
+    static final class Pillar extends Action {
+        private static final String OWNER = "manhattan-pillar";
+        private final BlockPos top;
+        private BlockPos next;
+        private WorkBoundary boundary;
+        private int wait;
+
+        Pillar(BlockPos top) { this.top = top; }
+
+        void start() {
+            var mc = Minecraft.getInstance();
+            if (mc.player == null || mc.level == null || dev.manhattan.fleet.FleetClient.instance().isWorkerActive()) {
+                fail("Pillaring requires a local player.");
+                return;
+            }
+            next = mc.player.blockPosition();
+            if (next.getX() != top.getX() || next.getZ() != top.getZ() || next.getY() > top.getY()
+                    || top.getY() > mc.level.getMaxY() - 1) {
+                fail("Stand directly below the pillar target.");
+                return;
+            }
+            if (next.equals(top)) { finish(true); return; }
+            boundary = new WorkBoundary(java.util.List.of(new int[]{next.getX(),next.getY(),next.getZ(),
+                    top.getX(),top.getY()-1,top.getZ()}), pos -> pos.equals(next),
+                    dev.manhattan.jobs.Work.Action.PLACE);
+            wait = 0;
+        }
+
+        void tick() {
+            var mc = Minecraft.getInstance();
+            var player = mc.player;
+            if (player == null || mc.level == null || ++wait > 80
+                    || player.getBlockX() != top.getX() || player.getBlockZ() != top.getZ()) {
+                cancel();
+                fail("Lost the pillar or could not place the next block.");
+                return;
+            }
+            if (next.equals(top)) {
+                cancel();
+                if (player.onGround() && player.blockPosition().equals(top)) finish(true);
+                return;
+            }
+            if (!dev.midtown.body.BodyController.INSTANCE.acquire(mc, OWNER)) return;
+            mc.options.keyJump.setDown(true);
+            if (player.getY() < next.getY() + 1.0) return;
+            boundary.run(() -> {
+                if (mc.level.getBlockState(next).isAir()
+                        && dev.midtown.body.HotbarController.selectExpendableBlock(mc, player)
+                        && WorkBoundary.permits(next, dev.manhattan.jobs.Work.Action.PLACE)
+                        && dev.midtown.body.BodyController.INSTANCE.placePillarBlock(mc, player, next)
+                        && !mc.level.getBlockState(next).canBeReplaced()) {
+                    next = next.above();
+                    wait = 0;
+                }
+            });
+        }
+
+        void cancel() {
+            dev.midtown.body.BodyController.INSTANCE.releaseIfOwner(Minecraft.getInstance(), OWNER);
+        }
+    }
+
     // ------------------------------------------------------------------ done on the game thread at once
 
     /** A function that changes the game (a message, a setting, the selection ...): run by the game thread, then on. */

@@ -644,7 +644,7 @@ final class TreeClear {
                 // cannot hold chunks that were not loaded then (a forest far from the base), so this chunk is added now
                 ground.addAll(throwaway(in, level, clipped, null));
                 long sc0 = System.nanoTime();
-                List<Tree> found = scan(in, level, clipped, boxes, seen);
+                List<Tree> found = scan(in, level, clipped, clipped, seen);
                 r.lap("scan", sc0);
                 trees.addAll(found);
                 total += found.size();
@@ -737,10 +737,21 @@ final class TreeClear {
                     zone.current = true;
                     zone.pending = true;
                     Set<BlockPos> before = throwaway(in, level, box, null);
-                    dev.midtown.api.BlockFilter filter = dev.midtown.api.BlockFilter.ofNames(kinds.toArray(String[]::new));
-                    dev.midtown.api.Area treeArea = dev.midtown.api.Area.of(x0, y0, z0, x1, y1, z1);
+                    var trunks = dev.midtown.api.BlockFilter.ofNames(kinds);
+                    // Low oak canopies reach two cells sideways. On retry include
+                    // that outer ring and the leaves below any remaining high log.
+                    int radius = t.tries == 1 ? 1 : 2;
+                    int base = Math.min(t.seed.getY(), y0);
+                    var filter = dev.midtown.api.BlockFilter.matching(s -> trunks.matches(s)
+                            || (s.getBlock() instanceof LeavesBlock && !s.getValue(LeavesBlock.PERSISTENT)));
+                    List<int[]> targets = new ArrayList<>();
+                    for (int[] b : clipped) {
+                        int[] part = {Math.max(x0 - radius, b[0]), Math.max(base, b[1]), Math.max(z0 - radius, b[2]),
+                                      Math.min(x1 + radius, b[3]), Math.min(y1, b[4]), Math.min(z1 + radius, b[5])};
+                        if (part[0] <= part[3] && part[1] <= part[4] && part[2] <= part[5]) targets.add(part);
+                    }
                     long m0 = System.nanoTime();
-                    in.await(() -> new Actions.MineArea(filter, treeArea, "mine tree"), "mine tree", line);
+                    in.await(() -> GameBuiltins.clearFeature(3, targets, filter), "mine tree", line);
                     r.lap("mining + pillars", m0);
                     BlockPos mid = new BlockPos((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
                     r.collect(level, mid);   // the drops that are close; the others are not worth a walk

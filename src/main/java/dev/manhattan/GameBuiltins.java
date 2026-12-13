@@ -305,9 +305,19 @@ final class GameBuiltins {
             String cmd = "goto " + p;
             return in.await(() -> new Actions.MidtownCommand(cmd), cmd, l);
         });
+        def(g, "pillar_to", 1, 1, "pillar_to(pos)", "jump and place spare blocks directly below until standing at pos", (in,a,l) -> {
+            BlockPos top = toPos(a, 0, "pillar_to()", l).block();
+            return in.await(() -> new Actions.Pillar(top), "pillar_to", l);
+        });
         def(g, "mine", 1, -1, "mine(\"block\", ...)", "mine matching blocks with Midtown", (in, a, l) -> {
             List<String> targets = new ArrayList<>();
             for (Object o : a) targets.add(str(o));
+            List<int[]> selected = Areas.read();
+            if (!selected.isEmpty()) {
+                var filter = dev.midtown.api.BlockFilter.ofNames(targets);
+                if (filter.isEmpty()) throw error("No valid mining targets.", l);
+                return in.await(() -> clearFeature(3, selected, filter), "mine", l);
+            }
             String cmd = "mine " + String.join(" ", targets);
             return in.await(() -> new Actions.MidtownCommand(cmd), cmd, l);
         });
@@ -471,8 +481,16 @@ final class GameBuiltins {
             }, "schem_build", l);
             return r instanceof Double d ? d : 0.0;
         });
-        def(g, "clear_area", 0, 1, "clear_area([layers])", "mine out the selection from the top, 3 layers per pass (or 2: clear_area(2)), everything in reach at each stop, picking up drops on the way; returns the blocks left (finish those with #sel ca)", (in, a, l) -> {
+        def(g, "clear_area", 0, 2, "clear_area([layers [, \"seal\"]])", "mine out the selection from the top, 3 layers per pass (or 2: clear_area(2)), everything in reach at each stop, picking up drops on the way; returns the blocks left (finish those with #sel ca)", (in, a, l) -> {
             int layers = a.isEmpty() ? 3 : toInt(a.get(0), "The layers of clear_area()", l);
+            if (a.size() == 2) {
+                if (!"seal".equals(str(a.get(1)))) throw error("Expected 'seal'.", l);
+                return in.await(() -> {
+                    List<int[]> boxes = Areas.read();
+                    Shaft.current = Shaft.find(boxes);
+                    return clearFeature(layers, boxes, null, true);
+                }, "clear_area", l);
+            }
             return in.await(() -> {
                 List<int[]> boxes = Areas.read();
                 Shaft.current = Shaft.find(boxes);   // the stair shaft of this dig, if a "stairs" area lies in it
@@ -554,8 +572,13 @@ final class GameBuiltins {
     }
 
     static Actions.Action clearFeature(int layers, List<int[]> explicitBoxes,dev.midtown.api.BlockFilter filter) {
+        return clearFeature(layers, explicitBoxes, filter, false);
+    }
+
+    private static Actions.Action clearFeature(int layers, List<int[]> explicitBoxes,
+                                               dev.midtown.api.BlockFilter filter, boolean seal) {
         return new Actions.Feature(
-                () -> QueueMod.clear.begin(layers, explicitBoxes,filter),
+                () -> QueueMod.clear.begin(layers, explicitBoxes, filter, seal),
                 QueueMod.clear::working,
                 QueueMod.clear::cancel,
                 () -> QueueMod.clear.failure() != null ? new Modules.Failure(QueueMod.clear.failure()) : (Object) QueueMod.clear.result())

@@ -171,11 +171,23 @@ public final class ClearProcess {
         return begin(layers,explicitBoxes,null);
     }
 
+    private WorkBoundary sealBoundary;
+
+    private boolean placementEnabled() {
+        return sealBoundary != null || dev.buildtools.Api.placeAllowed();
+    }
+
     String begin(int layers,List<int[]> explicitBoxes,dev.midtown.api.BlockFilter requested) {
+        return begin(layers, explicitBoxes, requested, false);
+    }
+
+    String begin(int layers,List<int[]> explicitBoxes,dev.midtown.api.BlockFilter requested, boolean seal) {
         pass = Math.max(1, Math.min(3, layers));
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.level == null) return "Not in a world.";
         if (working) return "clear_area is already running.";
+        if (seal && (requested != null || dev.manhattan.fleet.FleetClient.instance().isWorkerActive()))
+            return "Adjacent sealing requires a local, unfiltered clear.";
         filter = requested;
         paused = false;
         boxes.clear();
@@ -197,6 +209,12 @@ public final class ClearProcess {
         Shaft.stopClimb();
         keepShaft();
         if (boxes.isEmpty()) return "Select the area first: area(\"name\") or select(corner1, corner2).";
+        // A separate placement-only grant for the explicitly requested fluid shell.
+        sealBoundary = seal ? new WorkBoundary(boxes.stream().map(b -> new int[]{
+                b[0]-1,b[1],b[2]-1,b[3]+1,b[4]+1,b[5]+1}).toList(),
+                pos -> pos.equals(sealCell) && (mayMine(pos) || (!mc.level.getFluidState(pos).isEmpty()
+                        && java.util.Arrays.stream(Direction.values()).anyMatch(d -> mayMine(pos.relative(d))))),
+                Action.PLACE) : null;
         boundary = requested==null ? new WorkBoundary(boxes, pos -> true, Action.BREAK,Action.PLACE)
                 : new WorkBoundary(boxes,pos -> requested.matches(mc.level.getBlockState(pos)),Action.BREAK);
         yTop = Integer.MIN_VALUE;
@@ -285,7 +303,8 @@ public final class ClearProcess {
     String carryOn() {
         Minecraft mc = Minecraft.getInstance();
         if (!paused || mc.player == null || mc.level == null) {
-            return usingExplicitBoxes && pausedBoxes != null ? begin(pass, pausedBoxes,filter) : begin(pass,null,filter);
+            return usingExplicitBoxes && pausedBoxes != null
+                    ? begin(pass, pausedBoxes, filter, sealBoundary != null) : begin(pass, null, filter);
         }
         if (!usingExplicitBoxes) {
             List<int[]> now = Areas.read();
@@ -681,6 +700,12 @@ public final class ClearProcess {
         shaftStops.clear();
         plugStops.clear();
         addShaftStops();
+        // A selective dig leaves the surrounding rock in place. Lane centers
+        // inside that rock are neither usable stands nor evidence of coverage.
+        if (filter != null) {
+            addUncoveredBridgeStops(level);
+            return;
+        }
         for (int[] b : boxes) {
             if (feetY < b[1] || feetY > b[4] + pass) continue;
             boolean alongZ = (b[5] - b[2]) >= (b[3] - b[0]);
@@ -789,7 +814,8 @@ public final class ClearProcess {
     }
 
     /** Finds a safe standable spot within eye reach of {@code target}, preferring floor below over bridge top. */
-    private static BlockPos findStand(Level level, BlockPos target, double reachSq) {
+    private BlockPos findStand(Level level, BlockPos target, double reachSq) {
+        LocalPlayer player = Minecraft.getInstance().player;
         BlockPos best = null;
         int bestTier = Integer.MAX_VALUE;
         int bestDistSq = Integer.MAX_VALUE;
@@ -804,6 +830,9 @@ public final class ClearProcess {
                     if (!dev.buildtools.Api.solid(level, stand.below())) continue;
                     if (!passable(level, stand) || !passable(level, stand.above())) continue;
                     int tier = stand.getY() <= target.getY() ? 0 : (!stand.below().equals(target) ? 1 : 2);
+                    // Prefer staying on the accessible surface over dropping to a ledge below it.
+                    if (filter != null && player != null)
+                        tier += 3 * Math.abs(stand.getY() - player.getBlockY());
                     if (tier < bestTier || (tier == bestTier && distSq < bestDistSq)) {
                         best = stand;
                         bestTier = tier;
@@ -822,7 +851,7 @@ public final class ClearProcess {
         // blocks beside water or lava that could not be sealed or plugged from their lane stop: another try from
         // right next to them, where the fluid behind can be seen through the hole once the block is mined
         LocalPlayer pl = Minecraft.getInstance().player;
-        if (pl != null && dev.buildtools.Api.placeAllowed() && dev.buildtools.Api.sealBlock(pl) != null) {
+        if (pl != null && placementEnabled() && dev.buildtools.Api.sealBlock(pl) != null) {
             for (BlockPos w : wetSkipped) if (skipped.remove(w)) nearFluid--;
             for (BlockPos w : plugGaveUp.keySet()) if (skipped.remove(w)) nearFluid--;   // once more, from right beside it
             sealFailed.clear();   // a fluid cell out of sight from a lane stop may be in sight from beside the block
@@ -1003,13 +1032,13 @@ public final class ClearProcess {
     private boolean skipWet(Level level, BlockPos pos) {
         if (!nextToFluid(level, pos)) return false;
         LocalPlayer p = Minecraft.getInstance().player;
-        return p == null || !dev.buildtools.Api.placeAllowed() || dev.buildtools.Api.sealBlock(p) == null;
+        return p == null || !placementEnabled() || dev.buildtools.Api.sealBlock(p) == null;
     }
 
     /** Sealing is possible: placing is allowed and the player carries a junk block to seal with. */
     private boolean canSeal(LocalPlayer p) {
         if (sealStop != stop) { sealStop = stop; sealsHere = 0; }
-        return sealsHere < MAX_SEALS_PER_STOP && dev.buildtools.Api.placeAllowed() && dev.buildtools.Api.sealBlock(p) != null;
+        return sealsHere < MAX_SEALS_PER_STOP && placementEnabled() && dev.buildtools.Api.sealBlock(p) != null;
     }
 
     /**
@@ -1107,7 +1136,7 @@ public final class ClearProcess {
     /** Starts a junk block into a fluid cell beside the hole left by {@link #plugAfter}; false when none is left. */
     private boolean startPlug(LocalPlayer p, Level level) {
         net.minecraft.world.item.Item junk = dev.buildtools.Api.sealBlock(p);
-        if (junk == null || !dev.buildtools.Api.placeAllowed()) return false;
+        if (junk == null || !placementEnabled()) return false;
         Vec3 eye = p.getEyePosition();
         for (Direction d : Direction.values()) {
             if (d == Direction.DOWN) continue;
@@ -1239,7 +1268,7 @@ public final class ClearProcess {
                         if (canSeal) wetInReach.add(b);   // sealed first (see startSeal), skipped only if that fails
                         // no junk block yet (the first stops of a dig carry none): left for now, not for good, so a
                         // later stop comes back once the bot has picked some up; skipped for good only if placing is off
-                        else if (!dev.buildtools.Api.placeAllowed() && skipped.add(b)) nearFluid++;
+                        else if (!placementEnabled() && skipped.add(b)) nearFluid++;
                         continue;
                     }
                     cand.add(b);
@@ -1361,7 +1390,7 @@ public final class ClearProcess {
         if (working) {
             stepTick = tickCount;
             try {
-                boundary.run(this::step);
+                (state == State.SEAL && sealBoundary != null ? sealBoundary : boundary).run(this::step);
             } catch (Throwable t) {
                 t.printStackTrace();
                 failure = "clear_area hit an error (" + t + "). Details are in the game log.";
@@ -1445,7 +1474,8 @@ public final class ClearProcess {
             } else {
                 BodyController.INSTANCE.acquire(mc, MOTOR_OWNER);
                 aim(p, Vec3.atCenterOf(breaking));
-                if (!mayMine(breaking)) {
+                if (!mayMine(breaking) || !WorkBoundary.permits(breaking, Action.BREAK)) {
+                    skipped.add(breaking);
                     BodyController.INSTANCE.stopBreaking(mc);
                     breaking = null;
                     return;
@@ -1494,14 +1524,18 @@ public final class ClearProcess {
                 BlockPos b = hit.getBlockPos();
                 BlockState s = level.getBlockState(b);
                 equipFor(mc, p, s);
+                if (!mayMine(b) || !WorkBoundary.permits(b, Action.BREAK)) {
+                    skipped.add(b);
+                    BodyController.INSTANCE.stopBreaking(mc);
+                    return;
+                }
                 if (!aim(p, hit.getLocation())) {
                     // still turning: the game's pause between two blocks counts down meanwhile, as it does for a
                     // player who keeps the button held while moving the mouse (nothing is sent while it counts)
-                    if (mayMine(b) && WorkBoundary.permits(b,Action.BREAK) && destroyDelay(mc) > 0) mc.gameMode.continueDestroyBlock(b, hit.getDirection());
+                    if (destroyDelay(mc) > 0) mc.gameMode.continueDestroyBlock(b, hit.getDirection());
                     return;
                 }
                 if (s.getDestroyProgress(p, level, b) >= 1.0f) {   // breaks at once: one per tick
-                    if (!mayMine(b) || !WorkBoundary.permits(b,Action.BREAK)) return;
                     mc.gameMode.startDestroyBlock(b, hit.getDirection());
                     p.swing(InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT, false);
                     if (level.getBlockState(b).isAir()) dev.buildtools.Api.forgetScaffold(b);
@@ -1509,7 +1543,7 @@ public final class ClearProcess {
                 } else {
                     breaking = b;
                     breakTicks = 0;
-                    if (mayMine(b)) BodyController.INSTANCE.breakBlockTick(mc, b);
+                    BodyController.INSTANCE.breakBlockTick(mc, b);
                 }
                 return;
             }
@@ -1993,7 +2027,7 @@ public final class ClearProcess {
             .map(m -> m.getMetadata().getVersion().getFriendlyString()).orElse("?");
 
     private void finish(Level level) {
-        rememberCleared(level);
+        if (filter == null) rememberCleared(level);
         int left = 0, wet = 0, guarded = 0;
         outer:
         for (int[] b : boxes) {
@@ -2005,6 +2039,7 @@ public final class ClearProcess {
                         if (shaft != null && Shaft.inFootprint(shaft, pos) && !Shaft.isCarve(shaft, pos, yBottom)) continue;   // the shaft is meant to stay
                         BlockState s = level.getBlockState(pos);
                         if (s.isAir() || !s.getFluidState().isEmpty() || s.getDestroySpeed(level, pos) < 0) continue;
+                        if (filter != null && !filter.matches(s)) continue;
                         if (tunnel != null && isTorch(s)) continue;   // the tunnel's own lights
                         left++;
                         if (protectedOrForbidden(s, pos)) guarded++;
@@ -2029,7 +2064,7 @@ public final class ClearProcess {
         int total = Math.max(1, tBreak + tWalk + tTravel + tPick + tOther);
         long secs = (System.currentTimeMillis() - started) / 1000;
         Util.msg("clear_area done: " + broken + " blocks broken in " + Estimate.duration(secs * 20) + ", " + left + " left"
-                + (left == 0 ? "." : ": " + wet + " next to water or lava (left alone so nothing floods" + (wet > 0 ? whyUnsealed() : "") + ")"
+                + (left == 0 ? "." : ": " + wet + " next to water or lava (left alone so nothing floods" + (wet > 0 ? whyUnsealed(placementEnabled()) : "") + ")"
                 + (guarded > 0 ? ", " + guarded + " protected" : "") + ", " + open + " it could not get at."));
         Util.msg("Time: breaking " + pct(tBreak, total) + ", walking " + pct(tWalk, total) + ", Midtown paths " + pct(tTravel, total)
                 + ", picking up " + pct(tPick, total) + ", planning " + pct(tOther, total) + "."
@@ -2130,14 +2165,14 @@ public final class ClearProcess {
     /** The fleet's reason for a chunk whose only leftovers touch water or lava, or null when there are none. */
     public static String wetReason(Level level, List<int[]> boxes) {
         int wet = countWet(level, boxes);
-        return wet == 0 ? null : wet + " left next to water or lava" + whyUnsealed() + " (fill the water, then retry the failed chunks)";
+        return wet == 0 ? null : wet + " left next to water or lava" + whyUnsealed(dev.buildtools.Api.placeAllowed()) + " (fill the water, then retry the failed chunks)";
     }
 
     /** Why the bot could not seal water itself, as ", ..." for a message, or "" when it could have tried. */
-    static String whyUnsealed() {
+    private static String whyUnsealed(boolean enabled) {
         LocalPlayer p = Minecraft.getInstance().player;
         if (p == null) return "";
-        if (!dev.buildtools.Api.placeAllowed()) return ", placing blocks is off so it could not seal the water";
+        if (!enabled) return ", placing blocks is off so it could not seal the water";
         if (dev.buildtools.Api.sealBlock(p) == null) return ", no junk block (cobblestone, dirt, ...) carried to seal the water with";
         return "";
     }

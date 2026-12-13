@@ -44,6 +44,19 @@ def prepare_game(case, case_path, gd):
             f.write(litematic.placements_json(items))
 
 
+def cached_fabric_api():
+    # Use the same version as the build when available. Parallel Modrinth
+    # downloads otherwise race on a single shared partial file in Deming.
+    with open(os.path.join(REPO, "gradle.properties"), encoding="utf-8") as f:
+        version = next((line.partition("=")[2].strip() for line in f if line.startswith("fabric_api_version=")), None)
+    if not version:
+        return None
+    gradle = os.environ.get("GRADLE_USER_HOME") or os.path.expanduser("~/.gradle")
+    jars = glob.glob(os.path.join(gradle, "caches", "modules-2", "files-2.1",
+                                  "net.fabricmc.fabric-api", "fabric-api", version, "*", "fabric-api-" + version + ".jar"))
+    return jars[0] if len(jars) == 1 else None
+
+
 def instance(case, case_path, gd, k, base, ver, ram):
     i = json.loads(json.dumps(base))
     i["id"] = os.path.basename(case_path)[:-5]
@@ -54,6 +67,25 @@ def instance(case, case_path, gd, k, base, ver, ram):
         {"local_path": os.path.join(REPO, "build", "libs", "manhattan-%s.jar" % ver)},
         {"local_path": os.path.join(REPO, "build", "libs", "manhattan-testbridge-%s.jar" % ver)}]
     waves.add_liskov(i["mods"])
+    # Deming stages local jars at a shared local-{sha256}-{filename} path.
+    # Give concurrent copies distinct basenames even when the bytes are identical.
+    staging = os.path.join(gd, "suite-input")
+    os.makedirs(staging, exist_ok=True)
+    fabric = cached_fabric_api()
+    for mod in i["mods"]:
+        remote = mod.get("modrinth", {})
+        if fabric and remote.get("project_id_or_slug") == "fabric-api" and not remote.get("version_id"):
+            mod.clear()
+            mod["local_path"] = fabric
+        source = mod.get("local_path")
+        if not source:
+            continue
+        dest = os.path.join(staging, "%s-%s" % (i["id"], os.path.basename(source)))
+        try:
+            os.link(source, dest)
+        except OSError:
+            shutil.copyfile(source, dest)
+        mod["local_path"] = dest
     i["jvm_args"] = ["-Dmanhattan.tests=true", "-Dmanhattan.engine=midtown", "-Dmanhattan.benchmark=suite",
                      "-Dmanhattan.suite.case=%s" % case_path, "-Dmanhattan.testbridge.port=%d" % (26000 + k % 2000)]
     if case.get("world_seed") is not None:
@@ -67,9 +99,14 @@ def instance(case, case_path, gd, k, base, ver, ram):
 
 def parse_log(gd):
     log = os.path.join(gd, "logs", "latest.log")
-    if not os.path.isfile(log):
+    saved = os.path.join(gd, "suite-result.txt")
+    text = ""
+    for path in (log, saved):
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8", errors="replace") as f:
+                text += f.read() + "\n"
+    if not text:
         return None, "no game log (the game never started?)"
-    text = open(log, encoding="utf-8", errors="replace").read()
     m = None
     for m in RESULT_RX.finditer(text):
         pass
@@ -137,6 +174,7 @@ def run_chunk(cases, run_dir, attempt, a, base, ver, cfg, tag):
             shutil.rmtree(gd, ignore_errors=True)
         else:
             shutil.rmtree(os.path.join(gd, "mods"), ignore_errors=True)
+            shutil.rmtree(os.path.join(gd, "suite-input"), ignore_errors=True)
     return results
 
 
