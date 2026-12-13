@@ -53,3 +53,16 @@ archived inputs. Both streaks remain zero. These fixes await a separate build an
 * `clear_trees/090db60545` and `1095280066` left three logs near (106, -54, 96).
   Both client and server saw the first birch log. Investigation open.
   The same pattern occurred in 004fa5d8cf. Logs show alternating one-step partial paths at ground level toward a stand five blocks higher. Travel alone cannot build support. On retry the bot now attempts a short pillar in the cleared trunk only inside both the selection and tree scaffold zone. Offline compilation passed. In-game verification pending.
+
+## 2026-12-14 · Targeted checks during validation-001
+
+Luna replayed five cases on bb7d9a1. Mining and setup passed. The two-sided water
+case 8754abe6b7 passed with seal debugging, but the original failure remains open.
+The tree retry left one log. The trace shows the bot climbed onto the new support,
+then walked off toward a canopy stop. Prioritize reachable selective work at the
+current stand before moving. This change awaits verification.
+
+The initial dirt reserve was independently protected by LoadChest's default keep
+rule and did not satisfy the sealing reserve. Switched to tuff. All 94 overflow
+cases passed on the first attempt at four concurrent instances with the corrected
+fixture, including exact chest contents. No targeted result counts toward a streak.

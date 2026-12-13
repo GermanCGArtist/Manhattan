@@ -675,7 +675,8 @@ def dump_overflow(p, rng):
             setup.append("item replace block %d -60 %d container.%d with oak_sapling 64" % (cx, cz, k))
     # ChestProcess.keepPlan reserves the first stack of sealing material
     # during a script. Supply it separately so all test cargo must move.
-    setup += give("dirt", 64)
+    # Dirt is separately protected by the default LoadChest keep rules.
+    setup += give("tuff", 64)
     picks = ["cobblestone", "gravel", "andesite", "diorite"]
     per = p["junk_stacks"] // len(picks)
     for it in picks:
@@ -684,7 +685,7 @@ def dump_overflow(p, rng):
               {"type": "item_count", "item": "diamond_pickaxe", "min": 1, "label": "pickaxe kept"}]
     if p["form"] == "list":
         arg = "[" + ", ".join("pos(%d, -60, %d)" % c for c in chests) + "]"
-        checks.append({"type": "item_count", "item": "dirt", "min": 64, "max": 64, "label": "sealing reserve kept"})
+        checks.append({"type": "item_count", "item": "tuff", "min": 64, "max": 64, "label": "sealing reserve kept"})
         x, z = chests[-1]
         for it in picks:
             checks.append({"type": "item_count", "item": it, "max": 0, "label": "%s dumped into the free chest" % it})

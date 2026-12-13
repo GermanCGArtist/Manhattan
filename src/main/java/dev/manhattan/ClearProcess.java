@@ -704,6 +704,14 @@ public final class ClearProcess {
         // inside that rock are neither usable stands nor evidence of coverage.
         if (filter != null) {
             addUncoveredBridgeStops(level);
+            // A selective job may start on a scaffold built for a high log.
+            // Work here before following a canopy stop that walks off it.
+            LocalPlayer player = Minecraft.getInstance().player;
+            if (player != null && player.onGround() && workAt(level, player.blockPosition(), reach(player))) {
+                BlockPos here = player.blockPosition();
+                stops.remove(here);
+                stops.add(0, here);
+            }
             return;
         }
         for (int[] b : boxes) {
