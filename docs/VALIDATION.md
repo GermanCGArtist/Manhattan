@@ -21,3 +21,18 @@ or intervening fix resets the streak. Targeted debugging runs never qualify. Pre
 and document the cause and fix for each failure before closure. Compare performance on fixed cases.
 Final qualification also requires both 1,728,000-tick endurance scenarios in each run, within
 the same combined 32-instance limit.
+
+## Smoke gate · 746df99
+
+The build and offline tests passed. Luna started 32 families at concurrency 20
+with 66.3 GiB available before launch. The smoke run cannot count toward validation.
+
+### mine_ores/2c1c6ecfa1 · investigation
+
+All six ore blocks were mined but the inventory contained five coal. The client
+log at 23:10:15 shows exact and nearby paths to (102, -60, 95) both failed.
+The last drop was below the west edge, five blocks below the top. The access
+pillar provided no safe route back down. Added a four-step stone staircase
+on the north face outside the selection. The original access pillar, ore positions,
+mining permissions and six-coal assertion remain unchanged. Replaying the same
+seed changed only the 91 mining fixtures. In-game verification pending.

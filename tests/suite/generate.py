@@ -922,6 +922,11 @@ ORE_DROP = {"coal_ore": "coal", "iron_ore": "raw_iron", "diamond_ore": "diamond"
 def mine_ores(p, rng):
     a, b = [O[0] + 3, Y, O[2] - 7], [O[0] + 16, Y + 4, O[2] + 6]
     setup = base_setup() + tools("diamond") + fill(*a, *b, "stone")
+    # Drops can bounce off an edge. A five-block fall is unsafe and the
+    # selection grants no excavation outside the ore body. Leave stairs
+    # down the north side, away from the mandatory western access pillar.
+    for step in range(1, b[1] - Y + 1):
+        setup += fill(a[0], Y, a[2] - step, b[0], b[1] - step, a[2] - step, "stone")
     spots = set()
     while len(spots) < p["ores"]:
         y = b[1] if p["exposed"] else rng.randint(a[1], b[1] - 1)
