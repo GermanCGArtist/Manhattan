@@ -247,6 +247,7 @@ public final class SchemProcess {
     private boolean allowPillars;
     private Actions.Pillar pillar;
     private BlockPos pillarBase;
+    private int roofAttemptY;
 
     String begin(List<SchemSource.Placement> pls, Mode mode, boolean scaffold) {
         Minecraft mc = Minecraft.getInstance();
@@ -676,6 +677,7 @@ public final class SchemProcess {
     // ------------------------------------------------------------------ Midtown native builder
 
     private void mtStartPhase(Phase ph) {
+        roofAttemptY = Integer.MIN_VALUE;
         mtQueue.clear();
         mtTaken.clear();
         mtRequeues = 0;
@@ -858,6 +860,23 @@ public final class SchemProcess {
         }
 
         if (mtCur == null) return;
+        if (allowPillars && !mtMoving && p.onGround() && mtCur.getY() > p.getBlockY()
+                && mtCur.getY() == plan.min.getY() + plan.sy - 1 && roofAttemptY != mtCur.getY()
+                && plan.sx >= 4 && plan.sz >= 4 && ph == Phase.FULL) {
+            // Before roofing over the player, rise through a still-open
+            // column. Otherwise the newly placed ceiling blocks access.
+            BlockPos foot = p.blockPosition();
+            BlockPos stand = foot.atY(mtCur.getY());
+            if (Math.abs(foot.getX() - mtCur.getX()) <= 4 && Math.abs(foot.getZ() - mtCur.getZ()) <= 4
+                    && level.getBlockState(stand).isAir() && level.getBlockState(stand.above()).isAir()
+                    && !mtIsBadSpot(mtCur, stand) && mtPillarHeight(level, stand, mtCur) > 0) {
+                mtStand = stand;
+                if (mtStartPillar(level, p)) {
+                    if (stand.getY() - foot.getY() == 1) roofAttemptY = stand.getY();
+                    return;
+                }
+            }
+        }
         BlockState now = level.getBlockState(mtCur);
 
         // Wrong block in the way (REPLACE / EXACT mode, or scaffold/open cell in ADD mode): break it first
@@ -1062,7 +1081,7 @@ public final class SchemProcess {
                 mtMarkBadSpot(targetPos, p.blockPosition());
                 mtMarkBadSpot(targetPos, mtStand);
                 mtStand = null;
-                if (mtFindSupportHit(level, p, targetPos, want) == null && ++mtSpotRetries < 4 && mtFindStandSpot(level, p, targetPos, want) != null) {
+                if (++mtSpotRetries < 4 && mtFindStandSpot(level, p, targetPos, want) != null) {
                     return;
                 }
                 mtDefer(mtCur, "arrived, still nothing to click (stand " + mtStand + ")");
@@ -1093,6 +1112,26 @@ public final class SchemProcess {
         return base;
     }
 
+    private BlockPos mtRoofAccess(Level level, LocalPlayer player, BlockPos stand) {
+        BlockPos best = null;
+        double score = Double.MAX_VALUE;
+        for (Direction side : Direction.Plane.HORIZONTAL) {
+            for (int i = 1; i <= 4; i++) {
+                BlockPos edge = stand.relative(side, i);
+                if (Math.abs(edge.getX() - mtCur.getX()) > 4 || Math.abs(edge.getZ() - mtCur.getZ()) > 4
+                        || dev.buildtools.Api.solid(level, edge) || dev.buildtools.Api.solid(level, edge.above())) break;
+                if (dev.buildtools.Api.solid(level, edge.below())) continue;
+                int height = mtPillarHeight(level, edge, mtCur);
+                if (height <= 0 || edge.getY() - height > player.getBlockY() + 1 || mtIsBadSpot(mtCur, edge)) break;
+                BlockPos foot = edge.below(height);
+                double cost = player.blockPosition().distSqr(foot) + i;
+                if (cost < score) { best = edge; score = cost; }
+                break;
+            }
+        }
+        return best;
+    }
+
     private boolean mtStartPillar(Level level, LocalPlayer p) {
         if (!allowPillars || mtStand == null || mtCur == null || !p.onGround()) return false;
         BlockPos at = p.blockPosition();
@@ -1114,6 +1153,9 @@ public final class SchemProcess {
             if (!level.hasChunkAt(pos)) return null;
             BlockState bs = level.getBlockState(pos);
             if (bs.isAir() || Schem.replaceable(bs)) {
+                // Hang one support off the wall when possible. A full
+                // column from the ground can block the only doorway.
+                if (mtHasSupportNeighbor(level, pos, null)) return pos;
                 lowestAir = pos;
             } else {
                 break;
@@ -1223,6 +1265,9 @@ public final class SchemProcess {
             boolean inReach = dist <= MT_REACH && !overlaps && mtFindSupportHit(level, p, w, d) != null;
 
             double score = dist;
+            // Upright blocks need a vertical support face. Build them
+            // before closing the layer around their temporary supports.
+            if (allowPillars && Schem.uprightPillar(d)) score -= 165;
             // A wall's top row against the rock, an arch corner: placing the inner block first walls the outer one in
             // (rock behind, rock above, wall below, the new block in front), and it can never be placed. Outer first:
             // such a block waits until nothing else is left and the cells set aside have had their second try.
@@ -1415,6 +1460,16 @@ public final class SchemProcess {
     }
 
     private BlockPos mtFindStandSpot(Level level, LocalPlayer p, BlockPos target, BlockState want) {
+        BlockPos stand = mtChooseStand(level, p, target, want);
+        if (allowPillars && mtCur != null && stand != null && stand.getY() > p.getBlockY() + 1
+                && dev.buildtools.Api.solid(level, stand.below())) {
+            BlockPos approach = mtRoofAccess(level, p, stand);
+            if (approach != null) return approach;
+        }
+        return stand;
+    }
+
+    private BlockPos mtChooseStand(Level level, LocalPlayer p, BlockPos target, BlockState want) {
         BlockPos best = null;
         double bestDist = Double.MAX_VALUE;
         for (int dy = -4; dy <= 2; dy++) {
@@ -1450,7 +1505,7 @@ public final class SchemProcess {
                     if (!level.hasChunkAt(s)) continue;
                     if (dev.buildtools.Api.solid(level, s) || dev.buildtools.Api.solid(level, s.above())) continue;
                     int h = mtPillarHeight(level, s, target);
-                    if (h <= 0) continue;
+                    if (h <= 0 || s.getY() - h > p.getBlockY() + 1) continue;
                     Vec3 eye = new Vec3(s.getX() + 0.5, s.getY() + 1.62, s.getZ() + 0.5);
                     double eyeDist = Vec3.atCenterOf(target).distanceTo(eye);
                     if (eyeDist > MT_REACH - 0.2 || eyeDist < 1.2) continue;

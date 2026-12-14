@@ -836,6 +836,13 @@ public final class ClearProcess {
     /** Finds a safe standable spot within eye reach of {@code target}, preferring floor below over bridge top. */
     private BlockPos findStand(Level level, BlockPos target, double reachSq) {
         LocalPlayer player = Minecraft.getInstance().player;
+        // The underside of a full block six cells up is 4.38 blocks
+        // above a standing eye, even when its centre is out of range.
+        BlockPos under = target.below(6);
+        if (leftoverCleanupPass && reachSq >= 4.38 * 4.38 && player != null && dev.buildtools.Api.solid(level, under.below())
+                && passable(level, under) && passable(level, under.above())
+                && clipAt(player, level, Vec3.atBottomCenterOf(under).add(0, 1.62, 0),
+                        Vec3.atCenterOf(target), target) != null) return under;
         BlockPos best = null;
         int bestTier = Integer.MAX_VALUE;
         int bestDistSq = Integer.MAX_VALUE;
@@ -1043,7 +1050,7 @@ public final class ClearProcess {
             for (int dz = -r; dz <= r; dz++) {
                 for (int dy = minDy; dy <= r + 1; dy++) {
                     BlockPos b = feet.offset(dx, dy, dz);
-                    if (eye.distanceTo(Vec3.atCenterOf(b)) > reach) continue;
+                    if (eye.distanceTo(Vec3.atCenterOf(b)) > reach && !(dx == 0 && dz == 0 && dy == 6 && reach >= 4.38)) continue;
                     if (wanted(level, b) && !skipWet(level, b)) return true;
                 }
             }
@@ -1241,7 +1248,11 @@ public final class ClearProcess {
         var shape = level.getBlockState(b).getShape(level, b);
         Vec3 to = shape.isEmpty() ? Vec3.atCenterOf(b) : shape.bounds().getCenter().add(b.getX(), b.getY(), b.getZ());
         double range = Math.min(4.4, p.blockInteractionRange() - 0.1);
-        if (eye.distanceTo(to) > range) return null;
+        if (eye.distanceTo(to) > range) {
+            if (b.getY() - eye.y > range) return null;
+            BlockHitResult edge = clipAt(p, level, eye, to, b);
+            return edge != null && eye.distanceTo(edge.getLocation()) <= range ? edge : null;
+        }
         BlockHitResult hit = clipAt(p, level, eye, to, b);
         if (hit != null || shape.isEmpty()) return hit;
         // the line to the middle can graze a block next to it (a wall block under stone, seen from below its top):
@@ -1286,7 +1297,9 @@ public final class ClearProcess {
             for (int dz = -r; dz <= r; dz++) {
                 for (int dy = -r; dy <= r; dy++) {
                     BlockPos b = base.offset(dx, dy, dz);
-                    if (eye.distanceTo(Vec3.atCenterOf(b)) > reach || !wanted(level, b)) continue;
+                    if (eye.distanceTo(Vec3.atCenterOf(b)) > reach
+                            && !(dx == 0 && dz == 0 && b.getY() == p.getBlockY() + 6 && clipTo(p, level, b) != null)) continue;
+                    if (!wanted(level, b)) continue;
                     if (nextToFluid(level, b)) {
                         if (canSeal) wetInReach.add(b);   // sealed first (see startSeal), skipped only if that fails
                         // no junk block yet (the first stops of a dig carry none): left for now, not for good, so a
@@ -1536,6 +1549,15 @@ public final class ClearProcess {
         midtownTraveling = true;
     }
 
+    private int breakLimit(LocalPlayer p, Level level, BlockPos pos) {
+        if (!swimmingUp) return BREAK_TIMEOUT;
+        // Glass takes 225 ticks and dirt 375 when submerged and floating.
+        // Derive the bound from the actual tool and mining penalties.
+        float progress = level.getBlockState(pos).getDestroyProgress(p, level, pos);
+        if (!(progress > 0)) return BREAK_TIMEOUT;
+        return Math.max(BREAK_TIMEOUT, (int) Math.min(20 * 30, Math.ceil(1.0 / progress) + 10));
+    }
+
     private void step() {
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer p = mc.player;
@@ -1552,7 +1574,9 @@ public final class ClearProcess {
                 swimmingUp = false;
                 releaseKeys();
             } else if (BodyController.INSTANCE.acquire(mc, MOTOR_OWNER)) {
-                mc.options.keyJump.setDown(true);
+                // Mining while floating is five times slower. Keep ground
+                // contact while the ceiling is reachable from the bottom.
+                mc.options.keyJump.setDown(!p.onGround() || clipTo(p, level, lid) == null);
                 keysHeld = true;
                 if (breaking == null) {
                     while (lid.getY() <= yTop && level.getBlockState(lid).isAir()) lid = lid.above();
@@ -1589,7 +1613,7 @@ public final class ClearProcess {
                 dev.buildtools.Api.forgetScaffold(breaking);
                 breaking = null;
                 broken++;
-            } else if (++breakTicks > BREAK_TIMEOUT) {
+            } else if (++breakTicks > breakLimit(p, level, breaking)) {
                 skipped.add(breaking);
                 BodyController.INSTANCE.stopBreaking(mc);
                 breaking = null;
@@ -1931,7 +1955,7 @@ public final class ClearProcess {
             target = s;
             break;
         }
-        if (filter != null) exactTarget = true;
+        if (filter != null || (leftoverCleanupPass && wanted(level, target.above(6)))) exactTarget = true;
         if ((shaftStops.contains(stops.get(stop)) || plugStops.contains(stops.get(stop)))
                 && target.equals(stops.get(stop))) exactTarget = true;   // on the step itself
         // no bridging over gaps just to build it and tear it down again: a stop that can only be reached by placing

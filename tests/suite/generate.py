@@ -640,9 +640,7 @@ def drown_escape(p, rng):
     setup += fill(O[0] - 1, GROUND, O[2] - 1, O[0] + 1, Y + d + p["lid"] - 1, O[2] + 1, p["material"])
     setup += fill(O[0], Y, O[2], O[0], Y + d - 1, O[2], "water")
     lid = (O[0], Y + d, O[2])
-    # Give the selected dig sole control of the swim until the lid opens.
-    # The escape helper then has to surface and keep the player alive.
-    script = ['disable("escape")'] + clear_job(lid, (O[0], Y + d + p["lid"] - 1, O[2])) + ['enable("escape")', "wait 45"]
+    script = clear_job(lid, (O[0], Y + d + p["lid"] - 1, O[2])) + ["wait 45"]
     return dict(setup=setup, script=script, checks=[ALIVE], est=50, max_deaths=0, no_disable=True)
 
 

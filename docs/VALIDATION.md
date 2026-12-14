@@ -123,3 +123,24 @@ The runs cover different subsets. None count toward qualification.
   selected dig. Testing separate control of opening the lid and reaching air.
 * Remaining tree failures include stepping off the pillar before mining. Terrain
   cases include enclosed starts and a drowning on a long route. Fixes under replay.
+
+### Diagnostic runs 5–9
+
+| Batch | Passed | Failed | Finding |
+| --- | ---: | ---: | --- |
+| diag5 | 22 | 21 | All eight ore and three tree replays passed after changing stand selection |
+| diag6 | 10 | 11 | All eight submerged cases passed, as did the isolated overhead block and remaining terrain clear |
+| diag7 | 2 | 9 | Roof approach changes still left gaps, and terrain starts included ravines |
+| diag8 | 6 | 3 | One large hut, one mixed-material hut and a ravine start remained |
+| diag9 | Pending | Pending | Replaying every original failure, including every seed |
+
+Submerged mining can take 225 ticks for glass or 375 for dirt when floating.
+The eight-second stall guard abandoned healthy progress. Stay grounded when
+the lid is in reach and derive the guard from actual destroy progress. Escape
+alone still cannot dig. A floating remnant at height six was in reach at the
+underside but its centre was out of reach. Check the actual ray hit.
+
+Temporary columns inside a hut could close its doorway. Use a single attached
+support where available. Testing a climb before enclosing the roof. Terrain
+telemetry showed a start at Y=44 beside walls 19–22 blocks higher. Testing
+a surface check using nearby rim heights, independent of destination.

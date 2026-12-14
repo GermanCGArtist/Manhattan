@@ -145,13 +145,23 @@ final class SuiteCase {
                     // generate the chunk first: on a chunk that is not there yet the heightmap answers the world's bottom
                     level.getChunk(x >> 4, z >> 4);
                     int y = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+                    // A dry ravine floor far below the surrounding surface
+                    // can have open sky but no way out without excavation.
                     if (y <= level.getMinY() + 1) continue;
+                    int highRims = 0;
+                    for (int di : new int[]{-4, 0, 4}) for (int dj : new int[]{-4, 0, 4}) {
+                        if (di == 0 && dj == 0) continue;
+                        if (level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
+                                x + di, z + dj) > y + 4) highRims++;
+                    }
+                    if (highRims >= 4) continue;
                     BlockPos ground = new BlockPos(x, y - 1, z);
                     // MOTION_BLOCKING_NO_LEAVES may put the player's head inside
                     // a canopy. Travel has no permission to excavate a spawn.
                     if (!level.getBlockState(ground.above()).getCollisionShape(level, ground.above()).isEmpty()
                             || !level.getBlockState(ground.above(2)).getCollisionShape(level, ground.above(2)).isEmpty()) continue;
-                    if (!hasExit(level, ground)) continue;
+                    if (!level.getBlockState(ground).isCollisionShapeFullBlock(level, ground)
+                            || !level.canSeeSky(ground.above()) || !hasExit(level, ground)) continue;
                     if (level.getFluidState(ground).isEmpty() && level.getFluidState(ground.above()).isEmpty()
                             && (dry <= 0 || dryAround(level, ground, dry))) best = ground.above();
                 }
@@ -167,13 +177,28 @@ final class SuiteCase {
     }
 
     private static boolean hasExit(ServerLevel level, BlockPos ground) {
-        for (var dir : net.minecraft.core.Direction.Plane.HORIZONTAL) {
-            BlockPos neighbor = ground.relative(dir);
-            for (int dy = -1; dy <= 1; dy++) {
-                BlockPos floor = neighbor.above(dy);
-                if (level.getBlockState(floor).isCollisionShapeFullBlock(level, floor)
-                        && level.getBlockState(floor.above()).getCollisionShape(level, floor.above()).isEmpty()
-                        && level.getBlockState(floor.above(2)).getCollisionShape(level, floor.above(2)).isEmpty()) return true;
+        // A cave mouth can have several walkable neighbours and still
+        // strand a travel-only script on a tiny shelf. Require a way off
+        // the spawn patch, without inspecting the destination or route.
+        var open = new java.util.ArrayDeque<BlockPos>();
+        Set<BlockPos> visited = new HashSet<>();
+        open.add(ground);
+        visited.add(ground);
+        while (!open.isEmpty()) {
+            BlockPos here = open.removeFirst();
+            for (var dir : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+                for (int dy = -1; dy <= 1; dy++) {
+                    BlockPos floor = here.relative(dir).above(dy);
+                    if (visited.contains(floor) || Math.abs(floor.getY() - ground.getY()) > 6) continue;
+                    if (!level.getBlockState(floor).isCollisionShapeFullBlock(level, floor)
+                            || !level.getBlockState(floor.above()).getCollisionShape(level, floor.above()).isEmpty()
+                            || !level.getBlockState(floor.above(2)).getCollisionShape(level, floor.above(2)).isEmpty()
+                            || !level.getFluidState(floor.above()).isEmpty()) continue;
+                    if (Math.abs(floor.getX() - ground.getX()) >= 6 || Math.abs(floor.getZ() - ground.getZ()) >= 6)
+                        return true;
+                    visited.add(floor);
+                    open.add(floor);
+                }
             }
         }
         return false;
@@ -336,6 +361,19 @@ final class SuiteCase {
     static void markStart(Minecraft mc) {
         if (mc.player != null) {
             start = mc.player.blockPosition();
+            if (spec().has("world_seed") && !spec().get("world_seed").isJsonNull()) {
+                for (int dz = -3; dz <= 3; dz++) {
+                    StringBuilder row = new StringBuilder("[Suite] ground dz=" + dz);
+                    for (int dx = -3; dx <= 3; dx++) {
+                        BlockPos q = start.offset(dx, 0, dz);
+                        int height = mc.level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING,
+                                q.getX(), q.getZ());
+                        row.append(" ").append(height - start.getY()).append("/")
+                                .append(BuiltInRegistries.BLOCK.getKey(mc.level.getBlockState(q.atY(height - 1)).getBlock()).getPath());
+                    }
+                    System.out.println(row);
+                }
+            }
             System.out.println("[Suite] start at " + start.toShortString() + ", health " + mc.player.getHealth()
                     + ", food " + mc.player.getFoodData().getFoodLevel());
         }
