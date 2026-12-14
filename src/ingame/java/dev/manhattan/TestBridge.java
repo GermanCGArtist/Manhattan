@@ -709,8 +709,10 @@ public class TestBridge implements ClientModInitializer {
             }
             case OPENING_WORLD -> {
                 if (mc.level != null && mc.player != null && mc.getSingleplayerServer() != null) {
-                    mc.player.connection.sendCommand("tp @s 100 -60 100 0 0");
-                    mc.player.connection.sendCommand("forceload add 80 80 200 200");
+                    if (!SuiteCase.active()) {
+                        mc.player.connection.sendCommand("tp @s 100 -60 100 0 0");
+                        mc.player.connection.sendCommand("forceload add 80 80 200 200");
+                    }
                     benchState = BenchState.WAIT_IN_WORLD;
                     benchTicks = 0;
                 }

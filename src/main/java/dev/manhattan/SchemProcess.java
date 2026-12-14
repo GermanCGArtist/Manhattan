@@ -248,6 +248,10 @@ public final class SchemProcess {
     private Actions.Pillar pillar;
     private BlockPos pillarBase;
     private int roofAttemptY;
+    private final Set<BlockPos> ownPillars = new HashSet<>();
+    private BlockPos descendFrom;
+    private int descendTicks;
+    private WorkBoundary descentGrant;
 
     String begin(List<SchemSource.Placement> pls, Mode mode, boolean scaffold) {
         Minecraft mc = Minecraft.getInstance();
@@ -255,6 +259,7 @@ public final class SchemProcess {
         if (working) return "A schematic is already being built. /schem stop ends it.";
         if (scaffold && dev.manhattan.fleet.FleetClient.instance().isWorkerActive()) return "Scaffold columns require a local build.";
         allowPillars = scaffold;
+        ownPillars.clear();
         String[] err = new String[1];
         Plan p = (pls.equals(preparedPlacements) && preparedPlan != null) ? preparedPlan : Schem.plan(pls, err);
         if (p == null) return err[0];
@@ -740,6 +745,8 @@ public final class SchemProcess {
     }
 
     private void mtStop() {
+        descendFrom = null;
+        descentGrant = null;
         if (pillar != null) {
             pillar.cancel();
             pillar = null;
@@ -765,6 +772,23 @@ public final class SchemProcess {
         LocalPlayer p = mc.player;
         Level level = mc.level;
         if (p == null || level == null || mc.gameMode == null) return;
+        if (descendFrom != null) {
+            var body = dev.midtown.body.BodyController.INSTANCE;
+            if (!dev.buildtools.Api.isScaffold(level, descendFrom) || ++descendTicks > MT_BREAK_TIMEOUT
+                    || !p.blockPosition().below().equals(descendFrom) || !dev.buildtools.Api.solid(level, descendFrom.below())) {
+                body.stopBreaking(mc);
+                body.releaseIfOwner(mc, MOTOR_OWNER);
+                if (level.getBlockState(descendFrom).isAir()) dev.buildtools.Api.forgetScaffold(descendFrom);
+                ownPillars.remove(descendFrom);
+                descendFrom = null;
+                descentGrant = null;
+            } else if (body.acquire(mc, MOTOR_OWNER)) {
+                ClearProcess.equipFor(mc, p, level.getBlockState(descendFrom));
+                if (mtAim(p, Vec3.atCenterOf(descendFrom)))
+                    descentGrant.run(() -> body.breakBlockTick(mc, descendFrom));
+            }
+            return;
+        }
         if (pillar != null) {
             if (!pillar.done) pillar.tick();
             if (pillar.done) {
@@ -773,6 +797,7 @@ public final class SchemProcess {
                     mtStand = null;
                 } else {
                     dev.buildtools.Api.addScaffold(pillarBase, level.getBlockState(pillarBase).getBlock());
+                    ownPillars.add(pillarBase);
                 }
                 pillar = null;
             }
@@ -860,6 +885,12 @@ public final class SchemProcess {
         }
 
         if (mtCur == null) return;
+        if (allowPillars && !mtMoving && p.onGround() && enclosedByPlan(p.blockPosition())
+                && p.getBlockY() < mtCur.getY() && level.getBlockState(p.blockPosition().above(2)).isAir()
+                && !mtIsBadSpot(mtCur, p.blockPosition().above())) {
+            mtStand = p.blockPosition().above();
+            if (mtStartPillar(level, p)) return;
+        }
         if (allowPillars && !mtMoving && p.onGround() && mtCur.getY() > p.getBlockY()
                 && mtCur.getY() == plan.min.getY() + plan.sy - 1 && roofAttemptY != mtCur.getY()
                 && plan.sx >= 4 && plan.sz >= 4 && ph == Phase.FULL) {
@@ -1047,6 +1078,18 @@ public final class SchemProcess {
         if (++mtMoveTicks > MT_MOVE_TIMEOUT || mtNoProgress > MT_NO_PROGRESS || st == EngineStatus.FAILED) {
             EngineSelector.current().cancel();
             mtMoving = false;
+            BlockPos foot = p.blockPosition().below();
+            if (allowPillars && p.onGround() && ownPillars.contains(foot) && dev.buildtools.Api.isScaffold(level, foot)
+                    && dev.buildtools.Api.solid(level, foot.below()) && mtStand != null && mtStand.getY() < p.getBlockY()) {
+                // Retract just our own footing when a lower task has no
+                // walking route. Replan after the one-block descent.
+                descendFrom = foot;
+                descendTicks = 0;
+                int x = foot.getX(), y = foot.getY(), z = foot.getZ();
+                descentGrant = new WorkBoundary(List.of(new int[]{x,y,z,x,y,z}), foot::equals, Action.BREAK);
+                mtStand = null;
+                return;
+            }
             if (mtFindSupportHit(level, p, targetPos, want) == null) {
                 mtMarkBadSpot(targetPos, p.blockPosition());
                 mtMarkBadSpot(targetPos, mtStand);
@@ -1469,6 +1512,16 @@ public final class SchemProcess {
         return stand;
     }
 
+    private boolean enclosedByPlan(BlockPos at) {
+        int x = at.getX() - plan.min.getX(), y = at.getY() - plan.min.getY(), z = at.getZ() - plan.min.getZ();
+        if (x <= 0 || z <= 0 || x >= plan.sx - 1 || z >= plan.sz - 1) return false;
+        for (Direction side : Direction.Plane.HORIZONTAL) {
+            BlockState wall = plan.at(x + side.getStepX(), y + 1, z + side.getStepZ());
+            if (wall == null || wall.isAir() || Schem.replaceable(wall)) return false;
+        }
+        return true;
+    }
+
     private BlockPos mtChooseStand(Level level, LocalPlayer p, BlockPos target, BlockState want) {
         BlockPos best = null;
         double bestDist = Double.MAX_VALUE;
@@ -1476,7 +1529,7 @@ public final class SchemProcess {
             for (int dx = -4; dx <= 4; dx++) {
                 for (int dz = -4; dz <= 4; dz++) {
                     BlockPos s = target.offset(dx, dy, dz);
-                    if (s.equals(target) || s.equals(target.below()) || mtIsBadSpot(target, s)) continue;
+                    if (s.equals(target) || s.equals(target.below()) || mtIsBadSpot(target, s) || enclosedByPlan(s)) continue;
                     if (!level.hasChunkAt(s)) continue;
                     if (!dev.buildtools.Api.solid(level, s.below())) continue;
                     if (dev.buildtools.Api.solid(level, s) || dev.buildtools.Api.solid(level, s.above())) continue;
@@ -1485,6 +1538,12 @@ public final class SchemProcess {
                     if (eyeDist > MT_REACH - 0.2 || eyeDist < 1.2) continue;
                     if (mtFindSupportHitFrom(level, p, eye, target, want) == null) continue;
                     double d = p.blockPosition().distSqr(s) + Math.abs(dy) * 4.0;
+                    // Finish the perimeter from outside before the walls
+                    // enclose the builder or cut off the remaining corners.
+                    if (allowPillars && s.getY() < plan.min.getY() + plan.sy
+                            && s.getX() >= plan.min.getX() && s.getX() < plan.min.getX() + plan.sx
+                            && s.getZ() >= plan.min.getZ() && s.getZ() < plan.min.getZ() + plan.sz)
+                        d += 96;
                     if (d < bestDist) {
                         bestDist = d;
                         best = s;
@@ -1501,7 +1560,7 @@ public final class SchemProcess {
             for (int dx = -4; dx <= 4; dx++) {
                 for (int dz = -4; dz <= 4; dz++) {
                     BlockPos s = target.offset(dx, dy, dz);
-                    if (s.equals(target) || s.equals(target.below()) || mtIsBadSpot(target, s)) continue;
+                    if (s.equals(target) || s.equals(target.below()) || mtIsBadSpot(target, s) || enclosedByPlan(s)) continue;
                     if (!level.hasChunkAt(s)) continue;
                     if (dev.buildtools.Api.solid(level, s) || dev.buildtools.Api.solid(level, s.above())) continue;
                     int h = mtPillarHeight(level, s, target);

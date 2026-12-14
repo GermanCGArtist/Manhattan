@@ -239,6 +239,7 @@ def nav_climb(p, rng):
             # Start empty. Authorize harvesting the exact number of blocks
             # needed from a strip of grass beside the route, then collect them.
             script += clear_job((O[0], GROUND, O[2] + 4), (O[0] + h - 1, GROUND, O[2] + 4))
+            script.append("goto(%s)" % P((O[0] + h // 2, GROUND, O[2] + 4)))
             script.append("pickup()")
         script += climb_column(tx - (3 if p["approach"] == "overhang" else 2), O[2], top)
     return dict(setup=setup, script=script + ["goto(%s)" % P((tx, top, O[2]))], checks=[ALIVE, near((tx, top, O[2]), 1.8)],
@@ -612,7 +613,9 @@ def defend_work(p, rng):
         ang = rng.uniform(0, 6.283)
         import math
         setup.append("summon %s %d %d %d" % (p["mob"], O[0] + int(8 * math.cos(ang)), Y, O[2] + int(8 * math.sin(ang))))
-    script = ["on mobs > 0", "  defend()", "end", "on food < 14", "  eat()", "end"]
+    # The default mobs getter covers seven blocks. The fixture starts
+    # eight blocks out, within defend()'s twelve-block query.
+    script = ["on mobs_near(12) > 0", "  defend()", "end", "on food < 14", "  eat()", "end"]
     checks = [ALIVE]
     if p["task"] == "clear":
         a, b = [O[0] + 3, Y, O[2] - 3], [O[0] + 9, Y + 1, O[2] + 3]
@@ -963,9 +966,19 @@ def mine_ores(p, rng):
         # only the stone in narrow stepped approaches to each buried vein.
         access = {}
         for x, y, z in sorted(spots):
-            direction = 1 if x - a[0] < b[0] - x else -1
+            depth = b[1] - y
+            def ramp_cost(direction):
+                dx, dz = direction
+                # Another vein in the staircase blocks the only route back
+                # out before the separate ore grant takes effect.
+                return sum(1 for step in range(1, depth + 1)
+                           for sx, sy, sz in spots
+                           if (sx, sz) == (x + dx * step, z + dz * step) and sy >= y + step)
+            dx, dz = min((delta for delta in ((1, 0), (-1, 0), (0, 1), (0, -1))
+                          if a[0] <= x + delta[0] * depth <= b[0] and a[2] <= z + delta[1] * depth <= b[2]),
+                         key=ramp_cost)
             for step in range(b[1] - y + 1):
-                key = (x + direction * step, z)
+                key = (x + dx * step, z + dz * step)
                 access[key] = min(access.get(key, b[1]), y + max(1, step))
         for i, ((x, z), bottom) in enumerate(sorted(access.items())):
             script.append("%s(%s, %s)" % ("add_box" if i else "select",

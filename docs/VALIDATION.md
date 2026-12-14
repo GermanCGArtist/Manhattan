@@ -144,3 +144,25 @@ Temporary columns inside a hut could close its doorway. Use a single attached
 support where available. Testing a climb before enclosing the roof. Terrain
 telemetry showed a start at Y=44 beside walls 19–22 blocks higher. Testing
 a surface check using nearby rim heights, independent of destination.
+
+### Replays and corrections after diag9
+
+* diag9 replayed all 501 IDs. 471 passed and 30 failed in 76 minutes. There were
+  no setup failures. Ten of sixteen affected families passed their entire replay.
+* diag10 passed 18 of those 30 cases. diag11 passed 21 of the same 30. Neither
+  run counts toward qualification. All nine ore cases passed in diag11.
+* A dropped item below the quarry required a 40-edge detour. The six-second
+  direct-distance timer cancelled a moving route. Count visits to new path
+  cells as progress, retain the absolute item limit, and wait for late drops.
+  A second ore could also block the staircase. Route access around other veins.
+* Partial routes repeatedly reversed the previous segment. Request a wider
+  search before walking back. Fail a repeated reversal after the wider search.
+* Tree logs show a player stranded atop its own support under leaves. Retrieve
+  nearby supports before leaving. Avoid routing to high leaves for their own sake.
+  The builder can retract a confirmed self-placed footing when stranded.
+* The climb replay recorded a server rejection because the target chunk was not
+  loaded. The old bootstrap sent the force-load command through the client, which
+  could arrive after fixture setup. Load the flat fixture on the server first.
+* The survival event used a seven-block query for a group spawned eight blocks
+  away. Match the event to the existing twelve-block query.
+* diag12 will replay all 501 IDs on these changes.

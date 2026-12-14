@@ -106,6 +106,15 @@ final class SuiteCase {
         s.execute(() -> {
             try {
                 var src = s.createCommandSourceStack();
+                // Client packets can arrive after this task under load. Run
+                // the bootstrap in order and wait for the fixture chunks
+                // before issuing any fill/setblock command.
+                if (!spec().has("world_seed") || spec().get("world_seed").isJsonNull()) {
+                    s.getCommands().performPrefixedCommand(src, "forceload add 80 80 200 200");
+                    for (int x = 5; x <= 12; x++) for (int z = 5; z <= 12; z++)
+                        s.overworld().getChunk(x, z);
+                    s.getCommands().performPrefixedCommand(src, "tp @p 100 -60 100 0 0");
+                }
                 for (String c : cmds) {
                     if (c.startsWith("suite:surface ")) {
                         surface(s, c.substring(14).trim().split("\s+"));

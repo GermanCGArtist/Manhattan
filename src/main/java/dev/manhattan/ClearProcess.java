@@ -222,7 +222,9 @@ public final class ClearProcess {
         yTop = Integer.MIN_VALUE;
         yBottom = Integer.MAX_VALUE;
         for (int[] b : boxes) { yTop = Math.max(yTop, b[4]); yBottom = Math.min(yBottom, b[1]); }
-        feetY = Math.max(yBottom, yTop - (pass - 1));
+        // Sparse targets do not form walkable layers. Begin from available
+        // ground, where a lower cut can expose higher targets in the same pass.
+        feetY = filter == null ? Math.max(yBottom, yTop - (pass - 1)) : yBottom;
         lastPass = feetY == yBottom;
         leftoverCleanupPass = false;
         cleanupRound = 0;
@@ -768,7 +770,7 @@ public final class ClearProcess {
         for (BlockPos s : stops) {
             if (dev.buildtools.Api.solid(level, s.below())) validStops.add(s);
         }
-        int bandTop = Math.min(yTop, feetY + pass);
+        int bandTop = filter == null ? Math.min(yTop, feetY + pass) : yTop;
         for (int[] b : boxes) {
             int yMin = Math.max(feetY, b[1]);
             int yMax = Math.min(bandTop, b[4]);
