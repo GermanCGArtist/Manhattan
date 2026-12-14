@@ -494,14 +494,19 @@ final class TreeClear {
     // A movement goal cannot create its own support. On a retry, build only
     // inside the cleared trunk, leaving the last log within mining reach.
     private static void climbTrunk(Interp in, int line, Level level, Tree tree, List<int[]> clipped) {
-        BlockPos foot = tree.seed;
-        int lowest = Integer.MAX_VALUE;
+        BlockPos base = tree.seed;
+        int lowest = Integer.MAX_VALUE, highest = Integer.MIN_VALUE;
         for (BlockPos log : tree.blocks) {
-            if (log.getX() != foot.getX() || log.getZ() != foot.getZ()) return;
+            if (log.getX() != base.getX() || log.getZ() != base.getZ()) return;
             lowest = Math.min(lowest, log.getY());
+            highest = Math.max(highest, log.getY());
         }
-        int height = lowest - foot.getY() - 5;
-        if (height <= 0 || height > scaffoldCount(player(line)) || !dev.buildtools.Api.solid(level, foot.below())) return;
+        while (base.getY() < lowest && dev.buildtools.Api.isScaffold(level, base)) base = base.above();
+        BlockPos foot = base;
+        // Leave headroom for the last jump and account for the highest log
+        // before descending again. Reuse earlier scaffold instead of abandoning it.
+        int height = Math.min(lowest - 3, highest - 5) - foot.getY();
+        if (height < 0 || height > scaffoldCount(player(line)) || !dev.buildtools.Api.solid(level, foot.below())) return;
         for (int i = 0; i < lowest - foot.getY(); i++) {
             BlockPos pos = foot.above(i);
             if (!inside(clipped, pos.getX(), pos.getY(), pos.getZ()) || !ScaffoldZones.inAny(pos)

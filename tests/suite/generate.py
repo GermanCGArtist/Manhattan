@@ -234,8 +234,13 @@ def nav_climb(p, rng):
     elif p["approach"] == "overhang":
         setup += fill(tx - 2, top - 1, O[2] - 2, tx + 2, top - 1, O[2] + 2, "stone")
     script = []
-    if p["approach"] != "steps" and p["blocks"]:
-        script = climb_column(tx - (3 if p["approach"] == "overhang" else 2), O[2], top)
+    if p["approach"] != "steps":
+        if not p["blocks"]:
+            # Start empty. Authorize harvesting the exact number of blocks
+            # needed from a strip of grass beside the route, then collect them.
+            script += clear_job((O[0], GROUND, O[2] + 4), (O[0] + h - 1, GROUND, O[2] + 4))
+            script.append("pickup()")
+        script += climb_column(tx - (3 if p["approach"] == "overhang" else 2), O[2], top)
     return dict(setup=setup, script=script + ["goto(%s)" % P((tx, top, O[2]))], checks=[ALIVE, near((tx, top, O[2]), 1.8)],
                 est=20 + p["dist"] * 0.6 + h * 5)
 
@@ -306,7 +311,7 @@ def terrain_nav(p, rng):
     setup = ["kill @e[type=!player]", "difficulty easy", "time set noon", "weather clear", "tick rate 20",
              "effect give @p resistance 10 255 true", "suite:surface %d %d %d" % (sx, sz, p["dist"] + 24),
              "gamemode survival @p", "clear @p"] + tools("diamond") + give("dirt", 64) + give("bread", 8)
-    return dict(setup=setup, script=["let p = here", "goto(p.x + %d, p.z + %d)" % (ox, oz)],
+    return dict(setup=setup, script=['enable("escape")', "let p = here", "goto(p.x + %d, p.z + %d)" % (ox, oz)],
                 checks=[ALIVE, near((ox, 0, oz), 2.5, ignore_y=True, rel=True)], est=40 + p["dist"] * 1.2,
                 world_seed=REAL_SEEDS[p["seed"]], min_start_y=-40)
 
@@ -414,11 +419,17 @@ def clear_tunnel(p, rng):
     setup += fill(a[0], Y + 5, a[2], b[0], Y + 5, b[2], "stone")
     t1 = [a[0], Y, O[2] - p["w"] // 2]
     t2 = [a[0] + p["length"] - 1, Y + p["h"] - 1, t1[2] + p["w"] - 1]
+    # Cap the bore itself. A roof at Y+5 alone leaves two or three
+    # unselected layers of sand/gravel that can fall into the finished dig.
+    if p["material"] == "mixed":
+        setup += fill(t1[0], t2[1] + 1, t1[2], t2[0], t2[1] + 1, t2[2], "stone")
     if p["ores"]:
         for _ in range(6):
             setup.append("setblock %d %d %d %s" % (rng.randint(t1[0], t2[0]), rng.randint(t1[1], t2[1]),
                                                    rng.randint(t1[2], t2[2]), rng.choice(["coal_ore", "iron_ore", "diamond_ore"])))
-    return dict(setup=setup, script=clear_job(t1, t2),
+    # The tunnel helper can craft wall torches from mixed drops. The
+    # requested final state is completely empty, including lighting.
+    return dict(setup=setup, script=clear_job(t1, t2) + ['mine("wall_torch", "torch")'],
                 checks=[ALIVE, check_air(t1, t2, "tunnel dug"),
                         {"type": "blocks", "from": [a[0], Y + 5, a[2]], "to": [b[0], Y + 5, b[2]], "not": ["air"],
                          "label": "roof above the tunnel untouched", "tolerance": 0}],
@@ -545,7 +556,8 @@ def schem_build(p, rng):
     name = "suite-%s" % hashlib.sha1(json.dumps(sorted(model.items())).encode()).hexdigest()[:8]
     files = {("schem", name): (dims, model, origin)}
     # with dirt in the footprint, "fix" (replace wrong blocks); the default "add" leaves foreign blocks alone by design
-    return dict(setup=setup, script=['schem_build("all", "fix")' if p["clutter"] else "schem_build()"],
+    mode = "fix" if p["clutter"] else "add"
+    return dict(setup=setup, script=['schem_build("all", "%s", "skip", "scaffold")' % mode],
                 checks=[ALIVE, {"type": "block_list", "cells": cells, "label": "schematic built"}],
                 est=40 + len(model) * 1.6, files=files)
 
@@ -628,7 +640,9 @@ def drown_escape(p, rng):
     setup += fill(O[0] - 1, GROUND, O[2] - 1, O[0] + 1, Y + d + p["lid"] - 1, O[2] + 1, p["material"])
     setup += fill(O[0], Y, O[2], O[0], Y + d - 1, O[2], "water")
     lid = (O[0], Y + d, O[2])
-    script = clear_job(lid, (O[0], Y + d + p["lid"] - 1, O[2])) + ["wait 45"]
+    # Give the selected dig sole control of the swim until the lid opens.
+    # The escape helper then has to surface and keep the player alive.
+    script = ['disable("escape")'] + clear_job(lid, (O[0], Y + d + p["lid"] - 1, O[2])) + ['enable("escape")', "wait 45"]
     return dict(setup=setup, script=script, checks=[ALIVE], est=50, max_deaths=0, no_disable=True)
 
 
@@ -946,6 +960,19 @@ def mine_ores(p, rng):
     # The ore face is five blocks high. Use an explicit access column and a selective grant.
     setup += give("dirt", 5)
     script = climb_column(a[0] - 1, O[2], b[1] + 1)
+    if not p["exposed"]:
+        # A selective ore grant cannot remove overburden. Explicitly mine
+        # only the stone in narrow stepped approaches to each buried vein.
+        access = {}
+        for x, y, z in sorted(spots):
+            direction = 1 if x - a[0] < b[0] - x else -1
+            for step in range(b[1] - y + 1):
+                key = (x + direction * step, z)
+                access[key] = min(access.get(key, b[1]), y + max(1, step))
+        for i, ((x, z), bottom) in enumerate(sorted(access.items())):
+            script.append("%s(%s, %s)" % ("add_box" if i else "select",
+                                          P((x, bottom, z)), P((x, b[1], z))))
+        script.append('mine("stone")')
     script += [selection(a, b), "mine(\"%s\")" % p["kind"], "pickup()"]
     checks = [ALIVE, {"type": "blocks", "from": a, "to": b, "not": [p["kind"]], "label": "every ore mined"},
               {"type": "item_count", "item": ORE_DROP[p["kind"]], "min": p["ores"], "label": "drops picked up"}]

@@ -95,3 +95,31 @@ failed IDs on current fixtures. Diagnostic replays cannot qualify.
 | defend_work | 2 | Deaths during work |
 
 The next diagnostic run covers 95 distinct failed parameter sets across six families.
+
+### Diagnostic runs · December 14
+
+| Batch | Passed | Failed | Minutes | Scope |
+| --- | ---: | ---: | ---: | --- |
+| diag2 | 84 | 11 | 17 | Six families, including all distinct failing drain and chest parameters |
+| diag3 | 73 | 106 | 36 | Nine families, including construction |
+| diag4 | 68 | 38 | 17 | The 106 failures from diag3 |
+
+The runs cover different subsets. None count toward qualification.
+
+* Schematics had been asking travel to create support it could not place. Added
+  opt-in local scaffold columns and per-target tracking of failed stands. Both build
+  families together passed 59 of the 75 construction retries in diag4. Upright logs
+  were delayed until other blocks enclosed them. Testing layer-order placement on
+  vertical faces for those blocks.
+* Tall overhangs caught the player's shoulder during jumps. Centering on the footing
+  fixed both replays. Empty-inventory climbs now harvest their pillar material from
+  a specified strip. No combinations were removed.
+* Mixed tunnels had falling material above the bore. The generator seats the roof
+  directly above it and explicitly removes temporary tunnel lighting. The remaining
+  wall-torch failure passed in diag4.
+* Buried ore needs an explicit access grant. The script now mines stone only in
+  stepped approaches before targeting ore. Testing stand selection with line of sight.
+* Eight escape cases still failed in diag4. A recovery swim could interrupt the
+  selected dig. Testing separate control of opening the lid and reaching air.
+* Remaining tree failures include stepping off the pillar before mining. Terrain
+  cases include enclosed starts and a drowning on a long route. Fixes under replay.

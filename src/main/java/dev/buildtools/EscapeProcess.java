@@ -284,8 +284,13 @@ final class EscapeProcess extends Feature {
             Util.warn("noair", "Could not get up to the air. Help needed!");
             return;
         }
-        if (mc.gameMode != null && mc.gameMode.isDestroying() && breakingUp == null) mc.gameMode.stopDestroyBlock();
         BlockPos feet = p.blockPosition();
+        // A running dig may already be opening the selected ceiling. Do not
+        // reset its progress each tick while swimming up beneath that block.
+        BlockPos dig = dev.midtown.body.BodyController.INSTANCE.breakingPos();
+        boolean overhead = dig != null && dig.getX() == feet.getX() && dig.getZ() == feet.getZ()
+                && dig.getY() > feet.getY();
+        if (mc.gameMode != null && mc.gameMode.isDestroying() && !overhead) mc.gameMode.stopDestroyBlock();
         BlockPos column = TerminatorProcess.surfaceAbove(level, feet.above()) != null || TerminatorProcess.surfaceAbove(level, feet) != null ? feet : null;
         if (column == null) {   // something over the head: the nearest column next to us that is open to the surface
             double best = Double.MAX_VALUE;

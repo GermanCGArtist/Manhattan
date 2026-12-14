@@ -61,6 +61,7 @@ public final class ClearProcess {
     private static Object clearedWorld;
     private BlockPos exitStand;
     private final java.util.ArrayDeque<BlockPos> ascent = new java.util.ArrayDeque<>();
+    private boolean swimmingUp;
 
     private static volatile boolean activeClear;
 
@@ -269,6 +270,12 @@ public final class ClearProcess {
         breaking = null;
         item = null;
         planAscent(mc.level, mc.player);
+        swimmingUp = false;
+        if (boxes.size() == 1 && mc.player.isUnderWater() && tunnel == null && filter == null) {
+            int[] b = boxes.get(0);
+            swimmingUp = b[0] == b[3] && b[2] == b[5] && mc.player.getBlockX() == b[0]
+                    && mc.player.getBlockZ() == b[2] && mc.player.getBlockY() < yBottom && lastPass;
+        }
         // the way between stops may need digging: Midtown may break blocks while this runs
         breakBefore = dev.buildtools.Api.setOwnBreak(true);   // near a safe area it still stays off there
         working = true;
@@ -478,7 +485,7 @@ public final class ClearProcess {
      * tunnel wall at head height (or crafting torches first). True when it did (state is then TORCH or CRAFT).
      */
     private boolean startTorch(Level level, LocalPlayer p) {
-        if (tunnel == null || !Config.cfg.tunnelTorches || face < tunnel.minSlice) return false;
+        if (filter != null || tunnel == null || !Config.cfg.tunnelTorches || face < tunnel.minSlice) return false;
         if (!dark(level)) return false;
         if (dev.buildtools.Api.carried(p, net.minecraft.world.item.Items.TORCH) == 0) return startCraft(p);
         Vec3 eye = p.getEyePosition();
@@ -812,11 +819,14 @@ public final class ClearProcess {
         return dx * dx + dy * dy + dz * dz;
     }
 
-    private static boolean coveredByStop(List<BlockPos> validStops, BlockPos target, double reachSq) {
+    private boolean coveredByStop(List<BlockPos> validStops, BlockPos target, double reachSq) {
+        var mc = Minecraft.getInstance();
         for (BlockPos s : validStops) {
             if (Math.abs(s.getX() - target.getX()) <= 5
                     && Math.abs(s.getZ() - target.getZ()) <= 5
-                    && eyeDistSq(s, target) <= reachSq) {
+                    && eyeDistSq(s, target) <= reachSq
+                    && (filter == null || clipAt(mc.player, mc.level, Vec3.atBottomCenterOf(s).add(0, 1.62, 0),
+                    Vec3.atCenterOf(target), target) != null)) {
                 return true;
             }
         }
@@ -840,6 +850,9 @@ public final class ClearProcess {
                     if (!dev.buildtools.Api.solid(level, stand.below())) continue;
                     if (!passable(level, stand) || !passable(level, stand.above())) continue;
                     int tier = stand.getY() <= target.getY() ? 0 : (!stand.below().equals(target) ? 1 : 2);
+                    if (filter != null && player != null && clipAt(player, level,
+                            Vec3.atBottomCenterOf(stand).add(0, 1.62, 0), Vec3.atCenterOf(target), target) == null)
+                        tier += 100;
                     // Prefer staying on the accessible surface over dropping to a ledge below it.
                     if (filter != null && player != null)
                         tier += 3 * Math.abs(stand.getY() - player.getBlockY());
@@ -1011,7 +1024,7 @@ public final class ClearProcess {
         BlockState s = level.getBlockState(p);
         if (s.isAir() || !s.getFluidState().isEmpty()) return false;
         if (filter != null && !filter.matches(s)) return false;
-        if (tunnel != null && isTorch(s)) return false;   // the tunnel's lights stay
+        if (filter == null && tunnel != null && isTorch(s)) return false;   // unless explicitly targeted
         float hard = s.getDestroySpeed(level, p);
         if (hard < 0) return false;
         return !protectedOrForbidden(s, p);
@@ -1531,6 +1544,38 @@ public final class ClearProcess {
         stateTicks++;
         if (++workTicks % REPORT_EVERY == 0) report("progress");
 
+        // Swim into reach of an explicitly selected overhead column. The
+        // escape helper alone has no authority to open the lid.
+        if (swimmingUp) {
+            BlockPos lid = new BlockPos(p.getBlockX(), yBottom, p.getBlockZ());
+            if (!p.isInWater() || !inSelection(lid) || workTicks > 20 * 30) {
+                swimmingUp = false;
+                releaseKeys();
+            } else if (BodyController.INSTANCE.acquire(mc, MOTOR_OWNER)) {
+                mc.options.keyJump.setDown(true);
+                keysHeld = true;
+                if (breaking == null) {
+                    while (lid.getY() <= yTop && level.getBlockState(lid).isAir()) lid = lid.above();
+                    if (lid.getY() > yTop || !level.getFluidState(lid).isEmpty()) {
+                        swimmingUp = false;
+                        releaseKeys();
+                        return;
+                    }
+                    if (!wanted(level, lid) || nextToFluid(level, lid) || !WorkBoundary.permits(lid, Action.BREAK)) {
+                        swimmingUp = false;
+                        releaseKeys();
+                        return;
+                    }
+                    BlockHitResult hit = clipTo(p, level, lid);
+                    if (hit == null) return;
+                    equipFor(mc, p, level.getBlockState(lid));
+                    if (!aim(p, hit.getLocation())) return;
+                    breaking = lid;
+                    breakTicks = 0;
+                }
+            } else return;
+        }
+
         // a block being broken that takes several ticks
         if (breaking != null) {
             tBreak++;
@@ -1852,6 +1897,10 @@ public final class ClearProcess {
                 break;
             }
             if (!workAt(level, s, reach)) { stop++; continue; }
+            if (filter != null && s.equals(p.blockPosition()) && p.onGround()) {
+                target = s;
+                break;
+            }
             if (!dev.buildtools.Api.solid(level, s.below())) {
                 BlockPos lower = lowerFloorStop(level, s, reach);
                 if (lower == null) lower = groundStop(level, s, reach);
@@ -1882,6 +1931,7 @@ public final class ClearProcess {
             target = s;
             break;
         }
+        if (filter != null) exactTarget = true;
         if ((shaftStops.contains(stops.get(stop)) || plugStops.contains(stops.get(stop)))
                 && target.equals(stops.get(stop))) exactTarget = true;   // on the step itself
         // no bridging over gaps just to build it and tear it down again: a stop that can only be reached by placing
@@ -2121,7 +2171,7 @@ public final class ClearProcess {
                         BlockState s = level.getBlockState(pos);
                         if (s.isAir() || !s.getFluidState().isEmpty() || s.getDestroySpeed(level, pos) < 0) continue;
                         if (filter != null && !filter.matches(s)) continue;
-                        if (tunnel != null && isTorch(s)) continue;   // the tunnel's own lights
+                        if (filter == null && tunnel != null && isTorch(s)) continue;   // the tunnel's own lights
                         left++;
                         if (protectedOrForbidden(s, pos)) guarded++;
                         else if (nextToFluid(level, pos)) wet++;

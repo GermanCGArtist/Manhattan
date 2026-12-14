@@ -151,6 +151,7 @@ final class SuiteCase {
                     // a canopy. Travel has no permission to excavate a spawn.
                     if (!level.getBlockState(ground.above()).getCollisionShape(level, ground.above()).isEmpty()
                             || !level.getBlockState(ground.above(2)).getCollisionShape(level, ground.above(2)).isEmpty()) continue;
+                    if (!hasExit(level, ground)) continue;
                     if (level.getFluidState(ground).isEmpty() && level.getFluidState(ground.above()).isEmpty()
                             && (dry <= 0 || dryAround(level, ground, dry))) best = ground.above();
                 }
@@ -163,6 +164,19 @@ final class SuiteCase {
             s.getCommands().performPrefixedCommand(s.createCommandSourceStack(), String.format("forceload add %d %d %d %d",
                     best.getX() - r, best.getZ() - r, best.getX() + r, best.getZ() + r));
         }
+    }
+
+    private static boolean hasExit(ServerLevel level, BlockPos ground) {
+        for (var dir : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+            BlockPos neighbor = ground.relative(dir);
+            for (int dy = -1; dy <= 1; dy++) {
+                BlockPos floor = neighbor.above(dy);
+                if (level.getBlockState(floor).isCollisionShapeFullBlock(level, floor)
+                        && level.getBlockState(floor.above()).getCollisionShape(level, floor.above()).isEmpty()
+                        && level.getBlockState(floor.above(2)).getCollisionShape(level, floor.above(2)).isEmpty()) return true;
+            }
+        }
+        return false;
     }
 
     /** No water or lava within d blocks sideways of the spot, from 6 below to 2 above it. */
