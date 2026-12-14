@@ -166,3 +166,28 @@ a surface check using nearby rim heights, independent of destination.
 * The survival event used a seven-block query for a group spawned eight blocks
   away. Match the event to the existing twelve-block query.
 * diag12 will replay all 501 IDs on these changes.
+
+### Replays and infrastructure · December 14
+
+* diag12 ran all 501 IDs in 64 minutes. 473 passed, 26 had gameplay failures,
+  and two dump_chest games never launched. Both failed fetching the exact same
+  Fabric 0.20.1 profile for Minecraft 26.3. Deming aecdb7b now caches validated
+  versioned profiles on disk. A first-fetch error still fails the run. All 27
+  deming-fetch tests passed. Rebuilt target-manhattan release CLI for diag14.
+* diag13 passed 15 of those 28 on the previous CLI. Its replays of the network
+  failures do not count as evidence for the cache fix. The replay still had
+  ten building failures, two incomplete trees, and one survival failure.
+* Investigation showed trees could make progress on the last allowed pass but
+  give up before climbing. Allow another pass only when the log count decreased.
+  Test access from the central shaft before enclosing a hollow structure.
+
+### Revalidation · December 14
+
+diag14 passed ten of thirteen on Deming aecdb7b. Both incomplete trees passed.
+Two buildings had missing cells. The center of a support face was hidden by
+adjacent blocks, so placement now checks additional points on the same face.
+The remaining survival case started a response, but moved more than twelve
+blocks away from other mobs in the group. The script now monitors the wider area.
+
+Validation-002 uses batch seed 1952279748992390301, 3,076 fixed cases and 308
+fresh cases. Clean streak 0/2. Final optimized streak 0/2.

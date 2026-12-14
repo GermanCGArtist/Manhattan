@@ -248,6 +248,8 @@ public final class SchemProcess {
     private Actions.Pillar pillar;
     private BlockPos pillarBase;
     private int roofAttemptY;
+    private BlockPos accessColumn;
+    private int accessTicks;
     private final Set<BlockPos> ownPillars = new HashSet<>();
     private BlockPos descendFrom;
     private int descendTicks;
@@ -683,6 +685,8 @@ public final class SchemProcess {
 
     private void mtStartPhase(Phase ph) {
         roofAttemptY = Integer.MIN_VALUE;
+        accessColumn = null;
+        accessTicks = 0;
         mtQueue.clear();
         mtTaken.clear();
         mtRequeues = 0;
@@ -700,6 +704,15 @@ public final class SchemProcess {
         mtSpotRetries = 0;
         Level level = Minecraft.getInstance().level;
         if (level == null) return;
+        if (allowPillars && ph == Phase.FULL && activeChunkBounds == null && plan.sy > 2
+                && plan.sx <= 5 && plan.sz <= 5 && plan.sx >= 3 && plan.sz >= 3) {
+            // A clear central shaft gives one safe stand per layer for a
+            // narrow hollow structure. Enter before the bottom ring closes.
+            BlockPos centre = plan.min.offset(plan.sx / 2, 0, plan.sz / 2);
+            if (enclosedByPlan(centre) && dev.buildtools.Api.solid(level, centre.below())
+                    && mtPillarHeight(level, centre.above(plan.sy), null) == plan.sy)
+                accessColumn = centre;
+        }
         int x0 = activeChunkBounds == null ? 0 : Math.max(0, activeChunkBounds.minX() - plan.min.getX());
         int x1 = activeChunkBounds == null ? plan.sx - 1 : Math.min(plan.sx - 1, activeChunkBounds.maxX() - plan.min.getX());
         int y0 = activeChunkBounds == null ? 0 : Math.max(0, activeChunkBounds.minY() - plan.min.getY());
@@ -804,6 +817,16 @@ public final class SchemProcess {
             return;
         }
 
+        if (accessColumn != null) {
+            if (p.blockPosition().equals(accessColumn) || ++accessTicks > MT_MOVE_TIMEOUT
+                    || (accessTicks > 1 && EngineSelector.current().status() == EngineStatus.FAILED)) {
+                EngineSelector.current().cancel();
+                accessColumn = null;
+            } else {
+                if (accessTicks == 1) EngineSelector.current().goTo(GoalSpec.exact(accessColumn));
+                return;
+            }
+        }
         if (mtBreaking && mtBreakPos != null) {
             BlockState bs = level.getBlockState(mtBreakPos);
             if (bs.isAir() || Schem.replaceable(bs)) {
@@ -885,6 +908,17 @@ public final class SchemProcess {
         }
 
         if (mtCur == null) return;
+        if (allowPillars && !mtMoving && p.onGround() && mtCur.getY() > p.getBlockY()
+                && ownPillars.contains(p.blockPosition().below())
+                && level.getBlockState(p.blockPosition().above(2)).isAir()
+                && !mtIsBadSpot(mtCur, p.blockPosition().above())
+                && Math.abs(p.getBlockX() - mtCur.getX()) <= 4 && Math.abs(p.getBlockZ() - mtCur.getZ()) <= 4
+                && mtFindSupportHit(level, p, mtCur, mtWant) == null) {
+            // Extend a working column before abandoning it for another
+            // floor approach to the same high layer.
+            mtStand = p.blockPosition().above();
+            if (mtStartPillar(level, p)) return;
+        }
         if (allowPillars && !mtMoving && p.onGround() && enclosedByPlan(p.blockPosition())
                 && p.getBlockY() < mtCur.getY() && level.getBlockState(p.blockPosition().above(2)).isAir()
                 && !mtIsBadSpot(mtCur, p.blockPosition().above())) {
@@ -1311,6 +1345,8 @@ public final class SchemProcess {
             // Upright blocks need a vertical support face. Build them
             // before closing the layer around their temporary supports.
             if (allowPillars && Schem.uprightPillar(d)) score -= 165;
+            if (allowPillars && enclosedByPlan(p.blockPosition()) && w.getY() == p.getBlockY()
+                    && w.getX() != p.getBlockX() && w.getZ() != p.getBlockZ()) score -= 200;
             // A wall's top row against the rock, an arch corner: placing the inner block first walls the outer one in
             // (rock behind, rock above, wall below, the new block in front), and it can never be placed. Outer first:
             // such a block waits until nothing else is left and the cells set aside have had their second try.
@@ -1491,12 +1527,22 @@ public final class SchemProcess {
             double hx = n.getX() + (face == Direction.WEST ? bb.minX : face == Direction.EAST ? bb.maxX : (bb.minX + bb.maxX) * 0.5);
             double hy = n.getY() + (face == Direction.DOWN ? bb.minY : face == Direction.UP ? bb.maxY : (bb.minY + bb.maxY) * 0.5);
             double hz = n.getZ() + (face == Direction.NORTH ? bb.minZ : face == Direction.SOUTH ? bb.maxZ : (bb.minZ + bb.maxZ) * 0.5);
-            Vec3 hit = new Vec3(hx, hy, hz);
-            if (eye.distanceTo(hit) > MT_REACH) continue;
-            Vec3 end = hit.subtract(face.getStepX() * 0.02, face.getStepY() * 0.02, face.getStepZ() * 0.02);
-            BlockHitResult r = level.clip(new ClipContext(eye, end, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, p));
-            if (r.getType() == HitResult.Type.BLOCK && r.getBlockPos().equals(n) && r.getDirection() == face) {
-                return new BlockHitResult(hit, face, n, false);
+            // Corners and adjacent walls often hide only the middle of
+            // a face. Check visible inset points on that very same face.
+            if ((eye.x - hx) * face.getStepX() + (eye.y - hy) * face.getStepY()
+                    + (eye.z - hz) * face.getStepZ() <= 0) continue;
+            for (int k = 0; k < 5; k++) {
+                double u = k == 0 ? 0 : (k % 2 == 0 ? 0.38 : -0.38);
+                double v = k == 0 ? 0 : (k <= 2 ? 0.38 : -0.38);
+                Vec3 hit = new Vec3(hx + (face.getStepX() == 0 ? u * bb.getXsize() : 0),
+                        hy + (face.getStepY() == 0 ? v * bb.getYsize() : 0),
+                        hz + (face.getStepZ() == 0 ? (face.getStepX() == 0 ? v : u) * bb.getZsize() : 0));
+                if (eye.distanceTo(hit) > MT_REACH) continue;
+                Vec3 end = hit.subtract(face.getStepX() * 0.02, face.getStepY() * 0.02, face.getStepZ() * 0.02);
+                BlockHitResult r = level.clip(new ClipContext(eye, end, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, p));
+                if (r.getType() == HitResult.Type.BLOCK && r.getBlockPos().equals(n) && r.getDirection() == face) {
+                    return new BlockHitResult(hit, face, n, false);
+                }
             }
         }
         return null;
@@ -1570,6 +1616,7 @@ public final class SchemProcess {
                     if (eyeDist > MT_REACH - 0.2 || eyeDist < 1.2) continue;
                     if (mtFindSupportHitFrom(level, p, eye, target, want) == null) continue;
                     double d = p.blockPosition().distSqr(s) + h * 12.0;
+                    if (allowPillars && s.getY() < target.getY()) d += 24 * (target.getY() - s.getY());
                     if (d < bestDist) {
                         bestDist = d;
                         best = s;
@@ -1603,7 +1650,7 @@ public final class SchemProcess {
     }
 
     /** The highest pillar the builder stands on: a ceiling 9 or 10 blocks over a tunnel floor needs about 6. */
-    private static final int MT_MAX_PILLAR = 6;
+    private static final int MT_MAX_PILLAR = 16;
 
     private static boolean isScaffoldBlockItem(BlockItem bi) {
         Block b = bi.getBlock();

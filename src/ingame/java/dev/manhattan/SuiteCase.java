@@ -165,6 +165,10 @@ final class SuiteCase {
                     }
                     if (highRims >= 4) continue;
                     BlockPos ground = new BlockPos(x, y - 1, z);
+                    // A tall mushroom or thin overhang is not solid ground
+                    // for a surface excavation. Require soil under the start.
+                    if (dry > 0 && (!level.getBlockState(ground.below()).isCollisionShapeFullBlock(level, ground.below())
+                            || !level.getBlockState(ground.below(2)).isCollisionShapeFullBlock(level, ground.below(2)))) continue;
                     // MOTION_BLOCKING_NO_LEAVES may put the player's head inside
                     // a canopy. Travel has no permission to excavate a spawn.
                     if (!level.getBlockState(ground.above()).getCollisionShape(level, ground.above()).isEmpty()

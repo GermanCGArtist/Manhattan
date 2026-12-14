@@ -770,7 +770,7 @@ final class TreeClear {
                     var trunks = dev.midtown.api.BlockFilter.ofNames(kinds);
                     // Low oak canopies reach two cells sideways. On retry include
                     // that outer ring and the leaves below any remaining high log.
-                    int radius = t.tries == 1 ? 1 : 2;
+                    int radius = 3;
                     int base = Math.min(t.seed.getY(), y0);
                     // Cut wood first. Decaying leaves need no path of their own.
                     // Only clear nearby natural leaves when access is blocked.
@@ -784,8 +784,11 @@ final class TreeClear {
                         if (filter != trunks) {
                             // Open the approach at walking height. Chasing every
                             // leaf at canopy height leaves the trunk out of reach.
-                            int[] low = {Math.max(x0 - radius, b[0]), Math.max(base, b[1]), Math.max(z0 - radius, b[2]),
-                                    Math.min(x1 + radius, b[3]), Math.min(base + 3, b[4]), Math.min(z1 + radius, b[5])};
+                            BlockPos approach = player(line).blockPosition();
+                            int ax = Math.max(x0 - radius, Math.min(x1 + radius, approach.getX()));
+                            int az = Math.max(z0 - radius, Math.min(z1 + radius, approach.getZ()));
+                            int[] low = {Math.max(Math.min(x0 - 1, ax), b[0]), Math.max(base, b[1]), Math.max(Math.min(z0 - 1, az), b[2]),
+                                    Math.min(Math.max(x1 + 1, ax), b[3]), Math.min(base + 3, b[4]), Math.min(Math.max(z1 + 1, az), b[5])};
                             if (low[0] <= low[3] && low[1] <= low[4] && low[2] <= low[5]) targets.add(low);
                         }
                     }
@@ -825,6 +828,10 @@ final class TreeClear {
                         cleared++;
                         spots.add(t.seed);
                         spotTimes.put(t.seed, System.currentTimeMillis());
+                    } else if (t.tries >= TRIES && t.blocks.size() < n) {
+                        // A prior quick miss must not consume the climb after
+                        // a productive cut. The remaining set strictly shrank.
+                        t.tries = TRIES - 1;
                     } else if (t.tries >= TRIES) {
                         Util.msg("clear_trees: " + t.blocks.size() + " blocks of the tree at " + t.seed.getX() + " " + t.seed.getY() + " "
                                 + t.seed.getZ() + " are out of reach; leaving them.");

@@ -613,9 +613,9 @@ def defend_work(p, rng):
         ang = rng.uniform(0, 6.283)
         import math
         setup.append("summon %s %d %d %d" % (p["mob"], O[0] + int(8 * math.cos(ang)), Y, O[2] + int(8 * math.sin(ang))))
-    # The default mobs getter covers seven blocks. The fixture starts
-    # eight blocks out, within defend()'s twelve-block query.
-    script = ["on mobs_near(12) > 0", "  defend()", "end", "on food < 14", "  eat()", "end"]
+    # A group on opposite sides of the start can be sixteen blocks
+    # apart even before the player moves. Keep the whole group in range.
+    script = ["on mobs_near(24) > 0", "  defend()", "end", "on food < 14", "  eat()", "end", "defend()"]
     checks = [ALIVE]
     if p["task"] == "clear":
         a, b = [O[0] + 3, Y, O[2] - 3], [O[0] + 9, Y + 1, O[2] + 3]

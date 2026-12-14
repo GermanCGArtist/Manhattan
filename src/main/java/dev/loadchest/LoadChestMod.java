@@ -1101,6 +1101,12 @@ public class LoadChestMod implements ClientModInitializer {
 
             if (p.getBoundingBox().inflate(1.0, 0.5, 1.0).intersects(targetItem.getBoundingBox())) {
                 if (++touchTimer > 50) giveUp(mc, "in reach but not picked up (pickup delay / no room)");
+                // The client can finish both path goals before the pickup
+                // acknowledgement arrives. Stay in contact until it does.
+                releaseDirectWalk(mc);
+                if (owningPath) EngineSelector.current().cancel();
+                owningPath = false;
+                return;
             } else {
                 touchTimer = 0;
             }
@@ -1196,6 +1202,9 @@ public class LoadChestMod implements ClientModInitializer {
         }
 
         private void giveUp(Minecraft mc, String why) {
+            if (forced && targetItem != null)
+                System.out.println("[pickup] " + why + " at " + targetItem.blockPosition().toShortString()
+                        + " from " + mc.player.blockPosition().toShortString());
             debug("skipping item: " + why);
             if (targetItem != null) ignored.add(targetItem.getId());
             resetTarget();
