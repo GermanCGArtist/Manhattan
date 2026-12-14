@@ -222,6 +222,7 @@ public final class MidtownEngine implements PathEngine {
         clearActiveMine();
         cancelInFlightPlan();
         stuckAnchor = bigSearchAnchor = null;
+        lastPartialStart = lastPartialEnd = null;
         stuckPartials = 0;
         bigSearchNext = false;
         Minecraft mc = Minecraft.getInstance();
@@ -574,6 +575,26 @@ public final class MidtownEngine implements PathEngine {
         LOGGER.info("[MidtownEngine] handleAsyncPlanResult: path found replan={} status={} nodes={} edges={} expanded={} ms={} start={} path={}",
                 isReplan, result.status(), nodes.size(), result.edges().size(), result.nodesExpanded(), result.elapsedMillis(),
                 start.toShortString(), describePath(nodes));
+        if (!pendingIsMine && result.status() == PlanResult.Status.PARTIAL
+                && pendingGoal != null && mc.player != null) {
+            if (start.equals(lastPartialEnd) && result.endPos().equals(lastPartialStart)) {
+                // A -> B -> A cannot advance the same goal. Search from B
+                // before walking back. Never repeat a failed expanded search.
+                if (bigSearchAnchor != null && bigSearchAnchor.distManhattan(start) <= 3) {
+                    coordinator.markFailed("Partial path returned to the previous start after expanded search");
+                    checkStatusTransition();
+                    return;
+                }
+                bigSearchAnchor = start;
+                bigSearchNext = true;
+                launchAsyncReplan(mc, mc.player, pendingGoal, start, "partial path reversed");
+                return;
+            }
+            lastPartialStart = start;
+            lastPartialEnd = result.endPos();
+        } else {
+            lastPartialStart = lastPartialEnd = null;
+        }
         noteStuckPartial(result, start);
         if (isReplan) {
             if (nodes.isEmpty() && goal != null
@@ -596,6 +617,7 @@ public final class MidtownEngine implements PathEngine {
     private static final int BIG_SEARCH_NODES = 300_000;
     private static final long BIG_SEARCH_MS = 6_000L;
     private BlockPos stuckAnchor, bigSearchAnchor;
+    private BlockPos lastPartialStart, lastPartialEnd;
     private int stuckPartials;
     private boolean bigSearchNext;
 
