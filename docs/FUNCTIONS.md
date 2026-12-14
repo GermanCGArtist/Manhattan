@@ -91,7 +91,7 @@ it out. Litematica itself is optional: without it, placements are read from Lite
 | function | |
 |---|---|
 | `schem_list()` | lists the placements in chat; returns how many there are |
-| `schem_build([n \| "name" \| "all"] [, "add" \| "fix" \| "exact"] [, "skip" \| "strict"])` | waits; builds the placement phase by phase (clear, full blocks, shaped, attached, redstone, power). Returns the blocks still wrong (0 = done). [Modes](GUIDES.md#building-litematica-schematics) |
+| `schem_build([n \| "name" \| "all"] [, "add" \| "fix" \| "exact"] [, "skip" \| "strict"] [, "scaffold"])` | waits; builds the placement phase by phase (clear, full blocks, shaped, attached, redstone, power). Returns the blocks still wrong (0 = done). The optional fourth argument "scaffold" authorizes the local builder to pillar with spare blocks in open columns within four blocks horizontally of a target. Use `collect_scaffold()` to retrieve them. [Modes](GUIDES.md#building-litematica-schematics) |
 | `schem_materials([which] [, mode])` | prints the items still needed against the inventory; returns how many items you lack |
 | `schem_needed([which] [, mode])` | the items still needed (minus what is built, not minus the inventory) as a map, e.g. `{stone: 120, oak_stairs: 8}` |
 | `schem_check([which] [, mode])` | prints what differs between schematic and world; returns the blocks that still need work |

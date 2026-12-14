@@ -98,6 +98,19 @@ final class Actions {
                 return;
             }
             if (!dev.midtown.body.BodyController.INSTANCE.acquire(mc, OWNER)) return;
+            // A player stopped at the edge can clip an overhang on the
+            // next jump. Centre on the footing before leaving the ground.
+            if (player.onGround()) {
+                double dx = next.getX() + 0.5 - player.getX(), dz = next.getZ() + 0.5 - player.getZ();
+                if (dx * dx + dz * dz > 0.025) {
+                    player.setYRot(dev.midtown.body.BodyController.yawTo(dx, dz));
+                    mc.options.keyJump.setDown(false);
+                    mc.options.keyUp.setDown(true);
+                    return;
+                }
+                mc.options.keyUp.setDown(false);
+                if (player.getDeltaMovement().horizontalDistanceSqr() > 0.0009) return;
+            }
             mc.options.keyJump.setDown(true);
             if (player.getY() < next.getY() + 1.0) return;
             boundary.run(() -> {

@@ -435,8 +435,10 @@ final class GameBuiltins {
                 Util.msg("Another round: " + Values.num(left) + " water left.");
             }
         });
-        def(g, "schem_build", 0, 3, "schem_build([n | \"name\" | \"all\"] [, \"add\" | \"fix\" | \"exact\"] [, \"skip\" | \"strict\"])", "build the Litematica placement n (or all enabled ones) with Midtown's builder, phase by phase (clear, full blocks, shaped, attached, redstone, power); add = only fill empty spots, fix = also replace wrong blocks, exact = also dig out schematic air; skip (default) = blocks you have no item for are left out and the rest is built, strict = stop when an item is missing; waits; returns the blocks still wrong (0 = done)", (in, a, l) -> {
-            String[] sm = schemArgs(a, "schem_build()", l, "add");
+        def(g, "schem_build", 0, 4, "schem_build([n | \"name\" | \"all\"] [, \"add\" | \"fix\" | \"exact\"] [, \"skip\" | \"strict\"] [, \"scaffold\"])", "build the Litematica placement n (or all enabled ones) with Midtown's builder, phase by phase (clear, full blocks, shaped, attached, redstone, power); add = only fill empty spots, fix = also replace wrong blocks, exact = also dig out schematic air; skip (default) = blocks you have no item for are left out and the rest is built, strict = stop when an item is missing; scaffold permits local access pillars with spare blocks; waits; returns the blocks still wrong (0 = done)", (in, a, l) -> {
+            boolean scaffold = a.size() == 4;
+            if (scaffold && !"scaffold".equals(str(a.get(3)))) throw error("Expected scaffold as the fourth argument.", l);
+            String[] sm = schemArgs(scaffold ? a.subList(0, 3) : a, "schem_build()", l, "add");
             QueueMod.schem.skipMissing(!"strict".equals(sm[2]));
             Schem.Mode mode = Schem.Mode.of(sm[1]);
             Object r = in.await(() -> {
@@ -454,7 +456,7 @@ final class GameBuiltins {
                 List<int[]> bounds = SchemProcess.placementBounds(pls);
                 if (!ChunkGrid.shouldChunk(bounds, cfg.chunkSize, cfg.chunkEnabled)) {
                     QueueMod.schem.setChunkBounds(null);
-                    return schemFeature(pls, mode, null);
+                    return schemFeature(pls, mode, null, scaffold);
                 }
                 return new ChunkRunner(new ChunkRunner.ChunkWorkload() {
                     @Override public String actionKind() { return "schem_build"; }
@@ -467,7 +469,7 @@ final class GameBuiltins {
                         QueueMod.schem.setChunkBounds(null);
                     }
                     @Override public Actions.Action createChunkAction(ChunkGrid.ColumnBox chunk, List<int[]> clippedBoxes) {
-                        return schemFeature(pls, mode, chunk);
+                        return schemFeature(pls, mode, chunk, scaffold);
                     }
                     @Override public int countRemaining(ChunkGrid.ColumnBox chunk, List<int[]> clippedBoxes) {
                         Minecraft mc = Minecraft.getInstance();
@@ -610,10 +612,14 @@ final class GameBuiltins {
     }
 
     static Actions.Action schemFeature(List<SchemSource.Placement> pls, Schem.Mode mode, ChunkGrid.ColumnBox bounds) {
+        return schemFeature(pls, mode, bounds, false);
+    }
+
+    private static Actions.Action schemFeature(List<SchemSource.Placement> pls, Schem.Mode mode, ChunkGrid.ColumnBox bounds, boolean scaffold) {
         return new Actions.Feature(
                 () -> {
                     QueueMod.schem.setChunkBounds(bounds);
-                    return QueueMod.schem.begin(pls, mode);
+                    return QueueMod.schem.begin(pls, mode, scaffold);
                 },
                 QueueMod.schem::working,
                 QueueMod.schem::cancel,

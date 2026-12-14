@@ -241,9 +241,19 @@ public final class SchemProcess {
 
     /** Starts building; returns an error text, "" when there is nothing to do, or null when it started. */
     String begin(List<SchemSource.Placement> pls, Mode mode) {
+        return begin(pls, mode, false);
+    }
+
+    private boolean allowPillars;
+    private Actions.Pillar pillar;
+    private BlockPos pillarBase;
+
+    String begin(List<SchemSource.Placement> pls, Mode mode, boolean scaffold) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.level == null) return "Not in a world.";
         if (working) return "A schematic is already being built. /schem stop ends it.";
+        if (scaffold && dev.manhattan.fleet.FleetClient.instance().isWorkerActive()) return "Scaffold columns require a local build.";
+        allowPillars = scaffold;
         String[] err = new String[1];
         Plan p = (pls.equals(preparedPlacements) && preparedPlan != null) ? preparedPlan : Schem.plan(pls, err);
         if (p == null) return err[0];
@@ -340,7 +350,8 @@ public final class SchemProcess {
     private static final int MT_BREAK_TIMEOUT = 20 * 8;
     private final List<BlockPos> mtQueue = new ArrayList<>();
     private final Set<BlockPos> mtDeferred = new HashSet<>();
-    private final Set<BlockPos> mtBadSpots = new HashSet<>();
+    /** Stand locations that failed for a particular target; another schematic cell can still use the same stand. */
+    private final Map<BlockPos, Set<BlockPos>> mtBadSpots = new HashMap<>();
     /** Cells taken off mtQueue because they looked done; one can turn empty again (a placement the server turned
      *  down under lag, a block the builder broke or that fell), and is put back when nothing else is left. */
     private final List<BlockPos> mtTaken = new ArrayList<>();
@@ -716,7 +727,21 @@ public final class SchemProcess {
         if (mtDeferred.add(pos)) System.out.println("[Queue] schem: set aside " + pos.toShortString() + ": " + why);
     }
 
+    private void mtMarkBadSpot(BlockPos target, BlockPos stand) {
+        if (target == null || stand == null) return;
+        mtBadSpots.computeIfAbsent(target.immutable(), ignored -> new HashSet<>()).add(stand.immutable());
+    }
+
+    private boolean mtIsBadSpot(BlockPos target, BlockPos stand) {
+        Set<BlockPos> bad = target == null ? null : mtBadSpots.get(target);
+        return bad != null && bad.contains(stand);
+    }
+
     private void mtStop() {
+        if (pillar != null) {
+            pillar.cancel();
+            pillar = null;
+        }
         if (mtMoving || isMidtown()) {
             EngineSelector.current().cancel();
             mtMoving = false;
@@ -738,6 +763,19 @@ public final class SchemProcess {
         LocalPlayer p = mc.player;
         Level level = mc.level;
         if (p == null || level == null || mc.gameMode == null) return;
+        if (pillar != null) {
+            if (!pillar.done) pillar.tick();
+            if (pillar.done) {
+                if (pillar.error != null) {
+                    mtMarkBadSpot(mtCur, mtStand);
+                    mtStand = null;
+                } else {
+                    dev.buildtools.Api.addScaffold(pillarBase, level.getBlockState(pillarBase).getBlock());
+                }
+                pillar = null;
+            }
+            return;
+        }
 
         if (mtBreaking && mtBreakPos != null) {
             BlockState bs = level.getBlockState(mtBreakPos);
@@ -925,7 +963,7 @@ public final class SchemProcess {
                 mtMoving = false;
             }
             if (++mtPlaceTicks > 20) {
-                mtBadSpots.add(p.blockPosition());
+                mtMarkBadSpot(mtCur, p.blockPosition());
                 mtDefer(mtCur, "clicks did not place it");
                 mtCur = null;
                 mtStand = null;
@@ -963,6 +1001,7 @@ public final class SchemProcess {
 
         if (!mtMoving) {
             mtStand = mtFindStandSpot(level, p, mtCur, mtWant);
+            if (mtStartPillar(level, p)) return;
             BlockPos supportTarget = mtFloorOnly(mtWant) ? mtCur.below() : mtFindSupportNeighbor(level, mtCur);
             GoalSpec goal = mtStand != null
                     ? GoalSpec.exact(mtClimbStep(mtStand))
@@ -990,14 +1029,14 @@ public final class SchemProcess {
             EngineSelector.current().cancel();
             mtMoving = false;
             if (mtFindSupportHit(level, p, targetPos, want) == null) {
-                mtBadSpots.add(p.blockPosition());
-                if (mtStand != null) mtBadSpots.add(mtStand);
+                mtMarkBadSpot(targetPos, p.blockPosition());
+                mtMarkBadSpot(targetPos, mtStand);
                 mtStand = null;
                 if (++mtSpotRetries < 4 && mtFindStandSpot(level, p, targetPos, want) != null) {
                     return;
                 }
             }
-            if (mtStand != null) mtBadSpots.add(mtStand);
+            mtMarkBadSpot(targetPos, mtStand);
             if (mtCur != null) mtDefer(mtCur, "no way to a spot in reach (" + st + ", stand " + mtStand + ")");
             mtCur = null;
             mtStand = null;
@@ -1008,6 +1047,7 @@ public final class SchemProcess {
             mtMoving = false;
             // climbing a pillar to a stand spot in the air: one block per goal
             if (mtStand != null && mtCur != null && mtFindSupportHit(level, p, targetPos, want) == null) {
+                if (mtStartPillar(level, p)) return;
                 BlockPos step = mtClimbStep(mtStand);
                 if (!step.equals(p.blockPosition()) && step.getX() == p.blockPosition().getX()
                         && step.getZ() == p.blockPosition().getZ() && step.getY() > p.blockPosition().getY()) {
@@ -1019,8 +1059,8 @@ public final class SchemProcess {
                 }
             }
             if (mtCur != null && (mtFindSupportHit(level, p, targetPos, want) == null || mtInTheWay(level, p, targetPos, want))) {
-                mtBadSpots.add(p.blockPosition());
-                if (mtStand != null) mtBadSpots.add(mtStand);
+                mtMarkBadSpot(targetPos, p.blockPosition());
+                mtMarkBadSpot(targetPos, mtStand);
                 mtStand = null;
                 if (mtFindSupportHit(level, p, targetPos, want) == null && ++mtSpotRetries < 4 && mtFindStandSpot(level, p, targetPos, want) != null) {
                     return;
@@ -1051,6 +1091,19 @@ public final class SchemProcess {
             return at.above();
         }
         return base;
+    }
+
+    private boolean mtStartPillar(Level level, LocalPlayer p) {
+        if (!allowPillars || mtStand == null || mtCur == null || !p.onGround()) return false;
+        BlockPos at = p.blockPosition();
+        if (!mtClimbStep(mtStand).equals(at.above()) || !level.getBlockState(at).isAir()
+                || !dev.buildtools.Api.solid(level, at.below()) || mtPillarHeight(level, mtStand, mtCur) <= 0
+                || (activeChunkBounds != null && !activeChunkBounds.contains(at))) return false;
+        dev.midtown.body.BodyController.INSTANCE.releaseIfOwner(Minecraft.getInstance(), MOTOR_OWNER);
+        pillarBase = at;
+        pillar = new Actions.Pillar(at.above());
+        pillar.start();
+        return true;
     }
 
     private static BlockPos mtFindScaffoldStep(Level level, BlockPos target) {
@@ -1308,6 +1361,10 @@ public final class SchemProcess {
     }
 
     private static boolean mtHasSupportNeighbor(Level level, BlockPos pos, BlockState want) {
+        if (Schem.uprightPillar(want)) {
+            return !Schem.replaceable(level.getBlockState(pos.below())) && !level.getBlockState(pos.below()).isAir()
+                    || !Schem.replaceable(level.getBlockState(pos.above())) && !level.getBlockState(pos.above()).isAir();
+        }
         if (mtFloorOnly(want)) {
             BlockState ns = level.getBlockState(pos.below());
             return !ns.isAir() && !Schem.replaceable(ns);
@@ -1336,6 +1393,7 @@ public final class SchemProcess {
     private static BlockHitResult mtFindSupportHitFrom(Level level, LocalPlayer p, Vec3 eye, BlockPos target, BlockState want) {
         Direction[] dirs = mtFloorOnly(want) ? new Direction[]{Direction.DOWN} : Direction.values();
         for (Direction d : dirs) {
+            if (Schem.uprightPillar(want) && d.getAxis() != Direction.Axis.Y) continue;
             BlockPos n = target.relative(d);
             BlockState ns = level.getBlockState(n);
             if (ns.isAir() || Schem.replaceable(ns)) continue;
@@ -1363,7 +1421,7 @@ public final class SchemProcess {
             for (int dx = -4; dx <= 4; dx++) {
                 for (int dz = -4; dz <= 4; dz++) {
                     BlockPos s = target.offset(dx, dy, dz);
-                    if (s.equals(target) || s.equals(target.below()) || mtBadSpots.contains(s)) continue;
+                    if (s.equals(target) || s.equals(target.below()) || mtIsBadSpot(target, s)) continue;
                     if (!level.hasChunkAt(s)) continue;
                     if (!dev.buildtools.Api.solid(level, s.below())) continue;
                     if (dev.buildtools.Api.solid(level, s) || dev.buildtools.Api.solid(level, s.above())) continue;
@@ -1379,7 +1437,8 @@ public final class SchemProcess {
                 }
             }
         }
-        if (best != null) return best;
+        if (best != null && (!allowPillars || best.getY() <= p.getBlockY() + 1)) return best;
+        if (allowPillars) bestDist = Double.MAX_VALUE;
         // Nothing to stand on in reach (a tall wall or a ceiling over a wide floor): a spot in the air that a short
         // pillar from the floor below gets to. Midtown pillars up to it; the throwaway blocks are recorded as
         // scaffolding and taken down after the build.
@@ -1387,7 +1446,7 @@ public final class SchemProcess {
             for (int dx = -4; dx <= 4; dx++) {
                 for (int dz = -4; dz <= 4; dz++) {
                     BlockPos s = target.offset(dx, dy, dz);
-                    if (s.equals(target) || s.equals(target.below()) || mtBadSpots.contains(s)) continue;
+                    if (s.equals(target) || s.equals(target.below()) || mtIsBadSpot(target, s)) continue;
                     if (!level.hasChunkAt(s)) continue;
                     if (dev.buildtools.Api.solid(level, s) || dev.buildtools.Api.solid(level, s.above())) continue;
                     int h = mtPillarHeight(level, s, target);
