@@ -205,8 +205,8 @@ def main():
         return
 
     run_dir = os.path.join(REPO, "tmp", "suite", "runs", a.run or time.strftime("%Y%m%d-%H%M%S"))
-    if not 1 <= a.j <= 32 or a.chunk < 1:
-        ap.error("expected 1 to 32 instances and a positive chunk size")
+    if not 1 <= a.j <= 64 or a.chunk < 1:
+        ap.error("expected 1 to 64 instances and a positive chunk size")
     os.makedirs(run_dir, exist_ok=False)
     paths = sorted(glob.glob(os.path.join(a.cases, "*.json")))
     cases = [(json.load(open(p, encoding="utf-8")), p) for p in paths]

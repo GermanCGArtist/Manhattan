@@ -1,4 +1,4 @@
-# Manhattan validation log
+﻿# Manhattan validation log
 
 ## 2026-12-13 · Baseline qualification
 
@@ -10,7 +10,7 @@ GitHub returned no registered self-hosted runners for Manhattan. Execution is lo
 
 | Batch | Fixed | Fresh | Batch seed | Status |
 | --- | ---: | ---: | --- | --- |
-| validation-001 | 3076 | 308 | 3205265981131695430 | Running at 20 instances on fe64530 |
+| validation-001 | 3076 | 308 | 3205265981131695430 | Complete, 501 failures on fe64530 |
 
 Run `python tests/suite/generate.py --batch-seed 3205265981131695430` to recreate the first batch.
 Use `--validation` instead for a fresh batch. Run with `python tests/suite/run.py -j 32 --no-retry`.
@@ -20,7 +20,7 @@ Only complete first-attempt passes count. A failed instance, infrastructure faul
 or intervening fix resets the streak. Targeted debugging runs never qualify. Preserve evidence
 and document the cause and fix for each failure before closure. Compare performance on fixed cases.
 Final qualification also requires both 1,728,000-tick endurance scenarios in each run, within
-the same combined 32-instance limit.
+the combined 64-instance limit approved on December 14.
 
 ## Smoke gate · 746df99
 
@@ -191,3 +191,12 @@ blocks away from other mobs in the group. The script now monitors the wider area
 
 Validation-002 uses batch seed 1952279748992390301, 3,076 fixed cases and 308
 fresh cases. Clean streak 0/2. Final optimized streak 0/2.
+
+### Validation-002 in progress
+
+The first 1,024 cases finished in 182 minutes with 14 failures. Streak 0/2.
+Started at 24 concurrent instances. The combined cap has been raised to 64.
+After observing 100% CPU load across 32 logical processors and about 55 GiB
+of available physical memory, the next Deming job will trial 32 slots. The
+runner metadata records initial concurrency only. The case inputs and binaries
+remain unchanged.
