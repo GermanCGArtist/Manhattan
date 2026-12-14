@@ -147,6 +147,10 @@ final class SuiteCase {
                     int y = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
                     if (y <= level.getMinY() + 1) continue;
                     BlockPos ground = new BlockPos(x, y - 1, z);
+                    // MOTION_BLOCKING_NO_LEAVES may put the player's head inside
+                    // a canopy. Travel has no permission to excavate a spawn.
+                    if (!level.getBlockState(ground.above()).getCollisionShape(level, ground.above()).isEmpty()
+                            || !level.getBlockState(ground.above(2)).getCollisionShape(level, ground.above(2)).isEmpty()) continue;
                     if (level.getFluidState(ground).isEmpty() && level.getFluidState(ground.above()).isEmpty()
                             && (dry <= 0 || dryAround(level, ground, dry))) best = ground.above();
                 }

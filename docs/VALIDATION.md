@@ -66,3 +66,32 @@ The initial dirt reserve was independently protected by LoadChest's default keep
 rule and did not satisfy the sealing reserve. Switched to tuff. All 94 overflow
 cases passed on the first attempt at four concurrent instances with the corrected
 fixture, including exact chest contents. No targeted result counts toward a streak.
+
+### Validation-001 completed · 2026-12-14
+
+All 3,384 first attempts accounted for in 508 minutes at concurrency 20.
+2,883 passed, 418 failed during gameplay and 83 failed to start or complete setup.
+Clean streak 0/2. Reproduce case inputs from fe64530 with the batch seed above.
+Use tests/suite/replay.py with the archived run and an empty output path to regenerate
+failed IDs on current fixtures. Diagnostic replays cannot qualify.
+
+| Family | Failed | Investigation |
+| --- | ---: | --- |
+| drain_flowing | 68 | Setup synchronization while water spreads |
+| schem_build | 68 | 8 setup failures and 60 construction mismatches |
+| combo_build | 60 | Construction mismatches, setup and timeouts |
+| dump_overflow | 47 | Fixed and replayed, 94/94 passed |
+| mine_ores | 46 | 39 remaining ore and 7 missing drops |
+| clear_trees | 44 | Checking whether working from the existing stand prevents canopy detours |
+| clear_tall | 37 | No walkable access to top without supplies. Testing spiral ascent within the selection |
+| dump_chest | 34 | Same sealing reserve conflict. Testing separate tuff supply |
+| nav_climb | 31 | Destination missed |
+| drown_escape | 26 | Death during escape |
+| clear_tunnel | 17 | Tunnel incomplete |
+| terrain_clear | 9 | Heightmap can spawn the bot inside leaves. Checking head clearance |
+| terrain_nav | 8 | Travel and setup under review |
+| clear_seal | 2 | Two-sided fluid. One lava death and one incomplete water seal |
+| combo_clear | 2 | Setup synchronization |
+| defend_work | 2 | Deaths during work |
+
+The next diagnostic run covers 95 distinct failed parameter sets across six families.

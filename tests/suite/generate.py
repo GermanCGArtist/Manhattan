@@ -637,7 +637,7 @@ def drown_escape(p, rng):
 def dump_chest(p, rng):
     junk = ["rotten_flesh", "bone", "string", "cobblestone", "gravel", "andesite", "spider_eye", "gunpowder"]
     cx = O[0] + p["chest_dist"]
-    setup = base_setup() + tools("diamond") + give("bread", 12) + give("golden_apple", 2)
+    setup = base_setup() + tools("diamond") + give("bread", 12) + give("golden_apple", 2) + give("tuff", 64)
     setup.append("setblock %d -60 100 chest" % cx)
     used = {"empty": 0, "half": 13, "almost_full": 24}[p["chest_state"]]
     for i in range(used):
@@ -652,6 +652,7 @@ def dump_chest(p, rng):
               {"type": "item_count", "item": "diamond_pickaxe", "min": 1, "label": "pickaxe kept"}]
     room = 27 - used
     if room >= 4 + (20 if p["full_inv"] else 0):
+        checks.append({"type": "item_count", "item": "tuff", "min": 64, "label": "sealing reserve kept"})
         for it in picks:
             checks.append({"type": "item_count", "item": it, "max": 0, "label": "%s dumped" % it})
     script = ["dump(pos(%d, -60, 100))" % cx]

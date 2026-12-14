@@ -60,6 +60,7 @@ public final class ClearProcess {
     private static final java.util.ArrayDeque<Area> cleared = new java.util.ArrayDeque<>();
     private static Object clearedWorld;
     private BlockPos exitStand;
+    private final java.util.ArrayDeque<BlockPos> ascent = new java.util.ArrayDeque<>();
 
     private static volatile boolean activeClear;
 
@@ -267,6 +268,7 @@ public final class ClearProcess {
         state = State.NEXT;
         breaking = null;
         item = null;
+        planAscent(mc.level, mc.player);
         // the way between stops may need digging: Midtown may break blocks while this runs
         breakBefore = dev.buildtools.Api.setOwnBreak(true);   // near a safe area it still stays off there
         working = true;
@@ -998,7 +1000,7 @@ public final class ClearProcess {
 
     /** A block of the selection this pass (and anything above it that is still there) should break. */
     private boolean wanted(Level level, BlockPos p) {
-        if ((tunnel == null && p.getY() < feetY) || skipped.contains(p)) return false;
+        if ((ascent.isEmpty() && tunnel == null && p.getY() < feetY) || skipped.contains(p)) return false;
         if (dev.midtown.plan.PeerTraffic.protectsBreakHere(Minecraft.getInstance(), p)) return false; // a bot stands on it
         if (shaft != null && Shaft.inFootprint(shaft, p) && !Shaft.isCarve(shaft, p, feetY)) return false;   // the shaft stays
         if (tunnel != null) {
@@ -1454,6 +1456,73 @@ public final class ClearProcess {
 
     // ------------------------------------------------------------------ step
 
+    // A tall solid selection has no walkable route to its first pass.
+    // Carve a temporary spiral from the outside, leaving the steps for
+    // the normal top-down passes. No placement or outside digging.
+    private void planAscent(Level level, LocalPlayer player) {
+        ascent.clear();
+        if (filter != null || shaft != null || tunnel != null || boxes.size() != 1
+                || player.getBlockY() != yBottom || yTop - yBottom < 5) return;
+        int[] box = boxes.get(0);
+        if (box[3] <= box[0] || box[5] <= box[2]) return;
+        int x = box[0], z = box[2];
+        BlockPos approach = new BlockPos(x - 1, yBottom, z);
+        if (!passable(level, approach) || !passable(level, approach.above())
+                || !dev.buildtools.Api.solid(level, approach.below())) return;
+        ascent.add(approach);
+        for (int i = 0; i <= yTop - yBottom; i++) {
+            BlockPos floor = new BlockPos(x + ((i + 1) / 2 % 2), yBottom + i, z + (i / 2 % 2));
+            if (!level.hasChunkAt(floor) || !dev.buildtools.Api.solid(level, floor)
+                    || nextToFluid(level, floor) || dev.buildtools.Api.protectedAt(floor)) {
+                ascent.clear();
+                return;
+            }
+            ascent.add(floor.above());
+        }
+    }
+
+    private void ascend(Minecraft mc, LocalPlayer player, Level level) {
+        BlockPos next = ascent.getFirst();
+        if (player.blockPosition().equals(next) && player.onGround()) {
+            if (midtownTraveling) EngineSelector.current().cancel();
+            midtownTraveling = false;
+            ascent.removeFirst();
+            stateTicks = 0;
+            if (ascent.isEmpty()) planPass(level);
+            return;
+        }
+        if (stateTicks > TRAVEL_TIMEOUT || (midtownTraveling && EngineSelector.current().status() == EngineStatus.FAILED)) {
+            if (midtownTraveling) EngineSelector.current().cancel();
+            midtownTraveling = false;
+            ascent.clear();
+            stateTicks = 0;
+            return;
+        }
+        if (midtownTraveling) return;
+        if (next.getY() > yBottom) {
+            for (BlockPos b : List.of(player.blockPosition().above(2), next, next.above())) {
+                if (passable(level, b)) continue;
+                BlockHitResult hit = clipTo(player, level, b);
+                if (hit == null || !mayMine(b) || !wanted(level, b) || nextToFluid(level, b)
+                        || !WorkBoundary.permits(b, Action.BREAK)) {
+                    ascent.clear();
+                    return;
+                }
+                BodyController.INSTANCE.acquire(mc, MOTOR_OWNER);
+                equipFor(mc, player, level.getBlockState(b));
+                if (aim(player, hit.getLocation())) {
+                    breaking = b;
+                    breakTicks = 0;
+                    BodyController.INSTANCE.breakBlockTick(mc, b);
+                }
+                return;
+            }
+        }
+        releaseKeys();
+        EngineSelector.current().goTo(GoalSpec.exact(next));
+        midtownTraveling = true;
+    }
+
     private void step() {
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer p = mc.player;
@@ -1493,6 +1562,10 @@ public final class ClearProcess {
             }
         }
 
+        if (!ascent.isEmpty()) {
+            ascend(mc, p, level);
+            return;
+        }
         switch (state) {
             case WORK -> {
                 if (keysHeld) {
