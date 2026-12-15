@@ -1601,7 +1601,8 @@ public final class ClearProcess {
             } else if (BodyController.INSTANCE.acquire(mc, MOTOR_OWNER)) {
                 // Mining while floating is five times slower. Keep ground
                 // contact while the ceiling is reachable from the bottom.
-                mc.options.keyJump.setDown(!p.onGround() || clipTo(p, level, lid) == null);
+                BodyController.INSTANCE.setMovementKeys(mc, false, false, false, false,
+                        !p.onGround() || clipTo(p, level, lid) == null, false, false);
                 keysHeld = true;
                 if (breaking == null) {
                     while (lid.getY() <= yTop && level.getBlockState(lid).isAir()) lid = lid.above();

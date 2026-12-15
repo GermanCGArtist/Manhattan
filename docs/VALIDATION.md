@@ -229,3 +229,14 @@ evidence for higher throughput above 32 slots. Retaining 24 for diagnosis.
 * Placement traces showed the builder evaluating stands while airborne
   and leaving isolated support columns on bridges. Test lateral supports
   inside the authorized footprint before climbing a new column.
+* diag20 passed 3/6. diag21 covered 269 earlier failures and passed 261.
+  diag22 passed 6/8. Repeated movement toward the same failed stand came
+  from climbing a support again immediately after retracting it. Remember
+  rejected columns per target. Use the movement controller for jump and
+  forward inputs so the controller also releases them when the action ends.
+* A water case stranded the player with 26 wet cells. Three failed approaches
+  removed a target before the dive planner could consider it. Keep those
+  targets for a bounded dive attempt.
+* diag23 passed all 52 original validation-002 failures in nine minutes at 24
+  instances without retries. This is diagnostic only. Validation-003 has
+  3,384 cases, batch seed 5997078717858487736, and Deming aecdb7b.

@@ -251,6 +251,7 @@ public final class SchemProcess {
     private BlockPos accessColumn;
     private int accessTicks;
     private final Set<BlockPos> ownPillars = new HashSet<>();
+    private final Map<BlockPos, Set<BlockPos>> rejectedColumns = new HashMap<>();
     private BlockPos descendFrom;
     private int descendTicks;
     private WorkBoundary descentGrant;
@@ -700,6 +701,8 @@ public final class SchemProcess {
     private void mtStartPhase(Phase ph) {
         roofAttemptY = Integer.MIN_VALUE;
         accessColumn = null;
+        accessTarget = null;
+        rejectedColumns.clear();
         accessTicks = 0;
         mtQueue.clear();
         mtTaken.clear();
@@ -980,6 +983,7 @@ public final class SchemProcess {
         }
         if (allowPillars && !mtMoving && p.onGround() && mtCur.getY() > p.getBlockY()
                 && ownPillars.contains(p.blockPosition().below())
+                && mtHasSupportNeighbor(level, mtCur, mtWant)
                 && level.getBlockState(p.blockPosition().above(2)).isAir()
                 && !mtIsBadSpot(mtCur, p.blockPosition().above())
                 && Math.abs(p.getBlockX() - mtCur.getX()) <= 4 && Math.abs(p.getBlockZ() - mtCur.getZ()) <= 4
@@ -1045,7 +1049,7 @@ public final class SchemProcess {
             if (++mtPlaceTicks <= 30 && p.getBlockX() == mtCur.getX() && p.getBlockZ() == mtCur.getZ()
                     && body.acquire(mc, MOTOR_OWNER) && mtEquip(mc, p, mtItem)) {
                 jumpingIntoPlace = true;
-                mc.options.keyJump.setDown(true);
+                body.setMovementKeys(mc, false, false, false, false, true, false, false);
                 if (p.getY() >= mtCur.getY() + 1 && WorkBoundary.permits(mtCur, Action.PLACE))
                     body.placePillarBlock(mc, p, mtCur);
                 return;
@@ -1207,6 +1211,8 @@ public final class SchemProcess {
                 // Retract just our own footing when a lower task has no
                 // walking route. Replan after the one-block descent.
                 descendFrom = foot;
+                rejectedColumns.computeIfAbsent(mtCur, unused -> new HashSet<>()).add(foot);
+                mtMarkBadSpot(targetPos, mtStand);
                 descendTicks = 0;
                 int x = foot.getX(), y = foot.getY(), z = foot.getZ();
                 descentGrant = new WorkBoundary(List.of(new int[]{x,y,z,x,y,z}), foot::equals, Action.BREAK);
@@ -1301,6 +1307,7 @@ public final class SchemProcess {
     private boolean mtStartPillar(Level level, LocalPlayer p) {
         if (!allowPillars || mtStand == null || mtCur == null || !p.onGround()) return false;
         BlockPos at = p.blockPosition();
+        if (rejectedColumns.getOrDefault(mtCur, Set.of()).contains(at)) return false;
         if (!mtClimbStep(mtStand).equals(at.above()) || !level.getBlockState(at).isAir()
                 || !dev.buildtools.Api.solid(level, at.below()) || mtPillarHeight(level, mtStand, mtCur) <= 0
                 || (activeChunkBounds != null && !activeChunkBounds.contains(at))) return false;
@@ -1354,6 +1361,8 @@ public final class SchemProcess {
             if (!level.hasChunkAt(pos)) return null;
             BlockState bs = level.getBlockState(pos);
             if (bs.isAir() || Schem.replaceable(bs)) {
+                BlockState planned = plan.at(pos.getX() - plan.min.getX(), y - plan.min.getY(), pos.getZ() - plan.min.getZ());
+                if (planned != null && !planned.isAir()) return null;
                 // Hang one support off the wall when possible. A full
                 // column from the ground can block the only doorway.
                 if (mtHasSupportNeighbor(level, pos, null)) return pos;
@@ -1721,8 +1730,8 @@ public final class SchemProcess {
                 }
             }
         }
-        if (best != null && (!allowPillars || best.getY() <= p.getBlockY() + 1)) return best;
-        if (allowPillars) bestDist = Double.MAX_VALUE;
+        if (best != null && (!allowPillars || best.getY() <= p.getBlockY() + 1 && bestDist < 96)) return best;
+        if (allowPillars && best != null && best.getY() > p.getBlockY() + 1) bestDist = Double.MAX_VALUE;
         // Nothing to stand on in reach (a tall wall or a ceiling over a wide floor): a spot in the air that a short
         // pillar from the floor below gets to. Midtown pillars up to it; the throwaway blocks are recorded as
         // scaffolding and taken down after the build.
@@ -1741,6 +1750,8 @@ public final class SchemProcess {
                     if (mtFindSupportHitFrom(level, p, eye, target, want) == null) continue;
                     double d = p.blockPosition().distSqr(s) + h * 12.0;
                     if (allowPillars && s.getY() < target.getY()) d += 24 * (target.getY() - s.getY());
+                    if (allowPillars && s.getX() >= plan.min.getX() && s.getX() < plan.min.getX() + plan.sx
+                            && s.getZ() >= plan.min.getZ() && s.getZ() < plan.min.getZ() + plan.sz) d += 96;
                     if (d < bestDist) {
                         bestDist = d;
                         best = s;

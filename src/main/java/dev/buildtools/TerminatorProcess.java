@@ -410,7 +410,11 @@ public final class TerminatorProcess extends Feature {
     }
 
     private boolean fillable(Level level, BlockPos pos) {
-        if (!inSelection(pos) || failures.getOrDefault(pos, 0) >= 3 || !wet(level, pos)) return false;
+        return failures.getOrDefault(pos, 0) < 3 && fillableIgnoringFailures(level, pos);
+    }
+
+    private boolean fillableIgnoringFailures(Level level, BlockPos pos) {
+        if (!inSelection(pos) || !wet(level, pos)) return false;
         if (falling) {
             BlockPos up = pos.above();
             return (!inSelection(up) || !wet(level, up)) && (Placer.hasClickable(level, pos) || breakable(level, pos));
@@ -691,7 +695,9 @@ public final class TerminatorProcess extends Feature {
                         BlockPos pos = new BlockPos(x, y, z);
                         if (!level.hasChunkAt(pos)) break;
                         if (!wet(level, pos)) continue;
-                        if (fillable(level, pos)) cand.add(pos);
+                        // Three failed walk attempts mean dry stands exist geometrically but aren't reachable.
+                        // Keep the cell eligible here so the dive planner can take over instead of discarding it.
+                        if (fillableIgnoringFailures(level, pos)) cand.add(pos);
                     }
                 }
             }
@@ -702,6 +708,13 @@ public final class TerminatorProcess extends Feature {
         Plan dive = null;
         for (BlockPos t : cand) {
             if (++tried > 80 && (System.nanoTime() > deadline || dive != null)) break;
+            if (failures.getOrDefault(t, 0) >= 3) {
+                if (cfg.dive && !falling && failures.get(t) < 6) {
+                    BlockPos d = diveSpotFor(level, t);
+                    if (d != null) return new Plan(t, d, true);
+                }
+                continue;
+            }
             BlockPos s = standFor(level, t);
             if (s != null) return new Plan(t, s, false);
             if (dive == null && cfg.dive && !falling) {

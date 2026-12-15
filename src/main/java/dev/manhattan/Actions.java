@@ -110,14 +110,13 @@ final class Actions {
                 double dx = next.getX() + 0.5 - player.getX(), dz = next.getZ() + 0.5 - player.getZ();
                 if (dx * dx + dz * dz > 0.025) {
                     player.setYRot(dev.midtown.body.BodyController.yawTo(dx, dz));
-                    mc.options.keyJump.setDown(false);
-                    mc.options.keyUp.setDown(true);
+                    dev.midtown.body.BodyController.INSTANCE.setMovementKeys(mc, true, false, false, false, false, false, false);
                     return;
                 }
-                mc.options.keyUp.setDown(false);
+                dev.midtown.body.BodyController.INSTANCE.clearMovementKeys(mc);
                 if (player.getDeltaMovement().horizontalDistanceSqr() > 0.0009) return;
             }
-            mc.options.keyJump.setDown(true);
+            dev.midtown.body.BodyController.INSTANCE.setMovementKeys(mc, false, false, false, false, true, false, false);
             if (player.getY() < next.getY() + 1.0) return;
             boundary.run(() -> {
                 if (mc.level.getBlockState(next).isAir()
