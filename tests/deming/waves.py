@@ -132,7 +132,7 @@ def absolute_mods(name, mods):
         if "local_path" in m:
             p = os.path.normpath(os.path.join(REPO, *m["local_path"].split("/")))
             if not os.path.exists(p):
-                sys.exit("%s: %s is missing - build first (also ../manhattan-fleet-server for fleet specs), "
+                sys.exit("%s: %s is missing - build first (fleet specs also need fleet-server/build/libs), "
                          "or run --set-version" % (name, p))
             m["local_path"] = p
 

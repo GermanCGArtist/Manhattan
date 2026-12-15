@@ -79,7 +79,7 @@ final class FleetBench {
             }
             return;
         }
-        if (System.currentTimeMillis() - startMs > 40L * 60_000L) {
+        if (System.currentTimeMillis() - startMs > Long.getLong("manhattan.fleetBench.timeoutMin", 40L) * 60_000L) {
             emit(false, "client timeout");
             return;
         }
@@ -160,15 +160,29 @@ final class FleetBench {
             fc.setMode(FleetMode.BOTH); // a fresh hello makes the server re-check the operator status
             return;
         }
-        Areas.setSingleBox(new BlockPos(b[0], b[1], b[2]), new BlockPos(b[3], b[4], b[5]));
-        Areas.save("fleet_box");
-        Areas.clearSelection();
-        Project p = new Project(projectId.isBlank() ? "fleet_bench_" + scenario : projectId, "Fleet bench " + scenario, "manhattan-benchmark");
-        p.ensureInitialized();
-        p.chunkSize = 16;
-        ProjectTask t = new ProjectTask("t_clear", "Clear the box", ProjectTask.Kind.CLEAR_AREA);
-        t.areaName = "fleet_box";
-        p.tasks.add(t);
+        Project p;
+        String realProject = System.getProperty("manhattan.realjob.project", "");
+        if (!realProject.isBlank()) {
+            // a real job: the user's own project file, places and areas included, submitted unchanged
+            try (java.io.Reader r = java.nio.file.Files.newBufferedReader(java.nio.file.Path.of(realProject))) {
+                p = new com.google.gson.Gson().fromJson(r, Project.class);
+            } catch (Exception e) {
+                emit(false, "cannot read " + realProject + ": " + e);
+                return;
+            }
+            p.ensureInitialized();
+            System.out.println("[fleetbench] real job " + p.id + ": " + p.tasks.size() + " task(s) from " + realProject);
+        } else {
+            Areas.setSingleBox(new BlockPos(b[0], b[1], b[2]), new BlockPos(b[3], b[4], b[5]));
+            Areas.save("fleet_box");
+            Areas.clearSelection();
+            p = new Project(projectId.isBlank() ? "fleet_bench_" + scenario : projectId, "Fleet bench " + scenario, "manhattan-benchmark");
+            p.ensureInitialized();
+            p.chunkSize = 16;
+            ProjectTask t = new ProjectTask("t_clear", "Clear the box", ProjectTask.Kind.CLEAR_AREA);
+            t.areaName = "fleet_box";
+            p.tasks.add(t);
+        }
 
         List<String> diags = new ArrayList<>();
         List<FleetProtocol.ChunkSpec> chunks = QueueMod.collectProjectChunkSpecs(p, diags);
