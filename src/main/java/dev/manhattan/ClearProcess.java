@@ -1678,7 +1678,14 @@ public final class ClearProcess {
                     }
                     if (!ps.isAir() && ps.getFluidState().isEmpty()) {   // still there: break it
                         hit = clipTo(p, level, plugAfter);
-                        if (hit == null) { if (SEAL_DEBUG) System.out.println("[seal] plug target hidden " + plugAfter.toShortString()); if (skipped.add(plugAfter)) nearFluid++; plugAfter = null; return; }
+                        if (hit == null) {
+                            if (SEAL_DEBUG) System.out.println("[seal] plug target hidden " + plugAfter.toShortString());
+                            // Sealed but out of sight from this stand: the cleanup pass tries again from beside it.
+                            plugGaveUp.putIfAbsent(plugAfter.immutable(), p.blockPosition());
+                            if (skipped.add(plugAfter)) nearFluid++;
+                            plugAfter = null;
+                            return;
+                        }
                     } else {   // gone: plug each fluid cell beside the hole
                         if (startPlug(p, level)) { state = State.SEAL; stateTicks = 0; return; }
                         if (refilling && skipped.add(plugAfter)) nearFluid++;

@@ -406,8 +406,19 @@ final class SuiteCase {
                     var player = server.getPlayerList().getPlayers().getFirst();
                     player.setAirSupply(player.getMaxAirSupply());
                     var src = server.createCommandSourceStack();
-                    for (String cmd : summons) server.getCommands().performPrefixedCommand(src, cmd);
+                    // An overloaded server can run these commands seconds before the client
+                    // resumes, so the mobs stay inert until the start has been recorded.
+                    for (String cmd : summons)
+                        server.getCommands().performPrefixedCommand(src, cmd + " {NoAI:1b,Tags:[\"suite_hold\"]}");
                 }).get(20, TimeUnit.SECONDS);
+                if (!summons.isEmpty()) {
+                    server.execute(() -> {
+                        var src = server.createCommandSourceStack();
+                        server.getCommands().performPrefixedCommand(src,
+                                "execute as @e[tag=suite_hold] run data merge entity @s {NoAI:0b}");
+                        server.getCommands().performPrefixedCommand(src, "tag @e[tag=suite_hold] remove suite_hold");
+                    });
+                }
             } catch (Exception e) {
                 failSetup("could not start scenario: " + e);
             }

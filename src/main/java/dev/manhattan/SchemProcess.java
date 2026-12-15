@@ -245,6 +245,7 @@ public final class SchemProcess {
     }
 
     private boolean allowPillars;
+    private boolean roofedInterior;
     private Actions.Pillar pillar;
     private BlockPos pillarBase;
     private int roofAttemptY;
@@ -704,6 +705,7 @@ public final class SchemProcess {
         accessTarget = null;
         rejectedColumns.clear();
         jumpPlaceAttempts.clear();
+        roofedInterior = planHasRoofedInterior();
         accessTicks = 0;
         mtQueue.clear();
         mtTaken.clear();
@@ -812,6 +814,9 @@ public final class SchemProcess {
     private BlockPos accessTarget;
     // A support face just above eye level (the top of a wall's second row)
     // is only visible near the top of a jump. Bounded per target cell.
+    // Not from inside a roofed hollow when scaffolding is allowed: closing its
+    // walls from within shuts the builder in below the roof; from pillars or
+    // outside the roof stays reachable.
     private int jumpPlaceTicks, jumpAimTicks;
     private BlockPos jumpPlaceTarget;
     private final Map<BlockPos, Integer> jumpPlaceAttempts = new HashMap<>();
@@ -1164,7 +1169,7 @@ public final class SchemProcess {
             } else {
                 dev.midtown.body.BodyController.INSTANCE.clearMovementKeys(mc);
             }
-        } else if (hit == null && p.onGround() && !p.isInWater() && !jumpingIntoPlace
+        } else if (hit == null && !(allowPillars && roofedInterior) && p.onGround() && !p.isInWater() && !jumpingIntoPlace
                 && jumpPlaceAttempts.getOrDefault(mtCur, 0) < 3
                 && level.getBlockState(p.blockPosition().above(2)).isAir()
                 && !p.getBoundingBox().move(0, 1.3, 0).intersects(new AABB(mtCur))) {
@@ -1403,6 +1408,7 @@ public final class SchemProcess {
                         || dev.buildtools.Api.protectedAt(step)) break;
                 BlockState wanted = plan.at(x, y, z);
                 if (wanted != null && !wanted.isAir()) break;
+                if (inWallOpening(step)) break;
                 if (mtHasSupportNeighbor(level, step, null)) return step;
             }
         }
@@ -1421,6 +1427,7 @@ public final class SchemProcess {
             if (bs.isAir() || Schem.replaceable(bs)) {
                 BlockState planned = plan.at(pos.getX() - plan.min.getX(), y - plan.min.getY(), pos.getZ() - plan.min.getZ());
                 if (planned != null && !planned.isAir()) return null;
+                if (inWallOpening(pos)) return null;
                 // Hang one support off the wall when possible. A full
                 // column from the ground can block the only doorway.
                 if (mtHasSupportNeighbor(level, pos, null)) return pos;
@@ -1433,6 +1440,23 @@ public final class SchemProcess {
             return lowestAir;
         }
         return null;
+    }
+
+    /**
+     * An air cell of the plan's outer ring with planned blocks beside it along the ring: a doorway or window.
+     * A temporary support there blocks the way in, so the block above waits for its neighbours instead.
+     */
+    private boolean inWallOpening(BlockPos pos) {
+        if (plan == null || plan.sx < 3 || plan.sz < 3) return false;
+        int x = pos.getX() - plan.min.getX(), y = pos.getY() - plan.min.getY(), z = pos.getZ() - plan.min.getZ();
+        if (x < 0 || y < 0 || z < 0 || x >= plan.sx || y >= plan.sy || z >= plan.sz) return false;
+        boolean ringX = x == 0 || x == plan.sx - 1, ringZ = z == 0 || z == plan.sz - 1;
+        if (!ringX && !ringZ) return false;
+        BlockState here = plan.at(x, y, z);
+        if (here != null && !here.isAir()) return false;
+        int dx = ringZ ? 1 : 0, dz = ringZ ? 0 : 1;
+        BlockState a = plan.at(x - dx, y, z - dz), b = plan.at(x + dx, y, z + dz);
+        return a != null && !a.isAir() && b != null && !b.isAir();
     }
 
     private static BlockPos mtFindSupportNeighbor(Level level, BlockPos target) {
@@ -1749,6 +1773,70 @@ public final class SchemProcess {
         return stand;
     }
 
+    // A hollow with walls and a roof: with scaffolding its upper layers are
+    // finished from pillars, so jumping to place from the ground is not used.
+    private boolean planHasRoofedInterior() {
+        if (plan == null) return false;
+        for (int x = 1; x < plan.sx - 1; x++)
+            for (int z = 1; z < plan.sz - 1; z++)
+                for (int y = 0; y < plan.sy - 2; y++) {
+                    BlockState here = plan.at(x, y, z);
+                    if (here != null && !here.isAir()) continue;
+                    if (!walledInPlan(x, y + 1, z)) continue;
+                    for (int y2 = y + 2; y2 < plan.sy; y2++) {
+                        BlockState roof = plan.at(x, y2, z);
+                        if (roof != null && !roof.isAir() && !Schem.replaceable(roof)) return true;
+                    }
+                }
+        return false;
+    }
+
+    /** True when a solid plan block lies at layer y in each horizontal direction from (x, z). */
+    private boolean walledInPlan(int x, int y, int z) {
+        for (Direction side : Direction.Plane.HORIZONTAL) {
+            boolean wall = false;
+            for (int cx = x + side.getStepX(), cz = z + side.getStepZ();
+                 cx >= 0 && cz >= 0 && cx < plan.sx && cz < plan.sz; cx += side.getStepX(), cz += side.getStepZ()) {
+                BlockState b = plan.at(cx, y, cz);
+                if (b != null && !b.isAir() && !Schem.replaceable(b)) { wall = true; break; }
+            }
+            if (!wall) return false;
+        }
+        return true;
+    }
+
+    /**
+     * True when a spot inside the plan's footprint is walled off at its level from both the builder and the
+     * outside, e.g. the floor of a hut whose walls are already up: no walking route leads there.
+     */
+    private boolean shutInPlan(Level level, LocalPlayer p, BlockPos at, Map<BlockPos, Boolean> cache) {
+        if (plan == null) return false;
+        int x0 = plan.min.getX(), z0 = plan.min.getZ(), x1 = x0 + plan.sx - 1, z1 = z0 + plan.sz - 1;
+        if (at.getX() < x0 || at.getX() > x1 || at.getZ() < z0 || at.getZ() > z1) return false;
+        Boolean known = cache.get(at);
+        if (known != null) return known;
+        BlockPos me = p.blockPosition();
+        java.util.ArrayDeque<BlockPos> open = new java.util.ArrayDeque<>();
+        Set<BlockPos> seen = new HashSet<>();
+        open.add(at.immutable());
+        seen.add(at.immutable());
+        boolean shutIn = true;
+        while (!open.isEmpty() && shutIn) {
+            BlockPos c = open.poll();
+            if (c.equals(me)) { shutIn = false; break; }
+            for (Direction d : Direction.Plane.HORIZONTAL) {
+                BlockPos n = c.relative(d);
+                if (seen.contains(n) || !level.hasChunkAt(n)) continue;
+                if (dev.buildtools.Api.solid(level, n) || dev.buildtools.Api.solid(level, n.above())) continue;
+                if (n.getX() < x0 || n.getX() > x1 || n.getZ() < z0 || n.getZ() > z1 || n.equals(me)) { shutIn = false; break; }
+                seen.add(n);
+                open.add(n);
+            }
+        }
+        for (BlockPos c : seen) cache.put(c, shutIn);
+        return shutIn;
+    }
+
     private boolean enclosedByPlan(BlockPos at) {
         int x = at.getX() - plan.min.getX(), y = at.getY() - plan.min.getY(), z = at.getZ() - plan.min.getZ();
         if (x <= 0 || z <= 0 || x >= plan.sx - 1 || z >= plan.sz - 1) return false;
@@ -1760,6 +1848,7 @@ public final class SchemProcess {
     }
 
     private BlockPos mtChooseStand(Level level, LocalPlayer p, BlockPos target, BlockState want) {
+        Map<BlockPos, Boolean> shut = new HashMap<>();
         BlockPos best = null;
         double bestDist = Double.MAX_VALUE;
         for (int dy = -4; dy <= 2; dy++) {
@@ -1770,6 +1859,7 @@ public final class SchemProcess {
                     if (!level.hasChunkAt(s)) continue;
                     if (!dev.buildtools.Api.solid(level, s.below())) continue;
                     if (dev.buildtools.Api.solid(level, s) || dev.buildtools.Api.solid(level, s.above())) continue;
+                    if (shutInPlan(level, p, s, shut)) continue;
                     Vec3 eye = new Vec3(s.getX() + 0.5, s.getY() + 1.62, s.getZ() + 0.5);
                     double eyeDist = Vec3.atCenterOf(target).distanceTo(eye);
                     if (eyeDist > MT_REACH - 0.2 || eyeDist < 1.2) continue;
@@ -1793,19 +1883,22 @@ public final class SchemProcess {
         // Nothing to stand on in reach (a tall wall or a ceiling over a wide floor): a spot in the air that a short
         // pillar from the floor below gets to. Midtown pillars up to it; the throwaway blocks are recorded as
         // scaffolding and taken down after the build.
+        int[] why = STAND_DEBUG ? new int[6] : null;
         for (int dy = -4; dy <= 2; dy++) {
             for (int dx = -4; dx <= 4; dx++) {
                 for (int dz = -4; dz <= 4; dz++) {
                     BlockPos s = target.offset(dx, dy, dz);
-                    if (s.equals(target) || s.equals(target.below()) || mtIsBadSpot(target, s) || enclosedByPlan(s)) continue;
+                    if (s.equals(target) || s.equals(target.below()) || mtIsBadSpot(target, s) || enclosedByPlan(s)) { if (why != null) why[0]++; continue; }
                     if (!level.hasChunkAt(s)) continue;
-                    if (dev.buildtools.Api.solid(level, s) || dev.buildtools.Api.solid(level, s.above())) continue;
+                    if (dev.buildtools.Api.solid(level, s) || dev.buildtools.Api.solid(level, s.above())) { if (why != null) why[1]++; continue; }
                     int h = mtPillarHeight(level, s, target);
-                    if (h <= 0 || s.getY() - h > p.getBlockY() + 1) continue;
+                    if (h <= 0) { if (why != null) why[2]++; continue; }
+                    if (s.getY() - h > p.getBlockY() + 1) { if (why != null) why[3]++; continue; }
+                    if (shutInPlan(level, p, s.below(h), shut)) { if (why != null) why[0]++; continue; }
                     Vec3 eye = new Vec3(s.getX() + 0.5, s.getY() + 1.62, s.getZ() + 0.5);
                     double eyeDist = Vec3.atCenterOf(target).distanceTo(eye);
-                    if (eyeDist > MT_REACH - 0.2 || eyeDist < 1.2) continue;
-                    if (mtFindSupportHitFrom(level, p, eye, target, want) == null) continue;
+                    if (eyeDist > MT_REACH - 0.2 || eyeDist < 1.2) { if (why != null) why[4]++; continue; }
+                    if (mtFindSupportHitFrom(level, p, eye, target, want) == null) { if (why != null) why[5]++; continue; }
                     double d = p.blockPosition().distSqr(s) + h * 12.0;
                     if (allowPillars && s.getY() < target.getY()) d += 24 * (target.getY() - s.getY());
                     if (allowPillars && s.getX() >= plan.min.getX() && s.getX() < plan.min.getX() + plan.sx
@@ -1817,8 +1910,14 @@ public final class SchemProcess {
                 }
             }
         }
+        if (why != null && best == null)
+            System.out.println("[stand] none for " + target.toShortString() + " from " + p.blockPosition().toShortString()
+                    + " bad/encl=" + why[0] + " blocked=" + why[1] + " noPillar=" + why[2] + " tooHigh=" + why[3]
+                    + " reach=" + why[4] + " noFace=" + why[5] + " bad=" + mtBadSpots.getOrDefault(target, Set.of()).size());
         return best;
     }
+
+    private static final boolean STAND_DEBUG = System.getenv("MANHATTAN_STAND_DEBUG") != null;
 
     /**
      * How many blocks a pillar under {@code s} needs (1..MT_MAX_PILLAR) to stand there, or 0 when it can't be done: the column

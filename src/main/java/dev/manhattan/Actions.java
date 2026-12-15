@@ -197,7 +197,26 @@ final class Actions {
         private static final int IDLE_DONE = 6;
 
         final String command;
-        private int sinceStart, idle, noProgress, still, kicks;
+        private int sinceStart, idle, noProgress, still, kicks, gotoRetries;
+
+        private boolean nearGotoTarget() {
+            var p = Minecraft.getInstance().player;
+            if (p == null || command == null) return true;
+            try {
+                String[] w = Util.normalize(command).trim().split("\\s+");
+                if (w.length >= 4) {
+                    double dx = p.getX() - (Integer.parseInt(w[1]) + 0.5), dz = p.getZ() - (Integer.parseInt(w[3]) + 0.5);
+                    return dx * dx + dz * dz <= 2.25 && Math.abs(p.getY() - Integer.parseInt(w[2])) <= 1.5;
+                }
+                if (w.length == 3) {
+                    double dx = p.getX() - (Integer.parseInt(w[1]) + 0.5), dz = p.getZ() - (Integer.parseInt(w[2]) + 0.5);
+                    return dx * dx + dz * dz <= 2.25;
+                }
+            } catch (RuntimeException e) {
+                return true;
+            }
+            return true;
+        }
         private double ax, ay, az;
         private boolean anchored;
         private boolean wasBusyOnSuspend;
@@ -385,10 +404,19 @@ final class Actions {
             }
             noProgress = 0;
             var st = dev.midtown.api.EngineSelector.current().status();
+            boolean walking = command != null && command.startsWith("goto");
             int needIdle = (st == dev.midtown.api.EngineStatus.DONE || st == dev.midtown.api.EngineStatus.FAILED)
-                    ? terminalSettleTicks()
+                    ? (walking && st == dev.midtown.api.EngineStatus.DONE ? 10 : terminalSettleTicks())
                     : IDLE_DONE;
             if (++idle >= needIdle) {
+                // A lagging server can reject the last steps and move the player
+                // back after the client arrived. Walk again from where it put us.
+                if (walking && st == dev.midtown.api.EngineStatus.DONE && gotoRetries < 3 && !nearGotoTarget()) {
+                    gotoRetries++;
+                    idle = 0;
+                    execute(command, false);
+                    return;
+                }
                 if (st == dev.midtown.api.EngineStatus.FAILED && command != null && command.startsWith("goto")) {
                     // the walk gave up short of the goal: goto() returns false instead of reporting success
                     Util.msg("goto " + command.substring(4).trim() + ": did not get there, Midtown found no way to it.");

@@ -266,3 +266,57 @@ It does not count. Streak 0/2.
   Run build.bat, which bundles JDK 25 and the tmpdir option.
 * diag24 replayed all 53 validation-003 failures with jump placement and passed all 53 in 10 minutes at 24 instances without retries. This is diagnostic only.
 
+
+## 2026-12-15 · Validation-004
+
+Manhattan 1e6a983, Deming aecdb7b, batch seed 6395142494066668734. 3,369 of
+3,384 passed in 480 minutes at 24 instances without retries. 15 gameplay
+failures and no setup failures. Streak 0/2.
+
+diag25 replayed the 15 failures three times each. Ten never failed again.
+Five reproduced:
+
+* Three hut builds with scaffolding failed in every replay or two of three
+  (schem_build/d057f32741, combo_build/ee0b4d0066, combo_build/103e8de26b).
+  All three passed in validation-002 and validation-003, so the jump
+  placement caused them. The builder completed the upper wall layers
+  from the ground, walked into the closed hut and could not reach the roof.
+  Jump placement now applies only without scaffolding. With scaffolding
+  the earlier pillar behavior is unchanged.
+* clear_seal/135fa8cd02 and eaacfcc5f4 (a block at a corner with fluid on two sides)
+  failed in one of three replays. Both fluid cells were plugged, but the block was out of
+  sight from that stand. It was skipped without being registered for the
+  cleanup pass, which retries blocks where the bot gave up after plugging. Now it is registered.
+* combo_clear/304e918f7a: the server was 14 s behind, so two zombies existed
+  about 20 s before the client recorded the start. They killed the player
+  four seconds after the script started. Hostile summons now start without AI
+  and are activated once the client has recorded the start.
+* Did not reproduce in three replays: the chest take and dump (server overloaded
+  during the transfer), fill_pool with exact material, three navigation
+  shortfalls, and one small hut.
+
+### diag26 – diag32: hut builds with scaffolding
+
+diag26 re-ran all 736 build and clear cases from validation-004 together
+with the 15 failures. 729 passed. Turning jump placement off for every
+scaffold build broke bridge and wall columns (the top row of a column
+needs it). Allowing it everywhere broke the large huts. Every hut failure
+had the same cause underneath. The stand search picked a pillar spot
+inside a hut whose walls had closed, or the builder was itself shut in.
+The path to that spot failed, and a reachable stand on the roof was dropped.
+
+* The stand search now skips spots that are walled off at their level
+  from both the builder and the outside, using a flood fill across the
+  plan footprint.
+* No temporary support goes into an opening of the plan's outer ring (a
+  doorway). A support under the lintel had closed the only way in. The
+  lintel now waits for its neighbors in the wall.
+* Jump placement stays off for scaffold builds whose plan contains a
+  roofed, walled interior. Elsewhere it is used.
+* A goto that reached DONE while the server had pulled the player back
+  under lag (nav_maze, 3 blocks short) is retried up to three times.
+
+The 33-case hut and column replay set went from 20/33 (diag29) to 31/33
+(diag32). The remaining two (5ef94605aa roof logs, 5b650f7405 after mob
+interrupts) are intermittent and stay under observation. A debug trace for
+the stand search is available with `MANHATTAN_STAND_DEBUG=1`.
