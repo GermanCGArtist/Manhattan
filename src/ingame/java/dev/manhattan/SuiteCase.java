@@ -45,6 +45,9 @@ final class SuiteCase {
     private static JsonObject spec;
     private static volatile boolean setupDone;
     private static volatile long setupDoneAt;
+    private static volatile BlockPos spawn;
+    private static boolean correctingSpawn;
+    private static final List<String> summons = new ArrayList<>();
     private static volatile boolean setupFailed;
     private static String setupError = "";
     // blocks the setup placed, as the server has them right after it: the script only starts once the client sees
@@ -91,6 +94,9 @@ final class SuiteCase {
     static void setup(Minecraft mc) {
         setupDone = false;
         setupFailed = false;
+        spawn = null;
+        correctingSpawn = false;
+        summons.clear();
         expected.clear();
         MinecraftServer s = mc.getSingleplayerServer();
         if (s == null) {
@@ -116,6 +122,10 @@ final class SuiteCase {
                     s.getCommands().performPrefixedCommand(src, "tp @p 100 -60 100 0 0");
                 }
                 for (String c : cmds) {
+                    if (c.startsWith("summon ") && !c.startsWith("summon item ")) {
+                        summons.add(c);
+                        continue;
+                    }
                     if (c.startsWith("suite:surface ")) {
                         surface(s, c.substring(14).trim().split("\s+"));
                         continue;
@@ -124,6 +134,7 @@ final class SuiteCase {
                     sample(c, samples);
                 }
                 ServerLevel lv = s.overworld();
+                spawn = s.getPlayerList().getPlayers().getFirst().blockPosition();
                 for (BlockPos q : samples) expected.put(q, lv.getBlockState(q));
                 setupDoneAt = System.currentTimeMillis();
             } catch (Throwable t) {
@@ -248,10 +259,26 @@ final class SuiteCase {
     /** The setup ran and the client sees the blocks it placed. */
     static boolean synced() {
         if (!setupDone) return false;
+        if (setupFailed) return true;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null || mc.player == null || spawn == null) return false;
+        // A client still receiving the teleport's destination can simulate
+        // falling through empty chunks. Confirm the floor before starting.
+        if (mc.level.getBlockState(spawn.below()).is(net.minecraft.world.level.block.Blocks.VOID_AIR)) return false;
+        if (mc.player.getY() < spawn.getY() - 0.6) {
+            if (!correctingSpawn) {
+                correctingSpawn = true;
+                var server = mc.getSingleplayerServer();
+                if (server != null) server.execute(() -> {
+                    ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+                    player.teleportTo(server.overworld(), spawn.getX() + 0.5, spawn.getY(), spawn.getZ() + 0.5,
+                            Set.of(), player.getYRot(), player.getXRot(), true);
+                });
+            }
+            return false;
+        }
         // blocks that change by themselves (falling sand, spreading water) never match: give up waiting after 10 s
         if (setupFailed || expected.isEmpty() || System.currentTimeMillis() - setupDoneAt > 10_000) return true;
-        Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null) return false;
         for (var en : expected.entrySet()) {
             // only what the client has loaded: the corners of the floor fill lie outside its view distance and never
             // arrive, so every case used to wait the full 10 s (with the setup's mobs already hitting the player)
@@ -372,6 +399,19 @@ final class SuiteCase {
     private static volatile BlockPos start = BlockPos.ZERO;
 
     static void markStart(Minecraft mc) {
+        if (!setupFailed && mc.getSingleplayerServer() != null) {
+            MinecraftServer server = mc.getSingleplayerServer();
+            try {
+                server.submit(() -> {
+                    var player = server.getPlayerList().getPlayers().getFirst();
+                    player.setAirSupply(player.getMaxAirSupply());
+                    var src = server.createCommandSourceStack();
+                    for (String cmd : summons) server.getCommands().performPrefixedCommand(src, cmd);
+                }).get(20, TimeUnit.SECONDS);
+            } catch (Exception e) {
+                failSetup("could not start scenario: " + e);
+            }
+        }
         if (mc.player != null) {
             start = mc.player.blockPosition();
             if (spec().has("world_seed") && !spec().get("world_seed").isJsonNull()) {

@@ -747,6 +747,13 @@ public final class ClearProcess {
             }
         }
         addUncoveredBridgeStops(level);
+        LocalPlayer player = Minecraft.getInstance().player;
+        if (player != null && shaft == null && player.getBlockY() > feetY
+                && (wanted(level, player.blockPosition().below()) || workAt(level, player.blockPosition(), reach(player)))) {
+            // Start the cut from the top instead of routing off a ledge
+            // toward a stop still buried inside this pass.
+            stops.add(0, player.blockPosition());
+        }
     }
 
     /**
@@ -848,18 +855,19 @@ public final class ClearProcess {
         BlockPos best = null;
         int bestTier = Integer.MAX_VALUE;
         int bestDistSq = Integer.MAX_VALUE;
-        for (int dy = -4; dy <= 2; dy++) {
+        for (int dy = -5; dy <= 2; dy++) {
             for (int dx = -4; dx <= 4; dx++) {
                 for (int dz = -4; dz <= 4; dz++) {
                     int distSq = dx * dx + dy * dy + dz * dz;
-                    if (distSq > 25) continue;
+                    if (distSq > 36) continue;
                     BlockPos stand = target.offset(dx, dy, dz);
                     if (!level.hasChunkAt(stand)) continue;
-                    if (eyeDistSq(stand, target) > reachSq) continue;
+                    if (eyeDistSq(stand, target) > reachSq && !(leftoverCleanupPass
+                            && faceDistanceSq(Vec3.atBottomCenterOf(stand).add(0, 1.62, 0), target) <= reachSq)) continue;
                     if (!dev.buildtools.Api.solid(level, stand.below())) continue;
                     if (!passable(level, stand) || !passable(level, stand.above())) continue;
                     int tier = stand.getY() <= target.getY() ? 0 : (!stand.below().equals(target) ? 1 : 2);
-                    if (filter != null && player != null && clipAt(player, level,
+                    if ((filter != null || leftoverCleanupPass) && player != null && clipAt(player, level,
                             Vec3.atBottomCenterOf(stand).add(0, 1.62, 0), Vec3.atCenterOf(target), target) == null)
                         tier += 100;
                     // Prefer staying on the accessible surface over dropping to a ledge below it.
@@ -1052,7 +1060,7 @@ public final class ClearProcess {
             for (int dz = -r; dz <= r; dz++) {
                 for (int dy = minDy; dy <= r + 1; dy++) {
                     BlockPos b = feet.offset(dx, dy, dz);
-                    if (eye.distanceTo(Vec3.atCenterOf(b)) > reach && !(dx == 0 && dz == 0 && dy == 6 && reach >= 4.38)) continue;
+                    if (faceDistanceSq(eye, b) > reach * reach) continue;
                     if (wanted(level, b) && !skipWet(level, b)) return true;
                 }
             }
@@ -1244,6 +1252,13 @@ public final class ClearProcess {
         return fs.isSource() || !inSelection(f);
     }
 
+    private static double faceDistanceSq(Vec3 eye, BlockPos b) {
+        double x = Math.max(0, Math.abs(eye.x - b.getX() - 0.5) - 0.5);
+        double y = Math.max(0, Math.abs(eye.y - b.getY() - 0.5) - 0.5);
+        double z = Math.max(0, Math.abs(eye.z - b.getZ() - 0.5) - 0.5);
+        return x*x + y*y + z*z;
+    }
+
     /** The aim at a block's outline if it can be seen from the eye, else null. */
     private static BlockHitResult clipTo(LocalPlayer p, Level level, BlockPos b) {
         Vec3 eye = p.getEyePosition();
@@ -1251,9 +1266,13 @@ public final class ClearProcess {
         Vec3 to = shape.isEmpty() ? Vec3.atCenterOf(b) : shape.bounds().getCenter().add(b.getX(), b.getY(), b.getZ());
         double range = Math.min(4.4, p.blockInteractionRange() - 0.1);
         if (eye.distanceTo(to) > range) {
-            if (b.getY() - eye.y > range) return null;
+            if (faceDistanceSq(eye, b) > range * range) return null;
             BlockHitResult edge = clipAt(p, level, eye, to, b);
-            return edge != null && eye.distanceTo(edge.getLocation()) <= range ? edge : null;
+            if (edge != null && eye.distanceTo(edge.getLocation()) <= range) return edge;
+            Vec3 near = new Vec3(Mth.clamp(eye.x, b.getX() + .01, b.getX() + .99),
+                    Mth.clamp(eye.y, b.getY() + .01, b.getY() + .99),
+                    Mth.clamp(eye.z, b.getZ() + .01, b.getZ() + .99));
+            return eye.distanceTo(near) <= range ? clipAt(p, level, eye, near, b) : null;
         }
         BlockHitResult hit = clipAt(p, level, eye, to, b);
         if (hit != null || shape.isEmpty()) return hit;
@@ -1299,8 +1318,7 @@ public final class ClearProcess {
             for (int dz = -r; dz <= r; dz++) {
                 for (int dy = -r; dy <= r; dy++) {
                     BlockPos b = base.offset(dx, dy, dz);
-                    if (eye.distanceTo(Vec3.atCenterOf(b)) > reach
-                            && !(dx == 0 && dz == 0 && b.getY() == p.getBlockY() + 6 && clipTo(p, level, b) != null)) continue;
+                    if (faceDistanceSq(eye, b) > reach * reach) continue;
                     if (!wanted(level, b)) continue;
                     if (nextToFluid(level, b)) {
                         if (canSeal) wetInReach.add(b);   // sealed first (see startSeal), skipped only if that fails
@@ -1330,6 +1348,11 @@ public final class ClearProcess {
                         ? Double.compare(eye.distanceToSqr(Vec3.atCenterOf(b)), eye.distanceToSqr(Vec3.atCenterOf(a)))
                         : Double.compare(eye.distanceToSqr(Vec3.atCenterOf(a)), eye.distanceToSqr(Vec3.atCenterOf(b)))));
         for (BlockPos b : cand) {
+            if (eye.distanceTo(Vec3.atCenterOf(b)) > reach) {
+                BlockHitResult edge = clipTo(p, level, b);
+                if (edge != null) return edge;
+                continue;
+            }
             // aim at the middle of the block's outline, not of its cell: a thin layer (leaf litter, a carpet, snow)
             // lies at the bottom of its cell, and a ray to the cell's centre passes over it
             var shape = level.getBlockState(b).getShape(level, b);
@@ -1923,7 +1946,8 @@ public final class ClearProcess {
                 break;
             }
             if (!workAt(level, s, reach)) { stop++; continue; }
-            if (filter != null && s.equals(p.blockPosition()) && p.onGround()) {
+            if (s.equals(p.blockPosition()) && p.onGround()
+                    && (filter != null || shaft == null && tunnel == null)) {
                 target = s;
                 break;
             }
@@ -2154,6 +2178,9 @@ public final class ClearProcess {
     }
 
     private ItemEntity nearestDrop(LocalPlayer p, Level level) {
+        // A pitch toward a drop cannot tell whether there is a safe floor.
+        // Leave loose items until the descending column reaches the bottom.
+        if (tunnel == null && p.getBlockY() > yBottom + 1 && inSelection(p.blockPosition().below())) return null;
         ItemEntity best = null;
         double bestD = 36;
         for (ItemEntity e : level.getEntitiesOfClass(ItemEntity.class, p.getBoundingBox().inflate(6, 2, 6))) {
