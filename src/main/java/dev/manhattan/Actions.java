@@ -62,7 +62,13 @@ final class Actions {
         private WorkBoundary boundary;
         private int wait;
 
-        Pillar(BlockPos top) { this.top = top; }
+        private final java.util.function.Predicate<net.minecraft.world.item.ItemStack> suitable;
+
+        Pillar(BlockPos top) { this(top, null); }
+        Pillar(BlockPos top, java.util.function.Predicate<net.minecraft.world.item.ItemStack> suitable) {
+            this.top = top;
+            this.suitable = suitable;
+        }
 
         void start() {
             var mc = Minecraft.getInstance();
@@ -115,7 +121,8 @@ final class Actions {
             if (player.getY() < next.getY() + 1.0) return;
             boundary.run(() -> {
                 if (mc.level.getBlockState(next).isAir()
-                        && dev.midtown.body.HotbarController.selectExpendableBlock(mc, player)
+                        && (suitable == null ? dev.midtown.body.HotbarController.selectExpendableBlock(mc, player)
+                        : dev.midtown.body.HotbarController.selectItem(mc, player, suitable))
                         && WorkBoundary.permits(next, dev.manhattan.jobs.Work.Action.PLACE)
                         && dev.midtown.body.BodyController.INSTANCE.placePillarBlock(mc, player, next)
                         && !mc.level.getBlockState(next).canBeReplaced()) {

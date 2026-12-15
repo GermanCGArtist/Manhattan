@@ -200,3 +200,32 @@ After observing 100% CPU load across 32 logical processors and about 55 GiB
 of available physical memory, the next Deming job will trial 32 slots. The
 runner metadata records initial concurrency only. The case inputs and binaries
 remain unchanged.
+
+## 2026-12-15 · Validation-002 complete
+
+Manhattan 9d993f6, Deming aecdb7b. 3,332 of 3,384 passed in 487 minutes.
+51 gameplay failures and one failed setup. Neither streak has begun.
+The first five chunks ran at 24 simultaneous games, the remainder at 32.
+Median time outside the measured script grew from 145 s in chunk 4 to 199 s
+in chunk 5. The batches have different workloads. There is no controlled
+evidence for higher throughput above 32 slots. Retaining 24 for diagnosis.
+
+* The client started fill_pool/12c4887e36 at Y=-115 despite a server teleport
+  to -60. Require the destination chunk before counting setup as complete,
+  restore the server position if the client fell through an unloaded floor,
+  and defer hostile summons until after synchronization. A zombie case began
+  with just 0.67 health. Start with a full air supply before underwater work.
+* High drops happened while walking to collect items during the descent.
+  Cut from the current standing position and defer those walks at height.
+* diag15 passed 44 of 52. The eight remaining failures were seven buildings
+  and one terrain excavation. combo_build/af55401019 resumed during final
+  settlement and indexed one past the phase list. Continue settlement instead.
+  Reclassify replacement cells after clearing them and allow a legitimate
+  placement underfoot when the builder occupies the last cell.
+* diag16 passed 43/52. diag17 passed 8/13, diag18 passed 1/5, and diag19
+  passed 46/52. Every remaining diag19 failure was in construction. The
+  terrain case passed after using actual reachable faces rather than block
+  centres. Underwater and initial-position checks passed in both broad replays.
+* Placement traces showed the builder evaluating stands while airborne
+  and leaving isolated support columns on bridges. Test lateral supports
+  inside the authorized footprint before climbing a new column.
