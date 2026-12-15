@@ -240,3 +240,29 @@ evidence for higher throughput above 32 slots. Retaining 24 for diagnosis.
 * diag23 passed all 52 original validation-002 failures in nine minutes at 24
   instances without retries. This is diagnostic only. Validation-003 has
   3,384 cases, batch seed 5997078717858487736, and Deming aecdb7b.
+
+## 2026-12-15 · Validation-003 interrupted
+
+Manhattan 4e9524d, Deming aecdb7b. The run stopped after 1,280 of 3,384
+cases when the previous agent session ended: 1,227 passed and 53 failed.
+It does not count. Streak 0/2.
+
+* All 44 combo_nav_work build cases failed (validation-002 passed 45/45).
+  The wall's top row is two blocks above the floor. Placing its first block
+  needs the top face of the row below, which is above eye level. The builder
+  only has that face in view in the air. In validation-002 it placed those
+  blocks by chance while hopping along a partial path. The new rule to land
+  before evaluating supports removed that chance. The script does not request
+  scaffolding, and stands on top of the one-block wall are unreachable.
+  Fix: when no face is visible from the ground but one is visible from the
+  height of a jump, face the target, jump and place at the top of the jump.
+  Limit three attempts per cell and phase.
+* Five building failures (two huts, one small hut, two towers) left high cells
+  unreachable. diag24 checks whether jump placement covers them.
+* clear_seal/135fa8cd02 left one block next to lava on purpose. nav_maze/43dbf860e1
+  stopped four blocks short after a complete path. Two digging games never
+  produced a result after world load.
+* Builds now run from the Terminal panel because of the JDK loopback socket.
+  Run build.bat, which bundles JDK 25 and the tmpdir option.
+* diag24 replayed all 53 validation-003 failures with jump placement and passed all 53 in 10 minutes at 24 instances without retries. This is diagnostic only.
+

@@ -703,6 +703,7 @@ public final class SchemProcess {
         accessColumn = null;
         accessTarget = null;
         rejectedColumns.clear();
+        jumpPlaceAttempts.clear();
         accessTicks = 0;
         mtQueue.clear();
         mtTaken.clear();
@@ -781,6 +782,7 @@ public final class SchemProcess {
     }
 
     private void mtStop() {
+        mtEndJumpPlace(Minecraft.getInstance());
         jumpingIntoPlace = false;
         descendFrom = null;
         descentGrant = null;
@@ -808,6 +810,19 @@ public final class SchemProcess {
     private boolean jumpingIntoPlace;
     private int landingTicks;
     private BlockPos accessTarget;
+    // A support face just above eye level (the top of a wall's second row)
+    // is only visible near the top of a jump. Bounded per target cell.
+    private int jumpPlaceTicks, jumpAimTicks;
+    private BlockPos jumpPlaceTarget;
+    private final Map<BlockPos, Integer> jumpPlaceAttempts = new HashMap<>();
+
+    private void mtEndJumpPlace(Minecraft mc) {
+        if (jumpPlaceTicks == 0) return;
+        jumpPlaceTicks = 0;
+        var body = dev.midtown.body.BodyController.INSTANCE;
+        body.clearMovementKeys(mc);
+        body.releaseIfOwner(mc, MOTOR_OWNER);
+    }
 
     private void mtTickPhase(Minecraft mc, Phase ph, boolean itemsChanged) {
         LocalPlayer p = mc.player;
@@ -940,10 +955,11 @@ public final class SchemProcess {
             mtMaterialWaitTicks = 0;
         }
 
+        if (jumpPlaceTicks > 0 && (mtCur == null || !mtCur.equals(jumpPlaceTarget))) mtEndJumpPlace(mc);
         if (mtCur == null) return;
         // A newly completed movement can still be in the air. Let the
         // player land before evaluating whether a support can be placed.
-        if (!p.onGround() && !p.isInWater() && !mtMoving && !jumpingIntoPlace) {
+        if (!p.onGround() && !p.isInWater() && !mtMoving && !jumpingIntoPlace && jumpPlaceTicks == 0) {
             if (++landingTicks <= 20) return;
         } else landingTicks = 0;
         if (allowPillars && !mtMoving && p.onGround() && !mtCur.equals(accessTarget)
@@ -1134,7 +1150,49 @@ public final class SchemProcess {
         }
 
         BlockHitResult hit = mtFindSupportHit(level, p, mtCur, mtWant);
-        if (hit != null && p.getEyePosition().distanceTo(hit.getLocation()) <= MT_REACH) {
+        if (hit != null && p.getEyePosition().distanceTo(hit.getLocation()) > MT_REACH) hit = null;
+        if (jumpPlaceTicks > 0) {
+            if (hit == null) {
+                // Waiting for the face to come into view on the way up.
+                jumpPlaceTicks++;
+                if (jumpPlaceTicks <= 14 && !(p.onGround() && jumpPlaceTicks > 4)) {
+                    BlockHitResult apex = mtFindSupportHitFrom(level, p, p.getEyePosition().add(0, 0.9, 0), mtCur, mtWant);
+                    if (apex != null) mtAim(p, apex.getLocation());
+                    return;
+                }
+                mtEndJumpPlace(mc);
+            } else {
+                dev.midtown.body.BodyController.INSTANCE.clearMovementKeys(mc);
+            }
+        } else if (hit == null && p.onGround() && !p.isInWater() && !jumpingIntoPlace
+                && jumpPlaceAttempts.getOrDefault(mtCur, 0) < 3
+                && level.getBlockState(p.blockPosition().above(2)).isAir()
+                && !p.getBoundingBox().move(0, 1.3, 0).intersects(new AABB(mtCur))) {
+            Vec3 apexEye = p.getEyePosition().add(0, 1.15, 0);
+            BlockHitResult apex = mtFindSupportHitFrom(level, p, apexEye, mtCur, mtWant);
+            var body = dev.midtown.body.BodyController.INSTANCE;
+            if (apex != null && apexEye.distanceTo(apex.getLocation()) <= MT_REACH - 0.2
+                    && WorkBoundary.permits(mtCur, Action.PLACE) && body.acquire(mc, MOTOR_OWNER)) {
+                if (mtMoving) {
+                    EngineSelector.current().cancel();
+                    mtMoving = false;
+                }
+                // Face the target first, then jump and place near the apex.
+                if (!mtEquip(mc, p, mtItem) || !mtAim(p, apex.getLocation())
+                        || p.getDeltaMovement().horizontalDistanceSqr() > 0.0009) {
+                    if (++jumpAimTicks > 20) jumpPlaceAttempts.merge(mtCur.immutable(), 3, Integer::sum);
+                    body.clearMovementKeys(mc);
+                    return;
+                }
+                jumpPlaceAttempts.merge(mtCur.immutable(), 1, Integer::sum);
+                jumpPlaceTicks = 1;
+                jumpAimTicks = 0;
+                jumpPlaceTarget = mtCur.immutable();
+                body.setMovementKeys(mc, false, false, false, false, true, false, false);
+                return;
+            }
+        }
+        if (hit != null) {
             if (mtMoving) {
                 EngineSelector.current().cancel();
                 mtMoving = false;
