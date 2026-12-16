@@ -843,12 +843,24 @@ public final class ClearProcess {
     }
 
     /** Finds a safe standable spot within eye reach of {@code target}, preferring floor below over bridge top. */
+    /** Lowest layer of the job in the target's column (the floor the player walks on once it is cleared). */
+    private int floorAt(BlockPos target) {
+        int floor = Integer.MAX_VALUE, any = Integer.MAX_VALUE;
+        for (int[] b : boxes) {
+            any = Math.min(any, b[1]);
+            if (target.getX() >= b[0] && target.getX() <= b[3] && target.getZ() >= b[2] && target.getZ() <= b[5])
+                floor = Math.min(floor, b[1]);
+        }
+        return floor != Integer.MAX_VALUE ? floor : any == Integer.MAX_VALUE ? Integer.MIN_VALUE : any;
+    }
+
     private BlockPos findStand(Level level, BlockPos target, double reachSq) {
         LocalPlayer player = Minecraft.getInstance().player;
         // The underside of a full block six cells up is 4.38 blocks
         // above a standing eye, even when its centre is out of range.
         BlockPos under = target.below(6);
-        if (leftoverCleanupPass && reachSq >= 4.38 * 4.38 && player != null && dev.buildtools.Api.solid(level, under.below())
+        if (leftoverCleanupPass && reachSq >= 4.38 * 4.38 && player != null && under.getY() >= floorAt(target)
+                && dev.buildtools.Api.solid(level, under.below())
                 && passable(level, under) && passable(level, under.above())
                 && clipAt(player, level, Vec3.atBottomCenterOf(under).add(0, 1.62, 0),
                         Vec3.atCenterOf(target), target) != null) return under;
@@ -873,6 +885,10 @@ public final class ClearProcess {
                     // Prefer staying on the accessible surface over dropping to a ledge below it.
                     if (filter != null && player != null)
                         tier += 3 * Math.abs(stand.getY() - player.getBlockY());
+                    // Below the bottom of the job is a cave or pit under the floor: often no way back up without
+                    // placing in the cleared area (trench run 2026-12-16: bots dropped 5 blocks into openings
+                    // under the floor and found no way anywhere for an hour). Last resort only.
+                    if (stand.getY() < floorAt(target)) tier += 50;
                     if (tier < bestTier || (tier == bestTier && distSq < bestDistSq)) {
                         best = stand;
                         bestTier = tier;
