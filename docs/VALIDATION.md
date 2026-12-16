@@ -320,3 +320,50 @@ The 33-case hut and column replay set went from 20/33 (diag29) to 31/33
 (diag32). The remaining two (5ef94605aa roof logs, 5b650f7405 after mob
 interrupts) are intermittent and stay under observation. A debug trace for
 the stand search is available with `MANHATTAN_STAND_DEBUG=1`.
+
+## 2026-12-16 · Validation-005
+
+The full 3,384-case suite at 57933ed, 20 instances. The first run was
+stopped on purpose after 768 cases. Validation-005b ran the remaining
+2,616 at the same time as the real trench job (below), so the machine was
+at full load throughout. 3,371 passed (99.6%).
+
+* 4 failures were the Realms auth error "Failed to parse into SignedJWT"
+  (environment).
+* 2 defend_work walks were a test fault. The goto arrived in 9 s, the
+  spiders caught up only during the trailing `wait 10`, and the fight
+  pulled the player up to 33 blocks back. The walk now ends with a second
+  goto to the target.
+* All 7 remaining failures were replayed (repro-005). 5 passed: clear_trees,
+  two combo_clear cases, terrain_nav (stuck in water, replan loop) and
+  nav_climb (pillar failed on the last block).
+* 2 reproduce:
+  * combo_build/5ef94605aa: the two roof logs, already under observation.
+  * mine_ores/27f5e27c9d (`exposed: 0`): the access tunnels leave the
+    player in a pit. Midtown finds no path through the protected stone to
+    the stands beside 4 ores, and climbing out without placing blocks in
+    the cleared area fails. The family passes 99% of the time elsewhere.
+    Open.
+
+### Real job: autobahn trench on a copy of the server world
+
+The project `autobahn_trench_a_97_dig` (97 CLEAR_AREA tasks, 218,484 solid
+blocks) ran as the `fleet_real` scenario with an editor and three workers
+on a copy of the real world. See DEMING_BENCHMARKS.md for the setup.
+
+Run r1 (6.3 h) cleared 56,000 blocks. The rate fell from about 15,000 per
+hour to 4,500 per hour once both runs shared the machine. There were 51
+deaths. Bots fight bare-handed because the supply chests hold no sword.
+The two biggest causes of death were:
+
+* Drowning, 19 deaths, all at one spot. A flooded cave lies under the
+  trench floor. The air guard only looked for open water straight above or
+  within 3 blocks in a straight line, and never found the hole the bot fell
+  through. It now follows the connected water by breadth-first search (up
+  to 10 blocks) to the nearest cell open to the surface.
+* The death-loop guard. FBWorker1 died 4 times in 10 minutes and stopped
+  for good. With keepInventory, a death costs only time. Job Studio
+  clamped "Max deaths" to at least 1. It now accepts 0 (never stop), and
+  the trench project runs with 0.
+
+Run r2 continues on the same world with these fixes.

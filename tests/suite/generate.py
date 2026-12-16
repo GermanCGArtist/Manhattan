@@ -624,7 +624,9 @@ def defend_work(p, rng):
         checks.append(check_air(a, b, tol=4 if p["mob"] == "creeper" else 0))
     elif p["task"] == "walk":
         t = (O[0] + 50, Y, O[2])
-        script += ["goto(%s)" % P(t), "wait 10"]
+        # Mobs that only catch up during the wait pull the player away in the fight; the walk then has to be
+        # finished again (validation-005b: arrived in 9 s, chased spiders 33 blocks back while waiting).
+        script += ["goto(%s)" % P(t), "wait 10", "goto(%s)" % P(t)]
         checks.append(near(t, 2.5))
     else:
         script += ["wait 45"]
