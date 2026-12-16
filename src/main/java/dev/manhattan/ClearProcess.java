@@ -842,13 +842,36 @@ public final class ClearProcess {
         return false;
     }
 
+    /** Lowest layer of the job in the target's column (the floor the player walks on once it is cleared). */
+    private int floorAt(BlockPos target) {
+        int floor = Integer.MAX_VALUE, any = Integer.MAX_VALUE;
+        for (int[] b : boxes) {
+            any = Math.min(any, b[1]);
+            if (target.getX() >= b[0] && target.getX() <= b[3] && target.getZ() >= b[2] && target.getZ() <= b[5])
+                floor = Math.min(floor, b[1]);
+        }
+        return floor != Integer.MAX_VALUE ? floor : any == Integer.MAX_VALUE ? Integer.MIN_VALUE : any;
+    }
+
+    /**
+     * A stand (or the foot of a pillar) more than a step below the job's floor under {@code target} while the player
+     * works at the floor or above it: a pit or cave under the floor, often with no way back up (trench run
+     * 2026-12-16: a worker went down a 5 deep opening for a floating block and found no path anywhere for an hour).
+     */
+    private boolean underFloor(BlockPos stand, BlockPos target) {
+        LocalPlayer player = Minecraft.getInstance().player;
+        int floor = floorAt(target);
+        return stand.getY() < floor - 1 && player != null && player.getBlockY() >= floor - 1;
+    }
+
     /** Finds a safe standable spot within eye reach of {@code target}, preferring floor below over bridge top. */
     private BlockPos findStand(Level level, BlockPos target, double reachSq) {
         LocalPlayer player = Minecraft.getInstance().player;
         // The underside of a full block six cells up is 4.38 blocks
         // above a standing eye, even when its centre is out of range.
         BlockPos under = target.below(6);
-        if (leftoverCleanupPass && reachSq >= 4.38 * 4.38 && player != null && dev.buildtools.Api.solid(level, under.below())
+        if (leftoverCleanupPass && reachSq >= 4.38 * 4.38 && player != null && under.getY() >= floorAt(target) - 1
+                && dev.buildtools.Api.solid(level, under.below())
                 && passable(level, under) && passable(level, under.above())
                 && clipAt(player, level, Vec3.atBottomCenterOf(under).add(0, 1.62, 0),
                         Vec3.atCenterOf(target), target) != null) return under;
@@ -873,6 +896,14 @@ public final class ClearProcess {
                     // Prefer staying on the accessible surface over dropping to a ledge below it.
                     if (filter != null && player != null)
                         tier += 3 * Math.abs(stand.getY() - player.getBlockY());
+                    // Below the bottom of the job is a cave or pit under the floor: often no way back up without
+                    // placing in the cleared area (trench run 2026-12-16: bots dropped 5 blocks into an opening
+                    // under the floor and found no way anywhere for hours, even as a last resort). A step down
+                    // is fine; deeper is not a stand while the player works at the floor or above it (a raised
+                    // box, a tree crown, is still reached from the ground below). The block is reached later
+                    // from the cleared neighbours.
+                    if (underFloor(stand, target)) continue;
+                    if (stand.getY() < floorAt(target)) tier += 50;
                     if (tier < bestTier || (tier == bestTier && distSq < bestDistSq)) {
                         best = stand;
                         bestTier = tier;
@@ -2127,7 +2158,7 @@ public final class ClearProcess {
                     int score = (dx * dx + dz * dz) * 4 + dy;
                     if (score >= bestScore) continue;
                     BlockPos c = s.offset(dx, -dy, dz);
-                    if (!level.hasChunkAt(c)) continue;
+                    if (!level.hasChunkAt(c) || underFloor(c, s)) continue;
                     if (!passable(level, c) || !passable(level, c.above())) continue;
                     if (!dev.buildtools.Api.solid(level, c.below()) || precarious(level, c.below())) continue;
                     if (!workAt(level, c, reach)) continue;
@@ -2162,7 +2193,7 @@ public final class ClearProcess {
                     q = q.below();
                     h++;
                 }
-                if (h == 0 || h >= 20) continue;
+                if (h == 0 || h >= 20 || underFloor(q.above(), s)) continue;
                 if (!dev.buildtools.Api.solid(level, q) || precarious(level, q)) continue;
                 if (!workAt(level, c, reach)) continue;
                 int score = h * 4 + Math.abs(d[0]) + Math.abs(d[1]);
@@ -2176,6 +2207,7 @@ public final class ClearProcess {
     private BlockPos lowerFloorStop(Level level, BlockPos s, double reach) {
         for (int d = 1; d <= 3; d++) {
             BlockPos lowerStop = s.below(d);
+            if (underFloor(lowerStop, s)) break;
             if (!dev.buildtools.Api.solid(level, lowerStop.below())) continue;
             if (precarious(level, lowerStop.below())) continue;
             if (!passable(level, lowerStop)) continue;

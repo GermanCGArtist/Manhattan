@@ -33,7 +33,7 @@ for Midtown).
 | `bench-fleet-doorway-4.json` | 4 + server | fleet: 4 bots leave a pen through one 1-wide door (yielding) |
 | `bench-fleet-reload-4.json` | 4 + server | fleet: project id `default` plus a file written under the manhattan folder mid-run; no stop/start loop |
 
-The fleet specs bring a dedicated server and need `../manhattan-fleet-server` built too; see
+The fleet specs bring a dedicated server and need `fleet-server/` (built by `build.bat`) too; see
 [docs/DEMING_BENCHMARKS.md](../../docs/DEMING_BENCHMARKS.md#fleet-scenarios-a-dedicated-server-and-several-bots).
 
 ## Running

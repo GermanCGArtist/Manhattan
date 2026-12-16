@@ -256,7 +256,7 @@ public class SurvivalKitMod implements ClientModInitializer {
             String where = lastAlivePos == null ? "" : " at " + lastAlivePos.toShortString();
             Session.count("deaths");
             Util.warn("died", "You died" + where + ". " + (cfg.respawn
-                    ? "Respawning; the Midtown task is gone and your items lie where you died."
+                    ? "Respawning; the Midtown task is gone (without keepInventory your items lie where you died)."
                     : "Auto-respawn is off (/survival respawn on)."));
         }
         if (cfg.respawn && deadTicks >= 40 && (deadTicks - 40) % 100 == 0) p.respawn();
