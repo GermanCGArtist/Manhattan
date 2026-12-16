@@ -63,6 +63,9 @@ public final class MidtownEngine implements PathEngine {
     private volatile List<Area> confineArea = List.of();   // walk boundary, empty = none
     private final Map<String, List<Area>> noPlaceAreas = new ConcurrentHashMap<>();
     private final Map<String, List<Area>> softNoPlaceAreas = new ConcurrentHashMap<>();
+    // The only boxes navigation may break and place in (a job's own area, see setWriteArea). None: no writes at
+    // all, whatever allowBreak/allowPlace say, so a global toggle never grants an unbounded navigation write.
+    private final Map<String, List<Area>> writeAreas = new ConcurrentHashMap<>();
     private volatile boolean softWaived;      // this goal has no path without placing in the soft areas
     private volatile boolean lastCtxSoft;     // the context just built kept the soft areas free
     private volatile boolean pendingSoft;     // the plan in flight was made with them
@@ -103,6 +106,7 @@ public final class MidtownEngine implements PathEngine {
         this.coordinator.setBlockPresentCheck(this::isWorldBlockPresent);
         this.executor = new MidtownExecutor();
         this.useCustomPlanner = false;
+        gateExecutor();
     }
 
     public MidtownEngine(Planner planner) {
@@ -111,6 +115,7 @@ public final class MidtownEngine implements PathEngine {
         this.coordinator.setBlockPresentCheck(this::isWorldBlockPresent);
         this.executor = new MidtownExecutor();
         this.useCustomPlanner = true;
+        gateExecutor();
     }
 
     public MidtownEngine(MidtownCoordinator coordinator, MidtownExecutor executor) {
@@ -119,6 +124,14 @@ public final class MidtownEngine implements PathEngine {
         this.coordinator.setBlockPresentCheck(this::isWorldBlockPresent);
         this.executor = Objects.requireNonNull(executor, "executor");
         this.useCustomPlanner = true;
+        gateExecutor();
+    }
+
+    private void gateExecutor() {
+        executor.setWriteGate(new MidtownExecutor.WriteGate() {
+            @Override public boolean mayBreak(BlockPos pos) { return MidtownEngine.this.mayBreak(pos); }
+            @Override public boolean mayPlace(BlockPos pos) { return MidtownEngine.this.mayPlace(pos); }
+        });
     }
 
     /**
@@ -700,7 +713,7 @@ public final class MidtownEngine implements PathEngine {
                         return "head " + headKind + " at " + head.toShortString();
                     }
                     if (node.action() == PathNode.ActionType.WALK
-                            && !allowPlace
+                            && !mayPlace()
                             && feetKind != BlockKind.WATER
                             && feetKind != BlockKind.LADDER_OR_VINE
                             && !floorKind.canStandOn()
@@ -716,21 +729,21 @@ public final class MidtownEngine implements PathEngine {
                     if (headKind.hasSolidCollision() || headKind.isHazard()) {
                         return "bridge head " + headKind + " at " + head.toShortString();
                     }
-                    if (!allowPlace && !floorKind.canStandOn()) {
+                    if (!mayPlace(floor) && !floorKind.canStandOn()) {
                         return "bridge floor missing with allowPlace=false at " + floor.toShortString();
                     }
                 }
                 case BREAK_THROUGH -> {
-                    if (!allowBreak) {
+                    {
                         for (BlockPos tb : node.targetBlocks()) {
-                            if (isWorldBlockPresent(tb)) {
+                            if (!mayBreak(tb) && isWorldBlockPresent(tb)) {
                                 return "break disallowed at " + tb.toShortString();
                             }
                         }
                     }
                 }
                 case PILLAR -> {
-                    if (!allowPlace && node.targetBlock() != null && !isWorldBlockSolid(node.targetBlock())) {
+                    if (node.targetBlock() != null && !mayPlace(node.targetBlock()) && !isWorldBlockSolid(node.targetBlock())) {
                         return "pillar place disallowed at " + node.targetBlock().toShortString();
                     }
                 }
@@ -761,9 +774,10 @@ public final class MidtownEngine implements PathEngine {
         bigSearchNext = false;
         if (big) LOGGER.info("[MidtownEngine] partial paths stuck near {}: searching with a larger budget", bigSearchAnchor.toShortString());
         CalculationContext.Builder builder = CalculationContext.fromPlayer(player, effectiveItemSaverThreshold())
-                .allowBreak(allowBreak)
-                .allowPlace(allowPlace)
-                .allowParkourPlace(allowParkourPlace)
+                .allowBreak(mayBreak())
+                .allowPlace(mayPlace())
+                .allowParkourPlace(mayPlace() && allowParkourPlace)
+                .writeBounds(writeBounds())
                 .blockBreakPenalty(blockBreakPenalty)
                 .placeCostTicks(placeCostTicks)
                 .deathField(currentDeathField(goal))
@@ -912,8 +926,8 @@ public final class MidtownEngine implements PathEngine {
 
     @Override
     public void setAllowBreak(boolean allow) {
-        // Global toggles cannot grant an unbounded navigation write.
-        this.allowBreak = false;
+        // Takes effect only inside a granted write area (setWriteArea).
+        this.allowBreak = allow;
     }
 
     @Override
@@ -923,8 +937,8 @@ public final class MidtownEngine implements PathEngine {
 
     @Override
     public void setAllowPlace(boolean allow) {
-        // Global toggles cannot grant an unbounded navigation write.
-        this.allowPlace = false;
+        // Takes effect only inside a granted write area (setWriteArea).
+        this.allowPlace = allow;
     }
 
     @Override
@@ -934,8 +948,8 @@ public final class MidtownEngine implements PathEngine {
 
     @Override
     public void setAllowParkourPlace(boolean allow) {
-        // Global toggles cannot grant an unbounded navigation write.
-        this.allowParkourPlace = false;
+        // Takes effect only inside a granted write area (setWriteArea).
+        this.allowParkourPlace = allow;
     }
 
     @Override
@@ -968,6 +982,31 @@ public final class MidtownEngine implements PathEngine {
         if (copy.isEmpty()) protectedAreas.remove(name);
         else protectedAreas.put(name, Collections.unmodifiableList(copy));
     }
+
+    @Override
+    public void setWriteArea(String name, List<Area> boxes) {
+        if (name == null) return;
+        List<Area> copy = new ArrayList<>();
+        if (boxes != null) for (Area a : boxes) if (a != null) copy.add(a);
+        if (copy.isEmpty()) writeAreas.remove(name);
+        else writeAreas.put(name, Collections.unmodifiableList(copy));
+    }
+
+    private List<Area> writeBounds() {
+        List<Area> all = new ArrayList<>();
+        for (List<Area> l : writeAreas.values()) all.addAll(l);
+        return all;
+    }
+
+    private boolean inWriteArea(BlockPos pos) {
+        for (List<Area> l : writeAreas.values()) for (Area a : l) if (a.contains(pos.getX(), pos.getY(), pos.getZ())) return true;
+        return false;
+    }
+
+    private boolean mayBreak() { return allowBreak && !writeAreas.isEmpty(); }
+    private boolean mayPlace() { return allowPlace && !writeAreas.isEmpty(); }
+    private boolean mayBreak(BlockPos pos) { return allowBreak && pos != null && inWriteArea(pos); }
+    private boolean mayPlace(BlockPos pos) { return allowPlace && pos != null && inWriteArea(pos); }
 
     @Override
     public void setNoPlaceArea(String name, List<Area> boxes) {

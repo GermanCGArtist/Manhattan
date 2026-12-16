@@ -54,6 +54,7 @@ public final class ClearProcess {
     private enum State { NEXT, TRAVEL, WALK, WORK, SEAL, PICK, EXIT, TORCH, CRAFT }
     /** Name of the no-place area that keeps the cleared boxes clear while the bot climbs out of its pit. */
     private static final String KEEP_CLEAR = "clear_area_keep_clear";
+    private static final String WRITES = "clear_area_writes";
     /** Cleared boxes later trips should not pillar up in when there is another way out (see setSoftNoPlaceArea). */
     private static final String CLEARED = "clear_area_cleared";
     private static final int CLEARED_MAX = 64;
@@ -280,6 +281,7 @@ public final class ClearProcess {
         }
         // the way between stops may need digging: Midtown may break blocks while this runs
         breakBefore = dev.buildtools.Api.setOwnBreak(true);   // near a safe area it still stays off there
+        grantWrites();
         working = true;
         activeClear = true;
         if (tunnel == null) Util.msg("Clearing the area from the top, " + pass + " layers per pass.");
@@ -292,6 +294,7 @@ public final class ClearProcess {
     void cancel() {
         paused = false;
         releaseShaft();
+        EngineSelector.current().setWriteArea(WRITES, null);   // a paused run kept it
         if (!working) return;
         working = false;
         activeClear = false;
@@ -304,6 +307,7 @@ public final class ClearProcess {
         working = false;
         activeClear = false;
         end();
+        grantWrites();   // the trip to a chest or the bed starts in the dig: its way out may need a step cut
         paused = true;
         pausedBoxes = new ArrayList<>(boxes);
         // leaving the hole (food, a chest, the bed): by the stairs, not by whatever the pathfinder makes of the pit
@@ -330,6 +334,7 @@ public final class ClearProcess {
         item = null;
         resumes++;
         breakBefore = dev.buildtools.Api.setOwnBreak(true);
+        grantWrites();
         working = true;
         activeClear = true;
         Util.msg("Carrying on clearing at stop " + Math.min(stop + 1, stops.size()) + " of " + stops.size()
@@ -609,6 +614,19 @@ public final class ClearProcess {
         breakBefore = null;
         if (sealCell != null) { filler.cancel(); sealCell = null; }
         EngineSelector.current().setNoPlaceArea(KEEP_CLEAR, null);
+        EngineSelector.current().setWriteArea(WRITES, null);
+    }
+
+    /**
+     * Lets travel between stops break and place inside the job's own boxes, and nowhere else: a step cut into a
+     * ledge, a pillar up to a high block, a way out of a pit the digging left (trench run 2026-12-16: without it
+     * workers stranded on ledges and in pits of their own dig for hours). What is placed there is cleared with
+     * the rest; the job's allowBreak/allowPlace still decide whether either happens.
+     */
+    private void grantWrites() {
+        List<Area> grant = new ArrayList<>();
+        for (int[] b : boxes) grant.add(new Area(b[0], b[1], b[2], b[3], b[4], b[5]));
+        EngineSelector.current().setWriteArea(WRITES, grant);
     }
 
     /** Inside the cleared boxes' x/z footprint (any height). */

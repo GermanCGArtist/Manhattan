@@ -134,6 +134,8 @@ public final class CalculationContext {
     private final Set<Long> blacklistedEdges;
     private final EdgeBlacklistPredicate dynamicEdgeBlacklist;
     private final List<Area> confine;   // empty = anywhere; else the player may only stand inside these boxes
+    // Navigation writes (breaking, placing) only inside these boxes when any are set.
+    private final List<Area> writeBounds;
     private final EnumMap<BlockKind, Integer> defaultBreakTicksByKind;
     private final DeathMemory.DeathField deathField;
     private final PeerTraffic.PeerField peerField;
@@ -169,6 +171,7 @@ public final class CalculationContext {
                 ? Set.of() : Collections.unmodifiableSet(new HashSet<>(b.blacklistedEdges));
         this.dynamicEdgeBlacklist = b.dynamicEdgeBlacklist;
         this.confine = List.copyOf(b.confine);
+        this.writeBounds = List.copyOf(b.writeBounds);
         this.defaultBreakTicksByKind = new EnumMap<>(b.defaultBreakTicksByKind);
         this.deathField = b.deathField;
         this.peerField = b.peerField;
@@ -349,11 +352,24 @@ public final class CalculationContext {
         return disallowedBreakBlocks;
     }
 
+    /**
+     * True when {@code (x, y, z)} lies in a box granted for navigation writes, or no bounds are set (the engine
+     * turns allowBreak/allowPlace off then, see MidtownEngine#writeAreas).
+     */
+    public boolean insideWriteBounds(int x, int y, int z) {
+        if (writeBounds.isEmpty()) return true;
+        for (Area a : writeBounds) {
+            if (a.contains(x, y, z)) return true;
+        }
+        return false;
+    }
+
     /** Returns true if breaking {@code (tx, ty, tz)} from standing {@code (sx, sy, sz)} is forbidden. */
     public boolean isBreakProtected(
             int tx, int ty, int tz,
             int sx, int sy, int sz,
             BlockView world) {
+        if (!insideWriteBounds(tx, ty, tz)) return true;
         if (disallowedBreakKinds.contains(world.kindAt(tx, ty, tz))) {
             return true;
         }
@@ -376,6 +392,7 @@ public final class CalculationContext {
 
     /** Returns true if placing at {@code (tx, ty, tz)} from standing {@code (sx, sy, sz)} is forbidden. */
     public boolean isPlaceProtected(int tx, int ty, int tz, int sx, int sy, int sz) {
+        if (!insideWriteBounds(tx, ty, tz)) return true;
         if (!peerField.isEmpty() && peerField.protectsPlace(tx, ty, tz)) {
             return true;
         }
@@ -579,6 +596,7 @@ public final class CalculationContext {
         private final Set<Long> blacklistedEdges = new HashSet<>();
         private EdgeBlacklistPredicate dynamicEdgeBlacklist;
         private final List<Area> confine = new ArrayList<>();
+        private final List<Area> writeBounds = new ArrayList<>();
         private final EnumMap<BlockKind, Integer> defaultBreakTicksByKind = new EnumMap<>(BlockKind.class);
         private List<ToolEntry> tools = List.of();
         private float digSpeedMultiplier = 1.0f;
@@ -698,6 +716,13 @@ public final class CalculationContext {
             return this;
         }
         /** The player may only stand inside these boxes (a walk boundary); null or empty = anywhere. */
+        /** The boxes navigation may break and place in; none (the default) leaves it to allowBreak/allowPlace. */
+        public Builder writeBounds(Collection<Area> boxes) {
+            this.writeBounds.clear();
+            if (boxes != null) this.writeBounds.addAll(boxes);
+            return this;
+        }
+
         public Builder confine(Collection<Area> boxes) {
             this.confine.clear();
             if (boxes != null) this.confine.addAll(boxes);
