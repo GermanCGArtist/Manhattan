@@ -124,7 +124,7 @@ public final class MidtownExecutor {
             }
         }
         if (blockBreakingWait && aimBlock != null) {
-            body.breakBlockTick(mc, aimBlock);
+            body.breakBlockTick(mc, aimBlock, true);   // the write gate admitted it above
         } else {
             body.stopBreaking(mc);
         }

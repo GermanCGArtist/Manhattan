@@ -281,6 +281,7 @@ public final class ClearProcess {
         }
         // the way between stops may need digging: Midtown may break blocks while this runs
         breakBefore = dev.buildtools.Api.setOwnBreak(true);   // near a safe area it still stays off there
+        writesOn = false;
         grantWrites();
         working = true;
         activeClear = true;
@@ -624,9 +625,72 @@ public final class ClearProcess {
      * the rest; the job's allowBreak/allowPlace still decide whether either happens.
      */
     private void grantWrites() {
+        if (!writesOn && !fallenUnder()) {   // plain travel first: it found every stop the suite asks for without writes
+            deepGrant = false;
+            EngineSelector.current().setWriteArea(WRITES, null);
+            return;
+        }
+        for (int[] b : boxes) {
+            boolean known = false;
+            for (int[] r : RECENT_BOXES) if (java.util.Arrays.equals(r, b)) { known = true; break; }
+            if (!known) RECENT_BOXES.addLast(b.clone());
+        }
+        // only the neighbourhood of this job: earlier sections of the same dig, not some other job's area
+        RECENT_BOXES.removeIf(r -> { for (int[] b : boxes) if (r[0] <= b[3] + NEAR && r[3] >= b[0] - NEAR
+                && r[2] <= b[5] + NEAR && r[5] >= b[2] - NEAR) return false; return true; });
+        while (RECENT_BOXES.size() > 96) RECENT_BOXES.removeFirst();
         List<Area> grant = new ArrayList<>();
-        for (int[] b : boxes) grant.add(new Area(b[0], b[1], b[2], b[3], b[4], b[5]));
+        for (int[] b : RECENT_BOXES) grant.add(new Area(b[0], b[1], b[2], b[3], b[4], b[5]));
+        // fallen under a box's bottom (a cave or a flooded hole below the floor): the way back up may need a
+        // pillar or a step cut there; the pillar refills the column it climbs. Only while the player is down there.
+        LocalPlayer player = Minecraft.getInstance().player;
+        deepGrant = false;
+        if (player != null) {
+            int px = player.getBlockX(), py = player.getBlockY(), pz = player.getBlockZ();
+            for (int[] b : RECENT_BOXES) {
+                if (px >= b[0] - 1 && px <= b[3] + 1 && pz >= b[2] - 1 && pz <= b[5] + 1 && py < b[1] && py >= b[1] - DEEP) {
+                    grant.add(new Area(b[0] - 1, b[1] - DEEP, b[2] - 1, b[3] + 1, b[1] - 1, b[5] + 1));
+                    deepGrant = true;
+                }
+            }
+        }
         EngineSelector.current().setWriteArea(WRITES, grant);
+    }
+
+    /**
+     * Boxes of the clears this client ran lately, all still granted: a worker that built a pillar or a bridge in its
+     * last section must be able to step off it once a new section is its job (trench run 7: the editor stood an
+     * hour on its own pillar, every way down needing a write outside the new section).
+     */
+    private static final java.util.ArrayDeque<int[]> RECENT_BOXES = new java.util.ArrayDeque<>();
+    /** How far under a box's bottom a fallen player may still dig or pillar its way back up. */
+    private static final int DEEP = 24;
+    /** Earlier boxes further than this from every box of the current job are no longer granted. */
+    private static final int NEAR = 32;
+    private boolean deepGrant;
+    /**
+     * Set once travel to a stop has failed in this run: from then on travel may write in the granted boxes. Not
+     * from the start, because a path that tunnels in from the side when walking round would do loses to falling
+     * gravel and sand (clear_falling/clear_box, clearcheck-3).
+     */
+    private boolean writesOn;
+
+    private void needWrites() {
+        if (writesOn) return;
+        writesOn = true;
+        grantWrites();
+    }
+
+    /** Under a granted box's bottom, inside its footprint (fallen into a cave or a flooded hole below the floor). */
+    private boolean fallenUnder() {
+        LocalPlayer p = Minecraft.getInstance().player;
+        if (p == null) return false;
+        List<int[]> all = new ArrayList<>(boxes);
+        all.addAll(RECENT_BOXES);
+        for (int[] b : all)
+            if (p.getBlockX() >= b[0] - 1 && p.getBlockX() <= b[3] + 1 && p.getBlockZ() >= b[2] - 1
+                    && p.getBlockZ() <= b[5] + 1 && p.getBlockY() < b[1] && p.getBlockY() >= b[1] - DEEP) return true;
+        return false;
     }
 
     /** Inside the cleared boxes' x/z footprint (any height). */
@@ -1497,6 +1561,7 @@ public final class ClearProcess {
             releaseKeys();
             return;
         }
+        if ((working || paused) && tickCount % 20 == 0 && fallenUnder() != deepGrant) grantWrites();
         if (working) {
             stepTick = tickCount;
             try {
@@ -1594,6 +1659,7 @@ public final class ClearProcess {
         if (stateTicks > TRAVEL_TIMEOUT || (midtownTraveling && EngineSelector.current().status() == EngineStatus.FAILED)) {
             if (midtownTraveling) EngineSelector.current().cancel();
             midtownTraveling = false;
+            needWrites();
             ascent.clear();
             stateTicks = 0;
             return;
@@ -1935,6 +2001,7 @@ public final class ClearProcess {
                         return;
                     }
                     travelFails++;
+                    needWrites();
                     state = State.NEXT;
                     if (boxedIn(p.blockPosition(), stateTicks)) return;   // retry this stop once we can move again
                     stop++;
@@ -2086,6 +2153,7 @@ public final class ClearProcess {
             boxedWaits = 0;
             return false;
         }
+        needWrites();
         if (++boxedFails < BOXED_FAILS || boxedWaits >= BOXED_MAX_WAITS) return false;
         if (boxedWaits == 0) {
             Util.msg("No way anywhere from " + at.toShortString() + " right now; waiting and trying again instead of giving up on the area.");
