@@ -1,4 +1,9 @@
 use eframe::egui::{self, Color32, RichText};
+use manhattan_core::{
+    fleet::submit_job_msg,
+    project::{split_box_sections, SectionSpec},
+    work::Box3,
+};
 use serde_json::{json, Value};
 
 struct Studio {
@@ -30,35 +35,26 @@ impl Studio {
             }
         })
     }
-    fn sections(&self) -> Result<Vec<Value>, String> {
-        let [x, _, z, x1, _, z1] = self.bounds();
-        let nx = (x1 - x) / self.size + 1;
-        let nz = (z1 - z) / self.size + 1;
-        if i64::from(nx) * i64::from(nz) > 4096 {
-            return Err(
-                "Preview limited to 4,096 sections. Reduce the area or increase grid size.".into(),
-            );
-        }
-        let mut v = vec![];
-        for cx in 0..nx {
-            for cz in 0..nz {
-                let a = x + self.size * cx;
-                let b = z + self.size * cz;
-                v.push(json!({"chunkKey":format!("clear/{a},{b}"),"cx":cx,"cz":cz,
- "centerX":(a+(a+self.size-1).min(x1)).div_euclid(2),
- "centerZ":(b+(b+self.size-1).min(z1)).div_euclid(2)}));
-            }
-        }
-        Ok(v)
+    fn sections(&self) -> Result<Vec<SectionSpec>, String> {
+        let box3 = Box3::from_bounds(self.bounds());
+        split_box_sections("clear", box3, self.size, Some(4096)).map_err(|e| e.to_string())
     }
     fn project(&self) -> Value {
-        json!({"version":1,"id":uuid::Uuid::new_v4().to_string(),"name":self.name.trim(),"world":"manhattan-benchmark",
- "chunkSize":self.size,"chunkSizeY":0,"places":{"areas":{"excavation":[self.bounds()]}},"tasks":[{"id":"clear","kind":"CLEAR_AREA","enabled":true,"label":"Excavation","areaName":"excavation"}]})
+        json!({
+            "version": 1,
+            "id": uuid::Uuid::new_v4().to_string(),
+            "name": self.name.trim(),
+            "world": "manhattan-benchmark",
+            "chunkSize": self.size,
+            "chunkSizeY": 0,
+            "places": {"areas": {"excavation": [self.bounds()]}},
+            "tasks": [{"id": "clear", "kind": "CLEAR_AREA", "enabled": true, "label": "Excavation", "areaName": "excavation"}]
+        })
     }
-    fn export(&mut self, sections: &[Value], fleet: bool) {
+    fn export(&mut self, sections: &[SectionSpec], fleet: bool) {
         let p = self.project();
         let value = if fleet {
-            json!({"v":5,"type":"submit_job","body":{"projectId":p["id"],"projectName":p["name"],"projectJson":p.to_string(),"dimension":"minecraft:overworld","assignment":{"mode":"AUTO_POOL","maxBots":self.workers},"chunks":sections,"bedPool":[],"submitId":uuid::Uuid::new_v4().to_string()}})
+            submit_job_msg(&p, "minecraft:overworld", self.workers, sections)
         } else {
             p
         };
@@ -139,9 +135,7 @@ impl eframe::App for Studio {
                             for section in &sections {
                                 ui.monospace(format!(
                                     "{:<26} center  {}, {}",
-                                    section["chunkKey"].as_str().unwrap(),
-                                    section["centerX"],
-                                    section["centerZ"]
+                                    section.chunk_key, section.center_x, section.center_z
                                 ));
                             }
                         });
@@ -181,7 +175,7 @@ mod tests {
         let s = Studio::default();
         let v = s.sections().unwrap();
         assert_eq!(v.len(), 9);
-        assert_eq!(v[8]["chunkKey"], "clear/32,32");
+        assert_eq!(v[8].chunk_key, "clear/32,32");
         assert_eq!(
             s.project()["places"]["areas"]["excavation"][0],
             json!([0, 64, 0, 47, 66, 47])
@@ -193,7 +187,7 @@ mod tests {
         s.corners = [[0, 69, 0], [-16, 64, -1]];
         let v = s.sections().unwrap();
         assert_eq!(v.len(), 2);
-        assert_eq!(v[0]["centerX"], -9);
-        assert_eq!(v[1]["centerZ"], -1);
+        assert_eq!(v[0].center_x, -9);
+        assert_eq!(v[1].center_z, -1);
     }
 }

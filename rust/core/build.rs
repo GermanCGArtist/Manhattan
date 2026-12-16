@@ -1,5 +1,5 @@
 fn main() {
-    let path = "../common/src/main/java/dev/manhattan/fleet/wire/FleetWire.java";
+    let path = "../../common/src/main/java/dev/manhattan/fleet/wire/FleetWire.java";
     println!("cargo:rerun-if-changed={path}");
     let java = std::fs::read_to_string(path).unwrap();
     for key in [

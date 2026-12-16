@@ -56,6 +56,7 @@ public final class FleetBenchBridge implements ModInitializer {
         int[] east4 = {24, -60, -16, 55, -59, 15};    // 32 x 32 x 2 east of the pen: 4 chunks
         int[] clear25 = {8, -60, 8, 87, -59, 87};     // 80 x 80 x 2: 25 chunks (enough work to scale mid-job)
         return switch (name) {
+            case "rust_clear_4" -> new Scenario(name, 4, clear9, "", "", 360, false);
             case "rust_leases_4" -> new Scenario(name, 4, clear9, "", "", 90, false);
             case "fleet_clear_4" -> new Scenario(name, 4, clear9, "", "", 900, false);
             case "fleet_clear_8" -> new Scenario(name, 8, clear16, "", "", 900, false);
@@ -192,6 +193,15 @@ public final class FleetBenchBridge implements ModInitializer {
                 }
             }
         }
+        if (result == null && jobId != null) {
+            FleetServerMod mod = FleetServerMod.instance();
+            FleetManager fm = mod != null ? mod.manager() : null;
+            FleetJob j = fm != null ? fm.jobsView().get(jobId) : null;
+            if (j != null && j.status == JobStatus.DONE) {
+                verify(server, j, (System.currentTimeMillis() - jobStartMs) / 1000L);
+                return;
+            }
+        }
         if (ticks % 20 != 0) return;
         long now = System.currentTimeMillis();
         if (!terrainDone && ticks >= 40) buildTerrain(server);
@@ -236,6 +246,31 @@ public final class FleetBenchBridge implements ModInitializer {
             if (owners.size() == 4) finish(server, true, "four distinct active leases");
             else if (now - jobStartMs > 80_000L) finish(server, false, "owners=" + owners.size());
             return;
+        }
+
+        if ("rust_clear_4".equals(sc.name()) && jobId == null) {
+            if (!terrainDone) return;
+            int workers = 0;
+            for (BotRecord bot : fm.botsView()) {
+                if (bot.online && (bot.mode == ClientMode.WORKER || bot.mode == ClientMode.BOTH)) workers++;
+            }
+            if (workers < sc.bots() || equipped.size() < sc.bots()) return;
+            var policy = new AssignmentPolicy();
+            policy.maxBots = 4;
+            var sections = new java.util.ArrayList<ChunkSpec>();
+            for (int cx = 0; cx < 3; cx++) for (int cz = 0; cz < 3; cz++) {
+                int ax = 8 + cx * 16, az = 8 + cz * 16;
+                sections.add(new ChunkSpec("clear/" + ax + "," + az, cx, cz, ax + 7, az + 7));
+            }
+            String project = """
+                {"version":1,"id":"rust_clear","name":"Rust clear 4","chunkSize":16,"chunkSizeY":0,
+                 "places":{"areas":{"excavation":[[8,-60,8,55,-58,55]]}},
+                 "tasks":[{"id":"clear","kind":"CLEAR_AREA","enabled":true,"label":"Excavation","areaName":"excavation"}]}
+                """;
+            jobId = fm.submitJob("rust_clear", "Rust clear 4", project, "minecraft:overworld",
+                    policy, sections, java.util.List.of(), "Deming").jobId;
+            jobStartMs = now;
+            LOG.info("[FleetBench] Submitted rust_clear_4 job {} ({} chunks)", jobId, sections.size());
         }
 
         if (jobId == null) {
