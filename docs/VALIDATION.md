@@ -367,3 +367,40 @@ The two biggest causes of death were:
   the trench project runs with 0.
 
 Run r2 continues on the same world with these fixes.
+
+Runs r2–r9 (one hour each unless noted, solid blocks cleared in the first
+hour):
+
+| Run | Change under test | Blocks/hour | What stopped it |
+|-----|-------------------|-------------|-----------------|
+| r5 | stands kept above the floor (findStand) | ~1,000 | FBWorker3 an hour in a pit 5 below the floor: groundStop searched 7 down |
+| r6 | every stop finder keeps the floor (`underFloor`) | ~1,370 | FBWorker3 stranded on a ledge after a fall; pillar stops could not pillar |
+| r7 | travel may write inside the job's boxes | ~1,600, stalled after 20 min | editor on its own pillar in the previous section; two workers in a flooded cave under the floor |
+| r9 | writes only after a failed route, earlier sections and the floor's underside granted, travel breaks let through | **3,677**, no stall | combat: 26 deaths (pillagers 7, skeletons 5, creepers 4) |
+
+Commit a23f92f had made travel non-destructive everywhere: Midtown never
+broke or placed while walking. A bot that dug itself into a pit, or fell
+onto a ledge, could not get out. Travel now writes only inside a write
+area that a job grants (`PathEngine.setWriteArea`):
+
+* clear_area grants its own boxes, but only after a route to a stop has
+  failed in that run. Granting from the start made travel tunnel into
+  gravel-capped boxes from the side (clear_box and clear_falling,
+  clearcheck-3, 6 cases).
+* It also grants the boxes of earlier clears within 32 blocks (the same
+  dig's previous sections), so a bot can leave a pillar it built there.
+* While the player stands up to 24 blocks under a box's bottom, inside its
+  footprint, the strip below the box is granted too. Pillaring out refills
+  the column it climbs.
+* The planner refuses writes outside the area (`CalculationContext
+  .writeBounds`). The executor checks every block again before working, so
+  a stale path never writes outside it.
+* Travel breaks were also refused by the job-step `WorkBoundary`, which
+  travel never runs inside: every planned BREAK_THROUGH timed out after
+  8 s. Breaks the engine gate admitted now skip that check. Protected
+  blocks and blocks another bot stands on are still refused.
+
+The 322-case clear-family sample (clear_box, clear_falling, clear_seal,
+mine_ores and others) passes 320/322 on this build (clearcheck-4). The
+known mine_ores/27f5e27c9d still fails. clear_seal/29e7066948 failed once
+under load and passed twice on its own.
