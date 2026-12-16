@@ -859,7 +859,7 @@ public final class ClearProcess {
         // The underside of a full block six cells up is 4.38 blocks
         // above a standing eye, even when its centre is out of range.
         BlockPos under = target.below(6);
-        if (leftoverCleanupPass && reachSq >= 4.38 * 4.38 && player != null && under.getY() >= floorAt(target)
+        if (leftoverCleanupPass && reachSq >= 4.38 * 4.38 && player != null && under.getY() >= floorAt(target) - 1
                 && dev.buildtools.Api.solid(level, under.below())
                 && passable(level, under) && passable(level, under.above())
                 && clipAt(player, level, Vec3.atBottomCenterOf(under).add(0, 1.62, 0),
@@ -886,8 +886,12 @@ public final class ClearProcess {
                     if (filter != null && player != null)
                         tier += 3 * Math.abs(stand.getY() - player.getBlockY());
                     // Below the bottom of the job is a cave or pit under the floor: often no way back up without
-                    // placing in the cleared area (trench run 2026-12-16: bots dropped 5 blocks into openings
-                    // under the floor and found no way anywhere for an hour). Last resort only.
+                    // placing in the cleared area (trench run 2026-12-16: bots dropped 5 blocks into an opening
+                    // under the floor and found no way anywhere for hours, even as a last resort). A step down
+                    // is fine; deeper is not a stand while the player works at the floor or above it (a raised
+                    // box, a tree crown, is still reached from the ground below). The block is reached later
+                    // from the cleared neighbours.
+                    if (stand.getY() < floorAt(target) - 1 && player != null && player.getBlockY() >= floorAt(target) - 1) continue;
                     if (stand.getY() < floorAt(target)) tier += 50;
                     if (tier < bestTier || (tier == bestTier && distSq < bestDistSq)) {
                         best = stand;
