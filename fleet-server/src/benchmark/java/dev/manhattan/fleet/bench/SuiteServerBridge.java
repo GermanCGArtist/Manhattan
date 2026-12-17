@@ -31,7 +31,9 @@ import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -175,8 +177,7 @@ public final class SuiteServerBridge {
         runQuiet(server, "time set noon");
         runQuiet(server, "weather clear 1000000");
         runQuiet(server, "setworldspawn 100 -60 100");
-        runQuiet(server, "forceload add 80 80 200 200");
-        LOG.info("[SuiteBridge] World rules & forceload initialized");
+        LOG.info("[SuiteBridge] World rules initialized");
     }
 
     private void onSuiteMessage(String raw) {
@@ -266,6 +267,12 @@ public final class SuiteServerBridge {
             currentFamily = currentSpec.has("family") ? currentSpec.get("family").getAsString()
                     : (currentCaseId.contains("/") ? currentCaseId.substring(0, currentCaseId.indexOf('/')) : "unknown");
 
+            runQuiet(server, "clear " + workerName);
+            runQuiet(server, "effect clear " + workerName);
+            player.setHealth(player.getMaxHealth());
+            player.getFoodData().setFoodLevel(20);
+            player.setAirSupply(player.getMaxAirSupply());
+
             if (!currentSpec.has("world_seed") || currentSpec.get("world_seed").isJsonNull()) {
                 runQuiet(server, "forceload add 80 80 200 200");
                 ServerLevel ow = server.overworld();
@@ -278,9 +285,6 @@ public final class SuiteServerBridge {
             if (currentSpec.has("setup") && currentSpec.get("setup").isJsonArray()) {
                 for (JsonElement el : currentSpec.getAsJsonArray("setup")) {
                     String cmd = el.getAsString();
-                    if (cmd.startsWith("summon ") && !cmd.startsWith("summon item ")) {
-                        continue;
-                    }
                     if (cmd.startsWith("suite:surface ")) {
                         surface(server, player, cmd.substring(14).trim().split("\\s+"));
                         continue;
@@ -289,6 +293,7 @@ public final class SuiteServerBridge {
                     String resolved = PLAYER_SELECTOR.matcher(trimmed).replaceAll(Matcher.quoteReplacement(workerName));
                     runQuiet(server, resolved);
                 }
+                runQuiet(server, "execute as @e[type=!player,type=!item] run data merge entity @s {NoAI:1b}");
             }
             startPos = player.blockPosition();
             if (currentSpec.has("min_start_y") && !currentSpec.get("min_start_y").isJsonNull()) {
@@ -325,7 +330,8 @@ public final class SuiteServerBridge {
             return;
         }
         startPos = player.blockPosition();
-        JsonArray steps = translateScript(currentSpec, startPos);
+        JsonObject monitors = new JsonObject();
+        JsonArray steps = translateScript(currentSpec, startPos, monitors);
 
         long limitSec = 180L;
         if (currentSpec.has("limit_s") && !currentSpec.get("limit_s").isJsonNull()) {
@@ -333,12 +339,23 @@ public final class SuiteServerBridge {
         } else if (currentSpec.has("est") && !currentSpec.get("est").isJsonNull()) {
             limitSec = Math.max(60L, (long) Math.ceil(currentSpec.get("est").getAsDouble() * 2.0));
         }
+        String maxSecsStr = readServerProperty("manhattan-suite-max-secs");
+        if (maxSecsStr != null && !maxSecsStr.isBlank()) {
+            try {
+                long cap = Long.parseLong(maxSecsStr.trim());
+                if (cap > 0) {
+                    limitSec = Math.min(limitSec, cap);
+                }
+            } catch (NumberFormatException ignored) {}
+        }
 
         JsonObject payload = new JsonObject();
         payload.addProperty("type", "suite_run");
         payload.addProperty("caseId", currentCaseId);
         payload.add("steps", steps);
+        payload.add("monitors", monitors);
 
+        runQuiet(server, "execute as @e[type=!player,type=!item] run data merge entity @s {NoAI:0b}");
         caseStartMs = System.currentTimeMillis();
         caseLimitMs = limitSec * 1000L;
         sendPayload(player, payload);
@@ -431,24 +448,105 @@ public final class SuiteServerBridge {
 
     // ---- script translation ----
 
-    static JsonArray translateScript(JsonObject spec, BlockPos start) {
+    static JsonArray translateScript(JsonObject spec, BlockPos start, JsonObject monitorsOut) {
         JsonArray out = new JsonArray();
         if (spec == null || !spec.has("script") || !spec.get("script").isJsonArray()) return out;
 
         List<Box3> curBoxes = new ArrayList<>();
         List<Box3> excluded = new ArrayList<>();
+        Deque<String> blockStack = new ArrayDeque<>();
 
         for (JsonElement el : spec.getAsJsonArray("script")) {
             String line = el.getAsString().trim();
             if (line.isEmpty() || line.startsWith("#") || line.startsWith("timeout(")
-                    || line.equals("disable()") || line.startsWith("let ")
-                    || line.startsWith("enable(")) {
+                    || line.equals("disable()") || line.startsWith("let ")) {
+                continue;
+            }
+            if (line.startsWith("on ")) {
+                if (line.contains("food <")) {
+                    Matcher m = Pattern.compile("food\\s*<\\s*(\\d+)").matcher(line);
+                    if (m.find()) monitorsOut.addProperty("eat_below", Integer.parseInt(m.group(1)));
+                } else if (line.contains("mobs_near(")) {
+                    Matcher m = Pattern.compile("mobs_near\\(([\\d.]+)\\)").matcher(line);
+                    if (m.find()) monitorsOut.addProperty("defend_radius", Double.parseDouble(m.group(1)));
+                } else if (line.contains("mobs >")) {
+                    if (!monitorsOut.has("defend_radius")) {
+                        monitorsOut.addProperty("defend_radius", 16.0);
+                    }
+                }
+                blockStack.push("on");
+                continue;
+            }
+            if (line.equals("try")) {
+                blockStack.push("try");
+                continue;
+            }
+            if (line.startsWith("catch")) {
+                if (!blockStack.isEmpty() && "try".equals(blockStack.peek())) {
+                    blockStack.pop();
+                    blockStack.push("catch");
+                }
+                continue;
+            }
+            if (line.equals("end")) {
+                if (!blockStack.isEmpty()) blockStack.pop();
+                continue;
+            }
+            if (blockStack.contains("on") || blockStack.contains("catch")) {
+                continue;
+            }
+            if (line.startsWith("enable(")) {
+                if (line.contains("\"escape\"")) {
+                    monitorsOut.addProperty("escape", true);
+                }
+                continue;
+            }
+            if (line.equals("eat()")) {
+                JsonObject step = new JsonObject();
+                step.addProperty("kind", "eat");
+                out.add(step);
+                continue;
+            }
+            if (line.startsWith("defend(")) {
+                JsonObject step = new JsonObject();
+                step.addProperty("kind", "defend");
+                double r = monitorsOut.has("defend_radius")
+                        ? monitorsOut.get("defend_radius").getAsDouble() : 24.0;
+                step.addProperty("radius", r);
+                out.add(step);
                 continue;
             }
             if (line.equals("pickup()")) {
                 JsonObject step = new JsonObject();
                 step.addProperty("kind", "pickup");
                 out.add(step);
+                continue;
+            }
+            if (line.startsWith("dump(")) {
+                List<int[]> pts = parseAllPos(line, start);
+                if (!pts.isEmpty()) {
+                    JsonObject step = new JsonObject();
+                    step.addProperty("kind", "dump");
+                    step.add("chests", pointsToJson(pts));
+                    step.addProperty("ignore_full", blockStack.contains("try"));
+                    out.add(step);
+                }
+                continue;
+            }
+            if (line.startsWith("take(") || line.startsWith("take_upto(")) {
+                boolean upto = line.startsWith("take_upto(");
+                List<int[]> pts = parseAllPos(line, start);
+                List<String> strs = extractStrings(line);
+                if (!pts.isEmpty() && !strs.isEmpty()) {
+                    int amt = parseTrailingInt(line, 64);
+                    JsonObject step = new JsonObject();
+                    step.addProperty("kind", "take");
+                    step.add("chests", pointsToJson(pts));
+                    step.addProperty("item", strs.get(0));
+                    step.addProperty("amount", amt);
+                    step.addProperty("upto", upto);
+                    out.add(step);
+                }
                 continue;
             }
             if (line.startsWith("wait ")) {
@@ -498,13 +596,8 @@ public final class SuiteServerBridge {
             if (line.startsWith("clear_trees(")) {
                 if (!curBoxes.isEmpty()) {
                     JsonObject step = new JsonObject();
-                    step.addProperty("kind", "mine_blocks");
+                    step.addProperty("kind", "clear_trees");
                     step.add("boxes", boxesToJson(curBoxes));
-                    JsonArray logs = new JsonArray();
-                    for (String log : new String[]{"oak_log", "birch_log", "spruce_log", "dark_oak_log", "jungle_log", "acacia_log"}) {
-                        logs.add(log);
-                    }
-                    step.add("names", logs);
                     out.add(step);
                 }
                 continue;
@@ -518,8 +611,48 @@ public final class SuiteServerBridge {
                     if (!strs.isEmpty() && !"block".equals(strs.get(0))) {
                         step.addProperty("block", strs.get(0));
                     }
+                    List<int[]> pts = parseAllPos(line, start);
+                    if (!pts.isEmpty()) {
+                        int[] c = pts.get(0);
+                        JsonArray ca = new JsonArray();
+                        ca.add(c[0]);
+                        ca.add(c[1]);
+                        ca.add(c[2]);
+                        step.add("supply_chest", ca);
+                    }
                     out.add(step);
                 }
+                continue;
+            }
+            if (line.startsWith("schem_build(")) {
+                JsonArray cells = new JsonArray();
+                if (spec.has("schematics") && spec.get("schematics").isJsonArray()) {
+                    for (JsonElement schEl : spec.getAsJsonArray("schematics")) {
+                        JsonObject sch = schEl.getAsJsonObject();
+                        JsonArray origin = sch.getAsJsonArray("origin");
+                        int ox = origin.get(0).getAsInt();
+                        int oy = origin.get(1).getAsInt();
+                        int oz = origin.get(2).getAsInt();
+                        for (JsonElement bEl : sch.getAsJsonArray("blocks")) {
+                            JsonArray cell = bEl.getAsJsonArray();
+                            String rawBlock = cell.get(3).getAsString();
+                            int bracket = rawBlock.indexOf('[');
+                            if (bracket >= 0) rawBlock = rawBlock.substring(0, bracket);
+                            if (rawBlock.startsWith("minecraft:")) rawBlock = rawBlock.substring(10);
+                            JsonObject obj = new JsonObject();
+                            obj.addProperty("x", ox + cell.get(0).getAsInt());
+                            obj.addProperty("y", oy + cell.get(1).getAsInt());
+                            obj.addProperty("z", oz + cell.get(2).getAsInt());
+                            obj.addProperty("block", rawBlock);
+                            cells.add(obj);
+                        }
+                    }
+                }
+                JsonObject step = new JsonObject();
+                step.addProperty("kind", "schem_build");
+                step.add("blocks", cells);
+                step.addProperty("fix_mode", line.contains("\"fix\""));
+                out.add(step);
                 continue;
             }
             if (line.startsWith("mine(")) {
@@ -587,6 +720,28 @@ public final class SuiteServerBridge {
         JsonArray arr = new JsonArray();
         for (Box3 b : boxes) arr.add(b.toJson());
         return arr;
+    }
+
+    private static JsonArray pointsToJson(List<int[]> pts) {
+        JsonArray arr = new JsonArray();
+        for (int[] p : pts) {
+            JsonArray pa = new JsonArray();
+            pa.add(p[0]);
+            pa.add(p[1]);
+            pa.add(p[2]);
+            arr.add(pa);
+        }
+        return arr;
+    }
+
+    private static int parseTrailingInt(String line, int fallback) {
+        Matcher m = Pattern.compile(",\\s*(\\d+)\\s*\\)$").matcher(line);
+        if (m.find()) {
+            try {
+                return Integer.parseInt(m.group(1));
+            } catch (NumberFormatException ignored) {}
+        }
+        return fallback;
     }
 
     private static List<String> extractStrings(String line) {

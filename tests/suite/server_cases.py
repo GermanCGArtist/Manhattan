@@ -20,7 +20,8 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 
 # script functions SuiteServerBridge.translateScript turns into Engine steps (or that need no step)
 SUPPORTED = {"timeout", "disable", "enable", "let", "print", "select", "add_box", "protect", "stairs", "clear_area",
-             "clear_trees", "fill_water", "mine", "pillar_to", "goto", "pickup", "wait"}
+             "clear_trees", "fill_water", "mine", "pillar_to", "goto", "pickup", "wait", "eat", "defend", "dump",
+             "take", "take_upto", "schem_build"}
 # the flat case area is x/z 84..196 (113 wide); slots sit on a grid of SLOT blocks, chunk aligned
 SLOT = 128
 # terrain cases look for ground within ~40 blocks of the origin and walk up to ~125 blocks: keep slots well apart
@@ -45,8 +46,6 @@ def functions(case):
 
 def classify(case):
     """None when the Engine runs the whole case, else why not."""
-    if case.get("schematics"):
-        return "unsupported: schematic"
     missing = sorted({f for f in functions(case) if f not in SUPPORTED})
     if missing:
         return "unsupported: " + ", ".join("%s()" % f for f in missing)
@@ -128,7 +127,9 @@ def server_case(case, slot, bot):
             "max_deaths": case.get("max_deaths", 0), "min_start_y": case.get("min_start_y"), "bot": bot,
             "slot": slot, "area": list(area), "terrain": terrain, "night": is_night(case), "setup": setup,
             "script": [shift_script(l, dx, dz) for l in case["script"]],
-            "checks": [shift_check(c, dx, dz) for c in case["checks"]]}
+            "checks": [shift_check(c, dx, dz) for c in case["checks"]],
+            "schematics": [dict(s, origin=[s["origin"][0] + dx, s["origin"][1], s["origin"][2] + dz])
+                           for s in case.get("schematics") or []]}
 
 
 def main():

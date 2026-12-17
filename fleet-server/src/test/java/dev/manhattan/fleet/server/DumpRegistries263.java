@@ -12,6 +12,9 @@ import net.minecraft.network.protocol.game.GameProtocols;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
@@ -185,7 +188,24 @@ public final class DumpRegistries263 {
         }
         Files.writeString(outDir.resolve("mc26_3_items.tsv"), itemsTsv.toString(), StandardCharsets.UTF_8);
 
-        System.out.println("Wrote " + ranges.size() + " block ranges and " + BuiltInRegistries.ITEM.size() + " items to " + outDir.toAbsolutePath());
+        StringBuilder entitiesTsv = new StringBuilder();
+        for (EntityType<?> et : BuiltInRegistries.ENTITY_TYPE) {
+            int rawId = BuiltInRegistries.ENTITY_TYPE.getId(et);
+            String key = BuiltInRegistries.ENTITY_TYPE.getKey(et).getPath();
+            String cat = "other";
+            if ("item".equals(key)) {
+                cat = "item";
+            } else if (et.getCategory() == MobCategory.MONSTER) {
+                cat = "hostile";
+            }
+            entitiesTsv.append(rawId).append('\t')
+                    .append(key).append('\t')
+                    .append(cat).append('\n');
+        }
+        Files.writeString(outDir.resolve("mc26_3_entities.tsv"), entitiesTsv.toString(), StandardCharsets.UTF_8);
+
+        System.out.println("Wrote " + ranges.size() + " block ranges, " + BuiltInRegistries.ITEM.size()
+                + " items, and " + BuiltInRegistries.ENTITY_TYPE.size() + " entities to " + outDir.toAbsolutePath());
 
         System.out.println("--- CLIENTBOUND PACKETS ---");
         GameProtocols.CLIENTBOUND_TEMPLATE.details().listPackets((type, id) -> {
@@ -194,7 +214,9 @@ public final class DumpRegistries263 {
                     || path.contains("block") || path.contains("chunk") || path.contains("login")
                     || path.contains("position") || path.contains("health") || path.contains("held_slot")
                     || path.contains("custom_payload") || path.contains("disconnect")
-                    || path.contains("keep_alive") || path.equals("ping") || path.contains("respawn")) {
+                    || path.contains("keep_alive") || path.equals("ping") || path.contains("respawn")
+                    || path.contains("entity") || path.contains("entities") || path.contains("open_screen")
+                    || path.contains("menu")) {
                 System.out.println("CB\t" + id + "\t" + path);
             }
         });
@@ -206,10 +228,15 @@ public final class DumpRegistries263 {
                     || path.contains("move_player") || path.contains("accept_teleport")
                     || path.contains("player_loaded") || path.contains("client_tick_end")
                     || path.contains("client_command") || path.contains("custom_payload")
-                    || path.contains("keep_alive") || path.equals("pong") || path.contains("chunk_batch")) {
+                    || path.contains("keep_alive") || path.equals("pong") || path.contains("chunk_batch")
+                    || path.contains("interact") || path.contains("swing") || path.contains("attack")) {
                 System.out.println("SB\t" + id + "\t" + path);
             }
         });
+        System.out.println("--- MENUS ---");
+        for (var m : BuiltInRegistries.MENU) {
+            System.out.println("MENU\t" + BuiltInRegistries.MENU.getId(m) + "\t" + BuiltInRegistries.MENU.getKey(m).getPath());
+        }
 
         System.out.println("--- MOB EFFECTS ---");
         System.out.println("haste=" + BuiltInRegistries.MOB_EFFECT.getId(MobEffects.HASTE.value()));

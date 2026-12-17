@@ -269,6 +269,8 @@ public final class SlotSuiteBridge implements ModInitializer {
                             run(server, cmd);
                         }
                     }
+                    // the slot's mobs wait for the script (as in SuiteServerBridge)
+                    run(server, "execute as @e[type=!player,type=!item," + areaSelector(s.current) + "] run data merge entity @s {NoAI:1b}");
                 } catch (Exception e) {
                     s.setupError = e.getMessage() == null ? e.toString() : e.getMessage();
                 }
@@ -289,10 +291,13 @@ public final class SlotSuiteBridge implements ModInitializer {
                     result(s, "setup failed: " + s.setupError, false);
                     return;
                 }
+                JsonObject monitors = new JsonObject();
                 JsonObject run = new JsonObject();
                 run.addProperty("type", "suite_run");
                 run.addProperty("caseId", s.caseId);
-                run.add("steps", SuiteServerBridge.translateScript(s.current, s.start));
+                run.add("steps", SuiteServerBridge.translateScript(s.current, s.start, monitors));
+                run.add("monitors", monitors);
+                run(server, "execute as @e[type=!player,type=!item," + areaSelector(s.current) + "] run data merge entity @s {NoAI:0b}");
                 send(p, run);
                 s.started = true;
                 s.startMs = System.currentTimeMillis();
@@ -331,6 +336,13 @@ public final class SlotSuiteBridge implements ModInitializer {
             }
             case IDLE -> { }
         }
+    }
+
+    /** Selector arguments for every entity in the case's slot area. */
+    private static String areaSelector(JsonObject c) {
+        JsonArray a = c.getAsJsonArray("area");
+        int x0 = a.get(0).getAsInt(), z0 = a.get(1).getAsInt(), x1 = a.get(2).getAsInt(), z1 = a.get(3).getAsInt();
+        return String.format(Locale.ROOT, "x=%d,y=-64,z=%d,dx=%d,dy=384,dz=%d", x0, z0, x1 - x0, z1 - z0);
     }
 
     private static void begin(Slot s) {

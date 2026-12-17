@@ -188,13 +188,30 @@ def write_reports(out_dir: pathlib.Path, rows: list[dict], expected_cases: list[
         print(f"{fam:<18} {st['passed']:>6} {st['total']:>6}  {reasons}")
 
 
+def find_cached_fabric_api(deming_ws: pathlib.Path | None) -> pathlib.Path | None:
+    if not deming_ws:
+        return None
+    servers_dir = deming_ws / "servers"
+    if not servers_dir.is_dir():
+        return None
+    for d in sorted(servers_dir.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
+        mods = d / "mods"
+        if not mods.is_dir():
+            continue
+        for jar in mods.glob("fabric-api-*.jar"):
+            if jar.is_file():
+                return jar.resolve()
+    return None
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Run Manhattan suite cases via Rust engine + Deming")
     ap.add_argument("--cases", required=True, help="Directory with generated JSON case files")
     ap.add_argument("--families", default="", help="Comma-separated family filter")
     ap.add_argument("--area", default="", help="Optional area filter")
     ap.add_argument("--limit", type=int, default=0, help="Max total cases (0 = all)")
-    ap.add_argument("--batch-size", type=int, default=20, help="Cases per Deming server session")
+    ap.add_argument("--batch-size", type=int, default=12, help="Cases per Deming server session")
+    ap.add_argument("--max-case-secs", type=int, default=0, help="Optional per-case cap in seconds (0 = uncapped)")
     ap.add_argument("--out", default="tmp/rust-suite-out", help="Output directory")
     ap.add_argument("--release", action="store_true", help="Use release manhattan-engine.exe")
     ap.add_argument("--deming", default=str(DEFAULT_DEMING))
@@ -226,19 +243,54 @@ def main() -> int:
     deming_bin = pathlib.Path(args.deming)
     deming_cfg = pathlib.Path(args.deming_config)
     deming_ws = find_deming_workspace(deming_cfg)
+    cached_fabric_api = find_cached_fabric_api(deming_ws)
 
     all_rows: list[dict] = []
     batch_size = max(1, args.batch_size)
-    batches = [cases[i : i + batch_size] for i in range(0, len(cases), batch_size)]
+    by_seed: dict[str | None, list[tuple[str, str, pathlib.Path, dict]]] = {}
+    for c in cases:
+        raw_seed = c[3].get("world_seed")
+        seed_key = None if raw_seed is None else str(raw_seed)
+        by_seed.setdefault(seed_key, []).append(c)
 
-    for bi, batch in enumerate(batches, start=1):
+    batches: list[tuple[str | None, list[tuple[str, str, pathlib.Path, dict]]]] = []
+    for seed_key in sorted(by_seed, key=lambda s: (s is not None, s or "")):
+        group = by_seed[seed_key]
+        for i in range(0, len(group), batch_size):
+            batches.append((seed_key, group[i : i + batch_size]))
+
+    for bi, (seed_key, batch) in enumerate(batches, start=1):
         manifest_path = (out_dir / f"batch_{bi:03d}_manifest.json").resolve()
         manifest_path.write_text(
             json.dumps([str(item[2]).replace("\\", "/") for item in batch], indent=2),
             encoding="utf-8",
         )
-        est_sum = sum(float(item[3].get("limit_s") or max(60.0, float(item[3].get("est", 60.0)) * 2.0)) for item in batch)
+        est_sum = sum(
+            min(
+                float(args.max_case_secs) if args.max_case_secs > 0 else 1e9,
+                float(item[3].get("limit_s") or max(60.0, float(item[3].get("est", 60.0)) * 2.0)),
+            )
+            for item in batch
+        )
         timeout_secs = max(240, int(est_sum) + args.timeout_pad)
+
+        server_props = {
+            "server-ip": "127.0.0.1",
+            "level-type": "minecraft:flat" if seed_key is None else "minecraft:normal",
+            "view-distance": "8",
+            "simulation-distance": "8",
+            "enforce-secure-profile": "false",
+            "pause-when-empty-seconds": "0",
+            "difficulty": "easy",
+            "white-list": "false",
+            "enforce-whitelist": "false",
+            "manhattan-fleet-bench": "rust_clear_4",
+            "manhattan-suite-manifest": str(manifest_path).replace("\\", "/"),
+        }
+        if args.max_case_secs > 0:
+            server_props["manhattan-suite-max-secs"] = str(args.max_case_secs)
+        if seed_key is not None:
+            server_props["level-seed"] = seed_key
 
         spec_path = (out_dir / f"batch_{bi:03d}_spec.json").resolve()
         spec = {
@@ -255,25 +307,17 @@ def main() -> int:
                 "mc_version": "26.3",
                 "loader": "fabric",
                 "online_mode": False,
-                "server_properties": {
-                    "server-ip": "127.0.0.1",
-                    "level-type": "minecraft:flat",
-                    "view-distance": "8",
-                    "simulation-distance": "8",
-                    "enforce-secure-profile": "false",
-                    "pause-when-empty-seconds": "0",
-                    "difficulty": "peaceful",
-                    "white-list": "false",
-                    "enforce-whitelist": "false",
-                    "manhattan-fleet-bench": "rust_clear_4",
-                    "manhattan-suite-manifest": str(manifest_path).replace("\\", "/"),
-                },
+                "server_properties": server_props,
                 "ready_pattern": "Done \\(",
                 "auto_connect_clients": True,
                 "ram_mb": 2048,
                 "loader_version": "0.20.1",
                 "mods": [
-                    {"modrinth": {"project_id_or_slug": "fabric-api", "version_id": None}},
+                    (
+                        {"local_path": str(cached_fabric_api).replace("\\", "/")}
+                        if cached_fabric_api
+                        else {"modrinth": {"project_id_or_slug": "fabric-api", "version_id": None}}
+                    ),
                     {"local_path": "fleet-server/build/libs/manhattan-fleet-server-1.0.0.jar"},
                     {"local_path": "fleet-server/build/libs/manhattan-fleet-benchbridge-1.0.0.jar"},
                 ],
@@ -292,26 +336,38 @@ def main() -> int:
         env["MANHATTAN_ENGINE"] = str(engine_bin)
         env["MANHATTAN_WORKER_TIMEOUT_SECS"] = str(timeout_secs)
 
-        print(f"\n[Batch {bi}/{len(batches)}] {len(batch)} case(s), timeout={timeout_secs}s ...")
-        started_at = time.time()
-        proc = subprocess.run(
-            [str(deming_bin), "--config", str(deming_cfg), "run", "submit", str(spec_path)],
-            cwd=str(REPO_ROOT),
-            env=env,
-            capture_output=True,
-            text=True,
-        )
-        (out_dir / f"batch_{bi:03d}_deming.stdout.log").write_text(proc.stdout, encoding="utf-8")
-        (out_dir / f"batch_{bi:03d}_deming.stderr.log").write_text(proc.stderr, encoding="utf-8")
+        print(f"\n[Batch {bi}/{len(batches)}] {len(batch)} case(s), timeout={timeout_secs}s ...", flush=True)
+        batch_rows = []
+        run_dir = None
+        for attempt in range(1, 4):
+            started_at = time.time()
+            proc = subprocess.run(
+                [str(deming_bin), "--config", str(deming_cfg), "run", "submit", str(spec_path)],
+                cwd=str(REPO_ROOT),
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            (out_dir / f"batch_{bi:03d}_deming.stdout.log").write_text(proc.stdout, encoding="utf-8")
+            (out_dir / f"batch_{bi:03d}_deming.stderr.log").write_text(proc.stderr, encoding="utf-8")
 
-        batch_rows, run_dir = scan_recent_logs(deming_ws, started_at)
-        if not batch_rows:
-            seen = set()
-            collect_suite_lines(proc.stdout + "\n" + proc.stderr, batch_rows, seen)
+            batch_rows, run_dir = scan_recent_logs(deming_ws, started_at)
+            if not batch_rows:
+                seen = set()
+                collect_suite_lines(proc.stdout + "\n" + proc.stderr, batch_rows, seen)
+            if batch_rows or proc.returncode == 0:
+                break
+            err_text = (proc.stderr or "") + (proc.stdout or "")
+            if ("network error" in err_text or "failed to resolve" in err_text) and attempt < 3:
+                print(f"[Batch {bi}/{len(batches)}] transient network/resolve error on attempt {attempt}, retrying in 5s...", flush=True)
+                time.sleep(5)
+                continue
+            break
         all_rows.extend(batch_rows)
         print(
             f"[Batch {bi}/{len(batches)}] exit={proc.returncode}, parsed {len(batch_rows)} result(s)"
-            + (f", run={run_dir}" if run_dir else "")
+            + (f", run={run_dir}" if run_dir else ""),
+            flush=True,
         )
         if proc.returncode != 0 and not batch_rows:
             print(proc.stdout[-1500:])
