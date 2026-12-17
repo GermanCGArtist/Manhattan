@@ -8,10 +8,25 @@ use std::collections::{BinaryHeap, HashMap, VecDeque};
 const PLAYER_HALF_W: f64 = 0.28;
 const PLAYER_H: f64 = 1.78;
 const WALK_SPEED: f64 = 0.21;
+const WATER_SPEED: f64 = 0.11;
 const JUMP_VY: f64 = 0.42;
 
+#[inline]
+pub fn is_open_for_body(world: &World, x: i32, y: i32, z: i32) -> bool {
+    world
+        .info(x, y, z)
+        .is_some_and(|b| !b.is_solid() && !b.is_lava())
+}
+
 pub fn is_standable(world: &World, x: i32, y: i32, z: i32) -> bool {
-    world.is_solid(x, y - 1, z) && world.is_air(x, y, z) && world.is_air(x, y + 1, z)
+    is_open_for_body(world, x, y, z)
+        && is_open_for_body(world, x, y + 1, z)
+        && (world.is_solid(x, y - 1, z) || world.is_water(x, y, z) || world.is_water(x, y - 1, z))
+}
+
+#[allow(dead_code)]
+pub fn is_standable_dry(world: &World, x: i32, y: i32, z: i32) -> bool {
+    world.is_solid(x, y - 1, z) && world.is_passable(x, y, z) && world.is_passable(x, y + 1, z)
 }
 
 pub fn aabb_clear(world: &World, x: f64, y: f64, z: f64) -> bool {
@@ -24,7 +39,7 @@ pub fn aabb_clear(world: &World, x: f64, y: f64, z: f64) -> bool {
     for by in min_y..=max_y {
         for bz in min_z..=max_z {
             for bx in min_x..=max_x {
-                if !world.is_air(bx, by, bz) {
+                if !is_open_for_body(world, bx, by, bz) {
                     return false;
                 }
             }
@@ -112,16 +127,21 @@ where
             best_partial = cur;
         }
 
-        // Cardinal steps: same Y, step up +1, drop -1..-3
+        // Cardinal steps: same Y, step up +1, drop -1..-3 (or deeper into water)
         for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
             let nx = x + dx;
             let nz = z + dz;
+            let step_water_cost = if world.is_water(nx, y, nz) || world.is_water(nx, y - 1, nz) {
+                35
+            } else {
+                0
+            };
             // Same Y
             if is_standable(world, nx, y, nz) {
                 push_neighbor(
                     cur,
                     (nx, y, nz),
-                    g + 10,
+                    g + 10 + step_water_cost,
                     &heuristic,
                     &mut g_score,
                     &mut came_from,
@@ -129,22 +149,43 @@ where
                 );
             }
             // Step up +1
-            if world.is_air(x, y + 2, z) && is_standable(world, nx, y + 1, nz) {
+            if is_open_for_body(world, x, y + 2, z) && is_standable(world, nx, y + 1, nz) {
+                let up_water = if world.is_water(nx, y + 1, nz) { 35 } else { 0 };
                 push_neighbor(
                     cur,
                     (nx, y + 1, nz),
-                    g + 18,
+                    g + 18 + up_water,
                     &heuristic,
                     &mut g_score,
                     &mut came_from,
                     &mut open,
                 );
             }
-            // Drop down 1..=3
-            if world.is_air(nx, y, nz) && world.is_air(nx, y + 1, nz) {
-                for drop in 1..=3 {
+            // Drop down 1..=3 onto solid ground, or up to 35 into water!
+            if is_open_for_body(world, nx, y, nz) && is_open_for_body(world, nx, y + 1, nz) {
+                for drop in 1..=35 {
                     let ny = y - drop;
-                    if is_standable(world, nx, ny, nz) {
+                    let Some(info) = world.info(nx, ny, nz) else {
+                        break;
+                    };
+                    if info.is_lava() || world.is_lava(nx, ny - 1, nz) {
+                        break;
+                    }
+                    if info.is_water() {
+                        if is_standable(world, nx, ny, nz) {
+                            push_neighbor(
+                                cur,
+                                (nx, ny, nz),
+                                g + 25 + drop * 2,
+                                &heuristic,
+                                &mut g_score,
+                                &mut came_from,
+                                &mut open,
+                            );
+                        }
+                        break;
+                    }
+                    if drop <= 3 && is_standable(world, nx, ny, nz) {
                         push_neighbor(
                             cur,
                             (nx, ny, nz),
@@ -156,27 +197,58 @@ where
                         );
                         break;
                     }
-                    if !world.is_air(nx, ny, nz) {
+                    if !info.is_passable() {
                         break;
                     }
                 }
             }
         }
 
-        // Diagonal steps on same Y (both adjacent cardinal columns clear)
+        // Swim straight up or down inside water columns
+        if world.is_water(x, y, z) {
+            if is_standable(world, x, y + 1, z) {
+                push_neighbor(
+                    cur,
+                    (x, y + 1, z),
+                    g + 20,
+                    &heuristic,
+                    &mut g_score,
+                    &mut came_from,
+                    &mut open,
+                );
+            }
+            if world.is_water(x, y - 1, z) && is_standable(world, x, y - 1, z) {
+                push_neighbor(
+                    cur,
+                    (x, y - 1, z),
+                    g + 22,
+                    &heuristic,
+                    &mut g_score,
+                    &mut came_from,
+                    &mut open,
+                );
+            }
+        }
+
+        // Diagonal steps on same Y (both adjacent cardinal columns clear and dry)
         for (dx, dz) in [(1, 1), (1, -1), (-1, 1), (-1, -1)] {
             let nx = x + dx;
             let nz = z + dz;
             if is_standable(world, nx, y, nz)
-                && world.is_air(x + dx, y, z)
-                && world.is_air(x + dx, y + 1, z)
-                && world.is_air(x, y, z + dz)
-                && world.is_air(x, y + 1, z + dz)
+                && is_open_for_body(world, x + dx, y, z)
+                && is_open_for_body(world, x + dx, y + 1, z)
+                && is_open_for_body(world, x, y, z + dz)
+                && is_open_for_body(world, x, y + 1, z + dz)
             {
+                let d_water = if world.is_water(nx, y, nz) || world.is_water(nx, y - 1, nz) {
+                    35
+                } else {
+                    0
+                };
                 push_neighbor(
                     cur,
                     (nx, y, nz),
-                    g + 14,
+                    g + 14 + d_water,
                     &heuristic,
                     &mut g_score,
                     &mut came_from,
@@ -232,6 +304,7 @@ pub struct Stepper {
     pub waypoints: VecDeque<(i32, i32, i32)>,
     pub vy: f64,
     pub on_ground: bool,
+    pub in_water: bool,
     pub stuck_ticks: u32,
 }
 
@@ -240,6 +313,7 @@ impl Stepper {
         self.waypoints.clear();
         self.vy = 0.0;
         self.on_ground = true;
+        self.in_water = false;
         self.stuck_ticks = 0;
     }
 
@@ -257,6 +331,13 @@ impl Stepper {
         !self.waypoints.is_empty()
     }
 
+    pub fn trigger_jump(&mut self) {
+        if self.on_ground {
+            self.vy = JUMP_VY;
+            self.on_ground = false;
+        }
+    }
+
     /// Steps physics & movement by one 50 ms tick. Returns `(on_ground, horizontal_collision)`.
     pub fn tick(&mut self, pose: &mut Pose, world: &World) -> (bool, bool) {
         let bx = pose.xyz[0].floor() as i32;
@@ -267,11 +348,16 @@ impl Stepper {
         if world.get_block(bx, by - 1, bz).is_none() {
             self.vy = 0.0;
             self.on_ground = true;
+            self.in_water = false;
             return (true, false);
         }
 
+        self.in_water = world.is_water(bx, by, bz)
+            || world.is_water(bx, (pose.xyz[1] + 0.4).floor() as i32, bz);
+
         // Check ground support under the player's horizontal AABB footprint.
-        let grounded_now = self.vy <= 0.0 && has_floor_support(world, pose.xyz[0], pose.xyz[1], pose.xyz[2]);
+        let grounded_now =
+            self.vy <= 0.0 && has_floor_support(world, pose.xyz[0], pose.xyz[1], pose.xyz[2]);
         if grounded_now {
             let floor_y = pose.xyz[1].floor();
             if (pose.xyz[1] - floor_y).abs() < 0.08 {
@@ -302,7 +388,8 @@ impl Stepper {
             }
 
             if dist > 1e-4 {
-                let step = dist.min(WALK_SPEED);
+                let speed = if self.in_water { WATER_SPEED } else { WALK_SPEED };
+                let step = dist.min(speed);
                 let nx = pose.xyz[0] + dx / dist * step;
                 let nz = pose.xyz[2] + dz / dist * step;
                 if aabb_clear(world, nx, pose.xyz[1], nz) {
@@ -320,8 +407,40 @@ impl Stepper {
             }
         }
 
-        // Vertical gravity & landing
-        if !self.on_ground {
+        if self.in_water {
+            let has_waypoint = !self.waypoints.is_empty();
+            let target_y = self
+                .waypoints
+                .front()
+                .map(|w| f64::from(w.1))
+                .unwrap_or_else(|| f64::from(by));
+            let want_up = if has_waypoint {
+                target_y >= pose.xyz[1] - 0.15
+            } else {
+                !world.is_solid(bx, by - 1, bz)
+            };
+            if want_up {
+                self.vy = if h_coll || target_y > pose.xyz[1] + 0.3 {
+                    0.22
+                } else {
+                    0.06
+                };
+            } else {
+                self.vy = (self.vy - 0.02).max(-0.12);
+            }
+            let next_y = pose.xyz[1] + self.vy;
+            if aabb_clear(world, pose.xyz[0], next_y, pose.xyz[2]) {
+                pose.xyz[1] = next_y;
+            } else if self.vy < 0.0
+                && has_floor_support(world, pose.xyz[0], next_y.floor(), pose.xyz[2])
+            {
+                pose.xyz[1] = next_y.floor();
+                self.vy = 0.0;
+                self.on_ground = true;
+            } else {
+                self.vy = 0.0;
+            }
+        } else if !self.on_ground {
             let next_y = pose.xyz[1] + self.vy;
             if self.vy <= 0.0 {
                 let test_floor = next_y.floor();
@@ -347,13 +466,17 @@ impl Stepper {
             let tx = f64::from(wx) + 0.5;
             let tz = f64::from(wz) + 0.5;
             let dist = ((tx - pose.xyz[0]).powi(2) + (tz - pose.xyz[2]).powi(2)).sqrt();
-            if dist <= 0.16 && (pose.xyz[1] - f64::from(wy)).abs() <= 0.15 && self.on_ground {
-                pose.xyz[1] = f64::from(wy);
+            let y_ok = (pose.xyz[1] - f64::from(wy)).abs() <= if self.in_water { 0.45 } else { 0.15 };
+            if dist <= 0.22 && y_ok && (self.on_ground || self.in_water) {
+                if self.on_ground {
+                    pose.xyz[1] = f64::from(wy);
+                }
                 self.waypoints.pop_front();
                 self.stuck_ticks = 0;
             } else {
-                let moved = ((pose.xyz[0] - prev_xz.0).powi(2) + (pose.xyz[2] - prev_xz.1).powi(2)).sqrt();
-                if moved < 0.01 && self.on_ground {
+                let moved =
+                    ((pose.xyz[0] - prev_xz.0).powi(2) + (pose.xyz[2] - prev_xz.1).powi(2)).sqrt();
+                if moved < 0.01 && (self.on_ground || self.in_water) {
                     self.stuck_ticks += 1;
                     if self.stuck_ticks >= 20 {
                         self.clear_path();
@@ -451,5 +574,25 @@ mod tests {
         world.set_block(1, -60, 0, 9);
         assert!(!aabb_clear(&world, 0.85, -60.0, 0.5));
         assert!(aabb_clear(&world, 0.5, -60.0, 0.5));
+    }
+
+    #[test]
+    fn avoids_lava_and_walks_through_torch() {
+        let mut world = flat_test_world();
+        let lava = crate::registry::find_block_by_name("lava").unwrap().start_id;
+        let torch = crate::registry::find_block_by_name("wall_torch").unwrap().start_id;
+        world.set_block(1, -60, 0, lava);
+        world.set_block(2, -60, 1, torch);
+
+        let path = find_path(
+            &world,
+            (0, -60, 0),
+            |x, y, z| (x, y, z) == (3, -60, 0),
+            |x, y, z| ((3 - x).abs() + (-60 - y).abs() + z.abs()) * 10,
+            2000,
+        )
+        .unwrap();
+        assert_eq!(path.last().copied(), Some((3, -60, 0)));
+        assert!(!path.contains(&(1, -60, 0)));
     }
 }

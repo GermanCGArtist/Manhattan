@@ -11,6 +11,8 @@ pub const PROTOCOL: usize = 777;
 pub const CB_BLOCK_CHANGED_ACK: usize = 4;
 pub const CB_BLOCK_UPDATE: usize = 8;
 pub const CB_CHUNK_BATCH_FINISHED: usize = 11;
+pub const CB_CONTAINER_SET_CONTENT: usize = 18;
+pub const CB_CONTAINER_SET_SLOT: usize = 20;
 pub const CB_CUSTOM_PAYLOAD: usize = 24;
 pub const CB_DISCONNECT: usize = 32;
 pub const CB_FORGET_LEVEL_CHUNK: usize = 38;
@@ -19,16 +21,23 @@ pub const CB_LEVEL_CHUNK_WITH_LIGHT: usize = 46;
 pub const CB_LOGIN: usize = 50;
 pub const CB_PING: usize = 62;
 pub const CB_PLAYER_POSITION: usize = 73;
+pub const CB_REMOVE_MOB_EFFECT: usize = 79;
 pub const CB_RESPAWN: usize = 84;
 pub const CB_SECTION_BLOCKS_UPDATE: usize = 86;
 pub const CB_SET_HEALTH: usize = 106;
 pub const CB_SET_HELD_SLOT: usize = 107;
+pub const CB_SET_PLAYER_INVENTORY: usize = 110;
+pub const CB_UPDATE_MOB_EFFECT: usize = 135;
+
+pub const MOB_EFFECT_HASTE: usize = 2;
+pub const MOB_EFFECT_MINING_FATIGUE: usize = 3;
 
 // Serverbound Play packet IDs (26.3 GameProtocols)
 pub const SB_ACCEPT_TELEPORTATION: usize = 0;
 pub const SB_CHUNK_BATCH_RECEIVED: usize = 11;
 pub const SB_CLIENT_COMMAND: usize = 12;
 pub const SB_CLIENT_TICK_END: usize = 13;
+pub const SB_CONTAINER_CLICK: usize = 18;
 pub const SB_CUSTOM_PAYLOAD: usize = 22;
 pub const SB_KEEP_ALIVE: usize = 28;
 #[allow(dead_code)]
@@ -39,10 +48,13 @@ pub const SB_MOVE_PLAYER_ROT: usize = 32;
 #[allow(dead_code)]
 pub const SB_MOVE_PLAYER_STATUS_ONLY: usize = 33;
 pub const SB_PLAYER_ACTION: usize = 41;
+pub const SB_PLAYER_INPUT: usize = 43;
 pub const SB_PLAYER_LOADED: usize = 44;
 pub const SB_PONG: usize = 45;
 pub const SB_PUNCH: usize = 46;
 pub const SB_SET_CARRIED_ITEM: usize = 54;
+pub const SB_USE_ITEM_ON: usize = 66;
+pub const SB_USE_ITEM: usize = 67;
 
 #[allow(dead_code)]
 #[repr(i32)]
@@ -142,6 +154,75 @@ pub fn encode_player_action(
 
 pub fn encode_set_carried_item(slot: i16) -> Vec<u8> {
     slot.to_be_bytes().to_vec()
+}
+
+/// Encodes `ServerboundUseItemOnPacket` for Minecraft 26.3.
+#[allow(clippy::too_many_arguments)]
+pub fn encode_use_item_on(
+    hand: usize,
+    x: i32,
+    y: i32,
+    z: i32,
+    face: Direction,
+    cursor: [f32; 3],
+    inside: bool,
+    world_border_hit: bool,
+    sequence: i32,
+) -> Vec<u8> {
+    let mut out = Vec::with_capacity(32);
+    out.extend(var(hand));
+    out.extend(pack_block_pos(x, y, z).to_be_bytes());
+    out.extend(var(face as usize));
+    out.extend(cursor[0].to_be_bytes());
+    out.extend(cursor[1].to_be_bytes());
+    out.extend(cursor[2].to_be_bytes());
+    out.push(u8::from(inside));
+    out.push(u8::from(world_border_hit));
+    out.extend(var_i32(sequence));
+    out
+}
+
+/// Encodes `ServerboundUseItemPacket` for Minecraft 26.3 (`hand`, `sequence`, `yRot`, `xRot`).
+pub fn encode_use_item(hand: usize, sequence: i32, yaw: f32, pitch: f32) -> Vec<u8> {
+    let mut out = Vec::with_capacity(16);
+    out.extend(var(hand));
+    out.extend(var_i32(sequence));
+    out.extend(yaw.to_be_bytes());
+    out.extend(pitch.to_be_bytes());
+    out
+}
+
+/// Swaps `inv_slot` (player container slot `9..=35`) with `hotbar_slot` (`0..=8`).
+pub fn encode_swap_to_hotbar(state_id: i32, inv_slot: i16, hotbar_slot: i8) -> Vec<u8> {
+    let mut out = Vec::with_capacity(16);
+    out.extend(var(0)); // player containerId = 0
+    out.extend(var_i32(state_id));
+    out.extend(inv_slot.to_be_bytes());
+    out.push(hotbar_slot as u8);
+    out.extend(var(2)); // ContainerInput::SWAP = 2
+    out.extend(var(0)); // changedSlots map len = 0
+    out.push(0); // carriedItem HashedStack empty
+    out
+}
+
+/// Encodes `ServerboundPlayerInputPacket` bitflags verified from MC 26.3 `Input$1`.
+pub fn encode_player_input(
+    forward: bool,
+    backward: bool,
+    left: bool,
+    right: bool,
+    jump: bool,
+    shift: bool,
+    sprint: bool,
+) -> Vec<u8> {
+    let flags = u8::from(forward)
+        | (u8::from(backward) << 1)
+        | (u8::from(left) << 2)
+        | (u8::from(right) << 3)
+        | (u8::from(jump) << 4)
+        | (u8::from(shift) << 5)
+        | (u8::from(sprint) << 6);
+    vec![flags]
 }
 
 pub async fn send_fleet_json(io: &mut Wire, envelope: &serde_json::Value) -> Result<()> {

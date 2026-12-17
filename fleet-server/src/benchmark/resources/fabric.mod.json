@@ -9,7 +9,7 @@
   "entrypoints": {
     "main": [
       "dev.manhattan.fleet.bench.FleetBenchBridge",
-      "dev.manhattan.fleet.bench.SuiteServerBridge"
+      "dev.manhattan.fleet.bench.SlotSuiteBridge"
     ]
   },
   "depends": {
