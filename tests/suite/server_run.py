@@ -197,7 +197,9 @@ def run(a):
         tmp = os.path.join(REPO, "tmp", "jt")
         os.makedirs(tmp, exist_ok=True)
         senv = dict(os.environ, TMP=tmp, TEMP=tmp)
-        sp = subprocess.Popen([java, "-Xmx%dM" % a.server_ram_mb, "-Djdk.net.unixdomain.tmpdir=" + tmp, "-Djava.io.tmpdir=" + tmp,
+        # a flat server with 32 bots uses ~1.4 GB; Windows counts every -Xmx against the commit limit
+        ram = a.server_ram_mb or (3072 if b["seed"] is not None else 2048)
+        sp = subprocess.Popen([java, "-Xmx%dM" % ram, "-Djdk.net.unixdomain.tmpdir=" + tmp, "-Djava.io.tmpdir=" + tmp,
                                "-jar", "server.jar", "nogui"], cwd=sdir, env=senv,
                               stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT, text=True,
                               creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0))
@@ -297,7 +299,7 @@ def main():
     ap.add_argument("--cases", default=os.path.join(REPO, "tmp", "suite", "cases"))
     ap.add_argument("--servers", type=int, default=1)
     ap.add_argument("--slots", type=int, default=32, help="bots (cases at once) per server")
-    ap.add_argument("--server-ram-mb", type=int, default=4096)
+    ap.add_argument("--server-ram-mb", type=int, help="heap per server (default 2048, 3072 for terrain worlds)")
     ap.add_argument("--total", type=int, help="only this many cases, spread over the families")
     ap.add_argument("--family", help="only these families (comma separated)")
     ap.add_argument("--only", help="only cases whose id contains this")
