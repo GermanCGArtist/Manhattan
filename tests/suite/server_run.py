@@ -16,7 +16,7 @@ Needs: fleet-server built (gradlew :fleet-server:assemble), the Engine built (ca
 manhattan-engine), and one Deming-provisioned 26.3 Fabric server under %LOCALAPPDATA%/deming/servers (its
 libraries and server jar are copied, so nothing is downloaded).
 """
-import argparse, glob, json, os, shutil, socket, subprocess, sys, time
+import argparse, glob, json, math, os, shutil, socket, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -124,7 +124,7 @@ def plan(cases, servers, slots):
     n_flat = sum(len(v) for v in flat.values())
     batches = []
     for key, group in sorted(groups.items(), key=lambda kv: str(kv[0])):
-        n = 1 if key[0] is not None else max(1, round(n_flat_total * len(group) / n_flat))
+        n = 1 if key[0] is not None else max(1, math.ceil(n_flat_total * len(group) / n_flat))
         n = min(n, len(group))
         per = [[] for _ in range(n)]
         for k, c in enumerate(sorted(group, key=lambda c: -c["limit_s"])):
