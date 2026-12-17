@@ -159,6 +159,12 @@ impl World {
             .any(|(dx, dy, dz)| self.is_fluid(x + dx, y + dy, z + dz))
     }
 
+    pub fn touches_fluid_side_or_top(&self, x: i32, y: i32, z: i32) -> bool {
+        [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, 0, 1), (0, 0, -1)]
+            .into_iter()
+            .any(|(dx, dy, dz)| self.is_fluid(x + dx, y + dy, z + dz))
+    }
+
     pub fn adjacent_fluid_cells(&self, x: i32, y: i32, z: i32) -> Vec<(i32, i32, i32)> {
         [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)]
             .into_iter()

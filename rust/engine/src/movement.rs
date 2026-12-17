@@ -32,7 +32,7 @@ pub fn is_standable_dry(world: &World, x: i32, y: i32, z: i32) -> bool {
 pub fn aabb_clear(world: &World, x: f64, y: f64, z: f64) -> bool {
     let min_x = (x - PLAYER_HALF_W).floor() as i32;
     let max_x = (x + PLAYER_HALF_W).floor() as i32;
-    let min_y = (y + 0.01).floor() as i32;
+    let min_y = (y + 0.0005).floor() as i32;
     let max_y = (y + PLAYER_H).floor() as i32;
     let min_z = (z - PLAYER_HALF_W).floor() as i32;
     let max_z = (z + PLAYER_HALF_W).floor() as i32;
@@ -305,6 +305,7 @@ pub struct Stepper {
     pub vy: f64,
     pub on_ground: bool,
     pub in_water: bool,
+    pub swim_up: bool,
     pub stuck_ticks: u32,
 }
 
@@ -314,6 +315,7 @@ impl Stepper {
         self.vy = 0.0;
         self.on_ground = true;
         self.in_water = false;
+        self.swim_up = false;
         self.stuck_ticks = 0;
     }
 
@@ -414,14 +416,19 @@ impl Stepper {
                 .front()
                 .map(|w| f64::from(w.1))
                 .unwrap_or_else(|| f64::from(by));
-            let want_up = if has_waypoint {
-                target_y >= pose.xyz[1] - 0.15
-            } else {
-                !world.is_solid(bx, by - 1, bz)
-            };
+            let want_up = self.swim_up
+                || if has_waypoint {
+                    target_y >= pose.xyz[1] - 0.15
+                } else {
+                    world.is_water(bx, (pose.xyz[1] + 1.62).floor() as i32, bz)
+                        || !world.is_solid(bx, by - 1, bz)
+                };
             if want_up {
+                self.on_ground = false;
                 self.vy = if h_coll || target_y > pose.xyz[1] + 0.3 {
                     0.22
+                } else if self.swim_up {
+                    0.16
                 } else {
                     0.06
                 };
@@ -594,5 +601,37 @@ mod tests {
         .unwrap();
         assert_eq!(path.last().copied(), Some((3, -60, 0)));
         assert!(!path.contains(&(1, -60, 0)));
+    }
+
+    #[test]
+    fn crosses_two_consecutive_one_high_walls() {
+        let mut world = flat_test_world();
+        // Two 1-high walls separated by a 1-wide trench (nav_walls geometry)
+        for z in -10..=10 {
+            world.set_block(3, -60, z, 9);
+            world.set_block(5, -60, z, 9);
+        }
+        let path = find_path(
+            &world,
+            (0, -60, 0),
+            |x, y, z| (x, y, z) == (10, -60, 0),
+            |x, y, z| ((10 - x).abs() + (-60 - y).abs() + z.abs()) * 10,
+            2000,
+        )
+        .unwrap();
+        assert_eq!(path.last().copied(), Some((10, -60, 0)));
+
+        let mut pose = Pose { xyz: [0.5, -60.0, 0.5], angles: [0.0, 0.0] };
+        let mut stepper = Stepper::default();
+        stepper.set_path(path);
+        for _ in 0..200 {
+            stepper.tick(&mut pose, &world);
+            if !stepper.has_path() {
+                break;
+            }
+        }
+        assert!(!stepper.has_path(), "stuck at {:?}", pose.xyz);
+        assert!((pose.xyz[0] - 10.5).abs() < 0.3, "x={}", pose.xyz[0]);
+        assert!((pose.xyz[1] - -60.0).abs() < 0.05);
     }
 }
