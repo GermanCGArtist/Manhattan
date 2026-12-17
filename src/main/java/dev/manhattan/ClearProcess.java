@@ -2121,6 +2121,9 @@ public final class ClearProcess {
         System.out.println("[Queue] clear_area stop " + (stop + 1) + "/" + stops.size() + (tunnel != null ? " face=" + face : " y=" + feetY) + ": "
                 + stops.get(stop).toShortString() + " -> stand " + target.toShortString() + (exactTarget ? " (pillar beside)" : ""));
         if (p.blockPosition().equals(target)) { state = State.WORK; return; }
+        // a stand on top of a pillar is reached only by building that pillar: no failed route first (trench r10:
+        // one-stop leftover runs began afresh each retry and never got the grant)
+        if (exactTarget) needWrites();
         if (straight(level, p.blockPosition(), target)) {
             state = State.WALK;
             lastDist = Double.MAX_VALUE;

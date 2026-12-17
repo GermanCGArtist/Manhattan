@@ -404,3 +404,23 @@ The 322-case clear-family sample (clear_box, clear_falling, clear_seal,
 mine_ores and others) passes 320/322 on this build (clearcheck-4). The
 known mine_ores/27f5e27c9d still fails. clear_seal/29e7066948 failed once
 under load and passed twice on its own.
+
+r9 ran overnight with gear added through the bridge (unbreakable diamond
+armour with Protection IV, a Sharpness V sword and a shield per bot, plus
+64 cooked beef each: the supply chest held no food). Deaths fell from 26
+in the first hour to 3 in the next. It cleared 4,000–12,000 blocks an hour
+and stopped at 924/948 chunks, with 24 chunks FAILED at the retry limit.
+`/fleet retry job_001` re-queued them (939/948, 65 blocks left).
+
+| Run | Change under test | Left before → after |
+|-----|-------------------|---------------------|
+| r10 | pillar stand straight under an overhang, stands inside the job's boxes preferred (c9f708d) | 65 → 58 |
+| r11 | a stop on top of a pillar gets travel writes at once, not after a failed route | 58 → 14 |
+
+Overall: 218,484 solid blocks, 14 left (99.994%). The last 14 lie at
+y80–81 on the trench's top edge (x3145–3151 and x3198–3200). The job's
+boxes end just below the surface there, so the dirt above them is outside
+the job: from below no stand reaches them, and from above the blocks in
+the way may not be broken. These need the area's edge moved or hand work.
+
+clearcheck-6 on the r11 build: 321/322, only mine_ores/27f5e27c9d.
