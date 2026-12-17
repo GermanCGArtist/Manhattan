@@ -392,6 +392,9 @@ struct ActiveSuiteRun {
     pickup_target_started: u64,
     tried_water: bool,
     water_wait_until: u64,
+    /// goto's closest distance so far and the tick it was reached: no progress for 10 s forces a fallback
+    goto_best: f64,
+    goto_best_tick: u64,
     eating_until_tick: u64,
     eating_start_food: i32,
     eating_cooldown_until: u64,
@@ -450,6 +453,8 @@ struct WorkerState {
     project_cache: HashMap<String, Project>,
     last_project_hash: Option<String>,
     active_lease: Option<ActiveLease>,
+    /// The lease target out of reach and the tick it first was: fallbacks after 5 s, skipped after 30 s.
+    lease_unreachable: Option<((i32, i32, i32), u64)>,
     active_suite: Option<ActiveSuiteRun>,
     pending_claim: Option<String>,
     pending_report: Option<PendingReport>,
@@ -504,6 +509,7 @@ impl WorkerState {
             project_cache: HashMap::new(),
             last_project_hash: None,
             active_lease: None,
+            lease_unreachable: None,
             active_suite: None,
             pending_claim: None,
             pending_report: None,
@@ -602,6 +608,8 @@ impl WorkerState {
                     pickup_wait_until: 0,
                     pickup_target_started: 0,
                     tried_water: false,
+                    goto_best: f64::MAX,
+                    goto_best_tick: 0,
                     water_wait_until: 0,
                     eating_until_tick: 0,
                     eating_start_food: 20,
@@ -1590,8 +1598,28 @@ impl WorkerState {
                 }
             }
             DigResult::OutOfReach => {
+                let since = match self.lease_unreachable {
+                    Some((t, since)) if t == target => since,
+                    _ => {
+                        self.lease_unreachable = Some((target, self.tick_num));
+                        self.tick_num
+                    }
+                };
+                let waited = self.tick_num.saturating_sub(since);
+                if waited > 600 {
+                    // half a minute without getting at it: leave it, the section reports it as skipped
+                    if let Some(lease) = &mut self.active_lease {
+                        lease.skipped.insert(target);
+                    }
+                    self.lease_unreachable = None;
+                    self.stepper.clear_path();
+                    return Ok(());
+                }
                 let reached = self.walk_toward(target);
-                if !reached
+                if !reached && !self.stepper.has_path() && waited > 100 {
+                    // no way there on foot: dig down, carve steps, pillar or bridge toward it
+                    self.unstick_toward(tx_wire, [target.0, target.1, target.2], true, true).await?;
+                } else if !reached
                     && self.inv.has_placeable_block(None)
                     && target.1 > self.pose.block_pos().1 + 4
                 {
@@ -2271,7 +2299,21 @@ impl WorkerState {
                 } else {
                     let goal = (target[0], target[1], target[2]);
                     let water_wait = self.active_suite.as_ref().map_or(0, |s| s.water_wait_until);
-                    let reached = self.walk_toward_exact(goal);
+                    let stalled = {
+                        let tick = self.tick_num;
+                        let s = self.active_suite.as_mut().unwrap();
+                        if dist < s.goto_best - 0.5 || s.goto_best_tick == 0 {
+                            s.goto_best = dist.min(s.goto_best);
+                            s.goto_best_tick = tick;
+                        }
+                        tick.saturating_sub(s.goto_best_tick) > 200
+                    };
+                    if stalled && self.stepper.has_path() {
+                        // following a path that leads nowhere (a waterfall, a ledge the server will not
+                        // let us onto): drop it and use the fallbacks until we get closer
+                        self.stepper.clear_path();
+                    }
+                    let reached = if stalled { false } else { self.walk_toward_exact(goal) };
                     if !reached && !self.stepper.has_path() && self.tick_num >= water_wait {
                         self.unstick_toward(tx_wire, target, allow_pillar, allow_bridge).await?;
                     } else {
@@ -2527,6 +2569,8 @@ impl WorkerState {
             self.set_sneak(tx_wire, false).await?;
             if let Some(s) = &mut self.active_suite {
                 s.steps.pop_front();
+                s.goto_best = f64::MAX;
+                s.goto_best_tick = 0;
                 s.wait_until_tick = 0;
                 s.step_started_tick = self.tick_num;
                 s.pillar_wait_until = 0;
@@ -2684,7 +2728,12 @@ impl WorkerState {
         let here = self.pose.block_pos();
         let tried_water = self.active_suite.as_ref().is_some_and(|s| s.tried_water);
         let bucket = self.inv.find_item_named("water_bucket");
-        if self.active_suite.is_some() && target[1] < here.1 - 3 && !tried_water && bucket.is_some() {
+        if self.active_suite.is_some()
+            && target[1] < here.1 - 3
+            && !tried_water
+            && bucket.is_some()
+            && !dig_down_safe(&self.world, here)
+        {
             if let Some(choice) = bucket {
                 self.select_slot_choice(tx_wire, choice).await?;
                 // Aim down slightly outward toward the edge if possible so the water falls down the side.
@@ -2728,8 +2777,18 @@ impl WorkerState {
             && target[1] > here.1 + 1
             && self.inv.has_placeable_block(None)
         {
-            let cell = self.pillar_target_cell(here.0, here.2);
-            let _ = self.try_place_block(tx_wire, cell, None).await?;
+            let over_head = (here.0, here.1 + 2, here.2);
+            if self.world.is_solid(over_head.0, over_head.1, over_head.2) {
+                // an overhang over the pillar: mine through it (or carve steps when it cannot be mined)
+                if !self.world.is_unbreakable(over_head.0, over_head.1, over_head.2)
+                    && !self.world.touches_fluid(over_head.0, over_head.1, over_head.2)
+                {
+                    let _ = self.drive_break(tx_wire, over_head).await?;
+                }
+            } else {
+                let cell = self.pillar_target_cell(here.0, here.2);
+                let _ = self.try_place_block(tx_wire, cell, None).await?;
+            }
         } else if allow_bridge && self.inv.has_placeable_block(None) {
             let step_x = (target[0] - here.0).signum();
             let step_z = (target[2] - here.2).signum();
@@ -2773,11 +2832,32 @@ impl WorkerState {
                 }
             }
         } else {
-            let ahead_x = (target[0] - here.0).signum();
-            let ahead_z = (target[2] - here.2).signum();
+            let (mut ahead_x, mut ahead_z) = ((target[0] - here.0).signum(), (target[2] - here.2).signum());
+            if ahead_x == 0 && ahead_z == 0 && target[1] > here.1 {
+                // right under the target: carve the steps up into whichever side is solid
+                if let Some((dx, dz)) = [(1, 0), (0, 1), (-1, 0), (0, -1)]
+                    .into_iter()
+                    .find(|&(dx, dz)| self.world.is_solid(here.0 + dx, here.1, here.2 + dz))
+                {
+                    (ahead_x, ahead_z) = (dx, dz);
+                }
+            }
             let head = (here.0 + ahead_x, here.1 + 1, here.2 + ahead_z);
             let feet = (here.0 + ahead_x, here.1, here.2 + ahead_z);
-            let to_break = if self.world.is_solid(head.0, head.1, head.2) {
+            let breakable = |w: &World, c: (i32, i32, i32)| {
+                w.is_solid(c.0, c.1, c.2) && !w.is_unbreakable(c.0, c.1, c.2) && !w.touches_fluid(c.0, c.1, c.2)
+            };
+            let to_break = if target[1] > here.1 && self.world.is_solid(feet.0, feet.1, feet.2) {
+                // Up a wall with nothing to pillar with: carve a step. Standing on the block ahead needs it
+                // and the one over it clear, and room over our own head for the jump.
+                [
+                    (here.0, here.1 + 2, here.2),
+                    (head.0, head.1 + 1, head.2),
+                    head,
+                ]
+                .into_iter()
+                .find(|&c| breakable(&self.world, c))
+            } else if self.world.is_solid(head.0, head.1, head.2) {
                 Some(head)
             } else if self.world.is_solid(feet.0, feet.1, feet.2) {
                 Some(feet)
