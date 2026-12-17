@@ -65,6 +65,8 @@ public final class SlotSuiteBridge implements ModInitializer {
     private static final int CHECK_DELAY_TICKS = 20;
     /** Ticks to wait for every bot to join and register before starting anyway. */
     private static final int JOIN_WAIT_TICKS = 20 * 180;
+    /** Ticks between two terrain setups: suite:surface generates chunks on the server thread. */
+    private static final int TERRAIN_SETUP_GAP_TICKS = 20;
     /** Ticks a case waits for its bot to come back (the Engine reconnects it) before it fails. */
     private static final int OFFLINE_WAIT_TICKS = 20 * 120;
 
@@ -103,6 +105,7 @@ public final class SlotSuiteBridge implements ModInitializer {
     private int total;
     private int doneCount;
     private boolean night;
+    private int lastTerrainSetup = -TERRAIN_SETUP_GAP_TICKS;
 
     @Override
     public void onInitialize() {
@@ -254,6 +257,12 @@ public final class SlotSuiteBridge implements ModInitializer {
                     return;
                 }
                 s.offlineSince = -1;
+                JsonObject next = s.queue.peek();
+                if (next.has("terrain") && next.get("terrain").getAsBoolean()) {
+                    // one terrain setup at a time: many at once stall the tick until the watchdog stops the server
+                    if (ticks - lastTerrainSetup < TERRAIN_SETUP_GAP_TICKS) return;
+                    lastTerrainSetup = ticks;
+                }
                 begin(s);
                 try {
                     p.setHealth(p.getMaxHealth());

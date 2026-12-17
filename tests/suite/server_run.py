@@ -40,6 +40,7 @@ spawn-protection=0
 max-players=500
 enforce-secure-profile=false
 pause-when-empty-seconds=0
+max-tick-time=-1
 difficulty=easy
 white-list=false
 enforce-whitelist=false
