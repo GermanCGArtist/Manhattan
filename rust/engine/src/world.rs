@@ -1,5 +1,7 @@
 //! Protocol 777 chunk decoding and local voxel world cache.
 
+use crate::protocol::Direction;
+use crate::registry::{self, BlockInfo};
 use crate::wire::{
     num, read_bytes, read_i16, read_i32, read_u64, read_u8, read_varlong_u64, unpack_block_pos,
     unpack_chunk_pos, unpack_section_pos,
@@ -79,9 +81,15 @@ pub struct World {
 }
 
 impl World {
+    #[allow(dead_code)]
     #[inline]
     pub fn is_air_state(state: u32) -> bool {
-        state == 0
+        registry::block_info(state).is_air()
+    }
+
+    #[inline]
+    pub fn info(&self, x: i32, y: i32, z: i32) -> Option<&'static BlockInfo> {
+        self.get_block(x, y, z).map(registry::block_info)
     }
 
     pub fn get_block(&self, x: i32, y: i32, z: i32) -> Option<u32> {
@@ -104,11 +112,78 @@ impl World {
     }
 
     pub fn is_air(&self, x: i32, y: i32, z: i32) -> bool {
-        self.get_block(x, y, z).is_some_and(Self::is_air_state)
+        self.info(x, y, z).is_some_and(BlockInfo::is_air)
+    }
+
+    pub fn is_passable(&self, x: i32, y: i32, z: i32) -> bool {
+        self.info(x, y, z)
+            .is_some_and(|b| b.is_air() || b.is_passable())
     }
 
     pub fn is_solid(&self, x: i32, y: i32, z: i32) -> bool {
-        self.get_block(x, y, z).is_some_and(|s| !Self::is_air_state(s))
+        self.info(x, y, z).is_some_and(BlockInfo::is_solid)
+    }
+
+    pub fn is_water(&self, x: i32, y: i32, z: i32) -> bool {
+        self.info(x, y, z).is_some_and(BlockInfo::is_water)
+    }
+
+    pub fn is_lava(&self, x: i32, y: i32, z: i32) -> bool {
+        self.info(x, y, z).is_some_and(BlockInfo::is_lava)
+    }
+
+    pub fn is_fluid(&self, x: i32, y: i32, z: i32) -> bool {
+        self.info(x, y, z).is_some_and(BlockInfo::is_fluid)
+    }
+
+    pub fn is_fluid_source(&self, x: i32, y: i32, z: i32) -> bool {
+        self.get_block(x, y, z)
+            .is_some_and(|s| registry::block_info(s).is_fluid_source(s))
+    }
+
+    pub fn is_falling(&self, x: i32, y: i32, z: i32) -> bool {
+        self.info(x, y, z).is_some_and(BlockInfo::is_falling)
+    }
+
+    pub fn is_unbreakable(&self, x: i32, y: i32, z: i32) -> bool {
+        self.info(x, y, z).is_some_and(BlockInfo::is_unbreakable)
+    }
+
+    pub fn block_name(&self, x: i32, y: i32, z: i32) -> Option<&'static str> {
+        self.info(x, y, z).map(|b| b.name)
+    }
+
+    pub fn touches_fluid(&self, x: i32, y: i32, z: i32) -> bool {
+        [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)]
+            .into_iter()
+            .any(|(dx, dy, dz)| self.is_fluid(x + dx, y + dy, z + dz))
+    }
+
+    pub fn adjacent_fluid_cells(&self, x: i32, y: i32, z: i32) -> Vec<(i32, i32, i32)> {
+        [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)]
+            .into_iter()
+            .map(|(dx, dy, dz)| (x + dx, y + dy, z + dz))
+            .filter(|&(nx, ny, nz)| self.is_fluid(nx, ny, nz))
+            .collect()
+    }
+
+    pub fn has_falling_above(&self, x: i32, y: i32, z: i32) -> bool {
+        self.is_falling(x, y + 1, z)
+    }
+
+    /// Returns a solid neighbor position and click face to place a block AT `(tx, ty, tz)`.
+    pub fn find_place_support(&self, tx: i32, ty: i32, tz: i32) -> Option<((i32, i32, i32), Direction)> {
+        let candidates = [
+            ((tx, ty - 1, tz), Direction::Up),
+            ((tx - 1, ty, tz), Direction::East),
+            ((tx + 1, ty, tz), Direction::West),
+            ((tx, ty, tz - 1), Direction::South),
+            ((tx, ty, tz + 1), Direction::North),
+            ((tx, ty + 1, tz), Direction::Down),
+        ];
+        candidates
+            .into_iter()
+            .find(|&((sx, sy, sz), _)| self.is_solid(sx, sy, sz))
     }
 
     pub fn is_box_loaded(&self, b: &Box3) -> bool {
@@ -361,5 +436,20 @@ mod tests {
         push_varlong(&mut sbu, (9u64 << 12) | local);
         world.apply_section_blocks_update(&sbu).unwrap();
         assert_eq!(world.get_block(20, -59, -10), Some(9));
+
+        let water_id = registry::find_block_by_name("water").unwrap().start_id;
+        let sand_id = registry::find_block_by_name("sand").unwrap().start_id;
+        let torch_id = registry::find_block_by_name("wall_torch").unwrap().start_id;
+        world.set_block(21, -59, -10, water_id);
+        world.set_block(20, -58, -10, sand_id);
+        world.set_block(22, -59, -10, torch_id);
+        assert!(world.touches_fluid(20, -59, -10));
+        assert!(world.has_falling_above(20, -59, -10));
+        assert!(world.is_passable(22, -59, -10));
+        assert!(!world.is_solid(22, -59, -10));
+        assert_eq!(
+            world.find_place_support(20, -58, -10),
+            Some(((20, -59, -10), Direction::Up))
+        );
     }
 }

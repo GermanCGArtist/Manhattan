@@ -91,7 +91,12 @@ public final class FleetBenchBridge implements ModInitializer {
 
     @Override
     public void onInitialize() {
-        String name = readScenarioName();
+        String manifest = readProperty("manhattan-suite-manifest");
+        String name = readProperty("manhattan-fleet-bench");
+        if ((manifest != null && !manifest.isBlank()) || (name != null && "rust_suite".equals(name.trim()))) {
+            new SuiteServerBridge().initialize();
+            return;
+        }
         if (name == null || name.isBlank()) return;
         sc = scenario(name.trim());
         if (sc == null) {
@@ -107,7 +112,7 @@ public final class FleetBenchBridge implements ModInitializer {
         ServerTickEvents.END_SERVER_TICK.register(this::onTick);
     }
 
-    private static String readScenarioName() {
+    private static String readProperty(String key) {
         Path props = Path.of("server.properties");
         if (!Files.exists(props)) return null;
         Properties p = new Properties();
@@ -117,7 +122,7 @@ public final class FleetBenchBridge implements ModInitializer {
             LOG.error("[FleetBench] Cannot read server.properties: {}", e.toString());
             return null;
         }
-        return p.getProperty("manhattan-fleet-bench");
+        return p.getProperty(key);
     }
 
     private void run(MinecraftServer server, String cmd) {

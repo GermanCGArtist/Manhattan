@@ -62,6 +62,13 @@ tasks.register('fleetTest', JavaExec) {
     mainClass = 'dev.manhattan.fleet.server.FleetServerTest'
 }
 
+tasks.register('dumpRegistries263', JavaExec) {
+    group = 'verification'
+    description = 'Dumps MC 26.3 block/item registries and packet IDs for the Rust engine.'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.manhattan.fleet.server.DumpRegistries263'
+}
+
 tasks.named('test') {
     enabled = false
 }

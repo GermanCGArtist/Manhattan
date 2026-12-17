@@ -1,7 +1,9 @@
 //! Private Deming connection probe & autonomous Fleet v5 worker.
 
+mod inventory;
 mod movement;
 mod protocol;
+mod registry;
 mod wire;
 mod worker;
 mod world;
@@ -24,7 +26,7 @@ use wire::{num, string, text};
 use worker::{connect_play, disconnect_reason, offline_id};
 
 async fn probe(name: &str, port: u16, require_fleet: bool, require_lease: bool) -> Result<()> {
-    let mut io = connect_play(name, port, require_fleet).await?;
+    let (mut io, _) = connect_play(name, port, require_fleet).await?;
     let mut pose = Pose::default();
     let mut loaded = false;
     let mut lease = None::<String>;
@@ -175,7 +177,10 @@ async fn main() -> Result<()> {
         workers.spawn(async move {
             tokio::time::sleep(Duration::from_millis(stagger)).await;
             let secs = match mode {
-                Mode::Worker => 360,
+                Mode::Worker => std::env::var("MANHATTAN_WORKER_TIMEOUT_SECS")
+                    .ok()
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(1800),
                 _ => 90,
             };
             let fut = async {
