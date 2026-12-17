@@ -1,5 +1,6 @@
 package dev.manhattan.fleet.bench;
 
+import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -11,6 +12,8 @@ import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -45,22 +48,24 @@ import java.util.Set;
  * Test-only server half of the server-side test suite (tests/suite/server_run.py). Inert unless
  * {@code server.properties} names a batch file in {@code manhattan-suite-batch}.
  *
- * <p>The batch splits one flat world into slots (tests/suite/server_cases.py shifts every case into its slot). Each
- * slot has one bot (a Manhattan Engine worker) and a queue of cases. Per case: run its setup with the slot's bot as
- * {@code @p}, submit its box as a Fleet CLEAR_AREA job pinned to that bot, wait until the job ends or the case's
- * limit passes, check the world on the server (the same checks as the client suite's SuiteCase) and log one
- * {@code SUITE_RESULT} line (also appended to {@code suite-results.jsonl}). A paused job keeps the workers from
- * deciding the fleet is done between cases; it is cancelled when every slot is through.
+ * <p>The batch splits one world into slots (tests/suite/server_cases.py shifts every case into its slot). Each slot
+ * has one bot (a Manhattan Engine worker) and a queue of cases. Per case: reset the bot, run the case's setup with the
+ * bot as {@code @p}, turn its script into Engine suite steps ({@link SuiteServerBridge#translateScript}) and send them
+ * on {@code manhattan:suite}, wait for the bot's {@code suite_done} or the case's limit, check the world on the server
+ * (the same checks as the client suite's SuiteCase) and log one {@code SUITE_RESULT} line (also appended to
+ * {@code suite-results.jsonl}). Every slot runs at the same time; when all are through the bots get
+ * {@code suite_exit}.
  */
 public final class SlotSuiteBridge implements ModInitializer {
     private static final Logger LOG = LoggerFactory.getLogger("manhattan-suite");
-    /** Ticks between the setup and the job (lets falling blocks land and the bot see the new blocks). */
+    private static final Gson GSON = new Gson();
+    /** Ticks between the setup and the script (lets falling blocks land and the bot see the new blocks). */
     private static final int SETTLE_TICKS = 40;
-    /** Ticks between the job's end and the checks (the last break packets reach the world). */
-    private static final int CHECK_DELAY_TICKS = 30;
+    /** Ticks between the script's end and the checks (the last block packets reach the world). */
+    private static final int CHECK_DELAY_TICKS = 20;
     /** Ticks to wait for every bot to join and register before starting anyway. */
     private static final int JOIN_WAIT_TICKS = 20 * 180;
-    /** Ticks a case waits for its bot to come back (the runner restarts a dead Engine) before it fails. */
+    /** Ticks a case waits for its bot to come back (the Engine reconnects it) before it fails. */
     private static final int OFFLINE_WAIT_TICKS = 20 * 120;
 
     private enum Phase { WAIT_BOT, SETTLE, RUNNING, CHECK_WAIT, IDLE }
@@ -70,10 +75,15 @@ public final class SlotSuiteBridge implements ModInitializer {
         final ArrayDeque<JsonObject> queue = new ArrayDeque<>();
         Phase phase = Phase.WAIT_BOT;
         JsonObject current;
+        String caseId = "";
         int phaseTick;
-        String jobId;
         long startMs;
         long endMs;
+        BlockPos start = BlockPos.ZERO;
+        String setupError;
+        boolean started;
+        /** The bot's suite_done for the current case, or null while it works. */
+        JsonObject done;
         String scriptEnd = "";
         int deaths;
         int offlineSince = -1;
@@ -90,7 +100,6 @@ public final class SlotSuiteBridge implements ModInitializer {
     private int ticks;
     private boolean started;
     private boolean finished;
-    private String keepaliveJob;
     private int total;
     private int doneCount;
     private boolean night;
@@ -117,6 +126,13 @@ public final class SlotSuiteBridge implements ModInitializer {
             return;
         }
         LOG.info("[Suite] batch {}: {} slots, {} cases", batchPath, slots.size(), total);
+        PayloadTypeRegistry.serverboundPlay().register(SuitePayload.TYPE, SuitePayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(SuitePayload.TYPE, SuitePayload.CODEC);
+        ServerPlayNetworking.registerGlobalReceiver(SuitePayload.TYPE, (payload, context) -> {
+            String name = context.player().getGameProfile().name();
+            String raw = payload.json();
+            context.server().execute(() -> onSuiteMessage(name, raw));
+        });
         ServerLifecycleEvents.SERVER_STARTED.register(this::setUpWorld);
         ServerTickEvents.END_SERVER_TICK.register(this::onTick);
         ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
@@ -155,15 +171,32 @@ public final class SlotSuiteBridge implements ModInitializer {
         Set<String> areas = new HashSet<>();
         for (Slot s : slots) {
             for (JsonObject c : s.queue) {
+                if (c.has("terrain") && c.get("terrain").getAsBoolean()) continue;  // suite:surface loads its own
                 JsonArray a = c.getAsJsonArray("area");
-                String key = a.toString();
-                if (areas.add(key)) {
+                if (areas.add(a.toString())) {
                     run(server, String.format(Locale.ROOT, "forceload add %d %d %d %d",
                             a.get(0).getAsInt(), a.get(1).getAsInt(), a.get(2).getAsInt(), a.get(3).getAsInt()));
                 }
             }
         }
         LOG.info("[Suite] world set up, {} slot areas force-loaded", areas.size());
+    }
+
+    private void onSuiteMessage(String bot, String raw) {
+        Slot s = byBot.get(bot.toLowerCase(Locale.ROOT));
+        if (s == null || s.phase != Phase.RUNNING) return;
+        try {
+            JsonObject msg = JsonParser.parseString(raw).getAsJsonObject();
+            if (!"suite_done".equals(msg.has("type") ? msg.get("type").getAsString() : "")) return;
+            if (!s.caseId.equals(msg.has("caseId") ? msg.get("caseId").getAsString() : "")) return;
+            s.done = msg;
+        } catch (Exception e) {
+            LOG.warn("[Suite] bad suite message from {}: {}", bot, e.toString());
+        }
+    }
+
+    private static void send(ServerPlayer p, JsonObject msg) {
+        if (p != null) ServerPlayNetworking.send(p, new SuitePayload(GSON.toJson(msg)));
     }
 
     private void onTick(MinecraftServer server) {
@@ -175,10 +208,9 @@ public final class SlotSuiteBridge implements ModInitializer {
         if (!started) {
             if (ticks % 20 != 0) return;
             int ready = 0;
-            for (Slot s : slots) if (registered(fm, s.bot) && server.getPlayerList().getPlayerByName(s.bot) != null) ready++;
+            for (Slot s : slots) if (online(server, fm, s.bot)) ready++;
             if (ready < slots.size() && ticks < JOIN_WAIT_TICKS) return;
             LOG.info("[Suite] {} of {} bots ready after {} s, starting", ready, slots.size(), ticks / 20);
-            keepaliveJob = submitKeepalive(fm);
             started = true;
         }
         int idle = 0;
@@ -187,14 +219,18 @@ public final class SlotSuiteBridge implements ModInitializer {
             if (s.phase == Phase.IDLE) idle++;
         }
         if (idle == slots.size()) {
-            if (keepaliveJob != null) fm.cancelJob(keepaliveJob);
+            JsonObject exit = new JsonObject();
+            exit.addProperty("type", "suite_exit");
+            for (Slot s : slots) send(server.getPlayerList().getPlayerByName(s.bot), exit);
             finished = true;
             LOG.info("[Suite] batch done: {} cases", doneCount);
             System.out.println("SUITE_BATCH_DONE cases=" + doneCount);
         }
     }
 
-    private static boolean registered(FleetManager fm, String name) {
+    /** In the world and welcomed by Fleet (the Engine only ticks its steps after Fleet's welcome). */
+    private static boolean online(MinecraftServer server, FleetManager fm, String name) {
+        if (server.getPlayerList().getPlayerByName(name) == null) return false;
         for (BotRecord b : fm.botsView()) {
             if (b.online && name.equalsIgnoreCase(b.name) && (b.mode == ClientMode.WORKER || b.mode == ClientMode.BOTH)) return true;
         }
@@ -202,136 +238,122 @@ public final class SlotSuiteBridge implements ModInitializer {
     }
 
     private void step(MinecraftServer server, FleetManager fm, Slot s) {
+        ServerPlayer p = server.getPlayerList().getPlayerByName(s.bot);
         switch (s.phase) {
             case WAIT_BOT -> {
                 if (s.queue.isEmpty()) {
                     s.phase = Phase.IDLE;
                     return;
                 }
-                if (server.getPlayerList().getPlayerByName(s.bot) == null || !registered(fm, s.bot)) {
+                if (!online(server, fm, s.bot)) {
                     if (s.offlineSince < 0) s.offlineSince = ticks;
                     if (ticks - s.offlineSince < OFFLINE_WAIT_TICKS) return;
-                    s.current = s.queue.poll();
-                    s.deaths = 0;
-                    s.jobId = null;
+                    begin(s);
                     s.offlineSince = -1;
-                    result(server, s, "setup failed: bot " + s.bot + " is not online", false);
+                    result(s, "setup failed: bot " + s.bot + " is not online", false);
                     return;
                 }
                 s.offlineSince = -1;
-                s.droppedMidCase = false;
-                s.current = s.queue.poll();
-                s.deaths = 0;
-                s.jobId = null;
-                s.scriptEnd = "";
-                for (JsonElement e : s.current.getAsJsonArray("setup")) run(server, e.getAsString());
+                begin(s);
+                try {
+                    p.setHealth(p.getMaxHealth());
+                    p.getFoodData().setFoodLevel(20);
+                    p.getFoodData().setSaturation(5f);
+                    p.setAirSupply(p.getMaxAirSupply());
+                    p.clearFire();
+                    for (JsonElement e : s.current.getAsJsonArray("setup")) {
+                        String cmd = e.getAsString();
+                        if (cmd.startsWith("suite:surface ")) {
+                            SuiteServerBridge.surface(server, p, cmd.substring(14).trim().split("\\s+"));
+                        } else {
+                            run(server, cmd);
+                        }
+                    }
+                } catch (Exception e) {
+                    s.setupError = e.getMessage() == null ? e.toString() : e.getMessage();
+                }
                 s.phase = Phase.SETTLE;
                 s.phaseTick = ticks;
             }
             case SETTLE -> {
                 if (ticks - s.phaseTick < SETTLE_TICKS) return;
-                s.jobId = submitCase(fm, s);
+                if (p == null) s.setupError = "bot " + s.bot + " went offline in setup";
+                if (s.setupError == null && p != null) {
+                    s.start = p.blockPosition();
+                    JsonElement minY = s.current.get("min_start_y");
+                    if (minY != null && !minY.isJsonNull() && s.start.getY() < minY.getAsInt()) {
+                        s.setupError = "player started at " + s.start.toShortString() + " below y=" + minY.getAsInt();
+                    }
+                }
+                if (s.setupError != null) {
+                    result(s, "setup failed: " + s.setupError, false);
+                    return;
+                }
+                JsonObject run = new JsonObject();
+                run.addProperty("type", "suite_run");
+                run.addProperty("caseId", s.caseId);
+                run.add("steps", SuiteServerBridge.translateScript(s.current, s.start));
+                send(p, run);
+                s.started = true;
                 s.startMs = System.currentTimeMillis();
                 s.phase = Phase.RUNNING;
                 s.phaseTick = ticks;
-                LOG.info("[Suite] {} -> {} on {}", s.current.get("id").getAsString(), s.jobId, s.bot);
             }
             case RUNNING -> {
-                if (server.getPlayerList().getPlayerByName(s.bot) == null) s.droppedMidCase = true;
-                FleetJob j = fm.jobsView().get(s.jobId);
+                if (p == null) s.droppedMidCase = true;
                 int limit = 20 * s.current.get("limit_s").getAsInt();
-                if (j != null && j.status.ended()) {
-                    s.scriptEnd = j.status.name();
+                if (s.done != null) {
+                    boolean ok = s.done.has("ok") && s.done.get("ok").getAsBoolean();
+                    String why = s.done.has("reason") && !s.done.get("reason").isJsonNull() ? s.done.get("reason").getAsString() : "-";
+                    s.scriptEnd = ok ? "ok" : "failed: " + why;
                 } else if (ticks - s.phaseTick >= limit) {
                     s.scriptEnd = "timeout";
-                    run(server, "fleet remove " + s.jobId + " " + s.bot);
-                    fm.cancelJob(s.jobId);
-                } else if (j == null) {
-                    s.scriptEnd = "job vanished";
+                    JsonObject abort = new JsonObject();
+                    abort.addProperty("type", "suite_abort");
+                    send(p, abort);
                 } else {
                     return;
                 }
                 s.endMs = System.currentTimeMillis();
-                if (j != null && !"DONE".equals(s.scriptEnd)) s.scriptEnd += " (" + chunkSummary(j) + ")";
                 s.phase = Phase.CHECK_WAIT;
                 s.phaseTick = ticks;
             }
             case CHECK_WAIT -> {
                 if (ticks - s.phaseTick < CHECK_DELAY_TICKS) return;
-                boolean scriptPass = "DONE".equals(s.scriptEnd);
+                boolean scriptPass = "ok".equals(s.scriptEnd);
                 String reason = check(server, s);
                 int maxDeaths = s.current.has("max_deaths") ? s.current.get("max_deaths").getAsInt() : 0;
                 if (reason == null && s.deaths > maxDeaths) reason = "died " + s.deaths + " time(s)";
-                if (!scriptPass) reason = "job " + s.scriptEnd + (reason == null ? "" : "; " + reason);
-                // the Engine process died (or was killed) under the case: says nothing about the bot's skill
+                if (!scriptPass) reason = "script " + s.scriptEnd + (reason == null ? "" : "; " + reason);
+                // the Engine dropped the bot under the case: says nothing about the bot's skill
                 if (s.droppedMidCase && !(reason == null && scriptPass)) reason = "setup failed: bot " + s.bot + " went offline mid-case; " + reason;
-                result(server, s, reason, scriptPass);
+                result(s, reason, scriptPass);
             }
             case IDLE -> { }
         }
     }
 
-    private String submitKeepalive(FleetManager fm) {
-        var policy = new AssignmentPolicy();
-        policy.mode = AssignmentMode.EXPLICIT;
-        policy.maxBots = 1;
-        String project = """
-            {"version":1,"id":"suite_keepalive","name":"Suite keepalive","chunkSize":16,"chunkSizeY":0,
-             "places":{"areas":{"none":[[0,-60,0,0,-60,0]]}},
-             "tasks":[{"id":"clear","kind":"CLEAR_AREA","enabled":true,"label":"none","areaName":"none"}]}
-            """;
-        FleetJob j = fm.submitJob("suite_keepalive", "Suite keepalive", project, "minecraft:overworld",
-                policy, List.of(new ChunkSpec("clear/0,0", 0, 0, 8, 8)), List.of(), "Suite");
-        j.status = JobStatus.PAUSED;
-        return j.jobId;
+    private static void begin(Slot s) {
+        s.current = s.queue.poll();
+        s.caseId = s.current.get("id").getAsString();
+        s.deaths = 0;
+        s.done = null;
+        s.scriptEnd = "";
+        s.setupError = null;
+        s.started = false;
+        s.droppedMidCase = false;
+        s.start = BlockPos.ZERO;
     }
 
-    private String submitCase(FleetManager fm, Slot s) {
-        JsonArray b = s.current.getAsJsonArray("box");
-        int x0 = b.get(0).getAsInt(), y0 = b.get(1).getAsInt(), z0 = b.get(2).getAsInt();
-        int x1 = b.get(3).getAsInt(), y1 = b.get(4).getAsInt(), z1 = b.get(5).getAsInt();
-        var policy = new AssignmentPolicy();
-        policy.mode = AssignmentMode.EXPLICIT;
-        policy.explicitBots = new ArrayList<>(List.of(s.bot));
-        policy.maxBots = 1;
-        var sections = new ArrayList<ChunkSpec>();
-        int cx = 0;
-        for (int ax = x0; ax <= x1; ax += 16, cx++) {
-            int cz = 0;
-            for (int az = z0; az <= z1; az += 16, cz++) {
-                sections.add(new ChunkSpec("clear/" + ax + "," + az, cx, cz, ax + 7, az + 7));
-            }
-        }
-        String pid = "suite_" + s.bot;
-        String project = String.format(Locale.ROOT, """
-            {"version":1,"id":"%s","name":"%s","chunkSize":16,"chunkSizeY":0,
-             "places":{"areas":{"box":[[%d,%d,%d,%d,%d,%d]]}},
-             "tasks":[{"id":"clear","kind":"CLEAR_AREA","enabled":true,"label":"Case","areaName":"box"}]}
-            """, pid, s.current.get("id").getAsString(), x0, y0, z0, x1, y1, z1);
-        return fm.submitJob(pid, s.current.get("id").getAsString(), project, "minecraft:overworld",
-                policy, sections, List.of(), "Suite").jobId;
-    }
-
-    private static String chunkSummary(FleetJob job) {
-        int[] n = new int[ChunkState.values().length];
-        for (ChunkEntry ce : job.chunks.values()) n[ce.state.ordinal()]++;
-        StringBuilder sb = new StringBuilder();
-        for (ChunkState st : ChunkState.values()) if (n[st.ordinal()] > 0) sb.append(st).append('=').append(n[st.ordinal()]).append(' ');
-        return sb.toString().trim();
-    }
-
-    private void result(MinecraftServer server, Slot s, String reason, boolean scriptPass) {
+    private void result(Slot s, String reason, boolean scriptPass) {
         boolean pass = reason == null && scriptPass;
-        long elapsed = s.jobId == null ? -1 : s.endMs - s.startMs;
-        String id = s.current.get("id").getAsString();
-        String line = "SUITE_RESULT id=" + id + " pass=" + pass + " script_pass=" + scriptPass
+        long elapsed = s.started ? s.endMs - s.startMs : -1;
+        String line = "SUITE_RESULT id=" + s.caseId + " pass=" + pass + " script_pass=" + scriptPass
                 + " checks=" + (reason == null ? "ok" : "failed") + " elapsed_ms=" + elapsed
-                + " blocks_moved=-1 stuck_count=-1 interrupts_handled=-1 deaths=" + s.deaths
-                + " reason=" + (reason == null ? "-" : reason.replace('\n', ' '));
-        System.out.println(line);
+                + " deaths=" + s.deaths + " reason=" + (reason == null ? "-" : reason.replace('\n', ' '));
         LOG.info("[Suite] {}", line);
         JsonObject r = new JsonObject();
-        r.addProperty("id", id);
+        r.addProperty("id", s.caseId);
         r.addProperty("pass", pass);
         r.addProperty("script_pass", scriptPass);
         r.addProperty("checks", reason == null ? "ok" : "failed");
@@ -339,7 +361,8 @@ public final class SlotSuiteBridge implements ModInitializer {
         r.addProperty("deaths", s.deaths);
         r.addProperty("reason", reason == null ? "-" : reason);
         r.addProperty("bot", s.bot);
-        r.addProperty("job_end", s.scriptEnd);
+        r.addProperty("script_end", s.scriptEnd);
+        if (s.done != null && s.done.has("blocksMoved")) r.addProperty("blocks_moved", s.done.get("blocksMoved").getAsLong());
         try (Writer w = Files.newBufferedWriter(Path.of("suite-results.jsonl"), StandardCharsets.UTF_8,
                 StandardOpenOption.CREATE, StandardOpenOption.APPEND)) {
             w.write(r + "\n");
@@ -360,7 +383,7 @@ public final class SlotSuiteBridge implements ModInitializer {
         for (JsonElement el : s.current.getAsJsonArray("checks")) {
             JsonObject c = el.getAsJsonObject();
             String type = c.get("type").getAsString();
-            if (c.has("rel") && c.get("rel").getAsBoolean()) return "relative checks are not supported on the server";
+            if (c.has("rel") && c.get("rel").getAsBoolean()) c = relative(c, s.start);
             String r = switch (type) {
                 case "blocks" -> blocks(level, c);
                 case "dry" -> dry(level, c);
@@ -374,6 +397,20 @@ public final class SlotSuiteBridge implements ModInitializer {
             if (r != null) return (c.has("label") ? c.get("label").getAsString() + ": " : "") + r;
         }
         return null;
+    }
+
+    /** A check whose positions count from where the bot started the script, in world positions. */
+    private static JsonObject relative(JsonObject c, BlockPos start) {
+        JsonObject out = c.deepCopy();
+        for (String k : new String[]{"from", "to", "pos"}) {
+            if (!out.has(k)) continue;
+            JsonArray a = out.getAsJsonArray(k), w = new JsonArray();
+            w.add(a.get(0).getAsInt() + start.getX());
+            w.add(a.get(1).getAsInt() + start.getY());
+            w.add(a.get(2).getAsInt() + start.getZ());
+            out.add(k, w);
+        }
+        return out;
     }
 
     private static BlockPos pos(JsonObject c, String key) {

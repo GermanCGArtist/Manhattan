@@ -188,7 +188,22 @@ async fn main() -> Result<()> {
                     Mode::JoinProbe => probe(&name, port, false, false).await,
                     Mode::FleetProbe => probe(&name, port, true, false).await,
                     Mode::LeaseProbe => probe(&name, port, true, true).await,
-                    Mode::Worker => worker::run_worker(&name, port).await,
+                    // A worker that loses its connection (a refused login while many bots join, a
+                    // kick) reconnects instead of ending the process and every other bot with it.
+                    Mode::Worker => {
+                        let mut failures = 0u32;
+                        loop {
+                            match worker::run_worker(&name, port).await {
+                                Ok(()) => break Ok(()),
+                                Err(e) if failures < 20 => {
+                                    failures += 1;
+                                    eprintln!("{name}: worker failed ({e:#}), reconnect {failures}");
+                                    tokio::time::sleep(Duration::from_secs(2 + u64::from(failures.min(8)))).await;
+                                }
+                                Err(e) => break Err(e),
+                            }
+                        }
+                    }
                 }
             };
             timeout(Duration::from_secs(secs), fut)
@@ -198,9 +213,15 @@ async fn main() -> Result<()> {
         });
     }
     ensure!(!workers.is_empty(), "no workers");
+    // Every worker runs to its own end; the process fails if any did.
+    let mut failed = 0;
     while let Some(done) = workers.join_next().await {
-        done??;
+        if let Err(e) = done.map_err(anyhow::Error::from).and_then(|r| r) {
+            eprintln!("{e:#}");
+            failed += 1;
+        }
     }
+    ensure!(failed == 0, "{failed} worker(s) failed");
     Ok(())
 }
 

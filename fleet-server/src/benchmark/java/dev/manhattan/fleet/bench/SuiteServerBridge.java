@@ -431,7 +431,7 @@ public final class SuiteServerBridge {
 
     // ---- script translation ----
 
-    private static JsonArray translateScript(JsonObject spec, BlockPos start) {
+    static JsonArray translateScript(JsonObject spec, BlockPos start) {
         JsonArray out = new JsonArray();
         if (spec == null || !spec.has("script") || !spec.get("script").isJsonArray()) return out;
 
@@ -639,7 +639,7 @@ public final class SuiteServerBridge {
 
     // ---- suite:surface setup helper (matches SuiteCase.java) ----
 
-    private static void surface(MinecraftServer s, ServerPlayer p, String[] a) {
+    static void surface(MinecraftServer s, ServerPlayer p, String[] a) {
         int x0 = Integer.parseInt(a[0]), z0 = Integer.parseInt(a[1]);
         ServerLevel level = s.overworld();
         int dry = a.length > 3 ? Integer.parseInt(a[3]) : 0;

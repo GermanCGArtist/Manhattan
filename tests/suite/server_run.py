@@ -5,10 +5,12 @@
     python tests/suite/server_run.py --report tmp/suite/server-runs/<run>     # report again
 
 Each server is a Fabric dedicated server (fabric-api, manhattan-fleet-server, the bench bridge jar with
-SuiteServerBridge) on a flat world split into --slots slots. One Engine process per server runs one worker bot per
-slot. tests/suite/server_cases.py picks the cases the Engine can run and shifts each into its slot; the bridge runs
-them one after another per slot, checks the world and writes suite-results.jsonl. Results go to
-<run>/results.jsonl in the format tests/suite/run.py writes, so report.py works on them.
+SlotSuiteBridge) on one world split into --slots slots: the flat world, or for terrain cases one world per seed. Day
+and night cases get separate servers (the time is the world's). One Engine process per server runs one worker bot per
+slot. tests/suite/server_cases.py shifts each case into its slot; the bridge runs them one after another per slot,
+sends each script as Engine suite steps, checks the world and writes suite-results.jsonl. Cases the Engine cannot run
+whole are not started: they fail as "unsupported". Results go to <run>/results.jsonl in the format
+tests/suite/run.py writes, so report.py works on them.
 
 Needs: fleet-server built (gradlew :fleet-server:assemble), the Engine built (cargo build --release -p
 manhattan-engine), and one Deming-provisioned 26.3 Fabric server under %LOCALAPPDATA%/deming/servers (its
@@ -29,9 +31,10 @@ JAVA_DEFAULT = os.path.join(os.path.dirname(REPO), "..", "tools", "jdk-25.0.5+8"
 PROPERTIES = """online-mode=false
 server-ip=127.0.0.1
 server-port=%(port)d
-level-type=minecraft\\:flat
+level-type=%(level_type)s
+level-seed=%(seed)s
 level-name=world
-view-distance=4
+view-distance=%(view)d
 simulation-distance=4
 spawn-protection=0
 max-players=500
@@ -41,7 +44,7 @@ difficulty=easy
 white-list=false
 enforce-whitelist=false
 spawn-monsters=false
-generate-structures=false
+generate-structures=%(structures)s
 sync-chunk-writes=false
 manhattan-suite-batch=%(batch)s
 """
@@ -84,7 +87,7 @@ def engine_binary():
     sys.exit("build the Engine first: cargo build --release --manifest-path rust/Cargo.toml -p manhattan-engine")
 
 
-def prepare_server(sdir, template, port, batch_path):
+def prepare_server(sdir, template, port, batch_path, seed=None):
     os.makedirs(os.path.join(sdir, "mods"), exist_ok=True)
     for sub in ("libraries", "versions"):
         if not os.path.isdir(os.path.join(sdir, sub)):
@@ -102,34 +105,40 @@ def prepare_server(sdir, template, port, batch_path):
     shutil.copy(LAUNCHER, os.path.join(sdir, "server.jar"))
     open(os.path.join(sdir, "eula.txt"), "w").write("eula=true\n")
     open(os.path.join(sdir, "server.properties"), "w").write(
-        PROPERTIES % {"port": port, "batch": batch_path.replace("\\", "/").replace(":", "\\:")})
+        PROPERTIES % {"port": port, "batch": batch_path.replace("\\", "/").replace(":", "\\:"),
+                      "level_type": "minecraft\\:normal" if seed is not None else "minecraft\\:flat",
+                      "seed": "" if seed is None else seed, "view": 6 if seed is not None else 4,
+                      "structures": "true" if seed is not None else "false"})
 
 
 def plan(cases, servers, slots):
-    """Server batches: cases dealt round-robin over servers x slots, day and night cases on separate servers."""
-    day = [c for c in cases if not any(s.strip() == "time set midnight" for s in c["setup"])]
-    night = [c for c in cases if c not in day]
-    groups = [(False, day), (True, night)]
-    n_night = 0 if not night else max(1, round(servers * len(night) / len(cases)))
-    n_day = max(1, servers - n_night) if day else 0
+    """Server batches. Cases share a server when they share its world: the flat world or one terrain seed, and the
+    time of day. Flat groups get servers in proportion to their size (at least one each), every terrain group one
+    server (its slots are TERRAIN_SLOT apart). Within a server cases go round-robin over the slots, longest first."""
+    groups = {}
+    for c in cases:
+        groups.setdefault((c.get("world_seed"), server_cases.is_night(c)), []).append(c)
+    flat = {k: v for k, v in groups.items() if k[0] is None}
+    terrain = {k: v for k, v in groups.items() if k[0] is not None}
+    n_flat_total = max(len(flat), servers - len(terrain))
+    n_flat = sum(len(v) for v in flat.values())
     batches = []
-    for is_night, group, n in ((False, day, n_day), (True, night, n_night)):
-        if not group:
-            continue
+    for key, group in sorted(groups.items(), key=lambda kv: str(kv[0])):
+        n = 1 if key[0] is not None else max(1, round(n_flat_total * len(group) / n_flat))
         n = min(n, len(group))
         per = [[] for _ in range(n)]
         for k, c in enumerate(sorted(group, key=lambda c: -c["limit_s"])):
             per[k % n].append(c)
         for chunk in per:
-            batches.append((is_night, chunk))
+            batches.append((key, chunk))
     out = []
-    for si, (is_night, chunk) in enumerate(batches):
+    for si, ((seed, is_night), chunk) in enumerate(batches):
         k = min(slots, len(chunk))
         bots = ["S%02dB%02d" % (si, b) for b in range(k)]
         slot_cases = [[] for _ in range(k)]
         for j, c in enumerate(chunk):
             slot_cases[j % k].append(server_cases.server_case(c, j % k, bots[j % k]))
-        out.append({"night": is_night, "slots": [{"bot": bots[b], "cases": slot_cases[b]} for b in range(k)]})
+        out.append({"night": is_night, "seed": seed, "slots": [{"bot": bots[b], "cases": slot_cases[b]} for b in range(k)]})
     return out
 
 
@@ -139,32 +148,40 @@ def run(a):
         c = json.load(open(p, encoding="utf-8"))
         c["_path"] = os.path.abspath(p)
         cases.append(c)
-    runnable = [c for c in cases if server_cases.classify(c) is None]
     if a.family:
-        runnable = [c for c in runnable if c["family"] in a.family.split(",")]
+        cases = [c for c in cases if c["family"] in a.family.split(",")]
     if a.only:
-        runnable = [c for c in runnable if a.only in c["id"]]
+        cases = [c for c in cases if a.only in c["id"]]
+    unsupported = {c["id"]: server_cases.classify(c) for c in cases if server_cases.classify(c) is not None}
+    runnable = [c for c in cases if c["id"] not in unsupported]
     if a.rerun_infra:
         # the cases an earlier run could not judge (bot offline, server never reached them)
         prev = [json.loads(l) for l in open(os.path.join(a.rerun_infra, "results.jsonl"), encoding="utf-8")]
         again = {r["id"] for r in prev if report.is_infra(r) or "never reached" in r["reason"]}
         runnable = [c for c in runnable if c["id"] in again]
+        unsupported = {}
     if a.total:
         # spread over families: every n-th case
         step = max(1, len(runnable) // a.total)
         runnable = runnable[::step][:a.total]
-    if not runnable:
-        sys.exit("no runnable cases")
+    if a.total:
+        keep = {c["id"] for c in runnable}
+        unsupported = {k: v for k, v in unsupported.items() if k in keep}
+    if not runnable and not unsupported:
+        sys.exit("no cases")
     run_dir = os.path.join(REPO, "tmp", "suite", "server-runs", a.run or time.strftime("%Y%m%d-%H%M%S"))
     os.makedirs(run_dir, exist_ok=True)
     by_id = {c["id"]: c for c in runnable}
+    all_by_id = dict(by_id, **{c["id"]: c for c in cases if c["id"] in unsupported})
     batches = plan(runnable, a.servers, a.slots)
     java, template, engine = find_java(a.java), find_template(), engine_binary()
-    meta = {"started": time.strftime("%Y-%m-%d %H:%M:%S"), "cases": len(runnable), "servers": len(batches),
+    meta = {"started": time.strftime("%Y-%m-%d %H:%M:%S"), "cases": len(runnable) + len(unsupported),
+            "unsupported": len(unsupported), "servers": len(batches),
             "slots": a.slots, "engine": engine, "mode": "server/engine",
             "git": subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=REPO, capture_output=True, text=True).stdout.strip()}
     json.dump(meta, open(os.path.join(run_dir, "meta.json"), "w"), indent=1)
-    print("%d Engine-runnable cases on %d server(s), up to %d slots each -> %s" % (len(runnable), len(batches), a.slots, run_dir), flush=True)
+    print("%d cases on %d server(s), up to %d slots each (%d more unsupported, not run) -> %s"
+          % (len(runnable), len(batches), a.slots, len(unsupported), run_dir), flush=True)
 
     procs = []
     for si, b in enumerate(batches):
@@ -173,7 +190,7 @@ def run(a):
         batch_path = os.path.join(sdir, "batch.json")
         json.dump(b, open(batch_path, "w"), indent=0)
         port = free_port()
-        prepare_server(sdir, template, port, os.path.abspath(batch_path))
+        prepare_server(sdir, template, port, os.path.abspath(batch_path), b["seed"])
         log = open(os.path.join(sdir, "server-stdout.log"), "w")
         # the JDK's loopback pipe fails under long temp paths (the session temp dir is one): keep it short
         tmp = os.path.join(REPO, "tmp", "jt")
@@ -227,7 +244,7 @@ def run(a):
                 p["server"].wait(60)
             except Exception:
                 p["server"].kill()
-    collect(run_dir, by_id)
+    collect(run_dir, all_by_id, unsupported)
     meta["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")
     json.dump(meta, open(os.path.join(run_dir, "meta.json"), "w"), indent=1)
     print("report: %s" % report.write(run_dir), flush=True)
@@ -238,10 +255,20 @@ def _count(p):
     return sum(1 for _ in open(f, encoding="utf-8")) if os.path.isfile(f) else 0
 
 
-def collect(run_dir, by_id):
-    """Every server's suite-results.jsonl, in run.py's results.jsonl format; cases with no result count as infra."""
+def collect(run_dir, by_id, unsupported=None):
+    """Every server's suite-results.jsonl, in run.py's results.jsonl format; unsupported cases fail with their reason,
+    cases with no result count as infra."""
     seen = set()
+    unsupported = unsupported or {}
     with open(os.path.join(run_dir, "results.jsonl"), "w", encoding="utf-8") as out:
+        for cid, why in sorted(unsupported.items()):
+            c = by_id[cid]
+            seen.add(cid)
+            out.write(json.dumps({"id": cid, "pass": False, "script_pass": False, "checks": "none", "elapsed_ms": -1,
+                                  "blocks_moved": -1, "stuck_count": -1, "interrupts_handled": -1, "deaths": 0,
+                                  "reason": why, "problems": [], "family": c["family"], "area": c["area"],
+                                  "params": c["params"], "seed": c["seed"], "attempt": 1, "game_dir": "",
+                                  "case_file": c["_path"], "est_s": c["est_s"], "limit_s": c["limit_s"]}) + "\n")
         for f in sorted(glob.glob(os.path.join(run_dir, "servers", "*", "suite-results.jsonl"))):
             for line in open(f, encoding="utf-8"):
                 r = json.loads(line)
@@ -249,7 +276,7 @@ def collect(run_dir, by_id):
                 if not c or r["id"] in seen:
                     continue
                 seen.add(r["id"])
-                r.update({"blocks_moved": -1, "stuck_count": -1, "interrupts_handled": -1, "problems": [],
+                r.update({"blocks_moved": r.get("blocks_moved", -1), "stuck_count": -1, "interrupts_handled": -1, "problems": [],
                           "family": c["family"], "area": c["area"], "params": c["params"], "seed": c["seed"],
                           "attempt": 1, "game_dir": os.path.dirname(f), "case_file": c["_path"], "est_s": c["est_s"],
                           "limit_s": c["limit_s"]})

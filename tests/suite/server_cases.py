@@ -3,58 +3,60 @@
     python tests/suite/server_cases.py                 # classify tmp/suite/cases, write tmp/suite/server-classes.json
     python tests/suite/server_cases.py --show <id>     # one case shifted to slot 3, as the server bridge gets it
 
-A case runs on a dedicated server (fleet-server's SuiteServerBridge) in one slot of a shared flat world: its
-coordinates move by the slot's offset, "@p" becomes the slot's bot, world-wide commands are dropped (the server sets
-them once) and entity kills stay inside the slot. Its script becomes a Fleet CLEAR_AREA job pinned to that bot.
+A case runs on a dedicated server (fleet-server's SlotSuiteBridge) in one slot of a shared world: its coordinates move
+by the slot's offset (setup commands, the script's pos(...) and the checks), "@p" becomes the slot's bot, world-wide
+commands are dropped (the server sets them once per world) and entity kills stay inside the slot. The bridge turns
+the shifted script into Engine suite steps with SuiteServerBridge.translateScript and sends them to the slot's bot.
 
-A case is runnable on the Engine when it needs a flat world, no schematic, and its script only selects one box and
-clears it. Everything else gets a reason (the first script function the Engine lacks, terrain seed, schematic).
+Flat cases share one flat world (slots SLOT blocks apart). Terrain cases (a world seed) share a world per seed, with
+slots TERRAIN_SLOT apart so every case gets untouched terrain of its seed. A case whose script uses a function the
+translator does not turn into steps is not run: it fails as "unsupported", so nothing is ever run with part of its
+script left out.
 """
 import argparse, collections, glob, json, os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 
-ENGINE_FUNCTIONS = {"timeout", "disable", "select", "clear_area", "print"}
+# script functions SuiteServerBridge.translateScript turns into Engine steps (or that need no step)
+SUPPORTED = {"timeout", "disable", "enable", "let", "print", "select", "add_box", "protect", "stairs", "clear_area",
+             "clear_trees", "fill_water", "mine", "pillar_to", "goto", "pickup", "wait"}
 # the flat case area is x/z 84..196 (113 wide); slots sit on a grid of SLOT blocks, chunk aligned
 SLOT = 128
+# terrain cases look for ground within ~40 blocks of the origin and walk up to ~125 blocks: keep slots well apart
+TERRAIN_SLOT = 512
 GLOBAL = ("difficulty ", "tick ", "weather ", "time ", "gamerule ")
-CALL = re.compile(r"\s*(\w+)\(")
-SELECT = re.compile(r"select\(\s*pos\(\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*\)\s*,\s*pos\(\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*\)\s*\)")
+CALL = re.compile(r"\s*(\w+)\b")
+POS = re.compile(r"pos\(\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*\)")
 NUM = re.compile(r"^~?-?\d+(\.\d+)?$")
-SHIFT_HEADS = {"fill", "setblock", "tp", "teleport", "summon", "clone", "forceload", "spawnpoint", "particle"}
+SHIFT_HEADS = {"fill", "setblock", "tp", "teleport", "summon", "clone", "forceload", "spawnpoint", "particle", "item",
+               "place"}
 
 
 def functions(case):
-    return [m.group(1) for line in case["script"] for m in [CALL.match(line)] if m]
+    out = []
+    for line in case["script"]:
+        m = CALL.match(line)
+        if m and m.group(1) not in ("end", "try", "catch", "on", "if", "else"):
+            out.append(m.group(1))
+        # a handler's body: "on food < 14" / "  eat()"
+    return out
 
 
 def classify(case):
-    """None when the Engine can run the case, else why not."""
-    if case.get("world_seed") is not None:
-        return "terrain seed world"
+    """None when the Engine runs the whole case, else why not."""
     if case.get("schematics"):
-        return "schematic"
-    fns = functions(case)
-    missing = [f for f in fns if f not in ENGINE_FUNCTIONS]
+        return "unsupported: schematic"
+    missing = sorted({f for f in functions(case) if f not in SUPPORTED})
     if missing:
-        return "engine lacks %s()" % missing[0]
-    if fns.count("select") != 1 or fns.count("clear_area") != 1:
-        return "not exactly one select + clear_area"
-    if not any(SELECT.search(l) for l in case["script"]):
-        return "select() is not two literal positions"
-    for s in case["setup"]:
-        head = s.split()[0].lstrip("/")
-        if head.startswith("suite:"):
-            return "setup uses %s" % head
-        if head == "execute" or "~" in s:
-            return "setup uses relative/execute commands"
+        return "unsupported: " + ", ".join("%s()" % f for f in missing)
     return None
 
 
-def offset(slot):
+def offset(slot, terrain=False):
     """Slot n's offset: rows of 8 slots along x, then along z (slot 0 is the case's own place)."""
-    return (slot % 8) * SLOT, (slot // 8) * SLOT
+    size = TERRAIN_SLOT if terrain else SLOT
+    return (slot % 8) * size, (slot // 8) * size
 
 
 def shift_command(cmd, dx, dz, bot, area):
@@ -67,6 +69,9 @@ def shift_command(cmd, dx, dz, bot, area):
         return re.sub(r"@e\[([^\]]*)\]", lambda m: "@e[%s,%s]" % (m.group(1), sel), c, count=1)
     c = c.replace("@p", bot)
     t = c.split(" ")
+    if t[0] == "suite:surface":
+        t[1], t[2] = str(int(t[1]) + dx), str(int(t[2]) + dz)
+        return " ".join(t)
     if t[0] not in SHIFT_HEADS:
         return c
     # every run of three numbers is x y z (fill's two corners, tp's target, summon's place); forceload has x z pairs
@@ -90,6 +95,10 @@ def _add(v, d):
     return str(int(v) + d) if re.match(r"^-?\d+$", v) else "%g" % (float(v) + d)
 
 
+def shift_script(line, dx, dz):
+    return POS.sub(lambda m: "pos(%d, %s, %d)" % (int(m.group(1)) + dx, m.group(2), int(m.group(3)) + dz), line)
+
+
 def shift_check(chk, dx, dz):
     c = json.loads(json.dumps(chk))
     if c.get("rel"):
@@ -102,19 +111,24 @@ def shift_check(chk, dx, dz):
     return c
 
 
+def is_night(case):
+    return any(s.strip() == "time set midnight" for s in case["setup"])
+
+
 def server_case(case, slot, bot):
     """The case as the server bridge runs it in a slot."""
-    dx, dz = offset(slot)
-    area = (84 + dx, 84 + dz, 196 + dx, 196 + dz)
-    sel = next(SELECT.search(l) for l in case["script"] if SELECT.search(l))
-    a = [int(v) for v in sel.groups()]
-    box = [min(a[0], a[3]) + dx, min(a[1], a[4]), min(a[2], a[5]) + dz,
-           max(a[0], a[3]) + dx, max(a[1], a[4]), max(a[2], a[5]) + dz]
+    terrain = case.get("world_seed") is not None
+    dx, dz = offset(slot, terrain)
+    if terrain:
+        area = (-160 + dx, -160 + dz, 160 + dx, 160 + dz)
+    else:
+        area = (84 + dx, 84 + dz, 196 + dx, 196 + dz)
     setup = [s for s in (shift_command(c, dx, dz, bot, area) for c in case["setup"]) if s]
     return {"id": case["id"], "family": case["family"], "limit_s": case["limit_s"],
-            "max_deaths": case.get("max_deaths", 0), "bot": bot, "slot": slot, "area": list(area),
-            "night": any(s.strip() == "time set midnight" for s in case["setup"]),
-            "setup": setup, "box": box, "checks": [shift_check(c, dx, dz) for c in case["checks"]]}
+            "max_deaths": case.get("max_deaths", 0), "min_start_y": case.get("min_start_y"), "bot": bot,
+            "slot": slot, "area": list(area), "terrain": terrain, "night": is_night(case), "setup": setup,
+            "script": [shift_script(l, dx, dz) for l in case["script"]],
+            "checks": [shift_check(c, dx, dz) for c in case["checks"]]}
 
 
 def main():
