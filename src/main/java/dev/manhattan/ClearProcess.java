@@ -2266,11 +2266,14 @@ public final class ClearProcess {
      * The lowest such column wins. Null if there is none.
      */
     private BlockPos pillarStand(Level level, BlockPos s, double reach) {
-        int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
+        // straight under the block too (stand 2 below it): an overhang at the top of a sloped wall has only
+        // columns outside the job's boxes beside it, where travel may not place (trench r9: 65 blocks at y 80-81)
+        int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}, {0, 0}};
         BlockPos best = null;
         int bestScore = Integer.MAX_VALUE;
         for (int dy = -2; dy <= 0; dy++) {
             for (int[] d : dirs) {
+                if (d[0] == 0 && d[1] == 0 && dy != -2) continue;
                 BlockPos c = s.offset(d[0], dy, d[1]);
                 if (!level.hasChunkAt(c) || !passable(level, c) || !passable(level, c.above())) continue;
                 int h = 0;
@@ -2282,7 +2285,7 @@ public final class ClearProcess {
                 if (h == 0 || h >= 20 || underFloor(q.above(), s)) continue;
                 if (!dev.buildtools.Api.solid(level, q) || precarious(level, q)) continue;
                 if (!workAt(level, c, reach)) continue;
-                int score = h * 4 + Math.abs(d[0]) + Math.abs(d[1]);
+                int score = h * 4 + Math.abs(d[0]) + Math.abs(d[1]) + (inFootprint(c) ? 0 : 200);   // its pillar needs a write grant
                 if (score < bestScore) { best = c; bestScore = score; }
             }
         }
