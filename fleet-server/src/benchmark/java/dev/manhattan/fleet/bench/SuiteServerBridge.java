@@ -723,14 +723,17 @@ public final class SuiteServerBridge {
     private static Box3 searchBox(JsonObject spec, BlockPos start) {
         // inside the overworld's build height: the Engine waits for a box to be loaded, and cells outside it never are
         int y0 = Math.max(-64, start.getY() - 8), y1 = Math.min(319, start.getY() + 16);
+        // 32 blocks around the start, inside the case's slot: the slot's neighbours have their own ores
+        int x0 = start.getX() - 32, z0 = start.getZ() - 32, x1 = start.getX() + 32, z1 = start.getZ() + 32;
         JsonElement a = spec.get("area");
         if (a != null && a.isJsonArray() && a.getAsJsonArray().size() == 4) {
             JsonArray ar = a.getAsJsonArray();
-            return Box3.normalized(new int[]{ar.get(0).getAsInt(), y0, ar.get(1).getAsInt()},
-                    new int[]{ar.get(2).getAsInt(), y1, ar.get(3).getAsInt()});
+            x0 = Math.max(x0, Math.min(ar.get(0).getAsInt(), ar.get(2).getAsInt()));
+            z0 = Math.max(z0, Math.min(ar.get(1).getAsInt(), ar.get(3).getAsInt()));
+            x1 = Math.min(x1, Math.max(ar.get(0).getAsInt(), ar.get(2).getAsInt()));
+            z1 = Math.min(z1, Math.max(ar.get(1).getAsInt(), ar.get(3).getAsInt()));
         }
-        return Box3.normalized(new int[]{start.getX() - 32, y0, start.getZ() - 32},
-                new int[]{start.getX() + 32, y1, start.getZ() + 32});
+        return Box3.normalized(new int[]{x0, y0, z0}, new int[]{x1, y1, z1});
     }
 
     private static JsonArray boxesToJson(List<Box3> boxes) {

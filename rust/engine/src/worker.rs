@@ -406,6 +406,8 @@ struct ActiveSuiteRun {
     chest_click_cooldown_until: u64,
     last_dump_slot: Option<(i16, u8)>,
     take_start_count: Option<u32>,
+    /// dumpable items when the dump step started: a dump that put nothing away fails, one that filled the chest does not
+    dump_start_count: Option<u32>,
     scaffolds_placed: Vec<(i32, i32, i32)>,
 }
 
@@ -622,6 +624,7 @@ impl WorkerState {
                     chest_click_cooldown_until: 0,
                     last_dump_slot: None,
                     take_start_count: None,
+                    dump_start_count: None,
                     scaffolds_placed: Vec::new(),
                 });
                 println!(
@@ -1590,6 +1593,20 @@ impl WorkerState {
             return Ok(());
         }
 
+        if self.tick_num % 100 == 0 {
+            let (key, skipped) = self
+                .active_lease
+                .as_ref()
+                .map_or((String::new(), 0), |l| (l.chunk_key.clone(), l.skipped.len()));
+            println!(
+                "{}",
+                json!({"event":"lease_work","worker":self.name,"key":key,"target":[target.0,target.1,target.2],
+                    "block":self.world.block_name(target.0,target.1,target.2),
+                    "pos":[self.pose.xyz[0],self.pose.xyz[1],self.pose.xyz[2]],"has_path":self.stepper.has_path(),
+                    "pending_break":self.pending_break.as_ref().map(|p| [p.pos.0,p.pos.1,p.pos.2]),
+                    "skipped":skipped,"unreachable_since":self.lease_unreachable.map(|u| self.tick_num.saturating_sub(u.1))})
+            );
+        }
         match self.drive_break(tx_wire, target).await? {
             DigResult::Breaking | DigResult::Done => {}
             DigResult::Unbreakable => {
@@ -1956,6 +1973,10 @@ impl WorkerState {
                 }
             }
             SuiteStep::Dump { chests, ignore_full } => {
+                let dump_start = {
+                    let n = self.inv.count_dumpable();
+                    *self.active_suite.as_mut().unwrap().dump_start_count.get_or_insert(n)
+                };
                 if !self.inv.has_dumpable_player_items() {
                     self.close_container_if_open(tx_wire).await?;
                     advance = true;
@@ -1963,7 +1984,9 @@ impl WorkerState {
                     let cidx = self.active_suite.as_ref().unwrap().chest_idx;
                     if cidx >= chests.len() {
                         self.close_container_if_open(tx_wire).await?;
-                        if ignore_full {
+                        // like the client: chests that took some of it end the dump with a warning, a dump
+                        // that fit nothing fails
+                        if ignore_full || self.inv.count_dumpable() < dump_start {
                             advance = true;
                         } else {
                             fail_reason = Some("all dump chests are full".into());
@@ -2446,17 +2469,19 @@ impl WorkerState {
                 }
             }
             SuiteStep::MineBlocks { boxes, names } => {
-                let loaded = boxes.iter().all(|b| self.world.is_box_loaded(b));
-                if !loaded {
-                    let b0 = boxes[0];
-                    self.walk_toward(((b0.x + b0.east) / 2, b0.top + 1, (b0.z + b0.south) / 2));
-                } else if let Some(target) = pick_mine_target(
+                // mine what is loaded first: a search box can be wider than the view distance
+                let found = pick_mine_target(
                     &self.world,
                     &boxes,
                     &names,
                     &self.active_suite.as_ref().unwrap().skipped,
                     &self.pose,
-                ) {
+                );
+                let loaded = found.is_some() || boxes.iter().all(|b| self.world.is_box_loaded(b));
+                if !loaded {
+                    let b0 = boxes[0];
+                    self.walk_toward(((b0.x + b0.east) / 2, b0.top + 1, (b0.z + b0.south) / 2));
+                } else if let Some(target) = found {
                     match self.drive_break(tx_wire, target).await? {
                         DigResult::Breaking => {}
                         DigResult::Done => {
@@ -2571,6 +2596,7 @@ impl WorkerState {
                 s.steps.pop_front();
                 s.goto_best = f64::MAX;
                 s.goto_best_tick = 0;
+                s.dump_start_count = None;
                 s.wait_until_tick = 0;
                 s.step_started_tick = self.tick_num;
                 s.pillar_wait_until = 0;

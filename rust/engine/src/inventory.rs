@@ -510,6 +510,15 @@ impl Inventory {
     }
 
     #[allow(dead_code)]
+    /// Items dump() would put away (everything but tools, armour, food, buckets).
+    pub fn count_dumpable(&self) -> u32 {
+        (9usize..=44)
+            .filter_map(|idx| self.slots.get(idx).and_then(|s| s.as_ref()))
+            .filter(|st| is_dumpable_item(st))
+            .map(|st| st.count)
+            .sum()
+    }
+
     pub fn count_item_named(&self, name: &str) -> u32 {
         let target = name.strip_prefix("minecraft:").unwrap_or(name);
         (9..=45)
