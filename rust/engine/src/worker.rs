@@ -2702,17 +2702,9 @@ impl WorkerState {
                 } else {
                     (self.pose.angles[0], 89.0)
                 };
+                // no movement packet here: the server kicks a client that sends two positions in one
+                // tick, and the use-item packet carries the aim; the tick's own packet sends the pose
                 self.pose.angles = [yaw, pitch];
-                tx_wire
-                    .send(
-                        SB_MOVE_PLAYER_POS_ROT,
-                        &encode_move_pos_rot(
-                            &self.pose,
-                            self.stepper.on_ground,
-                            false,
-                        ),
-                    )
-                    .await?;
                 self.block_seq += 1;
                 tx_wire
                     .send(
