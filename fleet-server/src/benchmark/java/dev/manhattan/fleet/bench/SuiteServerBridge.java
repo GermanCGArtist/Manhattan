@@ -721,7 +721,8 @@ public final class SuiteServerBridge {
 
     /** Where an unselected search (mine) looks: the case's slot area when the spec has one, else 32 around the start. */
     private static Box3 searchBox(JsonObject spec, BlockPos start) {
-        int y0 = start.getY() - 8, y1 = start.getY() + 16;
+        // inside the overworld's build height: the Engine waits for a box to be loaded, and cells outside it never are
+        int y0 = Math.max(-64, start.getY() - 8), y1 = Math.min(319, start.getY() + 16);
         JsonElement a = spec.get("area");
         if (a != null && a.isJsonArray() && a.getAsJsonArray().size() == 4) {
             JsonArray ar = a.getAsJsonArray();

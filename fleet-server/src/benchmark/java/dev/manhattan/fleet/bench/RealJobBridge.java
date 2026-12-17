@@ -332,6 +332,11 @@ public final class RealJobBridge implements ModInitializer {
                 min, countState(job, ChunkState.DONE), countState(job, ChunkState.FAILED), job.chunks.size(),
                 left, startSolid - left, dead, job.status);
         LOG.info("[Real] {}", line);
+        StringBuilder where = new StringBuilder();
+        for (var p : server.getPlayerList().getPlayers()) {
+            where.append(String.format(Locale.ROOT, " %s@%.0f,%.0f,%.0f", p.getGameProfile().name(), p.getX(), p.getY(), p.getZ()));
+        }
+        LOG.info("[Real] REAL_BOTS{}", where);
         JsonObject r = new JsonObject();
         r.addProperty("min", min);
         r.addProperty("done", countState(job, ChunkState.DONE));

@@ -580,7 +580,8 @@ impl WorkerState {
                 self.stepper.clear_path();
                 self.stepper.swim_up = false;
                 self.inv.open_container = None;
-                self.entities.clear();
+                // Keep the tracked entities: the case's setup spawned its items and mobs before this
+                // message, and the server announces an entity only once (removals still arrive).
                 self.air_supply = 300;
                 self.dist_accum = 0.0;
                 self.last_pos = Some(self.pose.xyz);
@@ -1484,7 +1485,39 @@ impl WorkerState {
         };
 
         if !loaded {
-            self.walk_toward(center);
+            let reached = self.walk_toward(center);
+            if self.tick_num % 40 == 0 {
+                let (bx, by, bz) = self.pose.block_pos();
+                let mut around = Vec::new();
+                for dy in 0..=2 {
+                    for dz in -1..=1 {
+                        for dx in -1..=1 {
+                            if self.world.is_solid(bx + dx, by + dy, bz + dz) {
+                                around.push(format!(
+                                    "{},{},{}:{}",
+                                    bx + dx,
+                                    by + dy,
+                                    bz + dz,
+                                    self.world.block_name(bx + dx, by + dy, bz + dz).unwrap_or("?")
+                                ));
+                            }
+                        }
+                    }
+                }
+                println!(
+                    "{}",
+                    json!({"event":"lease_travel","worker":self.name,"target":[center.0,center.1,center.2],
+                        "pos":[self.pose.xyz[0].round(),self.pose.xyz[1].round(),self.pose.xyz[2].round()],
+                        "reached":reached,"has_path":self.stepper.has_path(),"pending_break":self.pending_break.is_some(),
+                        "next":self.stepper.waypoints.iter().take(3).map(|w| [w.0,w.1,w.2]).collect::<Vec<_>>(),
+                        "y":self.pose.xyz[1],"ground":self.stepper.on_ground,"water":self.stepper.in_water,
+                        "x":self.pose.xyz[0],"z":self.pose.xyz[2],
+                        "around":around})
+                );
+            }
+            if !reached && !self.stepper.has_path() && self.tick_num >= self.repath_cooldown_until {
+                self.unstick_toward(tx_wire, [center.0, center.1, center.2], true, true).await?;
+            }
             return Ok(());
         }
 
@@ -2240,115 +2273,7 @@ impl WorkerState {
                     let water_wait = self.active_suite.as_ref().map_or(0, |s| s.water_wait_until);
                     let reached = self.walk_toward_exact(goal);
                     if !reached && !self.stepper.has_path() && self.tick_num >= water_wait {
-                        let here = self.pose.block_pos();
-                        let tried_water = self.active_suite.as_ref().is_some_and(|s| s.tried_water);
-                        if target[1] < here.1 - 3 && !tried_water {
-                            if let Some(choice) = self.inv.find_item_named("water_bucket") {
-                                self.select_slot_choice(tx_wire, choice).await?;
-                                // Aim down slightly outward toward the edge if possible so the water falls down the side.
-                                let step_x = (target[0] - here.0).signum();
-                                let step_z = (target[2] - here.2).signum();
-                                let (yaw, pitch) = if step_x != 0 || step_z != 0 {
-                                    look_at(
-                                        self.pose.xyz[0],
-                                        self.pose.xyz[1] + 1.62,
-                                        self.pose.xyz[2],
-                                        self.pose.xyz[0] + f64::from(step_x) * 0.45,
-                                        self.pose.xyz[1],
-                                        self.pose.xyz[2] + f64::from(step_z) * 0.45,
-                                    )
-                                } else {
-                                    (self.pose.angles[0], 89.0)
-                                };
-                                self.pose.angles = [yaw, pitch];
-                                tx_wire
-                                    .send(
-                                        SB_MOVE_PLAYER_POS_ROT,
-                                        &encode_move_pos_rot(
-                                            &self.pose,
-                                            self.stepper.on_ground,
-                                            false,
-                                        ),
-                                    )
-                                    .await?;
-                                self.block_seq += 1;
-                                tx_wire
-                                    .send(
-                                        SB_USE_ITEM,
-                                        &encode_use_item(0, self.block_seq, yaw, pitch),
-                                    )
-                                    .await?;
-                                let flow_ticks = u64::from((here.1 - target[1]).max(1) as u32) * 5 + 8;
-                                if let Some(s) = &mut self.active_suite {
-                                    s.tried_water = true;
-                                    s.water_wait_until = self.tick_num + flow_ticks.min(60);
-                                }
-                                self.path_target = None;
-                            }
-                        } else if allow_pillar
-                            && target[1] > here.1 + 1
-                            && self.inv.has_placeable_block(None)
-                        {
-                            let cell = self.pillar_target_cell(here.0, here.2);
-                            let _ = self.try_place_block(tx_wire, cell, None).await?;
-                        } else if allow_bridge && self.inv.has_placeable_block(None) {
-                            let step_x = (target[0] - here.0).signum();
-                            let step_z = (target[2] - here.2).signum();
-                            let candidates = if step_x != 0 && step_z != 0 {
-                                vec![
-                                    (here.0 + step_x, here.1 - 1, here.2),
-                                    (here.0, here.1 - 1, here.2 + step_z),
-                                ]
-                            } else {
-                                vec![(here.0 + step_x, here.1 - 1, here.2 + step_z)]
-                            };
-                            let mut placed = false;
-                            for c in candidates {
-                                if !self.world.is_solid(c.0, c.1, c.2) {
-                                    self.set_sneak(tx_wire, true).await?;
-                                    if matches!(
-                                        self.try_place_block(tx_wire, c, None).await?,
-                                        PlaceOutcome::Placed
-                                    ) {
-                                        placed = true;
-                                        break;
-                                    }
-                                }
-                            }
-                            if !placed {
-                                let head = (here.0 + step_x, here.1 + 1, here.2 + step_z);
-                                let feet = (here.0 + step_x, here.1, here.2 + step_z);
-                                let to_break = if self.world.is_solid(head.0, head.1, head.2)
-                                    && !self.world.touches_fluid(head.0, head.1, head.2)
-                                {
-                                    Some(head)
-                                } else if self.world.is_solid(feet.0, feet.1, feet.2)
-                                    && !self.world.touches_fluid(feet.0, feet.1, feet.2)
-                                {
-                                    Some(feet)
-                                } else {
-                                    None
-                                };
-                                if let Some(bpos) = to_break {
-                                    let _ = self.drive_break(tx_wire, bpos).await?;
-                                }
-                            }
-                        } else {
-                            let ahead_x = (target[0] - here.0).signum();
-                            let ahead_z = (target[2] - here.2).signum();
-                            let head = (here.0 + ahead_x, here.1 + 1, here.2 + ahead_z);
-                            let feet = (here.0 + ahead_x, here.1, here.2 + ahead_z);
-                            let to_break = if self.world.is_solid(head.0, head.1, head.2) {
-                                Some(head)
-                            } else if self.world.is_solid(feet.0, feet.1, feet.2) {
-                                Some(feet)
-                            } else {
-                                None
-                            };
-                            if let Some(block_pos) = to_break {
-                                let _ = self.drive_break(tx_wire, block_pos).await?;
-                            }
-                        }
+                        self.unstick_toward(tx_wire, target, allow_pillar, allow_bridge).await?;
                     } else {
                         self.set_sneak(tx_wire, false).await?;
                     }
@@ -2698,7 +2623,7 @@ impl WorkerState {
                 dx * dx + dy * dy + dz * dz <= 3.7 * 3.7 && (x, z) != (target.0, target.2)
             },
             |x, y, z| ((x - target.0).abs() + (y - target.1).abs() + (z - target.2).abs()) * 10,
-            4000,
+            TRAVEL_NODES,
         );
         if let Some(p) = path {
             let full = p.last().is_some_and(|&(x, y, z)| {
@@ -2722,7 +2647,7 @@ impl WorkerState {
                 dx * dx + dy * dy + dz * dz <= 3.7 * 3.7
             },
             |x, y, z| ((x - target.0).abs() + (y - target.1).abs() + (z - target.2).abs()) * 10,
-            4000,
+            TRAVEL_NODES,
         ) {
             let full = p.last().is_some_and(|&(x, y, z)| {
                 let dx = f64::from(x) + 0.5 - tx;
@@ -2744,6 +2669,134 @@ impl WorkerState {
 
     fn pillar_target_cell(&self, x: i32, z: i32) -> (i32, i32, i32) {
         pillar_target_cell(&self.world, self.pose.block_pos().1, x, z)
+    }
+
+    /// No path leads to `target`: get closer another way. Pours water to drop down a cliff (once per suite
+    /// run), mines the block underfoot to go down, pillars up, bridges over a gap, or mines through the block
+    /// ahead.
+    async fn unstick_toward(
+        &mut self,
+        tx_wire: &mut WireWriter,
+        target: [i32; 3],
+        allow_pillar: bool,
+        allow_bridge: bool,
+    ) -> Result<()> {
+        let here = self.pose.block_pos();
+        let tried_water = self.active_suite.as_ref().is_some_and(|s| s.tried_water);
+        let bucket = self.inv.find_item_named("water_bucket");
+        if self.active_suite.is_some() && target[1] < here.1 - 3 && !tried_water && bucket.is_some() {
+            if let Some(choice) = bucket {
+                self.select_slot_choice(tx_wire, choice).await?;
+                // Aim down slightly outward toward the edge if possible so the water falls down the side.
+                let step_x = (target[0] - here.0).signum();
+                let step_z = (target[2] - here.2).signum();
+                let (yaw, pitch) = if step_x != 0 || step_z != 0 {
+                    look_at(
+                        self.pose.xyz[0],
+                        self.pose.xyz[1] + 1.62,
+                        self.pose.xyz[2],
+                        self.pose.xyz[0] + f64::from(step_x) * 0.45,
+                        self.pose.xyz[1],
+                        self.pose.xyz[2] + f64::from(step_z) * 0.45,
+                    )
+                } else {
+                    (self.pose.angles[0], 89.0)
+                };
+                self.pose.angles = [yaw, pitch];
+                tx_wire
+                    .send(
+                        SB_MOVE_PLAYER_POS_ROT,
+                        &encode_move_pos_rot(
+                            &self.pose,
+                            self.stepper.on_ground,
+                            false,
+                        ),
+                    )
+                    .await?;
+                self.block_seq += 1;
+                tx_wire
+                    .send(
+                        SB_USE_ITEM,
+                        &encode_use_item(0, self.block_seq, yaw, pitch),
+                    )
+                    .await?;
+                let flow_ticks = u64::from((here.1 - target[1]).max(1) as u32) * 5 + 8;
+                if let Some(s) = &mut self.active_suite {
+                    s.tried_water = true;
+                    s.water_wait_until = self.tick_num + flow_ticks.min(60);
+                }
+                self.path_target = None;
+            }
+        } else if target[1] < here.1 && dig_down_safe(&self.world, here) {
+            // No walkable way down (a pillar, a pit's rim): mine the block under the feet and
+            // ride it down, like the client's descend move.
+            self.stepper.clear_path();
+            let _ = self.drive_break(tx_wire, (here.0, here.1 - 1, here.2)).await?;
+        } else if allow_pillar
+            && target[1] > here.1 + 1
+            && self.inv.has_placeable_block(None)
+        {
+            let cell = self.pillar_target_cell(here.0, here.2);
+            let _ = self.try_place_block(tx_wire, cell, None).await?;
+        } else if allow_bridge && self.inv.has_placeable_block(None) {
+            let step_x = (target[0] - here.0).signum();
+            let step_z = (target[2] - here.2).signum();
+            let candidates = if step_x != 0 && step_z != 0 {
+                vec![
+                    (here.0 + step_x, here.1 - 1, here.2),
+                    (here.0, here.1 - 1, here.2 + step_z),
+                ]
+            } else {
+                vec![(here.0 + step_x, here.1 - 1, here.2 + step_z)]
+            };
+            let mut placed = false;
+            for c in candidates {
+                if !self.world.is_solid(c.0, c.1, c.2) {
+                    self.set_sneak(tx_wire, true).await?;
+                    if matches!(
+                        self.try_place_block(tx_wire, c, None).await?,
+                        PlaceOutcome::Placed
+                    ) {
+                        placed = true;
+                        break;
+                    }
+                }
+            }
+            if !placed {
+                let head = (here.0 + step_x, here.1 + 1, here.2 + step_z);
+                let feet = (here.0 + step_x, here.1, here.2 + step_z);
+                let to_break = if self.world.is_solid(head.0, head.1, head.2)
+                    && !self.world.touches_fluid(head.0, head.1, head.2)
+                {
+                    Some(head)
+                } else if self.world.is_solid(feet.0, feet.1, feet.2)
+                    && !self.world.touches_fluid(feet.0, feet.1, feet.2)
+                {
+                    Some(feet)
+                } else {
+                    None
+                };
+                if let Some(bpos) = to_break {
+                    let _ = self.drive_break(tx_wire, bpos).await?;
+                }
+            }
+        } else {
+            let ahead_x = (target[0] - here.0).signum();
+            let ahead_z = (target[2] - here.2).signum();
+            let head = (here.0 + ahead_x, here.1 + 1, here.2 + ahead_z);
+            let feet = (here.0 + ahead_x, here.1, here.2 + ahead_z);
+            let to_break = if self.world.is_solid(head.0, head.1, head.2) {
+                Some(head)
+            } else if self.world.is_solid(feet.0, feet.1, feet.2) {
+                Some(feet)
+            } else {
+                None
+            };
+            if let Some(block_pos) = to_break {
+                let _ = self.drive_break(tx_wire, block_pos).await?;
+            }
+        }
+        Ok(())
     }
 
     fn walk_toward_exact(&mut self, goal: (i32, i32, i32)) -> bool {
@@ -3359,6 +3412,30 @@ pub async fn run_worker(name: &str, port: u16) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// True when the block under `feet` can be mined to drop one block: it is breakable and dry, and the bot
+/// lands at most three blocks lower on something that is neither lava nor next to it.
+/// A* budget for walking toward a target: enough to find a way across a river or around a hill
+/// a few hundred blocks off (the search takes a few milliseconds).
+const TRAVEL_NODES: usize = 20_000;
+
+fn dig_down_safe(world: &World, feet: (i32, i32, i32)) -> bool {
+    let (x, y, z) = feet;
+    let below = y - 1;
+    if !world.is_solid(x, below, z) || world.is_unbreakable(x, below, z) || world.touches_fluid(x, below, z) {
+        return false;
+    }
+    for d in 2..=4 {
+        let ny = y - d;
+        if world.info(x, ny, z).is_none() || world.is_lava(x, ny, z) {
+            return false;
+        }
+        if world.is_solid(x, ny, z) {
+            return true;
+        }
+    }
+    false
 }
 
 #[cfg(test)]

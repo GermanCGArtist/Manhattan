@@ -180,6 +180,10 @@ def run(a):
     all_by_id = dict(by_id, **{c["id"]: c for c in cases if c["id"] in unsupported})
     batches = plan(runnable, a.servers, a.slots)
     java, template, engine = find_java(a.java), find_template(), engine_binary(a.engine)
+    # run a copy: a running Engine locks its exe, which would stop the next cargo build
+    os.makedirs(run_dir, exist_ok=True)
+    shutil.copy2(engine, os.path.join(run_dir, "manhattan-engine.exe"))
+    engine = os.path.join(run_dir, "manhattan-engine.exe")
     meta = {"started": time.strftime("%Y-%m-%d %H:%M:%S"), "cases": len(runnable) + len(unsupported),
             "unsupported": len(unsupported), "servers": len(batches),
             "slots": a.slots, "engine": engine, "mode": "server/engine",

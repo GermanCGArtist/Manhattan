@@ -60,13 +60,16 @@ def main():
     ap.add_argument("--sim", type=int, default=6)
     ap.add_argument("--server-ram-mb", type=int, default=8192)
     ap.add_argument("--java")
+    ap.add_argument("--engine", help="Engine exe (default: the release build); the run uses a copy")
     a = ap.parse_args()
 
     run_dir = os.path.join(REPO, "tmp", "suite", "real-runs", a.run)
     if os.path.exists(run_dir):
         shutil.rmtree(run_dir)
     os.makedirs(run_dir)
-    java, template, engine = server_run.find_java(a.java), server_run.find_template(), server_run.engine_binary()
+    java, template, engine = server_run.find_java(a.java), server_run.find_template(), server_run.engine_binary(a.engine)
+    shutil.copy2(engine, os.path.join(run_dir, "manhattan-engine.exe"))
+    engine = os.path.join(run_dir, "manhattan-engine.exe")
     shutil.copytree(a.world, os.path.join(run_dir, "world"))
     for pat in ("manhattan-fleet", "manhattan-roads"):
         for root, _, files in os.walk(os.path.join(run_dir, "world")):
