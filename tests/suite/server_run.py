@@ -80,7 +80,11 @@ def free_port():
         return s.getsockname()[1]
 
 
-def engine_binary():
+def engine_binary(path=None):
+    """--engine, else the newest release/debug build (a running suite locks its exe: build into another
+    --target-dir and pass that one)."""
+    if path:
+        return path
     for kind in ("release", "debug"):
         p = os.path.join(REPO, "rust", "target", kind, "manhattan-engine.exe")
         if os.path.isfile(p):
@@ -175,7 +179,7 @@ def run(a):
     by_id = {c["id"]: c for c in runnable}
     all_by_id = dict(by_id, **{c["id"]: c for c in cases if c["id"] in unsupported})
     batches = plan(runnable, a.servers, a.slots)
-    java, template, engine = find_java(a.java), find_template(), engine_binary()
+    java, template, engine = find_java(a.java), find_template(), engine_binary(a.engine)
     meta = {"started": time.strftime("%Y-%m-%d %H:%M:%S"), "cases": len(runnable) + len(unsupported),
             "unsupported": len(unsupported), "servers": len(batches),
             "slots": a.slots, "engine": engine, "mode": "server/engine",
@@ -190,31 +194,53 @@ def run(a):
         os.makedirs(sdir, exist_ok=True)
         batch_path = os.path.join(sdir, "batch.json")
         json.dump(b, open(batch_path, "w"), indent=0)
-        port = free_port()
-        prepare_server(sdir, template, port, os.path.abspath(batch_path), b["seed"])
-        log = open(os.path.join(sdir, "server-stdout.log"), "w")
-        # the JDK's loopback pipe fails under long temp paths (the session temp dir is one): keep it short
-        tmp = os.path.join(REPO, "tmp", "jt")
-        os.makedirs(tmp, exist_ok=True)
+        procs.append({"dir": sdir, "batch": b, "batch_path": os.path.abspath(batch_path), "server": None,
+                      "engine": None, "bots": [s["bot"] for s in b["slots"]],
+                      "n": sum(len(s["cases"]) for s in b["slots"]), "done": False, "t0": 0, "restarts": 0})
+    # the JDK's loopback pipe fails under long temp paths (the session temp dir is one): keep it short
+    tmp = os.path.join(REPO, "tmp", "jt")
+    os.makedirs(tmp, exist_ok=True)
+
+    def start_server(p):
+        b = p["batch"]
+        p["port"] = free_port()
+        prepare_server(p["dir"], template, p["port"], p["batch_path"], b["seed"])
+        log = open(os.path.join(p["dir"], "server-stdout.log"), "w")
         senv = dict(os.environ, TMP=tmp, TEMP=tmp)
         # a flat server with 32 bots uses ~1.4 GB; Windows counts every -Xmx against the commit limit
         ram = a.server_ram_mb or (3072 if b["seed"] is not None else 2048)
-        sp = subprocess.Popen([java, "-Xmx%dM" % ram, "-Djdk.net.unixdomain.tmpdir=" + tmp, "-Djava.io.tmpdir=" + tmp,
-                               "-jar", "server.jar", "nogui"], cwd=sdir, env=senv,
-                              stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT, text=True,
-                              creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0))
-        procs.append({"dir": sdir, "port": port, "server": sp, "engine": None, "bots": [s["bot"] for s in b["slots"]],
-                      "n": sum(len(s["cases"]) for s in b["slots"]), "done": False, "t0": time.time(), "restarts": 0})
-        print("server s%02d: port %d, %d slots, %d cases" % (si, port, len(b["slots"]), procs[-1]["n"]), flush=True)
+        p["server"] = subprocess.Popen([java, "-Xmx%dM" % ram, "-Djdk.net.unixdomain.tmpdir=" + tmp,
+                                        "-Djava.io.tmpdir=" + tmp, "-jar", "server.jar", "nogui"], cwd=p["dir"],
+                                       env=senv, stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT,
+                                       text=True, creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0))
+        p["t0"] = time.time()
+        print("server %s: port %d, %d slots, %d cases%s" % (os.path.basename(p["dir"]), p["port"], len(b["slots"]),
+              p["n"], "" if b["seed"] is None else ", seed %s" % b["seed"]), flush=True)
 
-    limit = max(c["limit_s"] for c in runnable)
+    def stop(p):
+        if p["engine"] and p["engine"].poll() is None:
+            p["engine"].kill()
+        if p["server"] and p["server"].poll() is None:
+            try:
+                p["server"].stdin.write("stop\n")
+                p["server"].stdin.flush()
+                p["server"].wait(60)
+            except Exception:
+                p["server"].kill()
+
+    parallel = a.parallel or len(procs)
+    # terrain servers first: they are few, slow to set up and each needs its own world
+    order = sorted(procs, key=lambda p: p["batch"]["seed"] is None)
     deadline = time.time() + a.timeout_min * 60
     while time.time() < deadline:
-        busy = 0
-        for p in procs:
-            if p["done"]:
-                continue
-            busy += 1
+        running = [p for p in procs if p["server"] is not None and not p["done"]]
+        for p in order:
+            if len(running) >= parallel:
+                break
+            if p["server"] is None and not p["done"]:
+                start_server(p)
+                running.append(p)
+        for p in running:
             log = os.path.join(p["dir"], "logs", "latest.log")
             text = open(log, encoding="utf-8", errors="replace").read() if os.path.isfile(log) else ""
             dead = p["engine"] is not None and p["engine"].poll() is not None and "SUITE_BATCH_DONE" not in text
@@ -231,22 +257,18 @@ def run(a):
                 print("server %s up after %.0f s, Engine started with %d bots" % (os.path.basename(p["dir"]), time.time() - p["t0"], len(p["bots"])), flush=True)
             if "SUITE_BATCH_DONE" in text or p["server"].poll() is not None:
                 p["done"] = True
-                print("server %s finished (%s)" % (os.path.basename(p["dir"]), "batch done" if "SUITE_BATCH_DONE" in text else "server exited"), flush=True)
+                # free its memory at once: the next batch may need it
+                stop(p)
+                print("server %s finished (%s) after %.0f s" % (os.path.basename(p["dir"]), "batch done" if "SUITE_BATCH_DONE" in text else "server exited", time.time() - p["t0"]), flush=True)
         n = sum(_count(p) for p in procs)
-        print("%s  %d/%d cases done, %d server(s) running" % (time.strftime("%H:%M:%S"), n, len(runnable), busy), flush=True)
-        if busy == 0:
+        busy = sum(1 for p in procs if p["server"] is not None and not p["done"])
+        waiting = sum(1 for p in procs if p["server"] is None)
+        print("%s  %d/%d cases done, %d server(s) running, %d waiting" % (time.strftime("%H:%M:%S"), n, len(runnable), busy, waiting), flush=True)
+        if busy == 0 and waiting == 0:
             break
         time.sleep(a.poll_s)
     for p in procs:
-        if p["engine"] and p["engine"].poll() is None:
-            p["engine"].kill()
-        if p["server"].poll() is None:
-            try:
-                p["server"].stdin.write("stop\n")
-                p["server"].stdin.flush()
-                p["server"].wait(60)
-            except Exception:
-                p["server"].kill()
+        stop(p)
     collect(run_dir, all_by_id, unsupported)
     meta["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")
     json.dump(meta, open(os.path.join(run_dir, "meta.json"), "w"), indent=1)
@@ -299,6 +321,7 @@ def main():
     ap.add_argument("--cases", default=os.path.join(REPO, "tmp", "suite", "cases"))
     ap.add_argument("--servers", type=int, default=1)
     ap.add_argument("--slots", type=int, default=32, help="bots (cases at once) per server")
+    ap.add_argument("--parallel", type=int, help="servers running at once (default all); the rest wait their turn")
     ap.add_argument("--server-ram-mb", type=int, help="heap per server (default 2048, 3072 for terrain worlds)")
     ap.add_argument("--total", type=int, help="only this many cases, spread over the families")
     ap.add_argument("--family", help="only these families (comma separated)")
@@ -307,6 +330,7 @@ def main():
     ap.add_argument("--timeout-min", type=int, default=240)
     ap.add_argument("--poll-s", type=int, default=15)
     ap.add_argument("--java")
+    ap.add_argument("--engine", help="Engine exe (default rust/target/release)")
     ap.add_argument("--run")
     ap.add_argument("--report")
     a = ap.parse_args()

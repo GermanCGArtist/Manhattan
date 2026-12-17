@@ -588,7 +588,8 @@ public final class SuiteServerBridge {
                     step.addProperty("kind", "clear_area");
                     step.add("boxes", boxesToJson(curBoxes));
                     step.add("excluded", boxesToJson(excluded));
-                    step.addProperty("seal", line.contains("\"seal\""));
+                    // as the client's clear_area(): seal fluid beside the area whenever there is a block to do it
+                    step.addProperty("seal", true);
                     out.add(step);
                 }
                 continue;
@@ -656,12 +657,14 @@ public final class SuiteServerBridge {
                 continue;
             }
             if (line.startsWith("mine(")) {
-                if (!curBoxes.isEmpty()) {
+                // mine() without a selection searches around the player, as the client's Midtown mine does
+                List<Box3> mineBoxes = curBoxes.isEmpty() ? List.of(searchBox(spec, start)) : curBoxes;
+                if (!mineBoxes.isEmpty()) {
                     List<String> names = extractStrings(line);
                     if (!names.isEmpty()) {
                         JsonObject step = new JsonObject();
                         step.addProperty("kind", "mine_blocks");
-                        step.add("boxes", boxesToJson(curBoxes));
+                        step.add("boxes", boxesToJson(mineBoxes));
                         JsonArray arr = new JsonArray();
                         for (String n : names) arr.add(n);
                         step.add("names", arr);
@@ -714,6 +717,19 @@ public final class SuiteServerBridge {
             }
         }
         return out;
+    }
+
+    /** Where an unselected search (mine) looks: the case's slot area when the spec has one, else 32 around the start. */
+    private static Box3 searchBox(JsonObject spec, BlockPos start) {
+        int y0 = start.getY() - 8, y1 = start.getY() + 16;
+        JsonElement a = spec.get("area");
+        if (a != null && a.isJsonArray() && a.getAsJsonArray().size() == 4) {
+            JsonArray ar = a.getAsJsonArray();
+            return Box3.normalized(new int[]{ar.get(0).getAsInt(), y0, ar.get(1).getAsInt()},
+                    new int[]{ar.get(2).getAsInt(), y1, ar.get(3).getAsInt()});
+        }
+        return Box3.normalized(new int[]{start.getX() - 32, y0, start.getZ() - 32},
+                new int[]{start.getX() + 32, y1, start.getZ() + 32});
     }
 
     private static JsonArray boxesToJson(List<Box3> boxes) {

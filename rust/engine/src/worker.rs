@@ -2420,32 +2420,10 @@ impl WorkerState {
                                 PlaceOutcome::Cooldown | PlaceOutcome::NeedJumpWait => {}
                             }
                         } else if self.tick_num >= self.settle_until_tick {
-                            let wet_target = pick_clear_target(
-                                &self.world,
-                                &boxes,
-                                &excluded,
-                                None,
-                                &self.active_suite.as_ref().unwrap().skipped,
-                                &self.pose,
-                                true,
-                            );
-                            if let Some(target) = wet_target {
-                                match self.drive_break(tx_wire, target).await? {
-                                    DigResult::Breaking | DigResult::Done => {}
-                                    DigResult::Unbreakable => {
-                                        self.active_suite
-                                            .as_mut()
-                                            .unwrap()
-                                            .skipped
-                                            .insert(target);
-                                    }
-                                    DigResult::OutOfReach => {
-                                        self.walk_toward(target);
-                                    }
-                                }
-                            } else {
-                                advance = true;
-                            }
+                            // Every reachable fluid cell beside the area is plugged: the blocks that were wet
+                            // are dry now and the loop above mined them. A block still beside fluid could not
+                            // be sealed (no block to seal with, no support): mining it would let the fluid in.
+                            advance = true;
                         }
                     } else if self.tick_num >= self.settle_until_tick {
                         if let Some(pb) = self.pending_break.take() {

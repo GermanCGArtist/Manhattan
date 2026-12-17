@@ -167,6 +167,9 @@ public final class SlotSuiteBridge implements ModInitializer {
         gr.set(GameRules.SPAWN_MOBS, false, server);
         gr.set(GameRules.ADVANCE_TIME, false, server);
         gr.set(GameRules.ADVANCE_WEATHER, false, server);
+        // The client suite runs on an integrated server, whose owner skips the "moved too quickly" check. Here a
+        // server that falls behind would snap every walking bot back to where its tick started.
+        gr.set(GameRules.PLAYER_MOVEMENT_CHECK, false, server);
         run(server, "difficulty easy");
         run(server, "tick rate 20");
         run(server, "weather clear");
