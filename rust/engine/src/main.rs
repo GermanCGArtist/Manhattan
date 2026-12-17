@@ -175,7 +175,11 @@ async fn main() -> Result<()> {
         workers.spawn(async move {
             tokio::time::sleep(Duration::from_millis(stagger)).await;
             let secs = match mode {
-                Mode::Worker => 360,
+                // Suite batches run a worker for hours; MANHATTAN_ENGINE_WORKER_SECS raises the cap.
+                Mode::Worker => std::env::var("MANHATTAN_ENGINE_WORKER_SECS")
+                    .ok()
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(360),
                 _ => 90,
             };
             let fut = async {

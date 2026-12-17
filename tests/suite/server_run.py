@@ -1,0 +1,290 @@
+"""Runs suite cases on dedicated servers with Manhattan Engine bots instead of one full game per case.
+
+    python tests/suite/server_run.py --servers 1 --slots 4 --total 8          # smoke: 8 cases, 4 at once
+    python tests/suite/server_run.py --servers 8 --slots 32                   # every Engine-runnable case
+    python tests/suite/server_run.py --report tmp/suite/server-runs/<run>     # report again
+
+Each server is a Fabric dedicated server (fabric-api, manhattan-fleet-server, the bench bridge jar with
+SuiteServerBridge) on a flat world split into --slots slots. One Engine process per server runs one worker bot per
+slot. tests/suite/server_cases.py picks the cases the Engine can run and shifts each into its slot; the bridge runs
+them one after another per slot, checks the world and writes suite-results.jsonl. Results go to
+<run>/results.jsonl in the format tests/suite/run.py writes, so report.py works on them.
+
+Needs: fleet-server built (gradlew :fleet-server:assemble), the Engine built (cargo build --release -p
+manhattan-engine), and one Deming-provisioned 26.3 Fabric server under %LOCALAPPDATA%/deming/servers (its
+libraries and server jar are copied, so nothing is downloaded).
+"""
+import argparse, glob, json, os, shutil, socket, subprocess, sys, time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, HERE)
+import server_cases  # noqa: E402
+import report  # noqa: E402
+
+DEMING = os.path.join(os.environ.get("LOCALAPPDATA", ""), "deming")
+LAUNCHER = os.path.join(DEMING, "cache", "loaders", "fabric", "fabric-server-mc.26.3-loader.0.20.1-launcher.1.1.2.jar")
+JAVA_DEFAULT = os.path.join(os.path.dirname(REPO), "..", "tools", "jdk-25.0.5+8", "bin", "java.exe")
+
+PROPERTIES = """online-mode=false
+server-ip=127.0.0.1
+server-port=%(port)d
+level-type=minecraft\\:flat
+level-name=world
+view-distance=4
+simulation-distance=4
+spawn-protection=0
+max-players=500
+enforce-secure-profile=false
+pause-when-empty-seconds=0
+difficulty=easy
+white-list=false
+enforce-whitelist=false
+spawn-monsters=false
+generate-structures=false
+sync-chunk-writes=false
+manhattan-suite-batch=%(batch)s
+"""
+
+
+def find_java(arg):
+    for p in (arg, os.path.join(REPO, "tools", "jdk-25.0.5+8", "bin", "java.exe"),
+              r"F:\workflow\Manhattan\tools\jdk-25.0.5+8\bin\java.exe"):
+        if p and os.path.isfile(p):
+            return p
+    j = shutil.which("java")
+    if not j:
+        sys.exit("no Java 25 found: pass --java")
+    return j
+
+
+def find_template():
+    """A Deming-provisioned 26.3 server whose libraries and server jar we can copy."""
+    best = None
+    for d in glob.glob(os.path.join(DEMING, "servers", "*")):
+        if os.path.isfile(os.path.join(d, "versions", "26.3", "server-26.3.jar")) and os.path.isdir(os.path.join(d, "libraries")):
+            if best is None or os.path.getmtime(d) > os.path.getmtime(best):
+                best = d
+    if not best:
+        sys.exit("no provisioned 26.3 server under %s: run one Deming server job first" % DEMING)
+    return best
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def engine_binary():
+    for kind in ("release", "debug"):
+        p = os.path.join(REPO, "rust", "target", kind, "manhattan-engine.exe")
+        if os.path.isfile(p):
+            return p
+    sys.exit("build the Engine first: cargo build --release --manifest-path rust/Cargo.toml -p manhattan-engine")
+
+
+def prepare_server(sdir, template, port, batch_path):
+    os.makedirs(os.path.join(sdir, "mods"), exist_ok=True)
+    for sub in ("libraries", "versions"):
+        if not os.path.isdir(os.path.join(sdir, sub)):
+            shutil.copytree(os.path.join(template, sub), os.path.join(sdir, sub))
+    if os.path.isdir(os.path.join(template, ".fabric", "server")) and not os.path.isdir(os.path.join(sdir, ".fabric", "server")):
+        shutil.copytree(os.path.join(template, ".fabric", "server"), os.path.join(sdir, ".fabric", "server"))
+    for m in glob.glob(os.path.join(template, "mods", "fabric-api-*.jar")):
+        shutil.copy(m, os.path.join(sdir, "mods"))
+    libs = os.path.join(REPO, "fleet-server", "build", "libs")
+    for name in ("manhattan-fleet-server-*.jar", "manhattan-fleet-benchbridge-*.jar"):
+        jars = [j for j in glob.glob(os.path.join(libs, name)) if not j.endswith("-sources.jar")]
+        if not jars:
+            sys.exit("no %s in %s: build fleet-server first" % (name, libs))
+        shutil.copy(max(jars, key=os.path.getmtime), os.path.join(sdir, "mods"))
+    shutil.copy(LAUNCHER, os.path.join(sdir, "server.jar"))
+    open(os.path.join(sdir, "eula.txt"), "w").write("eula=true\n")
+    open(os.path.join(sdir, "server.properties"), "w").write(
+        PROPERTIES % {"port": port, "batch": batch_path.replace("\\", "/").replace(":", "\\:")})
+
+
+def plan(cases, servers, slots):
+    """Server batches: cases dealt round-robin over servers x slots, day and night cases on separate servers."""
+    day = [c for c in cases if not any(s.strip() == "time set midnight" for s in c["setup"])]
+    night = [c for c in cases if c not in day]
+    groups = [(False, day), (True, night)]
+    n_night = 0 if not night else max(1, round(servers * len(night) / len(cases)))
+    n_day = max(1, servers - n_night) if day else 0
+    batches = []
+    for is_night, group, n in ((False, day, n_day), (True, night, n_night)):
+        if not group:
+            continue
+        n = min(n, len(group))
+        per = [[] for _ in range(n)]
+        for k, c in enumerate(sorted(group, key=lambda c: -c["limit_s"])):
+            per[k % n].append(c)
+        for chunk in per:
+            batches.append((is_night, chunk))
+    out = []
+    for si, (is_night, chunk) in enumerate(batches):
+        k = min(slots, len(chunk))
+        bots = ["S%02dB%02d" % (si, b) for b in range(k)]
+        slot_cases = [[] for _ in range(k)]
+        for j, c in enumerate(chunk):
+            slot_cases[j % k].append(server_cases.server_case(c, j % k, bots[j % k]))
+        out.append({"night": is_night, "slots": [{"bot": bots[b], "cases": slot_cases[b]} for b in range(k)]})
+    return out
+
+
+def run(a):
+    cases = []
+    for p in sorted(glob.glob(os.path.join(a.cases, "*.json"))):
+        c = json.load(open(p, encoding="utf-8"))
+        c["_path"] = os.path.abspath(p)
+        cases.append(c)
+    runnable = [c for c in cases if server_cases.classify(c) is None]
+    if a.family:
+        runnable = [c for c in runnable if c["family"] in a.family.split(",")]
+    if a.only:
+        runnable = [c for c in runnable if a.only in c["id"]]
+    if a.rerun_infra:
+        # the cases an earlier run could not judge (bot offline, server never reached them)
+        prev = [json.loads(l) for l in open(os.path.join(a.rerun_infra, "results.jsonl"), encoding="utf-8")]
+        again = {r["id"] for r in prev if report.is_infra(r) or "never reached" in r["reason"]}
+        runnable = [c for c in runnable if c["id"] in again]
+    if a.total:
+        # spread over families: every n-th case
+        step = max(1, len(runnable) // a.total)
+        runnable = runnable[::step][:a.total]
+    if not runnable:
+        sys.exit("no runnable cases")
+    run_dir = os.path.join(REPO, "tmp", "suite", "server-runs", a.run or time.strftime("%Y%m%d-%H%M%S"))
+    os.makedirs(run_dir, exist_ok=True)
+    by_id = {c["id"]: c for c in runnable}
+    batches = plan(runnable, a.servers, a.slots)
+    java, template, engine = find_java(a.java), find_template(), engine_binary()
+    meta = {"started": time.strftime("%Y-%m-%d %H:%M:%S"), "cases": len(runnable), "servers": len(batches),
+            "slots": a.slots, "engine": engine, "mode": "server/engine",
+            "git": subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=REPO, capture_output=True, text=True).stdout.strip()}
+    json.dump(meta, open(os.path.join(run_dir, "meta.json"), "w"), indent=1)
+    print("%d Engine-runnable cases on %d server(s), up to %d slots each -> %s" % (len(runnable), len(batches), a.slots, run_dir), flush=True)
+
+    procs = []
+    for si, b in enumerate(batches):
+        sdir = os.path.join(run_dir, "servers", "s%02d" % si)
+        os.makedirs(sdir, exist_ok=True)
+        batch_path = os.path.join(sdir, "batch.json")
+        json.dump(b, open(batch_path, "w"), indent=0)
+        port = free_port()
+        prepare_server(sdir, template, port, os.path.abspath(batch_path))
+        log = open(os.path.join(sdir, "server-stdout.log"), "w")
+        # the JDK's loopback pipe fails under long temp paths (the session temp dir is one): keep it short
+        tmp = os.path.join(REPO, "tmp", "jt")
+        os.makedirs(tmp, exist_ok=True)
+        senv = dict(os.environ, TMP=tmp, TEMP=tmp)
+        sp = subprocess.Popen([java, "-Xmx%dM" % a.server_ram_mb, "-Djdk.net.unixdomain.tmpdir=" + tmp, "-Djava.io.tmpdir=" + tmp,
+                               "-jar", "server.jar", "nogui"], cwd=sdir, env=senv,
+                              stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT, text=True,
+                              creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0))
+        procs.append({"dir": sdir, "port": port, "server": sp, "engine": None, "bots": [s["bot"] for s in b["slots"]],
+                      "n": sum(len(s["cases"]) for s in b["slots"]), "done": False, "t0": time.time(), "restarts": 0})
+        print("server s%02d: port %d, %d slots, %d cases" % (si, port, len(b["slots"]), procs[-1]["n"]), flush=True)
+
+    limit = max(c["limit_s"] for c in runnable)
+    deadline = time.time() + a.timeout_min * 60
+    while time.time() < deadline:
+        busy = 0
+        for p in procs:
+            if p["done"]:
+                continue
+            busy += 1
+            log = os.path.join(p["dir"], "logs", "latest.log")
+            text = open(log, encoding="utf-8", errors="replace").read() if os.path.isfile(log) else ""
+            dead = p["engine"] is not None and p["engine"].poll() is not None and "SUITE_BATCH_DONE" not in text
+            if dead and p["restarts"] < 5:
+                # the Engine exited (or was killed) with cases left: start it again, the bridge waits for its bots
+                p["restarts"] += 1
+                print("server %s: Engine exited (code %s), restart %d" % (os.path.basename(p["dir"]), p["engine"].returncode, p["restarts"]), flush=True)
+                p["engine"] = None
+            if p["engine"] is None and "Done (" in text:
+                env = dict(os.environ, MANHATTAN_ENGINE_WORKER_SECS=str(a.timeout_min * 60 + 600))
+                elog = open(os.path.join(p["dir"], "engine.log"), "a")
+                p["engine"] = subprocess.Popen([engine, "worker", str(p["port"])] + p["bots"], cwd=p["dir"], env=env,
+                                               stdout=elog, stderr=subprocess.STDOUT)
+                print("server %s up after %.0f s, Engine started with %d bots" % (os.path.basename(p["dir"]), time.time() - p["t0"], len(p["bots"])), flush=True)
+            if "SUITE_BATCH_DONE" in text or p["server"].poll() is not None:
+                p["done"] = True
+                print("server %s finished (%s)" % (os.path.basename(p["dir"]), "batch done" if "SUITE_BATCH_DONE" in text else "server exited"), flush=True)
+        n = sum(_count(p) for p in procs)
+        print("%s  %d/%d cases done, %d server(s) running" % (time.strftime("%H:%M:%S"), n, len(runnable), busy), flush=True)
+        if busy == 0:
+            break
+        time.sleep(a.poll_s)
+    for p in procs:
+        if p["engine"] and p["engine"].poll() is None:
+            p["engine"].kill()
+        if p["server"].poll() is None:
+            try:
+                p["server"].stdin.write("stop\n")
+                p["server"].stdin.flush()
+                p["server"].wait(60)
+            except Exception:
+                p["server"].kill()
+    collect(run_dir, by_id)
+    meta["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    json.dump(meta, open(os.path.join(run_dir, "meta.json"), "w"), indent=1)
+    print("report: %s" % report.write(run_dir), flush=True)
+
+
+def _count(p):
+    f = os.path.join(p["dir"], "suite-results.jsonl")
+    return sum(1 for _ in open(f, encoding="utf-8")) if os.path.isfile(f) else 0
+
+
+def collect(run_dir, by_id):
+    """Every server's suite-results.jsonl, in run.py's results.jsonl format; cases with no result count as infra."""
+    seen = set()
+    with open(os.path.join(run_dir, "results.jsonl"), "w", encoding="utf-8") as out:
+        for f in sorted(glob.glob(os.path.join(run_dir, "servers", "*", "suite-results.jsonl"))):
+            for line in open(f, encoding="utf-8"):
+                r = json.loads(line)
+                c = by_id.get(r["id"])
+                if not c or r["id"] in seen:
+                    continue
+                seen.add(r["id"])
+                r.update({"blocks_moved": -1, "stuck_count": -1, "interrupts_handled": -1, "problems": [],
+                          "family": c["family"], "area": c["area"], "params": c["params"], "seed": c["seed"],
+                          "attempt": 1, "game_dir": os.path.dirname(f), "case_file": c["_path"], "est_s": c["est_s"],
+                          "limit_s": c["limit_s"]})
+                out.write(json.dumps(r) + "\n")
+        for cid, c in by_id.items():
+            if cid not in seen:
+                out.write(json.dumps({"id": cid, "pass": False, "script_pass": False, "checks": "none", "elapsed_ms": -1,
+                                      "blocks_moved": -1, "stuck_count": -1, "interrupts_handled": -1, "deaths": -1,
+                                      "reason": "no SUITE_RESULT (server never reached the case)", "problems": [],
+                                      "family": c["family"], "area": c["area"], "params": c["params"], "seed": c["seed"],
+                                      "attempt": 1, "game_dir": "", "case_file": c["_path"], "est_s": c["est_s"],
+                                      "limit_s": c["limit_s"]}) + "\n")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--cases", default=os.path.join(REPO, "tmp", "suite", "cases"))
+    ap.add_argument("--servers", type=int, default=1)
+    ap.add_argument("--slots", type=int, default=32, help="bots (cases at once) per server")
+    ap.add_argument("--server-ram-mb", type=int, default=4096)
+    ap.add_argument("--total", type=int, help="only this many cases, spread over the families")
+    ap.add_argument("--family", help="only these families (comma separated)")
+    ap.add_argument("--only", help="only cases whose id contains this")
+    ap.add_argument("--rerun-infra", metavar="RUN_DIR", help="only the cases that run could not judge")
+    ap.add_argument("--timeout-min", type=int, default=240)
+    ap.add_argument("--poll-s", type=int, default=15)
+    ap.add_argument("--java")
+    ap.add_argument("--run")
+    ap.add_argument("--report")
+    a = ap.parse_args()
+    if a.report:
+        print(report.write(a.report))
+        return
+    run(a)
+
+
+if __name__ == "__main__":
+    main()
