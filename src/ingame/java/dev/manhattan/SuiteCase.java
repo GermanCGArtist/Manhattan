@@ -137,9 +137,11 @@ final class SuiteCase {
         if (p == null) throw new IllegalStateException("suite:surface: no player");
         int dry = a.length > 3 ? Integer.parseInt(a[3]) : 0;
         BlockPos best = null;
-        for (int r = 0; r <= 256 && best == null; r += 8) {
-            for (int dx = -r; dx <= r && best == null; dx += 8) {
-                for (int dz = -r; dz <= r && best == null; dz += 8) {
+        // out to 512 (every 16 blocks past 256): on an ocean seed no dry patch lay within 256 and the case
+        // failed in setup
+        for (int r = 0; r <= 512 && best == null; r += r < 256 ? 8 : 16) {
+            for (int dx = -r; dx <= r && best == null; dx += r <= 256 ? 8 : 16) {
+                for (int dz = -r; dz <= r && best == null; dz += r <= 256 ? 8 : 16) {
                     if (Math.max(Math.abs(dx), Math.abs(dz)) != r) continue;
                     int x = x0 + dx, z = z0 + dz;
                     // generate the chunk first: on a chunk that is not there yet the heightmap answers the world's bottom
@@ -152,7 +154,7 @@ final class SuiteCase {
                 }
             }
         }
-        if (best == null) throw new IllegalStateException("suite:surface: no dry ground within 256 blocks of " + x0 + " " + z0);
+        if (best == null) throw new IllegalStateException("suite:surface: no dry ground within 512 blocks of " + x0 + " " + z0);
         p.teleportTo(level, best.getX() + 0.5, best.getY(), best.getZ() + 0.5, java.util.Set.of(), p.getYRot(), p.getXRot(), true);
         if (a.length > 2) {
             int r = Integer.parseInt(a[2]);
