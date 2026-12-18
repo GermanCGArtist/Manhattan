@@ -2552,6 +2552,8 @@ impl WorkerState {
                                 "on_ground":self.stepper.on_ground,"vy":self.stepper.vy,"teleports":self.teleports,
                                 "path_target":self.path_target.map(|t| [t.0,t.1,t.2]),"reached":reached,
                                 "next":self.stepper.waypoints.iter().take(4).map(|w| [w.0,w.1,w.2]).collect::<Vec<_>>(),
+                                "below":self.world.block_name(f.0, f.1 - 1, f.2),"at":self.world.block_name(f.0, f.1, f.2),
+                                "ahead":self.stepper.waypoints.front().map(|w| [self.world.block_name(w.0, w.1 - 1, w.2), self.world.block_name(w.0, w.1, w.2), self.world.block_name(w.0, w.1 + 1, w.2)]),
                                 "around_dy-1..2_rows_z-1..1_cols_x-1..1":around})
                         );
                     }
