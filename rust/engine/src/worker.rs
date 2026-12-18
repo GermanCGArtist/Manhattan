@@ -1825,7 +1825,12 @@ impl WorkerState {
                 if !(self.stepper.has_path() && self.path_target.is_none()) {
                     self.stepper.clear_path();
                     self.path_target = None;
-                    self.unstick_toward(tx_wire, [center.0, center.1, center.2], true, false).await?;
+                    // a pillar only for a lease centre about overhead: 470 blocks off, bots in a village house
+                    // tried to pillar on stairs and trapdoors ('pillar TooFar') for the rest of the run
+                    let near = (f64::from(center.0) + 0.5 - self.pose.xyz[0])
+                        .hypot(f64::from(center.2) + 0.5 - self.pose.xyz[2])
+                        <= 6.0;
+                    self.unstick_toward(tx_wire, [center.0, center.1, center.2], near, false).await?;
                 }
                 if stalled > 400 {
                     // try the planner again from wherever the fallbacks got us
@@ -1873,7 +1878,10 @@ impl WorkerState {
                 );
             }
             if !reached && !self.stepper.has_path() && self.tick_num >= self.repath_cooldown_until {
-                self.unstick_toward(tx_wire, [center.0, center.1, center.2], true, true).await?;
+                let near = (f64::from(center.0) + 0.5 - self.pose.xyz[0])
+                    .hypot(f64::from(center.2) + 0.5 - self.pose.xyz[2])
+                    <= 6.0;
+                self.unstick_toward(tx_wire, [center.0, center.1, center.2], near, true).await?;
             }
             return Ok(());
         }
@@ -3519,6 +3527,9 @@ impl WorkerState {
         } else if allow_pillar
             && target[1] > here.1 + 1
             && self.inv.has_placeable_block(None)
+            // a pillar starts from the cell at the feet: one far below (swimming over deep water, standing on
+            // stairs or trapdoors) is out of reach and the place failed forever ('pillar TooFar')
+            && self.pillar_target_cell(here.0, here.2).1 >= here.1 - 1
         {
             let over_head = (here.0, here.1 + 2, here.2);
             if self.world.is_solid(over_head.0, over_head.1, over_head.2) {
