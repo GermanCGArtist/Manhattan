@@ -125,7 +125,9 @@ def plan(cases, servers, slots):
         groups.setdefault((c.get("world_seed"), server_cases.is_night(c)), []).append(c)
     flat = {k: v for k, v in groups.items() if k[0] is None}
     terrain = {k: v for k, v in groups.items() if k[0] is not None}
-    n_flat_total = max(len(flat), servers - len(terrain))
+    # terrain servers start first; the flat ones follow and get the whole --servers between them (with as many
+    # terrain seeds as servers the flat cases went to 3 servers and 64 of the 256 bots ran for most of the run)
+    n_flat_total = max(len(flat), servers)
     n_flat = sum(len(v) for v in flat.values())
     batches = []
     for key, group in sorted(groups.items(), key=lambda kv: str(kv[0])):
