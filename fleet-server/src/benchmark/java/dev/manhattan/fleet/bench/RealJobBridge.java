@@ -129,6 +129,12 @@ public final class RealJobBridge implements ModInitializer {
     private void setUpWorld(MinecraftServer server) {
         GameRules gr = server.getGameRules();
         gr.set(GameRules.KEEP_INVENTORY, true, server);
+        // every dug block drops an item entity the server checks against each player on every move
+        // (ChunkMap.move loops over all tracked entities): with 64 bots and ~5000 drops lying around that
+        // loop took the main thread. Off, the trench measures digging, not item tracking.
+        boolean drops = Boolean.parseBoolean(readProperty("manhattan-real-drops", "true").trim());
+        gr.set(GameRules.BLOCK_DROPS, drops, server);
+        LOG.info("[Real] block drops {}", drops ? "on" : "off");
         // the job's boxes, for counting the solid blocks left
         JsonObject areas = project.getAsJsonObject("places").getAsJsonObject("areas");
         for (JsonElement te : project.getAsJsonArray("tasks")) {

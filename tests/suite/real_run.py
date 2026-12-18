@@ -40,6 +40,7 @@ manhattan-real-bots=%(bots)d
 manhattan-real-start=%(start)s
 manhattan-real-timeout=%(timeout)d
 manhattan-real-retries=%(retries)d
+manhattan-real-drops=%(drops)s
 """
 
 
@@ -56,6 +57,8 @@ def main():
     ap.add_argument("--project", default=r"F:\workflow\realjob\autobahn_trench_a_97_dig.mproj")
     ap.add_argument("--start", default="3460.5 69 1055.5")
     ap.add_argument("--retries", type=int, default=3)
+    ap.add_argument("--no-drops", action="store_true",
+                    help="dug blocks drop nothing (gamerule): thousands of item entities slow the server with many bots")
     ap.add_argument("--view", type=int, default=8)
     ap.add_argument("--sim", type=int, default=6)
     ap.add_argument("--server-ram-mb", type=int, default=8192)
@@ -81,7 +84,7 @@ def main():
     server_run.prepare_server(run_dir, template, port, os.path.join(run_dir, "none.json"))
     open(os.path.join(run_dir, "server.properties"), "w").write(PROPERTIES % {
         "port": port, "view": a.view, "sim": a.sim, "project": esc(os.path.abspath(a.project)), "bots": a.bots,
-        "start": a.start, "timeout": a.minutes * 60, "retries": a.retries})
+        "start": a.start, "timeout": a.minutes * 60, "retries": a.retries, "drops": "false" if a.no_drops else "true"})
     tmp = os.path.join(REPO, "tmp", "jt")
     os.makedirs(tmp, exist_ok=True)
     senv = dict(os.environ, TMP=tmp, TEMP=tmp)
