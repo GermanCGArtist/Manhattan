@@ -379,6 +379,8 @@ struct ActiveSuiteRun {
     steps: VecDeque<SuiteStep>,
     monitors: SuiteMonitors,
     skipped: HashSet<(i32, i32, i32)>,
+    /// skipped blocks get one more try once nothing else is left (the bot stands elsewhere by then)
+    skip_retried: bool,
     plugged_fluids: HashSet<(i32, i32, i32)>,
     wait_until_tick: u64,
     step_started_tick: u64,
@@ -629,6 +631,7 @@ impl WorkerState {
                     steps: steps.into_iter().collect(),
                     monitors,
                     skipped: HashSet::new(),
+                    skip_retried: false,
                     plugged_fluids: HashSet::new(),
                     wait_until_tick: 0,
                     step_started_tick: self.tick_num,
@@ -2393,16 +2396,7 @@ impl WorkerState {
                         }
                         tick.saturating_sub(s.goto_best_tick) > 200
                     };
-                    if self.stepper.has_path() && self.path_target.is_none() {
-                        let since = *self.fallback_path_since.get_or_insert(self.tick_num);
-                        if self.tick_num.saturating_sub(since) > 80 {
-                            // a step the bot cannot take (two blocks up): back to the fallbacks
-                            self.stepper.clear_path();
-                            self.fallback_path_since = None;
-                        }
-                    } else {
-                        self.fallback_path_since = None;
-                    }
+                    self.expire_fallback_path();
                     if stalled && self.stepper.has_path() && self.path_target.is_some() {
                         // following a path that leads nowhere (a waterfall, a ledge the server will not
                         // let us onto): drop it and use the fallbacks until we get closer. A path the
@@ -2515,14 +2509,14 @@ impl WorkerState {
                                 }
                                 PlaceOutcome::Cooldown | PlaceOutcome::NeedJumpWait => {}
                             }
-                        } else if self.tick_num >= self.settle_until_tick {
+                        } else if self.tick_num >= self.settle_until_tick && !self.retry_skipped_once() {
                             // Every reachable fluid cell beside the area is plugged: the blocks that were wet
                             // are dry now and the loop above mined them. A block still beside fluid could not
                             // be sealed (no block to seal with, no support): mining it would let the fluid in.
                             self.log_left_in_area(&boxes, &excluded);
                             advance = true;
                         }
-                    } else if self.tick_num >= self.settle_until_tick {
+                    } else if self.tick_num >= self.settle_until_tick && !self.retry_skipped_once() {
                         if let Some(pb) = self.pending_break.take() {
                             self.maybe_abort_break(tx_wire, pb.pos).await?;
                         }
@@ -2644,7 +2638,7 @@ impl WorkerState {
                             }
                         }
                     }
-                } else if self.tick_num >= self.settle_until_tick {
+                } else if self.tick_num >= self.settle_until_tick && !self.retry_skipped_once() {
                     advance = true;
                 }
             }
@@ -2801,6 +2795,7 @@ impl WorkerState {
                 s.last_dump_slot = None;
                 s.take_start_count = None;
                 s.scaffolds_placed.clear();
+                s.skip_retried = false;
                 if s.steps.is_empty() {
                     self.finish_suite(tx_wire, true, "-").await?;
                 }
@@ -2933,6 +2928,56 @@ impl WorkerState {
     /// No path leads to `target`: get closer another way. Pours water to drop down a cliff (once per suite
     /// run), mines the block underfoot to go down, pillars up, bridges over a gap, or mines through the block
     /// ahead.
+    /// Where the bot lands stepping off toward the target: the first cell ahead (straight or diagonal)
+    /// with a floor at most 4 below the feet and room for the body, no fluid.
+    fn drop_landing(&self, here: (i32, i32, i32), target: [i32; 3]) -> Option<(i32, i32, i32)> {
+        let (sx, sz) = ((target[0] - here.0).signum(), (target[2] - here.2).signum());
+        for (ax, az) in [(here.0 + sx, here.2 + sz), (here.0 + sx, here.2), (here.0, here.2 + sz)] {
+            if (ax, az) == (here.0, here.2) {
+                continue;
+            }
+            if self.world.is_solid(ax, here.1, az) || self.world.is_solid(ax, here.1 + 1, az) {
+                continue;
+            }
+            for y in (here.1 - 4..here.1).rev() {
+                if self.world.is_solid(ax, y - 1, az) {
+                    if !self.world.touches_fluid(ax, y, az) && !self.world.is_solid(ax, y + 1, az) {
+                        return Some((ax, y, az));
+                    }
+                    break;
+                }
+            }
+        }
+        None
+    }
+
+    /// Nothing but skipped blocks left: forget the skips once and try them again from where the bot is
+    /// now (a block skipped from the rim above it is often in reach from the pit). True if it did.
+    fn retry_skipped_once(&mut self) -> bool {
+        let Some(s) = self.active_suite.as_mut() else { return false };
+        if s.skip_retried || s.skipped.is_empty() {
+            return false;
+        }
+        s.skip_retried = true;
+        s.skipped.clear();
+        self.chase = None;
+        true
+    }
+
+    /// A path the fallbacks set (path_target None: a step up, into a carved cell) gets 80 ticks; one the
+    /// bot cannot take (a step two blocks up) is dropped so the fallbacks run again.
+    fn expire_fallback_path(&mut self) {
+        if self.stepper.has_path() && self.path_target.is_none() {
+            let since = *self.fallback_path_since.get_or_insert(self.tick_num);
+            if self.tick_num.saturating_sub(since) > 80 {
+                self.stepper.clear_path();
+                self.fallback_path_since = None;
+            }
+        } else {
+            self.fallback_path_since = None;
+        }
+    }
+
     /// The feet's block, but while in a jump the block it jumped from: a pillar's next block and a step
     /// "one up" are measured from there.
     fn grounded_block_pos(&self) -> (i32, i32, i32) {
@@ -3034,7 +3079,16 @@ impl WorkerState {
                 let r = self.try_place_block(tx_wire, cell, None).await?;
                 branch = format!("pillar {r:?}");
             }
-        } else if allow_bridge && gap_ahead && self.inv.has_placeable_block(None) {
+        } else if let Some(land) = (target[1] < here.1 - 1 && gap_ahead && !self.stepper.has_path())
+            .then(|| self.drop_landing(here, target))
+            .flatten()
+        {
+            // a target down in a pit, standing on its rim: step off (at most 4 down) instead of
+            // bridging over the pit toward it
+            self.stepper.set_path(vec![land]);
+            self.path_target = None;
+            branch = format!("drop {land:?}");
+        } else if allow_bridge && gap_ahead && target[1] >= here.1 - 1 && self.inv.has_placeable_block(None) {
             let step_x = (target[0] - here.0).signum();
             let step_z = (target[2] - here.2).signum();
             let candidates = if step_x != 0 && step_z != 0 {
@@ -3223,6 +3277,7 @@ impl WorkerState {
             + (f64::from(target.2) + 0.5 - eye[2]).powi(2))
         .sqrt();
         let stalled = self.stall_ticks(target, dist);
+        self.expire_fallback_path();
         if stalled > 600 {
             self.chase = None;
             self.stepper.clear_path();
