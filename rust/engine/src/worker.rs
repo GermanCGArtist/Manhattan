@@ -475,7 +475,7 @@ struct WorkerState {
     /// Last tick a dig target was being mined.
     last_dig_tick: u64,
     /// The out-of-reach target being chased, the closest we got to it and when: no progress for 5 s brings
-    /// the fallbacks, for 30 s a skip.
+    /// the fallbacks, for 22.5 s a skip.
     chase: Option<((i32, i32, i32), f64, u64)>,
     /// tick a fallback path (path_target None) was first seen in a goto: such a path gets 80 ticks
     fallback_path_since: Option<u64>,
@@ -1760,6 +1760,8 @@ impl WorkerState {
                     "pending_break":self.pending_break.as_ref().map(|p| [p.pos.0,p.pos.1,p.pos.2]),
                     "skipped":skipped,"chase":self.chase.map(|c| self.tick_num.saturating_sub(c.2)),
                     "ground":self.stepper.on_ground,"teleports":self.teleports,
+                    "path_target":self.path_target.map(|t| [t.0,t.1,t.2]),
+                    "next":self.stepper.waypoints.iter().take(3).map(|w| [w.0,w.1,w.2]).collect::<Vec<_>>(),
                     "below":below})
             );
         }
@@ -3342,8 +3344,9 @@ impl WorkerState {
     }
 
     /// Get within reach of a dig target out of reach: walk, and pillar when it is high above.
-    /// No closer for 5 s: goto's fallbacks (dig down, carve steps, pillar, bridge) toward it. No closer for
-    /// 30 s: return true, the caller skips the target.
+    /// No closer for 5 s: to the foot of a target off to the side (until 15 s), else goto's fallbacks (dig
+    /// down, carve steps, pillar, bridge) toward it. No closer for 22.5 s: return true, the caller skips it
+    /// (a clear step retries its skipped blocks once at the end).
     async fn chase_out_of_reach(&mut self, tx_wire: &mut WireWriter, target: (i32, i32, i32)) -> Result<bool> {
         let eye = [self.pose.xyz[0], self.pose.xyz[1] + 1.62, self.pose.xyz[2]];
         let dist = ((f64::from(target.0) + 0.5 - eye[0]).powi(2)
@@ -3352,7 +3355,7 @@ impl WorkerState {
         .sqrt();
         let stalled = self.stall_ticks(target, dist);
         self.expire_fallback_path();
-        if stalled > 600 {
+        if stalled > 450 {
             self.chase = None;
             self.stepper.clear_path();
             return Ok(true);
@@ -3364,7 +3367,7 @@ impl WorkerState {
             }
             let here = self.pose.block_pos();
             let overhead = (target.0 - here.0).abs() <= 2 && (target.2 - here.2).abs() <= 2;
-            if !overhead {
+            if !overhead && stalled <= 300 {
                 // a target on a cliff top: go to its foot first (within 2 sideways), from there the
                 // pillar reaches it. Only the pillar fallback needs that, and only when walking failed.
                 if let Some(foot) = self.foot_of(target) {
