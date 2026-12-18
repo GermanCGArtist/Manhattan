@@ -5,7 +5,7 @@ use crate::inventory::{decode_login_entity_id, Inventory, SlotChoice};
 use crate::movement::{self, is_standable, look_at, Stepper};
 use crate::protocol::{
     encode_attack, encode_container_close, encode_container_quick_move, encode_move_pos, encode_move_pos_rot, encode_move_rot, encode_move_status,
-    encode_player_action, encode_player_input, encode_set_carried_item, encode_swap_to_hotbar,
+    encode_player_action, encode_player_command, encode_player_input, encode_set_carried_item, encode_swap_to_hotbar,
     encode_use_item, encode_use_item_on, Direction, PlayerActionKind, Pose, CB_ADD_ENTITY,
     CB_BLOCK_UPDATE, CB_CHUNK_BATCH_FINISHED, CB_CONTAINER_CLOSE, CB_CONTAINER_SET_CONTENT,
     CB_CONTAINER_SET_SLOT, CB_CUSTOM_PAYLOAD, CB_DISCONNECT, CB_ENTITY_POSITION_SYNC,
@@ -16,7 +16,7 @@ use crate::protocol::{
     CB_UPDATE_MOB_EFFECT, PROTOCOL, SB_ACCEPT_TELEPORTATION, SB_ATTACK, SB_CHUNK_BATCH_RECEIVED,
     SB_CLIENT_COMMAND, SB_CLIENT_TICK_END, SB_CONTAINER_CLICK, SB_CONTAINER_CLOSE,
     SB_CUSTOM_PAYLOAD, SB_KEEP_ALIVE, SB_MOVE_PLAYER_POS, SB_MOVE_PLAYER_POS_ROT, SB_MOVE_PLAYER_ROT, SB_MOVE_PLAYER_STATUS_ONLY, SB_PLAYER_ACTION, SB_PLAYER_INPUT,
-    SB_PLAYER_LOADED, SB_PONG, SB_PUNCH, SB_SET_CARRIED_ITEM, SB_USE_ITEM, SB_USE_ITEM_ON,
+    SB_PLAYER_COMMAND, SB_PLAYER_LOADED, SB_PONG, SB_PUNCH, SB_SET_CARRIED_ITEM, SB_USE_ITEM, SB_USE_ITEM_ON,
 };
 use crate::registry;
 use crate::wire::{
@@ -1191,6 +1191,22 @@ impl WorkerState {
             }
         }
 
+        // sprint along a path of 3 waypoints or more, on the ground, out of water, not sneaking or eating,
+        // food over 6 (vanilla's rule); the flag is changed only on the ground, a jump keeps it
+        if self.stepper.on_ground || self.stepper.in_water {
+            let eating = self.active_suite.as_ref().is_some_and(|s| s.eating_until_tick > 0);
+            let want = self.stepper.waypoints.len() >= 3
+                && !self.stepper.in_water
+                && !self.sneaking
+                && !eating
+                && self.food > 6
+                && self.pending_break.is_none();
+            if want != self.stepper.sprint {
+                self.stepper.sprint = want;
+                let action = if want { 1 } else { 2 };
+                tx_wire.send(SB_PLAYER_COMMAND, &encode_player_command(self.entity_id, action)).await?;
+            }
+        }
         let (on_ground, h_coll) = self.stepper.tick(&mut self.pose, &self.world);
         if on_ground || self.stepper.in_water {
             self.ground_y = self.pose.block_pos().1;

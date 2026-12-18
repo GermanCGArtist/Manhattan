@@ -57,6 +57,7 @@ pub const SB_MOVE_PLAYER_POS_ROT: usize = 31;
 pub const SB_MOVE_PLAYER_ROT: usize = 32;
 pub const SB_MOVE_PLAYER_STATUS_ONLY: usize = 33;
 pub const SB_PLAYER_ACTION: usize = 41;
+pub const SB_PLAYER_COMMAND: usize = 42;
 pub const SB_PLAYER_INPUT: usize = 43;
 pub const SB_PLAYER_LOADED: usize = 44;
 pub const SB_PONG: usize = 45;
@@ -258,6 +259,11 @@ pub fn encode_container_close(container_id: i32) -> Vec<u8> {
 
 pub fn encode_attack(entity_id: i32) -> Vec<u8> {
     var(entity_id as u32 as usize)
+}
+
+/// `ServerboundPlayerCommandPacket`: entity id, action (26.3 `Action`: 1 START_SPRINTING, 2 STOP_SPRINTING), data.
+pub fn encode_player_command(entity_id: i32, action: i32) -> Vec<u8> {
+    [crate::wire::var(entity_id as u32 as usize), crate::wire::var(action as usize), crate::wire::var(0)].concat()
 }
 
 /// Encodes `ServerboundPlayerInputPacket` bitflags verified from MC 26.3 `Input$1`.

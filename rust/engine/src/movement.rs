@@ -10,6 +10,8 @@ use std::collections::{BinaryHeap, HashMap, VecDeque};
 const PLAYER_HALF_W: f64 = 0.3 - 1e-6;
 const PLAYER_H: f64 = 1.78;
 const WALK_SPEED: f64 = 0.21;
+/// Sprinting on the ground: vanilla's 1.3 times walking (0.2806 blocks a tick).
+const SPRINT_SPEED: f64 = 0.27;
 const WATER_SPEED: f64 = 0.11;
 const JUMP_VY: f64 = 0.42;
 
@@ -315,6 +317,8 @@ pub struct Stepper {
     pub last_wp: Option<(i32, i32, i32)>,
     /// Ticks spent on the current waypoint.
     pub wp_ticks: u32,
+    /// Sprinting (the worker told the server so): walks at SPRINT_SPEED.
+    pub sprint: bool,
 }
 
 impl Stepper {
@@ -416,7 +420,13 @@ impl Stepper {
             }
 
             if dist > 1e-4 {
-                let speed = if self.in_water { WATER_SPEED } else { WALK_SPEED };
+                let speed = if self.in_water {
+                    WATER_SPEED
+                } else if self.sprint {
+                    SPRINT_SPEED
+                } else {
+                    WALK_SPEED
+                };
                 let step = dist.min(speed);
                 let nx = pose.xyz[0] + dx / dist * step;
                 let nz = pose.xyz[2] + dz / dist * step;
