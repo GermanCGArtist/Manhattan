@@ -96,6 +96,7 @@ where
     G: Fn(i32, i32, i32) -> bool,
     H: Fn(i32, i32, i32) -> i32,
 {
+    let _t = crate::prof::PATH.time();
     if goal_fn(start.0, start.1, start.2) {
         return Some(Vec::new());
     }

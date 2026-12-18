@@ -895,6 +895,7 @@ impl WorkerState {
     }
 
     async fn handle_server_packet(&mut self, tx_wire: &mut WireWriter, packet: Vec<u8>) -> Result<()> {
+        let _t = crate::prof::PACKET.time();
         let mut b = packet.as_slice();
         match num(&mut b)? {
             CB_CHUNK_BATCH_FINISHED => {
@@ -983,6 +984,7 @@ impl WorkerState {
             }
             CB_LEVEL_CHUNK_WITH_LIGHT => {
                 ensure!(b.len() > 8, "truncated chunk");
+                let _t = crate::prof::CHUNK.time();
                 self.world.apply_chunk_packet(b)?;
                 self.chunk_seen = true;
             }
@@ -1078,6 +1080,7 @@ impl WorkerState {
     }
 
     async fn on_tick(&mut self, tx_wire: &mut WireWriter) -> Result<()> {
+        let _t = crate::prof::TICK.time();
         if !self.loaded || !self.welcome {
             return Ok(());
         }
@@ -3746,6 +3749,7 @@ fn pick_clear_target(
     allow_wet_adjacent: bool,
     stick: Option<(i32, i32, i32)>,
 ) -> Option<(i32, i32, i32)> {
+    let _t = crate::prof::PICK.time();
     let px = pose.xyz[0];
     let py = pose.xyz[1] + 1.62;
     let pz = pose.xyz[2];

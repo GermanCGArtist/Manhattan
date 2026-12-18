@@ -3,6 +3,7 @@
 mod entities;
 mod inventory;
 mod movement;
+mod prof;
 mod protocol;
 mod registry;
 mod wire;
@@ -150,6 +151,14 @@ enum Mode {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    tokio::spawn(async {
+        let mut every = tokio::time::interval(std::time::Duration::from_secs(60));
+        every.tick().await;
+        loop {
+            every.tick().await;
+            prof::report();
+        }
+    });
     let mut args = std::env::args().skip(1);
     let mode = match args.next().as_deref() {
         Some("join-probe") => Mode::JoinProbe,
