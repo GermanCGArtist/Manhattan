@@ -5,7 +5,8 @@ use crate::world::World;
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap, VecDeque};
 
-const PLAYER_HALF_W: f64 = 0.28;
+const PLAYER_HALF_W: f64 = 0.301;
+const FLOOR_HALF_W: f64 = 0.29;
 const PLAYER_H: f64 = 1.78;
 const WALK_SPEED: f64 = 0.21;
 const WATER_SPEED: f64 = 0.11;
@@ -21,7 +22,7 @@ pub fn is_open_for_body(world: &World, x: i32, y: i32, z: i32) -> bool {
 pub fn is_standable(world: &World, x: i32, y: i32, z: i32) -> bool {
     is_open_for_body(world, x, y, z)
         && is_open_for_body(world, x, y + 1, z)
-        && (world.is_solid(x, y - 1, z) || world.is_water(x, y, z) || world.is_water(x, y - 1, z))
+        && (world.is_solid(x, y - 1, z) || world.is_water(x, y, z))
 }
 
 #[allow(dead_code)]
@@ -32,7 +33,7 @@ pub fn is_standable_dry(world: &World, x: i32, y: i32, z: i32) -> bool {
 pub fn aabb_clear(world: &World, x: f64, y: f64, z: f64) -> bool {
     let min_x = (x - PLAYER_HALF_W).floor() as i32;
     let max_x = (x + PLAYER_HALF_W).floor() as i32;
-    let min_y = (y + 0.01).floor() as i32;
+    let min_y = (y + 0.0005).floor() as i32;
     let max_y = (y + PLAYER_H).floor() as i32;
     let min_z = (z - PLAYER_HALF_W).floor() as i32;
     let max_z = (z + PLAYER_HALF_W).floor() as i32;
@@ -87,6 +88,21 @@ pub fn find_path<G, H>(
     goal_fn: G,
     heuristic: H,
     max_nodes: usize,
+) -> Option<Vec<(i32, i32, i32)>>
+where
+    G: Fn(i32, i32, i32) -> bool,
+    H: Fn(i32, i32, i32) -> i32,
+{
+    find_path_with_drop(world, start, goal_fn, heuristic, max_nodes, 3)
+}
+
+pub fn find_path_with_drop<G, H>(
+    world: &World,
+    start: (i32, i32, i32),
+    goal_fn: G,
+    heuristic: H,
+    max_nodes: usize,
+    max_dry_drop: i32,
 ) -> Option<Vec<(i32, i32, i32)>>
 where
     G: Fn(i32, i32, i32) -> bool,
@@ -185,7 +201,7 @@ where
                         }
                         break;
                     }
-                    if drop <= 3 && is_standable(world, nx, ny, nz) {
+                    if drop <= max_dry_drop && is_standable(world, nx, ny, nz) {
                         push_neighbor(
                             cur,
                             (nx, ny, nz),
@@ -197,7 +213,7 @@ where
                         );
                         break;
                     }
-                    if !info.is_passable() {
+                    if !info.is_air() && !info.is_passable() {
                         break;
                     }
                 }
@@ -305,6 +321,7 @@ pub struct Stepper {
     pub vy: f64,
     pub on_ground: bool,
     pub in_water: bool,
+    pub swim_up: bool,
     pub stuck_ticks: u32,
 }
 
@@ -314,6 +331,7 @@ impl Stepper {
         self.vy = 0.0;
         self.on_ground = true;
         self.in_water = false;
+        self.swim_up = false;
         self.stuck_ticks = 0;
     }
 
@@ -353,7 +371,9 @@ impl Stepper {
         }
 
         self.in_water = world.is_water(bx, by, bz)
-            || world.is_water(bx, (pose.xyz[1] + 0.4).floor() as i32, bz);
+            || world.is_water(bx, (pose.xyz[1] + 0.4).floor() as i32, bz)
+            || (!has_floor_support(world, pose.xyz[0], pose.xyz[1], pose.xyz[2])
+                && world.is_water(bx, (pose.xyz[1] - 0.15).floor() as i32, bz));
 
         // Check ground support under the player's horizontal AABB footprint.
         let grounded_now =
@@ -414,14 +434,19 @@ impl Stepper {
                 .front()
                 .map(|w| f64::from(w.1))
                 .unwrap_or_else(|| f64::from(by));
-            let want_up = if has_waypoint {
-                target_y >= pose.xyz[1] - 0.15
-            } else {
-                !world.is_solid(bx, by - 1, bz)
-            };
+            let want_up = self.swim_up
+                || if has_waypoint {
+                    target_y >= pose.xyz[1] - 0.15
+                } else {
+                    world.is_water(bx, (pose.xyz[1] + 1.62).floor() as i32, bz)
+                        || !world.is_solid(bx, by - 1, bz)
+                };
             if want_up {
+                self.on_ground = false;
                 self.vy = if h_coll || target_y > pose.xyz[1] + 0.3 {
                     0.22
+                } else if self.swim_up {
+                    0.16
                 } else {
                     0.06
                 };
@@ -443,14 +468,23 @@ impl Stepper {
         } else if !self.on_ground {
             let next_y = pose.xyz[1] + self.vy;
             if self.vy <= 0.0 {
-                let test_floor = next_y.floor();
-                if has_floor_support(world, pose.xyz[0], test_floor, pose.xyz[2])
-                    && pose.xyz[1] >= test_floor - 0.01
-                {
-                    pose.xyz[1] = test_floor;
-                    self.vy = 0.0;
-                    self.on_ground = true;
-                } else {
+                let y_hi = pose.xyz[1].floor() as i32;
+                let y_lo = next_y.floor() as i32;
+                let mut landed = false;
+                for fy in (y_lo..=y_hi).rev() {
+                    let ff = f64::from(fy);
+                    if ff >= next_y - 1e-6
+                        && ff <= pose.xyz[1] + 1e-6
+                        && has_floor_support(world, pose.xyz[0], ff, pose.xyz[2])
+                    {
+                        pose.xyz[1] = ff;
+                        self.vy = 0.0;
+                        self.on_ground = true;
+                        landed = true;
+                        break;
+                    }
+                }
+                if !landed {
                     pose.xyz[1] = next_y;
                     self.vy = (self.vy - 0.08) * 0.98;
                 }
@@ -492,10 +526,10 @@ impl Stepper {
 }
 
 fn has_floor_support(world: &World, x: f64, feet_y: f64, z: f64) -> bool {
-    let min_x = (x - PLAYER_HALF_W).floor() as i32;
-    let max_x = (x + PLAYER_HALF_W).floor() as i32;
-    let min_z = (z - PLAYER_HALF_W).floor() as i32;
-    let max_z = (z + PLAYER_HALF_W).floor() as i32;
+    let min_x = (x - FLOOR_HALF_W).floor() as i32;
+    let max_x = (x + FLOOR_HALF_W).floor() as i32;
+    let min_z = (z - FLOOR_HALF_W).floor() as i32;
+    let max_z = (z + FLOOR_HALF_W).floor() as i32;
     let support_y = (feet_y - 0.05).floor() as i32;
     for bz in min_z..=max_z {
         for bx in min_x..=max_x {
@@ -594,5 +628,76 @@ mod tests {
         .unwrap();
         assert_eq!(path.last().copied(), Some((3, -60, 0)));
         assert!(!path.contains(&(1, -60, 0)));
+    }
+
+    #[test]
+    fn crosses_two_consecutive_one_high_walls() {
+        let mut world = flat_test_world();
+        // Two 1-high walls separated by a 1-wide trench (nav_walls geometry)
+        for z in -10..=10 {
+            world.set_block(3, -60, z, 9);
+            world.set_block(5, -60, z, 9);
+        }
+        let path = find_path(
+            &world,
+            (0, -60, 0),
+            |x, y, z| (x, y, z) == (10, -60, 0),
+            |x, y, z| ((10 - x).abs() + (-60 - y).abs() + z.abs()) * 10,
+            2000,
+        )
+        .unwrap();
+        assert_eq!(path.last().copied(), Some((10, -60, 0)));
+
+        let mut pose = Pose { xyz: [0.5, -60.0, 0.5], angles: [0.0, 0.0] };
+        let mut stepper = Stepper::default();
+        stepper.set_path(path);
+        for _ in 0..200 {
+            stepper.tick(&mut pose, &world);
+            if !stepper.has_path() {
+                break;
+            }
+        }
+        assert!(!stepper.has_path(), "stuck at {:?}", pose.xyz);
+        assert!((pose.xyz[0] - 10.5).abs() < 0.3, "x={}", pose.xyz[0]);
+        assert!((pose.xyz[1] - -60.0).abs() < 0.05);
+    }
+
+    #[test]
+    fn crosses_three_wide_water_trench_both_ways() {
+        let mut world = flat_test_world();
+        let water = crate::registry::find_block_by_name("water").unwrap().start_id;
+        // 3-wide, 2-deep water trench at x=3..=5, y=-62..=-61 (combo_nav_work geometry)
+        for z in -10..=10 {
+            for x in 3..=5 {
+                world.set_block(x, -61, z, water);
+                world.set_block(x, -62, z, water);
+                world.set_block(x, -63, z, 9);
+            }
+        }
+        let mut pose = Pose { xyz: [0.5, -60.0, 0.5], angles: [0.0, 0.0] };
+        let mut stepper = Stepper::default();
+
+        for target in [(9, -60, 0), (0, -60, 0)] {
+            let start = pose.block_pos();
+            let path = find_path(
+                &world,
+                start,
+                |x, y, z| (x, y, z) == target,
+                |x, y, z| ((target.0 - x).abs() + (target.1 - y).abs() + (target.2 - z).abs()) * 10,
+                4000,
+            )
+            .unwrap();
+            assert_eq!(path.last().copied(), Some(target));
+            stepper.set_path(path);
+            for _ in 0..300 {
+                stepper.tick(&mut pose, &world);
+                if !stepper.has_path() {
+                    break;
+                }
+            }
+            assert!(!stepper.has_path(), "stuck heading to {:?} at {:?}", target, pose.xyz);
+            assert!((pose.xyz[0] - (f64::from(target.0) + 0.5)).abs() < 0.3);
+            assert!((pose.xyz[1] - f64::from(target.1)).abs() < 0.1);
+        }
     }
 }

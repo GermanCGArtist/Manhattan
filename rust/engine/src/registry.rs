@@ -4,6 +4,7 @@ use std::sync::OnceLock;
 
 const BLOCKS_TSV: &str = include_str!("../data/mc26_3_blocks.tsv");
 const ITEMS_TSV: &str = include_str!("../data/mc26_3_items.tsv");
+const ENTITIES_TSV: &str = include_str!("../data/mc26_3_entities.tsv");
 
 const FLAG_AIR: u8 = 1;
 const FLAG_PASSABLE: u8 = 2;
@@ -114,6 +115,22 @@ pub struct ItemInfo {
 
 static BLOCKS: OnceLock<Vec<BlockInfo>> = OnceLock::new();
 static ITEMS: OnceLock<Vec<Option<ItemInfo>>> = OnceLock::new();
+static ENTITIES: OnceLock<Vec<Option<EntityInfo>>> = OnceLock::new();
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntityKind {
+    Item,
+    Hostile,
+    Other,
+}
+
+#[derive(Debug, Clone)]
+pub struct EntityInfo {
+    #[allow(dead_code)]
+    pub id: u32,
+    pub name: &'static str,
+    pub kind: EntityKind,
+}
 
 static FALLBACK_BLOCK: BlockInfo = BlockInfo {
     start_id: u32::MAX,
@@ -200,6 +217,36 @@ pub fn block_info(state: u32) -> &'static BlockInfo {
 #[inline]
 pub fn item_info(id: u32) -> Option<&'static ItemInfo> {
     items().get(id as usize).and_then(|o| o.as_ref())
+}
+
+fn entities() -> &'static [Option<EntityInfo>] {
+    ENTITIES.get_or_init(|| {
+        let mut out: Vec<Option<EntityInfo>> = Vec::with_capacity(200);
+        for line in ENTITIES_TSV.lines() {
+            if line.is_empty() {
+                continue;
+            }
+            let mut cols = line.split('\t');
+            let id: u32 = cols.next().unwrap().parse().unwrap();
+            let name = cols.next().unwrap();
+            let kind = match cols.next().unwrap() {
+                "item" => EntityKind::Item,
+                "hostile" => EntityKind::Hostile,
+                _ => EntityKind::Other,
+            };
+            let idx = id as usize;
+            if out.len() <= idx {
+                out.resize(idx + 1, None);
+            }
+            out[idx] = Some(EntityInfo { id, name, kind });
+        }
+        out
+    })
+}
+
+#[inline]
+pub fn entity_info(id: u32) -> Option<&'static EntityInfo> {
+    entities().get(id as usize).and_then(|o| o.as_ref())
 }
 
 pub fn find_block_by_name(name: &str) -> Option<&'static BlockInfo> {
