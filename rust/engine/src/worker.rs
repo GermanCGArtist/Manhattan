@@ -1752,6 +1752,21 @@ impl WorkerState {
                         &lease.skipped,
                         &self.pose,
                     ),
+                    // during a pillar jump keep the target the pillar is for (see the clear step)
+                    _ if self.tick_num < self.pillar_jump_until + 20
+                        && self.chase.is_some_and(|c| {
+                            let t = c.0;
+                            !lease.skipped.contains(&t)
+                                && self.world.is_solid(t.0, t.1, t.2)
+                                && lease.boxes.iter().any(|b| {
+                                    (b.x..=b.east).contains(&t.0)
+                                        && (b.y..=b.top).contains(&t.1)
+                                        && (b.z..=b.south).contains(&t.2)
+                                })
+                        }) =>
+                    {
+                        self.chase.map(|c| c.0)
+                    }
                     _ => pick_clear_target(
                         &self.world,
                         &lease.boxes,
