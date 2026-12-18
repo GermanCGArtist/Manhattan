@@ -464,6 +464,10 @@ struct WorkerState {
     living_flags: u8,
     /// eats in a row the server did not start (the next goes 30 s later)
     eat_fail: u8,
+    /// lease work eating: until when, the food it started at, and no new eat before `lease_eat_cd`
+    lease_eat_until: u64,
+    lease_eat_start: i32,
+    lease_eat_cd: u64,
     held_slot: i16,
     block_seq: i32,
     tick_num: u64,
@@ -547,6 +551,9 @@ impl WorkerState {
             air_supply: 300,
             living_flags: 0,
             eat_fail: 0,
+            lease_eat_until: 0,
+            lease_eat_start: 0,
+            lease_eat_cd: 0,
             held_slot: 0,
             block_seq: 0,
             tick_num: 0,
@@ -1656,6 +1663,43 @@ impl WorkerState {
         if self.drown_guard(tx_wire).await? {
             return Ok(());
         }
+        // eating: lease work never ate, so health stopped coming back once food fell under 18 and night
+        // mobs wore the bots down (23 deaths in the 64-bot trench, zombies, pillagers, spiders)
+        if self.lease_eat_until > 0 {
+            let not_started = self.tick_num + 30 >= self.lease_eat_until
+                && self.living_flags & 1 == 0
+                && self.food <= self.lease_eat_start;
+            if self.food > self.lease_eat_start || self.tick_num >= self.lease_eat_until || not_started {
+                self.block_seq += 1;
+                tx_wire
+                    .send(
+                        SB_PLAYER_ACTION,
+                        &encode_player_action(PlayerActionKind::ReleaseUseItem, 0, 0, 0, Direction::Down, self.block_seq),
+                    )
+                    .await?;
+                if not_started {
+                    self.eat_fail = self.eat_fail.saturating_add(1);
+                    self.held_slot = -1;
+                } else if self.food > self.lease_eat_start {
+                    self.eat_fail = 0;
+                }
+                self.lease_eat_cd = self.tick_num + if self.eat_fail >= 2 { 600 } else { 4 };
+                if self.eat_fail >= 2 {
+                    self.eat_fail = 0;
+                }
+                self.lease_eat_until = 0;
+            } else {
+                return Ok(());
+            }
+        }
+        let hungry = self.food < 14 || (self.health < 16.0 && self.food < 20);
+        if hungry
+            && self.tick_num >= self.lease_eat_cd
+            && self.entities.nearest_hostile(self.pose.xyz, 8.0).is_none()
+            && self.start_eating(tx_wire).await?
+        {
+            return Ok(());
+        }
         // a zombie or pillager at night killed working bots: hit back what comes close. Archers shoot from
         // afar (7 of 64 trench bots were shot by a pillager patrol): go for those within 14
         let near = self.entities.nearest_hostile(self.pose.xyz, 4.0).filter(|m| m.name != "creeper");
@@ -1908,6 +1952,9 @@ impl WorkerState {
         if let Some(s) = &mut self.active_suite {
             s.eating_start_food = self.food;
             s.eating_until_tick = self.tick_num + 38;
+        } else {
+            self.lease_eat_start = self.food;
+            self.lease_eat_until = self.tick_num + 38;
         }
         println!(
             "{}",

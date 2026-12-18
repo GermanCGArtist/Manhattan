@@ -135,6 +135,10 @@ public final class RealJobBridge implements ModInitializer {
         drops = Boolean.parseBoolean(readProperty("manhattan-real-drops", "true").trim());
         gr.set(GameRules.BLOCK_DROPS, drops, server);
         LOG.info("[Real] block drops {}", drops ? "on" : "off");
+        // a dead bot came back without armour, tools or food (equip() runs once per bot) and died again:
+        // keep the inventory, as a server running a bot fleet would
+        boolean keep = Boolean.parseBoolean(readProperty("manhattan-real-keep-inventory", "true").trim());
+        gr.set(GameRules.KEEP_INVENTORY, keep, server);
         // the job's boxes, for counting the solid blocks left
         JsonObject areas = project.getAsJsonObject("places").getAsJsonObject("areas");
         for (JsonElement te : project.getAsJsonArray("tasks")) {
