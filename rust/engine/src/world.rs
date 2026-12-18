@@ -8,7 +8,6 @@ use crate::wire::{
 };
 use anyhow::{ensure, Result};
 use manhattan_core::work::Box3;
-use std::collections::HashMap;
 
 #[derive(Debug, Clone)]
 pub enum SectionStorage {
@@ -77,7 +76,7 @@ impl ChunkColumn {
 
 #[derive(Default, Debug)]
 pub struct World {
-    pub chunks: HashMap<(i32, i32), ChunkColumn>,
+    pub chunks: crate::fasthash::FxHashMap<(i32, i32), ChunkColumn>,
 }
 
 impl World {

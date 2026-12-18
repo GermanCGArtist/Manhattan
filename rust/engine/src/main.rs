@@ -1,6 +1,7 @@
 //! Private Deming connection probe & autonomous Fleet v5 worker.
 
 mod entities;
+mod fasthash;
 mod inventory;
 mod movement;
 mod prof;

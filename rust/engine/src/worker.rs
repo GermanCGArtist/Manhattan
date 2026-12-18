@@ -3051,7 +3051,7 @@ impl WorkerState {
                 dx * dx + dy * dy + dz * dz <= 3.7 * 3.7 && (x, z) != (target.0, target.2)
             },
             |x, y, z| ((x - target.0).abs() + (y - target.1).abs() + (z - target.2).abs()) * 10,
-            TRAVEL_NODES,
+            path_budget(start, target, TRAVEL_NODES),
         );
         if let Some(p) = path {
             let full = p.last().is_some_and(|&(x, y, z)| {
@@ -3075,7 +3075,7 @@ impl WorkerState {
                 dx * dx + dy * dy + dz * dz <= 3.7 * 3.7
             },
             |x, y, z| ((x - target.0).abs() + (y - target.1).abs() + (z - target.2).abs()) * 10,
-            TRAVEL_NODES,
+            path_budget(start, target, TRAVEL_NODES),
         ) {
             let full = p.last().is_some_and(|&(x, y, z)| {
                 let dx = f64::from(x) + 0.5 - tx;
@@ -3641,7 +3641,7 @@ impl WorkerState {
             start,
             |x, y, z| (x, y, z) == goal,
             |x, y, z| ((x - goal.0).abs() + (y - goal.1).abs() + (z - goal.2).abs()) * 10,
-            35_000,
+            path_budget(start, goal, 35_000),
         ) {
             let reached = p.last().copied() == Some(goal);
             if !p.is_empty() {
@@ -4287,6 +4287,14 @@ pub async fn run_worker(name: &str, port: u16) -> Result<()> {
 /// A* budget for walking toward a target: enough to find a way across a river or around a hill
 /// a few hundred blocks off (the search takes a few milliseconds).
 const TRAVEL_NODES: usize = 20_000;
+
+/// A* node budget for a walk: 400 nodes a block of the way (at least 3000), up to `cap`. Searches toward a
+/// dig target a few blocks off that cannot be reached spent the full 20 000 nodes, 6-12 ms each, and were
+/// most of the Engine's CPU (16-bot trench profile).
+fn path_budget(from: (i32, i32, i32), to: (i32, i32, i32), cap: usize) -> usize {
+    let d = (from.0 - to.0).unsigned_abs() + (from.1 - to.1).unsigned_abs() + (from.2 - to.2).unsigned_abs();
+    (d as usize * 400).clamp(3_000, cap)
+}
 
 fn dig_down_safe(world: &World, feet: (i32, i32, i32)) -> bool {
     let (x, y, z) = feet;

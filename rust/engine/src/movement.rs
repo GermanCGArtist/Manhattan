@@ -3,7 +3,8 @@
 use crate::protocol::Pose;
 use crate::world::World;
 use std::cmp::Ordering;
-use std::collections::{BinaryHeap, HashMap, VecDeque};
+use crate::fasthash::FxHashMap;
+use std::collections::{BinaryHeap, VecDeque};
 
 /// Half the player box width (0.6), less a hair so a box exactly touching a block face does not collide. A
 /// narrower box lets the bot step where the server finds it inside a block and snaps it back.
@@ -102,11 +103,12 @@ where
     }
 
     let mut open = BinaryHeap::new();
-    let mut g_score: HashMap<(i32, i32, i32), i32> = HashMap::new();
-    let mut came_from: HashMap<(i32, i32, i32), (i32, i32, i32)> = HashMap::new();
+    // per cell: the best cost so far and the cell it came from (one map, one hash per node)
+    let mut nodes: FxHashMap<(i32, i32, i32), (i32, (i32, i32, i32))> =
+        FxHashMap::with_capacity_and_hasher(4096, Default::default());
 
     let start_h = heuristic(start.0, start.1, start.2);
-    g_score.insert(start, 0);
+    nodes.insert(start, (0, start));
     open.push(Node { f: start_h, g: 0, pos: start });
 
     let mut best_partial = start;
@@ -114,11 +116,11 @@ where
     let mut expanded = 0usize;
 
     while let Some(Node { g, pos: cur, .. }) = open.pop() {
-        if g > *g_score.get(&cur).unwrap_or(&i32::MAX) {
+        if g > nodes.get(&cur).map_or(i32::MAX, |n| n.0) {
             continue;
         }
         if goal_fn(cur.0, cur.1, cur.2) {
-            return Some(reconstruct(&came_from, cur, start));
+            return Some(reconstruct(&nodes, cur, start));
         }
         expanded += 1;
         if expanded >= max_nodes {
@@ -150,8 +152,7 @@ where
                     (nx, y, nz),
                     g + 10 + step_water_cost,
                     &heuristic,
-                    &mut g_score,
-                    &mut came_from,
+                    &mut nodes,
                     &mut open,
                 );
             }
@@ -163,8 +164,7 @@ where
                     (nx, y + 1, nz),
                     g + 18 + up_water,
                     &heuristic,
-                    &mut g_score,
-                    &mut came_from,
+                    &mut nodes,
                     &mut open,
                 );
             }
@@ -185,8 +185,7 @@ where
                                 (nx, ny, nz),
                                 g + 25 + drop * 2,
                                 &heuristic,
-                                &mut g_score,
-                                &mut came_from,
+                                &mut nodes,
                                 &mut open,
                             );
                         }
@@ -198,8 +197,7 @@ where
                             (nx, ny, nz),
                             g + 12 + drop * 2,
                             &heuristic,
-                            &mut g_score,
-                            &mut came_from,
+                            &mut nodes,
                             &mut open,
                         );
                         break;
@@ -219,8 +217,7 @@ where
                     (x, y + 1, z),
                     g + 20,
                     &heuristic,
-                    &mut g_score,
-                    &mut came_from,
+                    &mut nodes,
                     &mut open,
                 );
             }
@@ -230,8 +227,7 @@ where
                     (x, y - 1, z),
                     g + 22,
                     &heuristic,
-                    &mut g_score,
-                    &mut came_from,
+                    &mut nodes,
                     &mut open,
                 );
             }
@@ -257,8 +253,7 @@ where
                     (nx, y, nz),
                     g + 14 + d_water,
                     &heuristic,
-                    &mut g_score,
-                    &mut came_from,
+                    &mut nodes,
                     &mut open,
                 );
             }
@@ -266,7 +261,7 @@ where
     }
 
     if best_partial != start {
-        Some(reconstruct(&came_from, best_partial, start))
+        Some(reconstruct(&nodes, best_partial, start))
     } else {
         None
     }
@@ -277,28 +272,27 @@ fn push_neighbor<H: Fn(i32, i32, i32) -> i32>(
     next: (i32, i32, i32),
     cand_g: i32,
     heuristic: &H,
-    g_score: &mut HashMap<(i32, i32, i32), i32>,
-    came_from: &mut HashMap<(i32, i32, i32), (i32, i32, i32)>,
+    nodes: &mut FxHashMap<(i32, i32, i32), (i32, (i32, i32, i32))>,
     open: &mut BinaryHeap<Node>,
 ) {
-    if cand_g < *g_score.get(&next).unwrap_or(&i32::MAX) {
-        g_score.insert(next, cand_g);
-        came_from.insert(next, cur);
+    let slot = nodes.entry(next).or_insert((i32::MAX, cur));
+    if cand_g < slot.0 {
+        *slot = (cand_g, cur);
         let f = cand_g + heuristic(next.0, next.1, next.2);
         open.push(Node { f, g: cand_g, pos: next });
     }
 }
 
 fn reconstruct(
-    came_from: &HashMap<(i32, i32, i32), (i32, i32, i32)>,
+    nodes: &FxHashMap<(i32, i32, i32), (i32, (i32, i32, i32))>,
     mut cur: (i32, i32, i32),
     start: (i32, i32, i32),
 ) -> Vec<(i32, i32, i32)> {
     let mut path = Vec::new();
     while cur != start {
         path.push(cur);
-        match came_from.get(&cur) {
-            Some(&prev) => cur = prev,
+        match nodes.get(&cur).map(|n| n.1) {
+            Some(prev) => cur = prev,
             None => break,
         }
     }
@@ -580,6 +574,45 @@ mod tests {
             }
         }
         world
+    }
+
+    /// cargo test --release bench_find_path -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn bench_find_path() {
+        let mut world = World::default();
+        for cx in -2..=10 {
+            for cz in -4..=4 {
+                let mut sections = vec![SectionStorage::Uniform(0); 24];
+                let mut arr = Box::new([0u32; 4096]);
+                for lz in 0..16 {
+                    for lx in 0..16 {
+                        arr[(3 << 8) | (lz << 4) | lx] = 9;
+                    }
+                }
+                sections[0] = SectionStorage::Blocks(arr);
+                world.chunks.insert((cx, cz), ChunkColumn { min_y: -64, sections });
+            }
+        }
+        // a wall across the way with a gap at the far end
+        for z in -60..=50 {
+            for y in -60..=-57 {
+                world.set_block(60, y, z, 9);
+            }
+        }
+        let t = std::time::Instant::now();
+        let mut len = 0;
+        for _ in 0..50 {
+            let p = find_path(
+                &world,
+                (0, -60, 0),
+                |x, y, z| (x, y, z) == (120, -60, 0),
+                |x, y, z| ((120 - x).abs() + (-60 - y).abs() + z.abs()) * 10,
+                20_000,
+            );
+            len = p.map_or(0, |p| p.len());
+        }
+        println!("find_path: {:.2} ms per search, path {len}", t.elapsed().as_secs_f64() * 1000.0 / 50.0);
     }
 
     #[test]
