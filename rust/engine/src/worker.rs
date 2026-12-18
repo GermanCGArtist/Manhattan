@@ -517,6 +517,8 @@ struct WorkerState {
     pending_break: Option<PendingBreak>,
     path_target: Option<(i32, i32, i32)>,
     repath_cooldown_until: u64,
+    /// the last walk search toward this target fell short: the next gets WIDE_NODES
+    walk_short: Option<(i32, i32, i32)>,
     place_cooldown_until: u64,
     settle_until_tick: u64,
     sneaking: bool,
@@ -589,6 +591,7 @@ impl WorkerState {
             pending_report: None,
             pending_break: None,
             path_target: None,
+            walk_short: None,
             repath_cooldown_until: 0,
             place_cooldown_until: 0,
             settle_until_tick: 0,
@@ -3211,6 +3214,18 @@ impl WorkerState {
         }
         self.path_target = Some(target);
         let start = nearest_standable(&self.world, self.pose.block_pos());
+        // a repeat search for a target the last one fell short of gets a big budget: in the trench the way
+        // to a rim block leads out of the cut and round, past the small budget, and the bot stood at the
+        // end of a partial path until the skip (64-bot runs stalled with thousands of blocks left)
+        // only for a near target (a dig target): on a long trip a partial path is the normal step, and the
+        // wide search with its 40-tick wait slowed travel (terrain_nav 119 -> 112 of 125)
+        let near = (start.0 - target.0).abs() + (start.1 - target.1).abs() + (start.2 - target.2).abs() <= 32;
+        let wide = near && self.walk_short == Some(target);
+        let budget = if wide {
+            WIDE_NODES
+        } else {
+            path_budget(start, target, TRAVEL_NODES)
+        };
         let tx = f64::from(target.0) + 0.5;
         let ty = f64::from(target.1) + 0.5;
         let tz = f64::from(target.2) + 0.5;
@@ -3224,7 +3239,7 @@ impl WorkerState {
                 dx * dx + dy * dy + dz * dz <= 3.7 * 3.7 && (x, z) != (target.0, target.2)
             },
             |x, y, z| ((x - target.0).abs() + (y - target.1).abs() + (z - target.2).abs()) * 10,
-            path_budget(start, target, TRAVEL_NODES),
+            budget,
         );
         if let Some(p) = path {
             let full = p.last().is_some_and(|&(x, y, z)| {
@@ -3235,6 +3250,7 @@ impl WorkerState {
             });
             if !p.is_empty() {
                 self.stepper.set_path(p);
+                self.walk_short = (!full).then_some(target);
                 return full;
             }
         }
@@ -3248,7 +3264,7 @@ impl WorkerState {
                 dx * dx + dy * dy + dz * dz <= 3.7 * 3.7
             },
             |x, y, z| ((x - target.0).abs() + (y - target.1).abs() + (z - target.2).abs()) * 10,
-            path_budget(start, target, TRAVEL_NODES),
+            budget,
         ) {
             let full = p.last().is_some_and(|&(x, y, z)| {
                 let dx = f64::from(x) + 0.5 - tx;
@@ -3260,11 +3276,13 @@ impl WorkerState {
                 self.stepper.set_path(p);
             }
             if !full {
-                self.repath_cooldown_until = self.tick_num + 6;
+                self.repath_cooldown_until = self.tick_num + if wide { 40 } else { 6 };
             }
+            self.walk_short = (!full).then_some(target);
             return full;
         }
-        self.repath_cooldown_until = self.tick_num + 6;
+        self.repath_cooldown_until = self.tick_num + if wide { 40 } else { 6 };
+        self.walk_short = Some(target);
         false
     }
 
@@ -4474,6 +4492,8 @@ pub async fn run_worker(name: &str, port: u16) -> Result<()> {
 /// A* budget for walking toward a target: enough to find a way across a river or around a hill
 /// a few hundred blocks off (the search takes a few milliseconds).
 const TRAVEL_NODES: usize = 20_000;
+/// a repeat search toward a target the last one fell short of
+const WIDE_NODES: usize = 60_000;
 
 /// A* node budget for a walk: 400 nodes a block of the way (at least 3000), up to `cap`. Searches toward a
 /// dig target a few blocks off that cannot be reached spent the full 20 000 nodes, 6-12 ms each, and were
