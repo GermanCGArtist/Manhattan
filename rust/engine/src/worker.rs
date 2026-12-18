@@ -1620,6 +1620,7 @@ impl WorkerState {
             }
             DigResult::OutOfReach => {
                 if self.chase_out_of_reach(tx_wire, target).await? {
+                    self.log_skip(target, "out of reach");
                     if let Some(lease) = &mut self.active_lease {
                         lease.skipped.insert(target);
                     }
@@ -2072,11 +2073,13 @@ impl WorkerState {
                     match self.drive_break(tx_wire, target).await? {
                         DigResult::Breaking | DigResult::Done => self.last_dig_tick = self.tick_num,
                         DigResult::Unbreakable => {
+                            self.log_skip(target, "unbreakable");
                             self.active_suite.as_mut().unwrap().skipped.insert(target);
                         }
                         DigResult::OutOfReach => {
                             let feet_before = self.pose.block_pos();
                             if self.chase_out_of_reach(tx_wire, target).await? {
+                                self.log_skip(target, "out of reach");
                                 self.active_suite.as_mut().unwrap().skipped.insert(target);
                             }
                             // a block placed under the feet while chasing a high log is scaffolding: taken down
@@ -2321,6 +2324,7 @@ impl WorkerState {
                         match self.drive_break(tx_wire, target).await? {
                             DigResult::Breaking | DigResult::Done => self.last_dig_tick = self.tick_num,
                             DigResult::Unbreakable => {
+                                self.log_skip(target, "unbreakable");
                                 self.active_suite.as_mut().unwrap().skipped.insert(target);
                             }
                             DigResult::OutOfReach => {
@@ -2442,10 +2446,12 @@ impl WorkerState {
                             }
                         }
                         DigResult::Unbreakable => {
+                            self.log_skip(target, "unbreakable");
                             self.active_suite.as_mut().unwrap().skipped.insert(target);
                         }
                         DigResult::OutOfReach => {
                             if self.chase_out_of_reach(tx_wire, target).await? {
+                                self.log_skip(target, "out of reach");
                                 self.active_suite.as_mut().unwrap().skipped.insert(target);
                             }
                         }
@@ -2853,6 +2859,16 @@ impl WorkerState {
     /// Get within reach of a dig target out of reach: walk, and pillar when it is high above.
     /// No closer for 5 s: goto's fallbacks (dig down, carve steps, pillar, bridge) toward it. No closer for
     /// 30 s: return true, the caller skips the target.
+    fn log_skip(&self, target: (i32, i32, i32), why: &str) {
+        println!(
+            "{}",
+            json!({"event":"skip","worker":self.name,"target":[target.0,target.1,target.2],"why":why,
+                "block":self.world.block_name(target.0,target.1,target.2),
+                "pos":[self.pose.xyz[0],self.pose.xyz[1],self.pose.xyz[2]],
+                "caseId":self.active_suite.as_ref().map(|s| s.case_id.clone())})
+        );
+    }
+
     async fn chase_out_of_reach(&mut self, tx_wire: &mut WireWriter, target: (i32, i32, i32)) -> Result<bool> {
         let eye = [self.pose.xyz[0], self.pose.xyz[1] + 1.62, self.pose.xyz[2]];
         let dist = ((f64::from(target.0) + 0.5 - eye[0]).powi(2)
@@ -3053,8 +3069,13 @@ fn pick_clear_target(
                         0.0
                     };
                     let reach_bonus = if d2 <= 4.1 * 4.1 { -100.0 } else { 0.0 };
-                    let score =
-                        d2 + feet_penalty + reach_bonus - f64::from(y - b.y) * 3.5;
+                    // top-down: a block with an area block still over it leaves an overhang when mined
+                    // first, which ends out of reach; take it only when nothing on top is left
+                    let covered = world.is_solid(x, y + 1, z)
+                        && in_any_box(boxes, x, y + 1, z)
+                        && !in_any_box(excluded, x, y + 1, z);
+                    let cover_penalty = if covered { 200.0 } else { 0.0 };
+                    let score = d2 + feet_penalty + reach_bonus + cover_penalty - f64::from(y - b.y) * 3.5;
                     if score < best_score - 1e-6
                         || ((score - best_score).abs() <= 1e-6 && Some((x, y, z)) < best_pos)
                     {
