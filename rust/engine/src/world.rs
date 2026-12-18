@@ -213,6 +213,7 @@ impl World {
         let raw_pos = i64::from_be_bytes(read_bytes(&mut data, 8)?.try_into()?);
         let state = num(&mut data)? as u32;
         let (x, y, z) = unpack_block_pos(raw_pos);
+        watch_log("block", x, y, z, state);
         self.set_block(x, y, z, state);
         Ok(((x, y, z), state))
     }
@@ -232,6 +233,7 @@ impl World {
             let lx = i32::from((local >> 8) & 15);
             let lz = i32::from((local >> 4) & 15);
             let ly = i32::from(local & 15);
+            watch_log("section", base_x + lx, base_y + ly, base_z + lz, state);
             self.set_block(base_x + lx, base_y + ly, base_z + lz, state);
         }
         Ok(count)
@@ -455,6 +457,23 @@ mod tests {
         assert_eq!(
             world.find_place_support(20, -58, -10),
             Some(((20, -59, -10), Direction::Up))
+        );
+    }
+}
+
+/// Debug: MANHATTAN_WATCH="x,z" logs every block update the engine applies in that column.
+fn watch_log(kind: &str, x: i32, y: i32, z: i32, state: u32) {
+    static WATCH: std::sync::OnceLock<Option<(i32, i32)>> = std::sync::OnceLock::new();
+    let w = WATCH.get_or_init(|| {
+        let v = std::env::var("MANHATTAN_WATCH").ok()?;
+        let mut it = v.split(',').map(|p| p.trim().parse::<i32>().ok());
+        Some((it.next()??, it.next()??))
+    });
+    if *w == Some((x, z)) {
+        println!(
+            "{{\"event\":\"watch\",\"kind\":\"{kind}\",\"pos\":[{x},{y},{z}],\"block\":\"{}\",\"ms\":{}}}",
+            crate::registry::block_info(state).name,
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis())
         );
     }
 }

@@ -393,6 +393,8 @@ struct ActiveSuiteRun {
     skipped: HashSet<(i32, i32, i32)>,
     /// the mine step's current target, kept while it is there to mine
     mine_target: Option<(i32, i32, i32)>,
+    /// tick when the clear step first found nothing left; it ends only if nothing turned up 30 ticks later
+    clear_empty_since: Option<u64>,
     /// skipped blocks get one more try once nothing else is left (the bot stands elsewhere by then)
     skip_retried: bool,
     plugged_fluids: HashSet<(i32, i32, i32)>,
@@ -669,6 +671,7 @@ impl WorkerState {
                     monitors,
                     skipped: HashSet::new(),
                     mine_target: None,
+                    clear_empty_since: None,
                     skip_retried: false,
                     plugged_fluids: HashSet::new(),
                     wait_until_tick: 0,
@@ -2705,6 +2708,9 @@ impl WorkerState {
                             self.chase.map(|c| c.0),
                         )
                     });
+                    if next_dry.is_some() {
+                        self.active_suite.as_mut().unwrap().clear_empty_since = None;
+                    }
                     if let Some(target) = next_dry {
                         let result = self.drive_break(tx_wire, target).await?;
                         if self.tick_num % 100 == 0 {
@@ -2766,7 +2772,17 @@ impl WorkerState {
                                 }
                                 PlaceOutcome::Cooldown | PlaceOutcome::NeedJumpWait => {}
                             }
-                        } else if self.tick_num >= self.settle_until_tick && !self.retry_skipped_once() {
+                        } else if self.tick_num >= self.settle_until_tick
+                            && !self.entities.falling_block_near(self.pose.xyz, 48.0)
+                            && {
+                                // the same second look as below: this end is the one clear_area() takes
+                                let now = self.tick_num;
+                                let s = self.active_suite.as_mut().unwrap();
+                                let since = *s.clear_empty_since.get_or_insert(now);
+                                now >= since + 30
+                            }
+                            && !self.retry_skipped_once()
+                        {
                             // Every reachable fluid cell beside the area is plugged: the blocks that were wet
                             // are dry now and the loop above mined them. A block still beside fluid could not
                             // be sealed (no block to seal with, no support): mining it would let the fluid in.
@@ -2775,6 +2791,14 @@ impl WorkerState {
                         }
                     } else if self.tick_num >= self.settle_until_tick
                         && !self.entities.falling_block_near(self.pose.xyz, 48.0)
+                        && {
+                            // look once more 30 ticks on: sand set falling by the last digs landed in the
+                            // tunnel after the step ended (clear_tunnel, clear_falling: one sand block left)
+                            let now = self.tick_num;
+                            let s = self.active_suite.as_mut().unwrap();
+                            let since = *s.clear_empty_since.get_or_insert(now);
+                            now >= since + 30
+                        }
                         && !self.retry_skipped_once()
                     {
                         // (sand still falling lands in the area after the step: clear_tunnel and
