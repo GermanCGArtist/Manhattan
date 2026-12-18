@@ -3396,7 +3396,10 @@ impl WorkerState {
             // the clear mines again, and the bot pillars and mines in a loop
             let here = self.pose.block_pos();
             let overhead = (target.0 - here.0).abs() <= 2 && (target.2 - here.2).abs() <= 2;
-            self.unstick_toward(tx_wire, [target.0, target.1 - 1, target.2], overhead, true).await?;
+            // no bridging in lease work: the gap is the pit the job dug, and every bridge block lands in
+            // the area to clear again (the 64-bot trench placed hundreds and its solid count rose)
+            let bridge = self.active_lease.is_none();
+            self.unstick_toward(tx_wire, [target.0, target.1 - 1, target.2], overhead, bridge).await?;
             return Ok(false);
         }
         let reached = self.walk_toward(target);
