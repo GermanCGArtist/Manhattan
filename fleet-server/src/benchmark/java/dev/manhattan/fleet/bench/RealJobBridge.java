@@ -407,5 +407,39 @@ public final class RealJobBridge implements ModInitializer {
                 startSolid, left, dead);
         LOG.info("[Real] {}", line);
         System.out.println(line);
+        if (left > 0) logLeft(server);
+    }
+
+    /** What is left in the boxes: counts by block and by whether it touches fluid, and the first positions. */
+    private void logLeft(MinecraftServer server) {
+        ServerLevel level = server.overworld();
+        java.util.Map<String, Integer> byBlock = new java.util.TreeMap<>();
+        int wet = 0;
+        StringBuilder first = new StringBuilder();
+        int shown = 0;
+        Set<Long> seen = new HashSet<>();
+        BlockPos.MutableBlockPos q = new BlockPos.MutableBlockPos();
+        for (int[] b : boxes) {
+            for (int x = b[0]; x <= b[3]; x++) for (int y = b[1]; y <= b[4]; y++) for (int z = b[2]; z <= b[5]; z++) {
+                q.set(x, y, z);
+                if (!seen.add(q.asLong()) || !level.isLoaded(q)) continue;
+                BlockState st = level.getBlockState(q);
+                if (st.isAir() || !st.getFluidState().isEmpty() || st.getCollisionShape(level, q).isEmpty()) continue;
+                String name = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(st.getBlock()).getPath();
+                boolean touches = false;
+                for (net.minecraft.core.Direction d : net.minecraft.core.Direction.values()) {
+                    if (!level.getFluidState(q.relative(d)).isEmpty()) touches = true;
+                }
+                if (touches) wet++;
+                byBlock.merge(name + (touches ? "(wet)" : ""), 1, Integer::sum);
+                if (shown < 40) {
+                    first.append(String.format(Locale.ROOT, " %d,%d,%d:%s%s", x, y, z, name, touches ? "(wet)" : ""));
+                    shown++;
+                }
+            }
+        }
+        String msg = "REAL_LEFT wet=" + wet + " by_block=" + byBlock + " first=" + first;
+        LOG.info("[Real] {}", msg);
+        System.out.println(msg);
     }
 }
