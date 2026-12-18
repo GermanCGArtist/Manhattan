@@ -2722,7 +2722,11 @@ impl WorkerState {
                         if !(self.stepper.has_path() && self.path_target.is_none()) {
                             self.stepper.clear_path();
                             self.path_target = None;
-                            self.unstick_toward(tx_wire, [goal.0, goal.1, goal.2], true, true).await?;
+                            // toward the item's own cell, not the standable cell beside it: an ore's drop
+                            // in its pocket in the tunnel wall is out of pickup range from the tunnel, and
+                            // carving the block over the pocket lets the bot step in
+                            let cell = [item_xyz[0].floor() as i32, item_xyz[1].floor() as i32, item_xyz[2].floor() as i32];
+                            self.unstick_toward(tx_wire, cell, true, true).await?;
                         }
                     } else {
                         let _ = self.walk_toward_exact(goal);
