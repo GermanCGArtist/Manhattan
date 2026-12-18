@@ -1702,7 +1702,26 @@ impl WorkerState {
         };
 
         if !loaded {
-            let reached = self.walk_toward(center);
+            // no closer for 5 s (no way out of the pit the job dug: the walls are higher than a step):
+            // goto's fallbacks, carve steps or pillar, toward the lease. The 64-bot trench ended with
+            // dozens of bots standing in the pit with no path to their next lease.
+            let d = (f64::from(center.0) + 0.5 - self.pose.xyz[0]).hypot(f64::from(center.2) + 0.5 - self.pose.xyz[2]);
+            let stalled = self.stall_ticks((center.0, center.1 + 8192, center.2), d);
+            self.expire_fallback_path();
+            let reached = if stalled > 100 {
+                if !(self.stepper.has_path() && self.path_target.is_none()) {
+                    self.stepper.clear_path();
+                    self.path_target = None;
+                    self.unstick_toward(tx_wire, [center.0, center.1, center.2], true, false).await?;
+                }
+                if stalled > 400 {
+                    // try the planner again from wherever the fallbacks got us
+                    self.chase = None;
+                }
+                false
+            } else {
+                self.walk_toward(center)
+            };
             if self.tick_num % 40 == 0 {
                 let (bx, by, bz) = self.pose.block_pos();
                 let mut around = Vec::new();
