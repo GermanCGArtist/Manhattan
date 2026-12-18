@@ -1209,6 +1209,10 @@ impl WorkerState {
 
             if self.active_lease.is_some() {
                 self.step_active_lease(tx_wire).await?;
+            } else if self.active_suite.is_none() && self.positioned {
+                // waiting for work: the last sections of the 64-bot trench left most bots idle at night and
+                // zombies killed 24 of them, standing
+                let _ = self.survive(tx_wire).await?;
             }
         }
 
@@ -1670,9 +1674,18 @@ impl WorkerState {
     }
 
     async fn step_active_lease(&mut self, tx_wire: &mut WireWriter) -> Result<()> {
+        if self.survive(tx_wire).await? {
+            return Ok(());
+        }
+        self.step_lease_work(tx_wire).await
+    }
+
+    /// Drown guard, eating and defence, for lease work and for a bot waiting for work. Returns true when
+    /// it used the tick.
+    async fn survive(&mut self, tx_wire: &mut WireWriter) -> Result<bool> {
         // drowning: 6 bots drowned in the 64-bot trench where it crosses water (only suite steps had this)
         if self.drown_guard(tx_wire).await? {
-            return Ok(());
+            return Ok(true);
         }
         // eating: lease work never ate, so health stopped coming back once food fell under 18 and night
         // mobs wore the bots down (23 deaths in the 64-bot trench, zombies, pillagers, spiders)
@@ -1700,7 +1713,7 @@ impl WorkerState {
                 }
                 self.lease_eat_until = 0;
             } else {
-                return Ok(());
+                return Ok(true);
             }
         }
         let hungry = self.food < 14 || (self.health < 16.0 && self.food < 20);
@@ -1709,7 +1722,7 @@ impl WorkerState {
             && self.entities.nearest_hostile(self.pose.xyz, 8.0).is_none()
             && self.start_eating(tx_wire).await?
         {
-            return Ok(());
+            return Ok(true);
         }
         // a zombie or pillager at night killed working bots: hit back what comes close. Archers shoot from
         // afar (7 of 64 trench bots were shot by a pillager patrol): go for those within 14
@@ -1726,8 +1739,12 @@ impl WorkerState {
         };
         if let Some(mob) = near.or_else(archer) {
             self.step_defend_mob(tx_wire, mob).await?;
-            return Ok(());
+            return Ok(true);
         }
+        Ok(false)
+    }
+
+    async fn step_lease_work(&mut self, tx_wire: &mut WireWriter) -> Result<()> {
         let now_millis = now_ms();
         let (loaded, center, kind, next_target) = {
             let lease = self.active_lease.as_ref().unwrap();
