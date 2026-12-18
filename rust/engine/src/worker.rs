@@ -460,6 +460,10 @@ struct WorkerState {
     health: f32,
     food: i32,
     air_supply: i32,
+    /// the server's LivingEntity flags for this bot: 0x01 = using an item
+    living_flags: u8,
+    /// eats in a row the server did not start (the next goes 30 s later)
+    eat_fail: u8,
     held_slot: i16,
     block_seq: i32,
     tick_num: u64,
@@ -541,6 +545,8 @@ impl WorkerState {
             health: 20.0,
             food: 20,
             air_supply: 300,
+            living_flags: 0,
+            eat_fail: 0,
             held_slot: 0,
             block_seq: 0,
             tick_num: 0,
@@ -1040,7 +1046,7 @@ impl WorkerState {
                 let _ = self.entities.apply_teleport_entity(b);
             }
             CB_SET_ENTITY_DATA => {
-                let _ = self.entities.apply_set_entity_data(self.entity_id, b, &mut self.air_supply);
+                let _ = self.entities.apply_set_entity_data(self.entity_id, b, &mut self.air_supply, &mut self.living_flags);
             }
             CB_SET_HEALTH => {
                 self.health = read_f32(&mut b)?;
@@ -1864,6 +1870,11 @@ impl WorkerState {
             s.eating_start_food = self.food;
             s.eating_until_tick = self.tick_num + 38;
         }
+        println!(
+            "{}",
+            json!({"event":"eat","worker":self.name,"food":self.food,"fails":self.eat_fail,"choice":format!("{choice:?}"),"offhand":offhand,
+                "caseId":self.active_suite.as_ref().map(|s| s.case_id.clone())})
+        );
         Ok(true)
     }
 
@@ -2017,8 +2028,15 @@ impl WorkerState {
                 s.monitors.clone(),
             )
         };
+        // the server ignored the use (the bot is not eating 8 ticks in; seen after a first bread under a strong
+        // hunger effect, the bot then stood re-trying for the rest of the run): resend the held slot, try once
+        // more, then leave eating for 30 s so the work goes on
+        let not_started = eating_until > 0
+            && self.tick_num + 30 >= eating_until
+            && self.living_flags & 1 == 0
+            && self.food <= eating_start_food;
         if eating_until > 0 {
-            if self.food > eating_start_food || self.tick_num >= eating_until {
+            if self.food > eating_start_food || self.tick_num >= eating_until || not_started {
                 self.block_seq += 1;
                 tx_wire
                     .send(
@@ -2033,9 +2051,19 @@ impl WorkerState {
                         ),
                     )
                     .await?;
+                if not_started {
+                    self.eat_fail = self.eat_fail.saturating_add(1);
+                    self.held_slot = -1;
+                } else if self.food > eating_start_food {
+                    self.eat_fail = 0;
+                }
+                let cooldown = if self.eat_fail >= 2 { 600 } else { 4 };
+                if self.eat_fail >= 2 {
+                    self.eat_fail = 0;
+                }
                 if let Some(s) = &mut self.active_suite {
                     s.eating_until_tick = 0;
-                    s.eating_cooldown_until = self.tick_num + 4;
+                    s.eating_cooldown_until = self.tick_num + cooldown;
                 }
                 if matches!(front, SuiteStep::Eat)
                     && (self.food > eating_start_food || self.food >= 20)

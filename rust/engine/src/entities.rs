@@ -147,7 +147,13 @@ impl EntityTracker {
     }
 
     /// Reads `Entity.DATA_AIR_SUPPLY_ID` (index 1, serializer 1 = INT) when present on `self_id`.
-    pub fn apply_set_entity_data(&self, self_id: i32, mut b: &[u8], air_supply: &mut i32) -> Result<()> {
+    pub fn apply_set_entity_data(
+        &self,
+        self_id: i32,
+        mut b: &[u8],
+        air_supply: &mut i32,
+        living_flags: &mut u8,
+    ) -> Result<()> {
         let id = read_varint_i32(&mut b)?;
         if id != self_id {
             return Ok(());
@@ -160,7 +166,11 @@ impl EntityTracker {
             let ser = num(&mut b)?;
             match ser {
                 0 => {
-                    let _ = read_u8(&mut b)?;
+                    let v = read_u8(&mut b)?;
+                    if key == 8 {
+                        // LivingEntity flags: 0x01 using an item (eating)
+                        *living_flags = v;
+                    }
                 }
                 1 => {
                     let v = read_varint_i32(&mut b)?;
@@ -275,7 +285,7 @@ mod tests {
         meta.extend(var(1)); // serializer INT
         meta.extend(var(120));
         meta.push(255);
-        tracker.apply_set_entity_data(9, &meta, &mut air).unwrap();
+        tracker.apply_set_entity_data(9, &meta, &mut air, &mut 0).unwrap();
         assert_eq!(air, 120);
 
         let mut rm = Vec::new();
