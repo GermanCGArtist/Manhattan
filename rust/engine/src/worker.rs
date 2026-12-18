@@ -1368,7 +1368,11 @@ impl WorkerState {
         if registry::block_info(state).is_unbreakable() {
             return Ok(DigResult::Unbreakable);
         }
-        if self.tick_num < self.pillar_jump_until && !self.pending_break.as_ref().is_some_and(|pb| pb.pos == target) {
+        if self.tick_num < self.pillar_jump_until
+            && !self.pending_break.as_ref().is_some_and(|pb| pb.pos == target)
+            && dist_to_block(self.pose.xyz[0], self.pose.xyz[1] + 1.62, self.pose.xyz[2], bx, by, bz) > 3.0
+        {
+            // a far target only comes in reach at the top of the jump: let the jump place its block first
             return Ok(DigResult::OutOfReach);
         }
 
@@ -2633,6 +2637,12 @@ impl WorkerState {
                         (item_xyz[0].floor() as i32, item_xyz[1].floor() as i32, item_xyz[2].floor() as i32),
                     );
                     let stalled = self.stall_ticks((item_id, 0, i32::MIN), dist);
+                    let horiz = ((item_xyz[0] - self.pose.xyz[0]).powi(2) + (item_xyz[2] - self.pose.xyz[2]).powi(2)).sqrt();
+                    let above = item_xyz[1] - self.pose.xyz[1];
+                    if horiz < 1.6 && above > 1.8 && above < 3.3 && self.stepper.on_ground {
+                        // in a hole in the wall above: pickup reaches 0.5 over the head, a jump reaches it
+                        self.stepper.trigger_jump();
+                    }
                     if stalled > 600 {
                         // no closer in 30 s: leave it
                         self.active_suite.as_mut().unwrap().ignored_items.insert(item_id);
