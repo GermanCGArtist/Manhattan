@@ -183,6 +183,22 @@ impl EntityTracker {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub fn nearest_item(&self, xyz: [f64; 3], max_dist: f64) -> Option<TrackedEntity> {
+        let max_d2 = max_dist * max_dist;
+        self.by_id
+            .values()
+            .filter(|e| e.is_item)
+            .filter_map(|e| {
+                let d2 = (e.xyz[0] - xyz[0]).powi(2)
+                    + (e.xyz[1] - xyz[1]).powi(2)
+                    + (e.xyz[2] - xyz[2]).powi(2);
+                (d2 <= max_d2).then_some((d2, e))
+            })
+            .min_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
+            .map(|(_, e)| e.clone())
+    }
+
     pub fn nearest_hostile(&self, xyz: [f64; 3], max_dist: f64) -> Option<TrackedEntity> {
         let max_d2 = max_dist * max_dist;
         self.by_id

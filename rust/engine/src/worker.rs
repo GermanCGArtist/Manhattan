@@ -463,6 +463,10 @@ struct WorkerState {
     /// The out-of-reach target being chased, the closest we got to it and when: no progress for 5 s brings
     /// the fallbacks, for 30 s a skip.
     chase: Option<((i32, i32, i32), f64, u64)>,
+    /// A pillar jump is under way until this tick: no new break starts, so the block goes under the feet.
+    pillar_jump_until: u64,
+    /// Server position corrections received (debug).
+    teleports: u32,
     active_suite: Option<ActiveSuiteRun>,
     pending_claim: Option<String>,
     pending_report: Option<PendingReport>,
@@ -519,6 +523,8 @@ impl WorkerState {
             active_lease: None,
             last_dig_tick: 0,
             chase: None,
+            pillar_jump_until: 0,
+            teleports: 0,
             active_suite: None,
             pending_claim: None,
             pending_report: None,
@@ -952,6 +958,7 @@ impl WorkerState {
                     .send(SB_ACCEPT_TELEPORTATION, &self.pose.teleport(b)?)
                     .await?;
                 self.positioned = true;
+                self.teleports += 1;
                 self.stepper.reset();
                 self.pending_break = None;
                 self.path_target = None;
@@ -1252,6 +1259,7 @@ impl WorkerState {
         if overlaps {
             if self.stepper.on_ground {
                 self.stepper.trigger_jump();
+                self.pillar_jump_until = self.tick_num + 12;
             }
             return Ok(PlaceOutcome::NeedJumpWait);
         }
@@ -1294,6 +1302,7 @@ impl WorkerState {
         tx_wire.send(SB_PUNCH, &[]).await?;
         self.inv.consume_one_hotbar(hb);
         self.place_cooldown_until = self.tick_num + 3;
+        self.pillar_jump_until = 0;
         Ok(PlaceOutcome::Placed)
     }
 
@@ -1308,6 +1317,9 @@ impl WorkerState {
         }
         if registry::block_info(state).is_unbreakable() {
             return Ok(DigResult::Unbreakable);
+        }
+        if self.tick_num < self.pillar_jump_until && !self.pending_break.as_ref().is_some_and(|pb| pb.pos == target) {
+            return Ok(DigResult::OutOfReach);
         }
 
         let ex = self.pose.xyz[0];
@@ -1484,7 +1496,7 @@ impl WorkerState {
             );
             let target = if loaded {
                 match lease.kind.as_str() {
-                    "FILL_WATER" => pick_fill_fluid_cell(&self.world, &lease.boxes, &self.pose),
+                    "FILL_WATER" => pick_fill_fluid_cell(&self.world, &lease.boxes, &self.pose, self.chase.map(|c| c.0)),
                     "CLEAR_TREES" => pick_tree_log_target(
                         &self.world,
                         &lease.boxes,
@@ -1506,6 +1518,7 @@ impl WorkerState {
                         &lease.skipped,
                         &self.pose,
                         false,
+                        self.chase.map(|c| c.0),
                     ),
                 }
             } else {
@@ -1626,7 +1639,7 @@ impl WorkerState {
                     "pos":[self.pose.xyz[0],self.pose.xyz[1],self.pose.xyz[2]],"has_path":self.stepper.has_path(),
                     "pending_break":self.pending_break.as_ref().map(|p| [p.pos.0,p.pos.1,p.pos.2]),
                     "skipped":skipped,"chase":self.chase.map(|c| self.tick_num.saturating_sub(c.2)),
-                    "ground":self.stepper.on_ground,
+                    "ground":self.stepper.on_ground,"teleports":self.teleports,
                     "below":below})
             );
         }
@@ -2338,6 +2351,7 @@ impl WorkerState {
                         skipped,
                         &self.pose,
                         false,
+                        self.chase.map(|c| c.0),
                     );
                     if let Some(target) = next_dry {
                         let result = self.drive_break(tx_wire, target).await?;
@@ -2348,7 +2362,7 @@ impl WorkerState {
                                     "caseId":self.active_suite.as_ref().map(|s| s.case_id.clone()),
                                     "target":[target.0,target.1,target.2],"block":self.world.block_name(target.0,target.1,target.2),
                                     "result":format!("{result:?}"),"pos":[self.pose.xyz[0],self.pose.xyz[1],self.pose.xyz[2]],
-                                    "has_path":self.stepper.has_path(),
+                                    "has_path":self.stepper.has_path(),"teleports":self.teleports,
                                     "chase":self.chase.map(|c| self.tick_num.saturating_sub(c.2))})
                             );
                         }
@@ -2420,7 +2434,9 @@ impl WorkerState {
                 if !loaded {
                     let b0 = boxes[0];
                     self.walk_toward(((b0.x + b0.east) / 2, b0.top + 1, (b0.z + b0.south) / 2));
-                } else if let Some(cell) = pick_fill_fluid_cell(&self.world, &boxes, &self.pose) {
+                } else if let Some(cell) =
+                    pick_fill_fluid_cell(&self.world, &boxes, &self.pose, self.chase.map(|c| c.0))
+                {
                     let outcome = self.try_place_block(tx_wire, cell, block.as_deref()).await?;
                     if self.tick_num % 100 == 0 {
                         let f = self.pose.block_pos();
@@ -2434,7 +2450,13 @@ impl WorkerState {
                                 "caseId":self.active_suite.as_ref().map(|s| s.case_id.clone()),
                                 "cell":[cell.0,cell.1,cell.2],"outcome":format!("{outcome:?}"),
                                 "pos":[self.pose.xyz[0],self.pose.xyz[1],self.pose.xyz[2]],
-                                "on_ground":self.stepper.on_ground,"in_water":self.stepper.in_water,
+                                "on_ground":self.stepper.on_ground,"in_water":self.stepper.in_water,"teleports":self.teleports,
+                                "vy":self.stepper.vy,"wp_ticks":self.stepper.wp_ticks,"stuck":self.stepper.stuck_ticks,
+                                "clear_next":self.stepper.waypoints.front().map(|w| movement::aabb_clear(&self.world,
+                                    self.pose.xyz[0] + (f64::from(w.0) + 0.5 - self.pose.xyz[0]).clamp(-0.2, 0.2),
+                                    self.pose.xyz[1],
+                                    self.pose.xyz[2] + (f64::from(w.2) + 0.5 - self.pose.xyz[2]).clamp(-0.2, 0.2))),
+                                "dist_acc":self.dist_accum,
                                 "next":self.stepper.waypoints.iter().take(4).map(|w| [w.0,w.1,w.2]).collect::<Vec<_>>(),
                                 "around":around})
                         );
@@ -2442,9 +2464,20 @@ impl WorkerState {
                     match outcome {
                         PlaceOutcome::Placed => {
                             self.settle_until_tick = self.tick_num + 2;
+                            self.chase = None;
                         }
                         PlaceOutcome::TooFar => {
-                            self.walk_toward(cell);
+                            let d = ((f64::from(cell.0) + 0.5 - self.pose.xyz[0]).powi(2)
+                                + (f64::from(cell.1) + 0.5 - self.pose.xyz[1]).powi(2)
+                                + (f64::from(cell.2) + 0.5 - self.pose.xyz[2]).powi(2))
+                            .sqrt();
+                            if self.stall_ticks(cell, d) > 600 {
+                                // no closer in 30 s: let the picker choose afresh
+                                self.chase = None;
+                                self.stepper.clear_path();
+                            } else {
+                                self.walk_toward(cell);
+                            }
                         }
                         PlaceOutcome::NoBlocks => {
                             if let Some(cpos) = supply_chest {
@@ -3179,6 +3212,7 @@ fn pick_clear_target(
     skipped: &HashSet<(i32, i32, i32)>,
     pose: &Pose,
     allow_wet_adjacent: bool,
+    stick: Option<(i32, i32, i32)>,
 ) -> Option<(i32, i32, i32)> {
     let px = pose.xyz[0];
     let py = pose.xyz[1] + 1.62;
@@ -3186,6 +3220,8 @@ fn pick_clear_target(
     let feet = pose.block_pos();
     let mut best_score = f64::MAX;
     let mut best_pos = None;
+    let mut best_in_reach = false;
+    let mut stick_ok = false;
 
     for b in boxes {
         for y in (b.y..=b.top).rev() {
@@ -3233,7 +3269,11 @@ fn pick_clear_target(
                     } else {
                         0.0
                     };
-                    let reach_bonus = if d2 <= 4.1 * 4.1 { -100.0 } else { 0.0 };
+                    let in_reach = dist_to_block(px, py, pz, x, y, z) <= 4.5;
+                    let reach_bonus = if in_reach { -100.0 } else { 0.0 };
+                    if stick == Some((x, y, z)) {
+                        stick_ok = true;
+                    }
                     // top-down: a block with an area block over it that is in reach leaves an overhang when
                     // mined first, which ends out of reach; take the one on top first. (A tower taller than
                     // reach is mined from below.)
@@ -3248,10 +3288,16 @@ fn pick_clear_target(
                     {
                         best_score = score;
                         best_pos = Some((x, y, z));
+                        best_in_reach = in_reach;
                     }
                 }
             }
         }
+    }
+    // Out of reach, the best one changes as the bot moves: keep the one being chased (a new path every
+    // tick is no walking at all) unless one in reach turns up
+    if stick_ok && !best_in_reach {
+        return stick;
     }
     best_pos
 }
@@ -3307,11 +3353,19 @@ fn pick_seal_plug_cell(
     best
 }
 
-fn pick_fill_fluid_cell(world: &World, boxes: &[Box3], pose: &Pose) -> Option<(i32, i32, i32)> {
+fn pick_fill_fluid_cell(
+    world: &World,
+    boxes: &[Box3],
+    pose: &Pose,
+    stick: Option<(i32, i32, i32)>,
+) -> Option<(i32, i32, i32)> {
     let px = pose.xyz[0];
     let pz = pose.xyz[2];
+    let eye = [pose.xyz[0], pose.xyz[1] + 1.62, pose.xyz[2]];
     let mut best_score = f64::MAX;
     let mut best = None;
+    let mut best_in_reach = false;
+    let mut stick_ok = false;
 
     for b in boxes {
         for y in b.y..=b.top {
@@ -3320,9 +3374,16 @@ fn pick_fill_fluid_cell(world: &World, boxes: &[Box3], pose: &Pose) -> Option<(i
                     if !world.is_fluid(x, y, z) {
                         continue;
                     }
-                    if world.find_place_support(x, y, z).is_none() {
+                    let Some((sup, _)) = world.find_place_support(x, y, z) else {
                         continue;
+                    };
+                    if stick == Some((x, y, z)) {
+                        stick_ok = true;
                     }
+                    let in_reach = (f64::from(sup.0) + 0.5 - eye[0]).powi(2)
+                        + (f64::from(sup.1) + 0.5 - eye[1]).powi(2)
+                        + (f64::from(sup.2) + 0.5 - eye[2]).powi(2)
+                        <= 4.5 * 4.5;
                     let d2 = (f64::from(x) + 0.5 - px).powi(2)
                         + (f64::from(z) + 0.5 - pz).powi(2);
                     let src_bonus = if world.is_fluid_source(x, y, z) {
@@ -3334,10 +3395,15 @@ fn pick_fill_fluid_cell(world: &World, boxes: &[Box3], pose: &Pose) -> Option<(i
                     if score < best_score {
                         best_score = score;
                         best = Some((x, y, z));
+                        best_in_reach = in_reach;
                     }
                 }
             }
         }
+    }
+    // the best one changes as the bot moves: keep walking to the one chosen unless one can be placed now
+    if stick_ok && !best_in_reach {
+        return stick;
     }
     best
 }
@@ -3733,13 +3799,13 @@ mod tests {
             angles: [0.0, 0.0],
         };
         let skipped = HashSet::new();
-        let t1 = pick_clear_target(&world, &boxes, &[], None, &skipped, &pose, false);
+        let t1 = pick_clear_target(&world, &boxes, &[], None, &skipped, &pose, false, None);
         assert_ne!(t1, Some((6, -60, 4)));
 
         world.set_block(4, -60, 4, 0);
         world.set_block(5, -60, 4, 0);
         assert_eq!(
-            pick_clear_target(&world, &boxes, &[], None, &skipped, &pose, false),
+            pick_clear_target(&world, &boxes, &[], None, &skipped, &pose, false, None),
             None
         );
         assert_eq!(
@@ -3766,7 +3832,7 @@ mod tests {
             xyz: [6.5, -60.0, 5.5],
             angles: [0.0, 0.0],
         };
-        assert_eq!(pick_fill_fluid_cell(&world, &boxes, &pose), Some((5, -60, 5)));
+        assert_eq!(pick_fill_fluid_cell(&world, &boxes, &pose, None), Some((5, -60, 5)));
     }
 
     #[test]

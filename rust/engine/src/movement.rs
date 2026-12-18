@@ -717,6 +717,38 @@ mod tests {
 
 
     #[test]
+    fn steps_from_off_centre_into_a_pool() {
+        let mut world = flat_test_world();
+        let water = crate::registry::find_block_by_name("water").unwrap().start_id;
+        for x in -10..=20 {
+            for z in -10..=20 {
+                world.set_block(x, -61, z, 9);
+            }
+        }
+        for x in 5..=7 {
+            for z in 2..=8 {
+                world.set_block(x, -64, z, 9);
+                for y in -63..=-61 {
+                    world.set_block(x, y, z, water);
+                }
+            }
+        }
+        let mut pose = Pose { xyz: [4.5, -60.0, 4.879], angles: [0.0, 0.0] };
+        let mut stepper = Stepper::default();
+        stepper.on_ground = true;
+        stepper.set_path(vec![(4, -60, 4), (5, -61, 4)]);
+        let mut trail = Vec::new();
+        for _ in 0..60 {
+            stepper.tick(&mut pose, &world);
+            trail.push((pose.xyz, stepper.waypoints.len()));
+            if !stepper.has_path() {
+                break;
+            }
+        }
+        assert!(!stepper.has_path(), "stuck: {:?}", &trail[trail.len().saturating_sub(5)..]);
+    }
+
+    #[test]
     fn walks_along_a_pool_to_reach_its_far_end() {
         let mut world = flat_test_world();
         let water = crate::registry::find_block_by_name("water").unwrap().start_id;
