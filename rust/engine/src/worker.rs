@@ -3411,9 +3411,14 @@ impl WorkerState {
             if self.stepper.has_path() && self.path_target.is_none() {
                 return Ok(false);
             }
-            let here = self.pose.block_pos();
+            let here = self.grounded_block_pos();
             let overhead = (target.0 - here.0).abs() <= 2 && (target.2 - here.2).abs() <= 2;
-            if !overhead && stalled <= 300 {
+            // a target up to 4 off sideways and 2 or more above: a pillar where the bot stands lifts the
+            // eye level with it, in reach (across the pit the job dug, with no way round, the bot stood
+            // at the ledge until the skip)
+            let horiz = (f64::from(target.0) + 0.5 - self.pose.xyz[0]).hypot(f64::from(target.2) + 0.5 - self.pose.xyz[2]);
+            let climb = overhead || (horiz <= 4.0 && target.1 >= here.1 + 2);
+            if !climb && stalled <= 300 {
                 // a target on a cliff top: go to its foot first (within 2 sideways), from there the
                 // pillar reaches it. Only the pillar fallback needs that, and only when walking failed.
                 if let Some(foot) = self.foot_of(target) {
@@ -3428,14 +3433,12 @@ impl WorkerState {
             self.stepper.clear_path();
             self.path_target = None;
             // the feet one below a dig target reach it: a target at head height is tunnelled to straight.
-            // A pillar only for a target about overhead: one far off leaves a scaffold in the area that
-            // the clear mines again, and the bot pillars and mines in a loop
-            let here = self.pose.block_pos();
-            let overhead = (target.0 - here.0).abs() <= 2 && (target.2 - here.2).abs() <= 2;
+            // A pillar only for a target about overhead or near and above: one far off leaves a scaffold
+            // in the area that the clear mines again, and the bot pillars and mines in a loop
             // no bridging in lease work: the gap is the pit the job dug, and every bridge block lands in
             // the area to clear again (the 64-bot trench placed hundreds and its solid count rose)
             let bridge = self.active_lease.is_none();
-            self.unstick_toward(tx_wire, [target.0, target.1 - 1, target.2], overhead, bridge).await?;
+            self.unstick_toward(tx_wire, [target.0, target.1 - 1, target.2], climb, bridge).await?;
             return Ok(false);
         }
         let reached = self.walk_toward(target);
