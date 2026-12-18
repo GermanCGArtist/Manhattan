@@ -485,6 +485,9 @@ struct WorkerState {
     lease_attack_tick: u64,
     /// chunk batches the server finished (each acknowledged)
     chunk_batches: u64,
+    /// failed break attempts per block; kept when the bot switches targets in between (a target that
+    /// flipped back and forth restarted the count, and a block was retried 161 times)
+    break_failures: HashMap<(i32, i32, i32), u8>,
     /// A pillar jump is under way until this tick: no new break starts, so the block goes under the feet.
     pillar_jump_until: u64,
     /// Server position corrections received (debug).
@@ -554,6 +557,7 @@ impl WorkerState {
             ground_y: i32::MIN,
             lease_attack_tick: 0,
             chunk_batches: 0,
+            break_failures: HashMap::new(),
             pillar_jump_until: 0,
             teleports: 0,
             sent_pos: None,
@@ -1469,7 +1473,10 @@ impl WorkerState {
                 tx_wire.send(SB_PUNCH, &[]).await?;
                 pb.stop_sent = true;
             } else if elapsed >= pb.expected_ticks + 16 {
-                let retries = pb.retries + 1;
+                let fails = self.break_failures.entry(target).or_insert(0);
+                *fails = fails.saturating_add(1);
+                let retries = pb.retries.max(*fails);
+                let pb_expected = pb.expected_ticks;
                 self.block_seq += 1;
                 tx_wire
                     .send(
@@ -1485,6 +1492,12 @@ impl WorkerState {
                     )
                     .await?;
                 self.pending_break = None;
+                println!(
+                    "{}",
+                    json!({"event":"break_retry","worker":self.name,"target":[bx,by,bz],"retries":retries,
+                        "block":self.world.block_name(bx,by,bz),"expected":pb_expected,"elapsed":elapsed,
+                        "pos":[self.pose.xyz[0],self.pose.xyz[1],self.pose.xyz[2]],"ground":self.stepper.on_ground})
+                );
                 if retries >= 4 {
                     return Ok(DigResult::Unbreakable);
                 }
@@ -1532,9 +1545,16 @@ impl WorkerState {
             if expected == u64::MAX {
                 return Ok(DigResult::Unbreakable);
             }
+            let held_before = self.held_slot;
+            let swapped = matches!(choice, Some(SlotChoice::SwapFromInv { .. }));
             if let Some(c) = choice {
                 self.select_slot_choice(tx_wire, c).await?;
             }
+            // the server applies a newly held tool's efficiency at the player's next tick: a START sent
+            // with the switch is no instant break there, and the block stayed until the 22-tick retry.
+            // Finish it like a normal dig instead: STOP two ticks later.
+            let switched = swapped || self.held_slot != held_before;
+            let expected = if expected <= 1 && switched { 2 } else { expected };
             self.block_seq += 1;
             tx_wire
                 .send(
