@@ -390,6 +390,8 @@ struct ActiveSuiteRun {
     mined_positions: Vec<(i32, i32, i32)>,
     pickup_wait_until: u64,
     pickup_target_started: u64,
+    /// Item entities pickup could not get to.
+    ignored_items: HashSet<i32>,
     tried_water: bool,
     water_wait_until: u64,
     /// goto's closest distance so far and the tick it was reached: no progress for 10 s forces a fallback
@@ -613,6 +615,7 @@ impl WorkerState {
                     mined_positions: Vec::new(),
                     pickup_wait_until: 0,
                     pickup_target_started: 0,
+                    ignored_items: HashSet::new(),
                     tried_water: false,
                     goto_best: f64::MAX,
                     goto_best_tick: 0,
@@ -2487,23 +2490,59 @@ impl WorkerState {
                 }
             }
             SuiteStep::Pickup => {
-                if let Some(item_ent) = self.entities.nearest_item(self.pose.xyz, 28.0) {
+                if self.tick_num % 100 == 0 {
+                    let items: Vec<_> = self
+                        .entities
+                        .by_id
+                        .values()
+                        .filter(|e| e.is_item)
+                        .map(|e| [e.xyz[0], e.xyz[1], e.xyz[2]])
+                        .take(8)
+                        .collect();
+                    let n_items = self.entities.by_id.values().filter(|e| e.is_item).count();
+                    println!(
+                        "{}",
+                        json!({"event":"pickup_work","worker":self.name,
+                            "caseId":self.active_suite.as_ref().map(|s| s.case_id.clone()),
+                            "pos":[self.pose.xyz[0],self.pose.xyz[1],self.pose.xyz[2]],"items":n_items,"near":items,
+                            "mined_left":self.active_suite.as_ref().map(|s| s.mined_positions.len()),
+                            "has_path":self.stepper.has_path()})
+                    );
+                }
+                let nearest = {
+                    let ignored = &self.active_suite.as_ref().unwrap().ignored_items;
+                    let p = self.pose.xyz;
+                    self.entities
+                        .by_id
+                        .values()
+                        .filter(|e| e.is_item && !ignored.contains(&e.id))
+                        .map(|e| ((e.xyz[0] - p[0]).powi(2) + (e.xyz[1] - p[1]).powi(2) + (e.xyz[2] - p[2]).powi(2), e))
+                        .filter(|(d2, _)| *d2 <= 28.0 * 28.0)
+                        .min_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
+                        .map(|(d2, e)| (d2.sqrt(), e.id, e.xyz))
+                };
+                if let Some((dist, item_id, item_xyz)) = nearest {
                     let s = self.active_suite.as_mut().unwrap();
                     s.pickup_wait_until = 0;
                     let goal = nearest_standable(
                         &self.world,
-                        (
-                            item_ent.xyz[0].floor() as i32,
-                            item_ent.xyz[1].floor() as i32,
-                            item_ent.xyz[2].floor() as i32,
-                        ),
+                        (item_xyz[0].floor() as i32, item_xyz[1].floor() as i32, item_xyz[2].floor() as i32),
                     );
-                    if !self.walk_toward_exact(goal)
-                        && !self.stepper.has_path()
-                        && self.tick_num >= self.repath_cooldown_until
-                    {
-                        // an item on a ledge or a block top: climb or carve up to it like goto
-                        self.unstick_toward(tx_wire, [goal.0, goal.1, goal.2], true, true).await?;
+                    let stalled = self.stall_ticks((item_id, 0, i32::MIN), dist);
+                    if stalled > 600 {
+                        // no closer in 30 s: leave it
+                        self.active_suite.as_mut().unwrap().ignored_items.insert(item_id);
+                        self.stepper.clear_path();
+                        self.chase = None;
+                    } else if stalled > 60 {
+                        // an item on a ledge, a block top or in a hole: climb, carve or dig to it like goto
+                        if !(self.stepper.has_path() && self.path_target.is_none()) {
+                            self.stepper.clear_path();
+                            self.path_target = None;
+                            self.unstick_toward(tx_wire, [goal.0, goal.1, goal.2], true, true).await?;
+                        }
+                    } else {
+                        let _ = self.walk_toward_exact(goal);
                     }
                 } else {
                     let next_idx = {
@@ -2941,6 +2980,25 @@ impl WorkerState {
         );
     }
 
+    /// Ticks since we last got 0.5 closer to `key` (a dig target, or an item id); `dist` is how far it is now.
+    fn stall_ticks(&mut self, key: (i32, i32, i32), dist: f64) -> u64 {
+        let since = match self.chase {
+            Some((t, best, since)) if t == key => {
+                if dist < best - 0.5 {
+                    self.chase = Some((key, dist, self.tick_num));
+                    self.tick_num
+                } else {
+                    since
+                }
+            }
+            _ => {
+                self.chase = Some((key, dist, self.tick_num));
+                self.tick_num
+            }
+        };
+        self.tick_num.saturating_sub(since)
+    }
+
     /// Get within reach of a dig target out of reach: walk, and pillar when it is high above.
     /// No closer for 5 s: goto's fallbacks (dig down, carve steps, pillar, bridge) toward it. No closer for
     /// 30 s: return true, the caller skips the target.
@@ -2950,21 +3008,7 @@ impl WorkerState {
             + (f64::from(target.1) + 0.5 - eye[1]).powi(2)
             + (f64::from(target.2) + 0.5 - eye[2]).powi(2))
         .sqrt();
-        let since = match self.chase {
-            Some((t, best, since)) if t == target => {
-                if dist < best - 0.5 {
-                    self.chase = Some((target, dist, self.tick_num));
-                    self.tick_num
-                } else {
-                    since
-                }
-            }
-            _ => {
-                self.chase = Some((target, dist, self.tick_num));
-                self.tick_num
-            }
-        };
-        let stalled = self.tick_num.saturating_sub(since);
+        let stalled = self.stall_ticks(target, dist);
         if stalled > 600 {
             self.chase = None;
             self.stepper.clear_path();
