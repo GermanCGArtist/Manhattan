@@ -2793,7 +2793,10 @@ impl WorkerState {
                         &self.world,
                         (item_xyz[0].floor() as i32, item_xyz[1].floor() as i32, item_xyz[2].floor() as i32),
                     );
-                    let stalled = self.stall_ticks((item_id, 0, i32::MIN), dist);
+                    // per cell, not per item: two drops in one pocket took turns being the nearest and each
+                    // turn restarted the count, so neither the carve nor the give-up came (mine_ores timeouts)
+                    let icell = (item_xyz[0].floor() as i32, item_xyz[1].floor() as i32, item_xyz[2].floor() as i32);
+                    let stalled = self.stall_ticks((icell.0, icell.1 - 4096, icell.2), dist);
                     let horiz = ((item_xyz[0] - self.pose.xyz[0]).powi(2) + (item_xyz[2] - self.pose.xyz[2]).powi(2)).sqrt();
                     let above = item_xyz[1] - self.pose.xyz[1];
                     if horiz < 1.6 && above > 1.8 && above < 3.3 && self.stepper.on_ground {
@@ -2801,8 +2804,20 @@ impl WorkerState {
                         self.stepper.trigger_jump();
                     }
                     if stalled > 600 {
-                        // no closer in 30 s: leave it
-                        self.active_suite.as_mut().unwrap().ignored_items.insert(item_id);
+                        // no closer in 30 s: leave it, and the others in its cell
+                        let in_cell: Vec<i32> = self
+                            .entities
+                            .by_id
+                            .values()
+                            .filter(|e| {
+                                e.is_item
+                                    && (e.xyz[0].floor() as i32, e.xyz[1].floor() as i32, e.xyz[2].floor() as i32) == icell
+                            })
+                            .map(|e| e.id)
+                            .collect();
+                        let ignored = &mut self.active_suite.as_mut().unwrap().ignored_items;
+                        ignored.insert(item_id);
+                        ignored.extend(in_cell);
                         self.stepper.clear_path();
                         self.chase = None;
                     } else if stalled > 60 {
@@ -2814,7 +2829,10 @@ impl WorkerState {
                             // in its pocket in the tunnel wall is out of pickup range from the tunnel, and
                             // carving the block over the pocket lets the bot step in
                             let cell = [item_xyz[0].floor() as i32, item_xyz[1].floor() as i32, item_xyz[2].floor() as i32];
-                            self.unstick_toward(tx_wire, cell, true, true).await?;
+                            // a pillar only for a drop 2+ above the feet: one a block up beside the tunnel is
+                            // carved to, the pillar made the bot jump in place under it
+                            let high = cell[1] >= self.grounded_block_pos().1 + 2;
+                            self.unstick_toward(tx_wire, cell, high, true).await?;
                         }
                     } else {
                         let _ = self.walk_toward_exact(goal);
@@ -3311,6 +3329,21 @@ impl WorkerState {
                     .find(|&(dx, dz)| self.world.is_solid(here.0 + dx, here.1, here.2 + dz))
                 {
                     (ahead_x, ahead_z) = (dx, dz);
+                }
+            }
+            if ahead_x != 0 && ahead_z != 0 {
+                // a diagonal step needs both corners open for the body; with one blocked the bot stood
+                // stepping into the free diagonal cell for good (mine_ores pickups): go along one axis,
+                // the longer one, and carve that way
+                let blocked = |x: i32, z: i32| {
+                    self.world.is_solid(x, here.1, z) || self.world.is_solid(x, here.1 + 1, z)
+                };
+                if blocked(here.0 + ahead_x, here.2) || blocked(here.0, here.2 + ahead_z) {
+                    if (target[0] - here.0).abs() >= (target[2] - here.2).abs() {
+                        ahead_z = 0;
+                    } else {
+                        ahead_x = 0;
+                    }
                 }
             }
             let head = (here.0 + ahead_x, here.1 + 1, here.2 + ahead_z);
