@@ -41,6 +41,7 @@ manhattan-real-start=%(start)s
 manhattan-real-timeout=%(timeout)d
 manhattan-real-retries=%(retries)d
 manhattan-real-drops=%(drops)s
+entity-broadcast-range-percentage=%(entity_range)d
 """
 
 
@@ -57,6 +58,9 @@ def main():
     ap.add_argument("--project", default=r"F:\workflow\realjob\autobahn_trench_a_97_dig.mproj")
     ap.add_argument("--start", default="3460.5 69 1055.5")
     ap.add_argument("--retries", type=int, default=3)
+    ap.add_argument("--entity-range", type=int, default=100,
+                    help="entity-broadcast-range-percentage: players track each other up to 512 blocks; every move "
+                         "of 64 bots goes to 63 others. 10 keeps it to ~50 blocks")
     ap.add_argument("--no-drops", action="store_true",
                     help="dug blocks drop nothing (gamerule): thousands of item entities slow the server with many bots")
     ap.add_argument("--view", type=int, default=8)
@@ -84,7 +88,8 @@ def main():
     server_run.prepare_server(run_dir, template, port, os.path.join(run_dir, "none.json"))
     open(os.path.join(run_dir, "server.properties"), "w").write(PROPERTIES % {
         "port": port, "view": a.view, "sim": a.sim, "project": esc(os.path.abspath(a.project)), "bots": a.bots,
-        "start": a.start, "timeout": a.minutes * 60, "retries": a.retries, "drops": "false" if a.no_drops else "true"})
+        "start": a.start, "timeout": a.minutes * 60, "retries": a.retries, "drops": "false" if a.no_drops else "true",
+        "entity_range": a.entity_range})
     tmp = os.path.join(REPO, "tmp", "jt")
     os.makedirs(tmp, exist_ok=True)
     senv = dict(os.environ, TMP=tmp, TEMP=tmp)
