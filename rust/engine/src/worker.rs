@@ -3585,6 +3585,7 @@ fn pick_clear_target(
     let mut best_pos = None;
     let mut best_in_reach = false;
     let mut stick_ok = false;
+    let mut cands: Vec<(i32, i32, i32, i32)> = Vec::new();
 
     for b in boxes {
         for y in (b.y..=b.top).rev() {
@@ -3624,41 +3625,55 @@ fn pick_clear_target(
                     if !exposed {
                         continue;
                     }
-                    let d2 = (f64::from(x) + 0.5 - px).powi(2)
-                        + (f64::from(y) + 0.5 - py).powi(2)
-                        + (f64::from(z) + 0.5 - pz).powi(2);
-                    // the block we stand on last: mined while pillaring under a target above, it was the
-                    // scaffold just placed, and the bot placed and mined it in a loop
-                    let feet_penalty = if x == feet.0 && z == feet.2 && y == feet.1 - 1 {
-                        1000.0
-                    } else if x == feet.0 && z == feet.2 && y <= feet.1 {
-                        25.0
-                    } else {
-                        0.0
-                    };
-                    let in_reach = dist_to_block(px, py, pz, x, y, z) <= 4.5;
-                    let reach_bonus = if in_reach { -100.0 } else { 0.0 };
-                    if stick == Some((x, y, z)) {
-                        stick_ok = true;
-                    }
-                    // top-down: a block with an area block over it that is in reach leaves an overhang when
-                    // mined first, which ends out of reach; take the one on top first. (A tower taller than
-                    // reach is mined from below.)
-                    let covered = world.is_solid(x, y + 1, z)
-                        && dist_to_block(px, py, pz, x, y + 1, z) <= 4.4
-                        && in_any_box(boxes, x, y + 1, z)
-                        && !in_any_box(excluded, x, y + 1, z);
-                    let cover_penalty = if covered { 200.0 } else { 0.0 };
-                    let score = d2 + feet_penalty + reach_bonus + cover_penalty - f64::from(y - b.y) * 3.5;
-                    if score < best_score - 1e-6
-                        || ((score - best_score).abs() <= 1e-6 && Some((x, y, z)) < best_pos)
-                    {
-                        best_score = score;
-                        best_pos = Some((x, y, z));
-                        best_in_reach = in_reach;
-                    }
+                    cands.push((x, y, z, b.y));
                 }
             }
+        }
+    }
+    // the highest area block within 5 sideways: while one 3 or more above the feet remains, digging below
+    // the feet sinks the bot into a pit with that rim out of reach above it (the 64-bot trench left bots
+    // in pits under the surface layer, chasing it until the skip)
+    let rim = cands
+        .iter()
+        .filter(|c| (c.0 - feet.0).abs() <= 5 && (c.2 - feet.2).abs() <= 5)
+        .map(|c| c.1)
+        .max();
+    let rim_above = rim.is_some_and(|r| r >= feet.1 + 3);
+    for &(x, y, z, b_y) in &cands {
+        let d2 = (f64::from(x) + 0.5 - px).powi(2)
+            + (f64::from(y) + 0.5 - py).powi(2)
+            + (f64::from(z) + 0.5 - pz).powi(2);
+        // the block we stand on last: mined while pillaring under a target above, it was the
+        // scaffold just placed, and the bot placed and mined it in a loop
+        let feet_penalty = if x == feet.0 && z == feet.2 && y == feet.1 - 1 {
+            1000.0
+        } else if x == feet.0 && z == feet.2 && y <= feet.1 {
+            25.0
+        } else {
+            0.0
+        };
+        let in_reach = dist_to_block(px, py, pz, x, y, z) <= 4.5;
+        let reach_bonus = if in_reach { -100.0 } else { 0.0 };
+        if stick == Some((x, y, z)) {
+            stick_ok = true;
+        }
+        // top-down: a block with an area block over it that is in reach leaves an overhang when
+        // mined first, which ends out of reach; take the one on top first. (A tower taller than
+        // reach is mined from below.)
+        let covered = world.is_solid(x, y + 1, z)
+            && dist_to_block(px, py, pz, x, y + 1, z) <= 4.4
+            && in_any_box(boxes, x, y + 1, z)
+            && !in_any_box(excluded, x, y + 1, z);
+        let cover_penalty = if covered { 200.0 } else { 0.0 };
+        let sink_penalty = if rim_above && y < feet.1 { 150.0 } else { 0.0 };
+        let score =
+            d2 + feet_penalty + reach_bonus + cover_penalty + sink_penalty - f64::from(y - b_y) * 3.5;
+        if score < best_score - 1e-6
+            || ((score - best_score).abs() <= 1e-6 && Some((x, y, z)) < best_pos)
+        {
+            best_score = score;
+            best_pos = Some((x, y, z));
+            best_in_reach = in_reach;
         }
     }
     // Out of reach, the best one changes as the bot moves: keep the one being chased (a new path every
