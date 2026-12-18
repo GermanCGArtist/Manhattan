@@ -344,6 +344,12 @@ public final class RealJobBridge implements ModInitializer {
                     p.getZ(), p.onGround() ? "ground" : "air",
                     net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(p.level().getBlockState(below).getBlock()).getPath()));
         }
+        int items = 0, others = 0;
+        for (var e : server.overworld().getAllEntities()) {
+            if (e instanceof net.minecraft.world.entity.item.ItemEntity) items++;
+            else if (!(e instanceof ServerPlayer)) others++;
+        }
+        LOG.info("[Real] REAL_ENTITIES items={} others={}", items, others);
         LOG.info("[Real] REAL_BOTS{}", where);
         JsonObject r = new JsonObject();
         r.addProperty("min", min);
