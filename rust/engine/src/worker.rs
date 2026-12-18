@@ -1258,8 +1258,22 @@ impl WorkerState {
             && pmin_z < f64::from(target.2 + 1);
         if overlaps {
             if self.stepper.on_ground {
-                self.stepper.trigger_jump();
-                self.pillar_jump_until = self.tick_num + 12;
+                let off = ((f64::from(target.0) + 0.5 - self.pose.xyz[0]).powi(2)
+                    + (f64::from(target.2) + 0.5 - self.pose.xyz[2]).powi(2))
+                .sqrt();
+                if off > 0.15 && target.0 == self.pose.block_pos().0 && target.2 == self.pose.block_pos().2 {
+                    // off-centre against a wall the jump's box clips the wall and the player never rises:
+                    // centre on the cell first
+                    if !self.stepper.has_path() {
+                        self.stepper.set_path(vec![self.pose.block_pos()]);
+                        self.path_target = None;
+                    }
+                } else if !self.world.is_solid(target.0, self.pose.block_pos().1 + 2, target.2) {
+                    // (with a block over the head the jump cannot rise: no jump, and no hold on breaking
+                    // that block either)
+                    self.stepper.trigger_jump();
+                    self.pillar_jump_until = self.tick_num + 12;
+                }
             }
             return Ok(PlaceOutcome::NeedJumpWait);
         }
@@ -2987,9 +3001,11 @@ impl WorkerState {
                 let r = self.drive_break(tx_wire, block_pos).await?;
                 branch = format!("carve {block_pos:?} {r:?}");
             } else if !self.stepper.has_path() && (ahead_x != 0 || ahead_z != 0) {
-                branch = format!("step_in {feet:?}");
-                // carved through: step into it (a tunnel toward a buried target goes on from there)
-                self.stepper.set_path(vec![feet]);
+                // carved through: step into it (a tunnel toward a buried target goes on from there), or up
+                // onto the block ahead when only that is left
+                let step = if self.world.is_solid(feet.0, feet.1, feet.2) { (feet.0, feet.1 + 1, feet.2) } else { feet };
+                branch = format!("step_in {step:?}");
+                self.stepper.set_path(vec![step]);
                 self.path_target = None;
             } else {
                 branch = format!("carve_nothing head={head:?} feet={feet:?}");
