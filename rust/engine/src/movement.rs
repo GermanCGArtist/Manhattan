@@ -788,6 +788,32 @@ mod tests {
     }
 
     #[test]
+    fn steps_out_of_a_hole_onto_a_corner() {
+        let mut world = flat_test_world();
+        for x in 0..=15 {
+            for z in 0..=15 {
+                world.set_block(x, 62, z, 9);
+            }
+        }
+        for &(x, y, z) in &[(6, 63, 7), (6, 63, 8), (7, 63, 8), (6, 64, 7), (6, 64, 8)] {
+            world.set_block(x, y, z, 9);
+        }
+        let mut pose = Pose { xyz: [7.5, 63.0, 7.61], angles: [0.0, 0.0] };
+        let mut stepper = Stepper::default();
+        stepper.on_ground = true;
+        stepper.set_path(vec![(7, 64, 8), (6, 65, 8), (5, 65, 9)]);
+        let mut trail = Vec::new();
+        for _ in 0..120 {
+            stepper.tick(&mut pose, &world);
+            trail.push([(pose.xyz[0] * 100.0).round() / 100.0, (pose.xyz[1] * 100.0).round() / 100.0, (pose.xyz[2] * 100.0).round() / 100.0]);
+            if !stepper.has_path() {
+                break;
+            }
+        }
+        assert!(!stepper.has_path(), "stuck at {:?}; trail {:?}", pose.xyz, &trail[..trail.len().min(30)]);
+    }
+
+    #[test]
     fn walks_along_a_pool_to_reach_its_far_end() {
         let mut world = flat_test_world();
         let water = crate::registry::find_block_by_name("water").unwrap().start_id;

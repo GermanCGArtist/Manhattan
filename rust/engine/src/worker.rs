@@ -471,6 +471,8 @@ struct WorkerState {
     ground_y: i32,
     /// attack cooldown outside a suite case (lease work)
     lease_attack_tick: u64,
+    /// chunk batches the server finished (each acknowledged)
+    chunk_batches: u64,
     /// A pillar jump is under way until this tick: no new break starts, so the block goes under the feet.
     pillar_jump_until: u64,
     /// Server position corrections received (debug).
@@ -539,6 +541,7 @@ impl WorkerState {
             fallback_path_since: None,
             ground_y: i32::MIN,
             lease_attack_tick: 0,
+            chunk_batches: 0,
             pillar_jump_until: 0,
             teleports: 0,
             sent_pos: None,
@@ -870,6 +873,7 @@ impl WorkerState {
         let mut b = packet.as_slice();
         match num(&mut b)? {
             CB_CHUNK_BATCH_FINISHED => {
+                self.chunk_batches += 1;
                 tx_wire.send(SB_CHUNK_BATCH_RECEIVED, &8f32.to_be_bytes()).await?;
             }
             CB_BLOCK_UPDATE => {
@@ -1631,6 +1635,14 @@ impl WorkerState {
                         "next":self.stepper.waypoints.iter().take(3).map(|w| [w.0,w.1,w.2]).collect::<Vec<_>>(),
                         "y":self.pose.xyz[1],"ground":self.stepper.on_ground,"water":self.stepper.in_water,
                         "x":self.pose.xyz[0],"z":self.pose.xyz[2],
+                        "chunks":self.world.chunks.len(),"batches":self.chunk_batches,
+                        "own_chunk":self.world.chunks.contains_key(&(bx >> 4, bz >> 4)),
+                        "next_chunk":self.stepper.waypoints.front().map(|w| self.world.chunks.contains_key(&(w.0 >> 4, w.2 >> 4))),
+                        "missing_box_chunks":self.active_lease.as_ref().map(|l| l.boxes.iter().flat_map(|b| {
+                            let mut v = Vec::new();
+                            for cz in (b.z >> 4)..=(b.south >> 4) { for cx in (b.x >> 4)..=(b.east >> 4) {
+                                if !self.world.chunks.contains_key(&(cx, cz)) { v.push([cx, cz]); } } }
+                            v }).collect::<Vec<_>>()),
                         "around":around})
                 );
             }
