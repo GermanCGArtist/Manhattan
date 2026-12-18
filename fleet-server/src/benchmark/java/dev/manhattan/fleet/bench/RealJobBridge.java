@@ -132,7 +132,7 @@ public final class RealJobBridge implements ModInitializer {
         // every dug block drops an item entity the server checks against each player on every move
         // (ChunkMap.move loops over all tracked entities): with 64 bots and ~5000 drops lying around that
         // loop took the main thread. Off, the trench measures digging, not item tracking.
-        boolean drops = Boolean.parseBoolean(readProperty("manhattan-real-drops", "true").trim());
+        drops = Boolean.parseBoolean(readProperty("manhattan-real-drops", "true").trim());
         gr.set(GameRules.BLOCK_DROPS, drops, server);
         LOG.info("[Real] block drops {}", drops ? "on" : "off");
         // the job's boxes, for counting the solid blocks left
@@ -196,9 +196,29 @@ public final class RealJobBridge implements ModInitializer {
         LOG.info("[Real] equipped {}", name);
     }
 
+    /** block drops gamerule; off, the bots get no blocks from digging and are topped up instead */
+    private boolean drops = true;
+
+    /** Without drops a bot's dirt runs out and it cannot pillar to the trench's upper rows any more: top
+     * every bot up to the 128 it started with, as digging would have. */
+    private void topUpScaffold(MinecraftServer server) {
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            String name = p.getGameProfile().name();
+            if (!equipped.contains(name)) continue;
+            int have = 0;
+            var inv = p.getInventory();
+            for (int i = 0; i < inv.getContainerSize(); i++) {
+                var st = inv.getItem(i);
+                if (st.is(net.minecraft.world.item.Items.DIRT)) have += st.getCount();
+            }
+            if (have < 96) run(server, "give " + name + " dirt " + (128 - have));
+        }
+    }
+
     private void onTick(MinecraftServer server) {
         if (projectPath == null || finished) return;
         ++ticks;
+        if (!drops && ticks % 600 == 0) topUpScaffold(server);
         for (var it = pending.entrySet().iterator(); it.hasNext(); ) {
             var e = it.next();
             if (ticks - e.getValue() >= 40) {
