@@ -715,4 +715,60 @@ mod tests {
         }
     }
 
+
+    #[test]
+    fn walks_along_a_pool_to_reach_its_far_end() {
+        let mut world = flat_test_world();
+        let water = crate::registry::find_block_by_name("water").unwrap().start_id;
+        // floor top at y=-61 everywhere; a pool x 5..=7, z 2..=8, water y -63..=-61 on a floor at -64
+        for x in 5..=7 {
+            for z in 2..=8 {
+                world.set_block(x, -64, z, 9);
+                for y in -63..=-61 {
+                    world.set_block(x, y, z, water);
+                }
+            }
+        }
+        for x in -10..=20 {
+            for z in -10..=20 {
+                if !(5..=7).contains(&x) || !(2..=8).contains(&z) {
+                    world.set_block(x, -61, z, 9);
+                }
+            }
+        }
+        let target = (6, -61, 2);
+        let (tx, ty, tz) = (6.5, -60.5, 2.5);
+        let path = find_path(
+            &world,
+            (4, -60, 8),
+            |x, y, z| {
+                let dx = f64::from(x) + 0.5 - tx;
+                let dy = f64::from(y) + 1.62 - ty;
+                let dz = f64::from(z) + 0.5 - tz;
+                dx * dx + dy * dy + dz * dz <= 3.7 * 3.7 && (x, z) != (target.0, target.2)
+            },
+            |x, y, z| ((x - target.0).abs() + (y - target.1).abs() + (z - target.2).abs()) * 10,
+            20_000,
+        )
+        .expect("a path");
+        let mut pose = Pose { xyz: [4.5, -60.0, 8.5], angles: [0.0, 0.0] };
+        let mut stepper = Stepper::default();
+        stepper.on_ground = true;
+        stepper.set_path(path.clone());
+        for _ in 0..400 {
+            stepper.tick(&mut pose, &world);
+            if !stepper.has_path() {
+                break;
+            }
+        }
+        let end = *path.last().unwrap();
+        assert!(
+            (pose.xyz[0] - (f64::from(end.0) + 0.5)).abs() < 0.3 && (pose.xyz[2] - (f64::from(end.2) + 0.5)).abs() < 0.3,
+            "path {:?} ended at {:?}, next {:?}",
+            path,
+            pose.xyz,
+            stepper.waypoints.front()
+        );
+    }
+
 }

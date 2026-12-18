@@ -455,8 +455,11 @@ struct WorkerState {
     project_cache: HashMap<String, Project>,
     last_project_hash: Option<String>,
     active_lease: Option<ActiveLease>,
-    /// The lease target out of reach and the tick it first was: fallbacks after 5 s, skipped after 30 s.
-    lease_unreachable: Option<((i32, i32, i32), u64)>,
+    /// Last tick a dig target was being mined.
+    last_dig_tick: u64,
+    /// The out-of-reach target being chased, the closest we got to it and when: no progress for 5 s brings
+    /// the fallbacks, for 30 s a skip.
+    chase: Option<((i32, i32, i32), f64, u64)>,
     active_suite: Option<ActiveSuiteRun>,
     pending_claim: Option<String>,
     pending_report: Option<PendingReport>,
@@ -511,7 +514,8 @@ impl WorkerState {
             project_cache: HashMap::new(),
             last_project_hash: None,
             active_lease: None,
-            lease_unreachable: None,
+            last_dig_tick: 0,
+            chase: None,
             active_suite: None,
             pending_claim: None,
             pending_report: None,
@@ -1604,46 +1608,21 @@ impl WorkerState {
                     "block":self.world.block_name(target.0,target.1,target.2),
                     "pos":[self.pose.xyz[0],self.pose.xyz[1],self.pose.xyz[2]],"has_path":self.stepper.has_path(),
                     "pending_break":self.pending_break.as_ref().map(|p| [p.pos.0,p.pos.1,p.pos.2]),
-                    "skipped":skipped,"unreachable_since":self.lease_unreachable.map(|u| self.tick_num.saturating_sub(u.1))})
+                    "skipped":skipped,"chase":self.chase.map(|c| self.tick_num.saturating_sub(c.2))})
             );
         }
         match self.drive_break(tx_wire, target).await? {
-            DigResult::Breaking | DigResult::Done => {}
+            DigResult::Breaking | DigResult::Done => self.last_dig_tick = self.tick_num,
             DigResult::Unbreakable => {
                 if let Some(lease) = &mut self.active_lease {
                     lease.skipped.insert(target);
                 }
             }
             DigResult::OutOfReach => {
-                let since = match self.lease_unreachable {
-                    Some((t, since)) if t == target => since,
-                    _ => {
-                        self.lease_unreachable = Some((target, self.tick_num));
-                        self.tick_num
-                    }
-                };
-                let waited = self.tick_num.saturating_sub(since);
-                if waited > 600 {
-                    // half a minute without getting at it: leave it, the section reports it as skipped
+                if self.chase_out_of_reach(tx_wire, target).await? {
                     if let Some(lease) = &mut self.active_lease {
                         lease.skipped.insert(target);
                     }
-                    self.lease_unreachable = None;
-                    self.stepper.clear_path();
-                    return Ok(());
-                }
-                let reached = self.walk_toward(target);
-                if !reached && !self.stepper.has_path() && waited > 100 {
-                    // no way there on foot: dig down, carve steps, pillar or bridge toward it
-                    self.unstick_toward(tx_wire, [target.0, target.1, target.2], true, true).await?;
-                } else if !reached
-                    && self.inv.has_placeable_block(None)
-                    && target.1 > self.pose.block_pos().1 + 4
-                {
-                    let bx = self.pose.xyz[0].floor() as i32;
-                    let bz = self.pose.xyz[2].floor() as i32;
-                    let cell = self.pillar_target_cell(bx, bz);
-                    let _ = self.try_place_block(tx_wire, cell, None).await?;
                 }
             }
         }
@@ -2091,48 +2070,22 @@ impl WorkerState {
                     &self.pose,
                 ) {
                     match self.drive_break(tx_wire, target).await? {
-                        DigResult::Breaking | DigResult::Done => {}
+                        DigResult::Breaking | DigResult::Done => self.last_dig_tick = self.tick_num,
                         DigResult::Unbreakable => {
                             self.active_suite.as_mut().unwrap().skipped.insert(target);
                         }
                         DigResult::OutOfReach => {
-                            let here = self.pose.block_pos();
-                            let ground_y = self.pillar_target_cell(here.0, here.2).1;
-                            if target.1 > ground_y + 3
-                                && (target.0 - here.0).abs() <= 3
-                                && (target.2 - here.2).abs() <= 3
-                            {
-                                let h1 = (here.0, ground_y + 2, here.2);
-                                let h2 = (here.0, ground_y + 3, here.2);
-                                if self.world.is_solid(h1.0, h1.1, h1.2)
-                                    && !self.world.is_unbreakable(h1.0, h1.1, h1.2)
-                                {
-                                    let _ = self.drive_break(tx_wire, h1).await?;
-                                } else if self.world.is_solid(h2.0, h2.1, h2.2)
-                                    && !self.world.is_unbreakable(h2.0, h2.1, h2.2)
-                                {
-                                    let _ = self.drive_break(tx_wire, h2).await?;
-                                } else {
-                                    self.stepper.clear_path();
-                                    let cell = (here.0, ground_y, here.2);
-                                    if matches!(
-                                        self.try_place_block(tx_wire, cell, None).await?,
-                                        PlaceOutcome::Placed
-                                    ) {
-                                        let s = self.active_suite.as_mut().unwrap();
-                                        if !s.scaffolds_placed.contains(&cell) {
-                                            s.scaffolds_placed.push(cell);
-                                        }
-                                    }
-                                }
-                            } else {
-                                let reached = self.walk_toward(target);
-                                if !reached {
-                                    if let Some(leaf) =
-                                        pick_blocking_leaf(&self.world, &boxes, &self.pose)
-                                    {
-                                        let _ = self.drive_break(tx_wire, leaf).await?;
-                                    }
+                            let feet_before = self.pose.block_pos();
+                            if self.chase_out_of_reach(tx_wire, target).await? {
+                                self.active_suite.as_mut().unwrap().skipped.insert(target);
+                            }
+                            // a block placed under the feet while chasing a high log is scaffolding: taken down
+                            // when the trees are gone
+                            let cell = (feet_before.0, feet_before.1, feet_before.2);
+                            if self.world.is_solid(cell.0, cell.1, cell.2) {
+                                let s = self.active_suite.as_mut().unwrap();
+                                if !s.scaffolds_placed.contains(&cell) {
+                                    s.scaffolds_placed.push(cell);
                                 }
                             }
                         }
@@ -2366,16 +2319,13 @@ impl WorkerState {
                     );
                     if let Some(target) = next_dry {
                         match self.drive_break(tx_wire, target).await? {
-                            DigResult::Breaking | DigResult::Done => {}
+                            DigResult::Breaking | DigResult::Done => self.last_dig_tick = self.tick_num,
                             DigResult::Unbreakable => {
                                 self.active_suite.as_mut().unwrap().skipped.insert(target);
                             }
                             DigResult::OutOfReach => {
-                                let reached = self.walk_toward(target);
-                                let here = self.pose.block_pos();
-                                let cell = self.pillar_target_cell(here.0, here.2);
-                                if !reached && target.1 > cell.1 + 3 {
-                                    let _ = self.try_place_block(tx_wire, cell, None).await?;
+                                if self.chase_out_of_reach(tx_wire, target).await? {
+                                    self.active_suite.as_mut().unwrap().skipped.insert(target);
                                 }
                             }
                         }
@@ -2897,6 +2847,49 @@ impl WorkerState {
         Ok(())
     }
 
+    /// Get within reach of a dig target out of reach: walk, and pillar when it is high above.
+    /// No closer for 5 s: goto's fallbacks (dig down, carve steps, pillar, bridge) toward it. No closer for
+    /// 30 s: return true, the caller skips the target.
+    async fn chase_out_of_reach(&mut self, tx_wire: &mut WireWriter, target: (i32, i32, i32)) -> Result<bool> {
+        let eye = [self.pose.xyz[0], self.pose.xyz[1] + 1.62, self.pose.xyz[2]];
+        let dist = ((f64::from(target.0) + 0.5 - eye[0]).powi(2)
+            + (f64::from(target.1) + 0.5 - eye[1]).powi(2)
+            + (f64::from(target.2) + 0.5 - eye[2]).powi(2))
+        .sqrt();
+        let since = match self.chase {
+            Some((t, best, since)) if t == target => {
+                if dist < best - 0.5 {
+                    self.chase = Some((target, dist, self.tick_num));
+                    self.tick_num
+                } else {
+                    since
+                }
+            }
+            _ => {
+                self.chase = Some((target, dist, self.tick_num));
+                self.tick_num
+            }
+        };
+        let stalled = self.tick_num.saturating_sub(since);
+        if stalled > 600 {
+            self.chase = None;
+            self.stepper.clear_path();
+            return Ok(true);
+        }
+        if stalled > 100 {
+            self.stepper.clear_path();
+            self.unstick_toward(tx_wire, [target.0, target.1, target.2], true, true).await?;
+            return Ok(false);
+        }
+        let reached = self.walk_toward(target);
+        let here = self.pose.block_pos();
+        let cell = self.pillar_target_cell(here.0, here.2);
+        if !reached && target.1 > cell.1 + 3 && self.inv.has_placeable_block(None) {
+            let _ = self.try_place_block(tx_wire, cell, None).await?;
+        }
+        Ok(false)
+    }
+
     fn walk_toward_exact(&mut self, goal: (i32, i32, i32)) -> bool {
         if self.stepper.has_path() && self.path_target == Some(goal) {
             return true;
@@ -3274,38 +3267,6 @@ fn pick_tree_log_target(
                     let score = d2 + reach_bonus + f64::from(y - b.y) * 3.0;
                     if score < best_score {
                         best_score = score;
-                        best = Some((x, y, z));
-                    }
-                }
-            }
-        }
-    }
-    best
-}
-
-fn pick_blocking_leaf(world: &World, boxes: &[Box3], pose: &Pose) -> Option<(i32, i32, i32)> {
-    let feet = pose.block_pos();
-    let px = pose.xyz[0];
-    let py = pose.xyz[1] + 1.62;
-    let pz = pose.xyz[2];
-    let mut best_d2 = f64::MAX;
-    let mut best = None;
-    for dy in 0..=3 {
-        for dz in -2..=2 {
-            for dx in -2..=2 {
-                let (x, y, z) = (feet.0 + dx, feet.1 + dy, feet.2 + dz);
-                if !in_any_box(boxes, x, y, z) {
-                    continue;
-                }
-                if world
-                    .block_name(x, y, z)
-                    .is_some_and(|n| n.ends_with("_leaves"))
-                {
-                    let d2 = (f64::from(x) + 0.5 - px).powi(2)
-                        + (f64::from(y) + 0.5 - py).powi(2)
-                        + (f64::from(z) + 0.5 - pz).powi(2);
-                    if d2 <= 4.2 * 4.2 && d2 < best_d2 {
-                        best_d2 = d2;
                         best = Some((x, y, z));
                     }
                 }
