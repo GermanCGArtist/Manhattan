@@ -45,6 +45,7 @@ final class FleetReliabilityTest {
         testOverlappingJobWaits();
         testDigDownToWaterReopensFill();
         testFillOverDoneDigReopensIt();
+        testDisturbingDigReopensStackedDigs();
         testLeftoverWithAndWithoutWetCountIsTheSame();
         testFailureCategories();
         for (long seed = 1; seed <= 12; seed++) {
@@ -315,6 +316,39 @@ final class FleetReliabilityTest {
     }
 
     /** B2 Los2 (2026-12-11): "1 left" and "1 left (and 10 next to water or lava)" by turns used a retry every other look. */
+    private static void testDisturbingDigReopensStackedDigs() {
+        AtomicLong clock = new AtomicLong(20_000_000L);
+        FleetManager fm = new FleetManager(new FleetConfig(), clock::get);
+        fm.registerBot("u0", "A", ClientMode.WORKER, List.of(), null, "minecraft:overworld", 0, 64, 0);
+        AssignmentPolicy p = new AssignmentPolicy();
+        p.maxBots = 4;
+        p.maxDistance = 0;
+        String proj = """
+                {"chunkSize":16,"tasks":[
+                  {"id":"low","kind":"CLEAR_AREA"},
+                  {"id":"high","kind":"CLEAR_AREA"}
+                ]}""";
+        List<ChunkSpec> chunks = List.of(
+                new ChunkSpec("low/1008,2000", 0, 0, 1015, 2007),
+                new ChunkSpec("low/1024,2000", 1, 0, 1031, 2007),    // other columns: stays done
+                new ChunkSpec("high/1008,2000", 0, 0, 1015, 2007));
+        FleetJob job = fm.submitJob("p", "T", proj, "minecraft:overworld", p, chunks, List.of(), "Admin");
+        ChunkEntry low = job.chunks.get("low/1008,2000");
+        ChunkEntry far = job.chunks.get("low/1024,2000");
+        ChunkEntry high = job.chunks.get("high/1008,2000");
+        for (ChunkEntry c : List.of(low, far)) c.state = ChunkState.DONE;
+        high.state = ChunkState.DONE;
+        check(fm.reopenDigsUnder(job, high, "") == 0 && low.state == ChunkState.DONE, "a quiet dig opens nothing");
+        check(fm.reopenDigsUnder(job, high, FleetManager.DISTURBED) == 1 && low.state == ChunkState.PENDING
+                && low.reason.contains("high/1008,2000"), "a dig that built pillars opens the dig under it: " + low.reason);
+        check(far.state == ChunkState.DONE && high.state == ChunkState.DONE, "other columns and itself stay done");
+        low.state = ChunkState.DONE;
+        fm.reopenDigsUnder(job, high, FleetManager.DISTURBED);
+        low.state = ChunkState.DONE;
+        check(fm.reopenDigsUnder(job, high, FleetManager.DISTURBED) == 0, "bounded: " + low.reopenedByFill);
+        passed++;
+    }
+
     private static void testLeftoverWithAndWithoutWetCountIsTheSame() {
         check(FleetManager.sameLeftover("1 left", "nothing done: 1 left (and 10 next to water or lava)")
                 && FleetManager.sameLeftover("nothing done: 1 left (and 10 next to water or lava)", "1 left (max retries 3)")

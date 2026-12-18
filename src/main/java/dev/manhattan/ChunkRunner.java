@@ -743,7 +743,8 @@ public class ChunkRunner extends Actions.Action {
                 leaseProvider.reportChunk(leaseKey, "DEFERRED", notLoadedReason(finishedChunk));
             } else if (rem == 0) {
                 String unfinished = workload.unfinishedReason(finishedChunk, finishedClipped);
-                leaseProvider.reportChunk(leaseKey, unfinished == null ? "DONE" : "DEFERRED", unfinished == null ? "" : unfinished);
+                leaseProvider.reportChunk(leaseKey, unfinished == null ? "DONE" : "DEFERRED", unfinished == null
+                        ? (ClearProcess.disturbedRun ? ClearProcess.DISTURBED : "") : unfinished);
             } else {
                 // "nothing done": the run changed nothing at all, which tells the server more about this bot than the
                 // chunk when it happens on chunk after chunk (a bot stuck in a pit, 2026-12-09)

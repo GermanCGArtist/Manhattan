@@ -424,3 +424,39 @@ the job: from below no stand reaches them, and from above the blocks in
 the way may not be broken. These need the area's edge moved or hand work.
 
 clearcheck-6 on the r11 build: 321/322, only mine_ores/27f5e27c9d.
+
+#### r12–r18: the last 14 blocks, in code
+
+| Run | Change under test | Left before → after |
+|-----|-------------------|---------------------|
+| r12 | a pillar stand wins over a stand whose view is blocked; open floors count as floor | 14 → 12 |
+| r13 | the trip to a pillar stand goes to the column's foot first, then up (the planner drifted to the surface) | 12 → 10 |
+| r14 | travel writes refreshed at the foot; a break waits for sand or gravel falling into it | 10 → 9 |
+| r15 | skip reasons logged: 3198,81,1122 is refused because gravel outside the job rests on it | 9 → 9 |
+| r16 | (server hung at start while the full suite loaded the machine; rerun as r17) | — |
+| r17 | a short stack (≤ 6) of sand or gravel over a wanted top block is let fall into the area and mined | 9 → 8 |
+| r18 | stray blocks in finished lower layers: falling blocks are waited for, and a disturbing dig reopens the layers stacked with it | 8 → 0 |
+
+r17's 8 were all in finished chunks of the lower trench copies (90–96):
+pillar cobblestone and dirt (some grown to grass) from later work above,
+and the gravel r17 dropped, still falling when its bot reported. A clear
+run now waits for falling blocks to land and looks once more; its DONE
+report says "placed or dropped blocks around it" when it built a pillar,
+climbed up from under the floor or dropped sand, and the fleet server then
+reopens the other dig tasks' DONE chunks over the same columns (at most
+twice each). Travel no longer places blocks in earlier sections that do
+not border the current one. For r18 the six chunks holding r17's strays
+were reopened by hand in the saved fleet state.
+
+**r18: 948/948 chunks done, the server scan finds 0 blocks in the boxes.
+218,484 solid blocks cleared, nothing left.**
+
+clearcheck-9 (r13–r14 build): 319/322 (mine_ores, a zombie death in
+combo_clear/abee6d928f, and terrain_clear/838c95764b; both new ones passed
+3/3 on their own). clearcheck-10: 317/322. terrain_clear/838c95764b failed
+again: a tree canopy over the 3×3 pit made it a "tunnel" it could not
+enter. Leaves no longer count as a tunnel roof.
+clearcheck-11 (final build, with the canopy fix): 321/322, only the
+baseline mine_ores/27f5e27c9d fails. The other clearcheck-10 failures
+(clear_wet/fcb6c87122, clear_seal/20285b57e5, an adoptium download error)
+did not recur.

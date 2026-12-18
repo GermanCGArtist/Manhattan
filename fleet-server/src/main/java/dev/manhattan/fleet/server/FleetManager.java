@@ -1399,7 +1399,7 @@ public final class FleetManager {
         // A water fill that placed blocks may have put them into a dig chunk that was already done: water that had
         // flowed into the dug trench became dirt, and grass grew over it (U1 East Airport job_206, dig B22 job_210,
         // 2026-12-12: dirt mounds in finished trenches whose chunks stayed DONE). Those dig chunks get another look.
-        if (outcome == ChunkState.DONE && !isAlreadyEmpty(reason)) reopenDigsUnder(job, ce);
+        if (outcome == ChunkState.DONE && !isAlreadyEmpty(reason)) reopenDigsUnder(job, ce, reason);
 
         checkJobCompletion(job);
         dirty = true;
@@ -1464,15 +1464,29 @@ public final class FleetManager {
      * out what the fill put in. Returns how many it opened. Only a chunk of a water-fill task opens any.
      */
     int reopenDigsUnder(FleetJob job, ChunkEntry filled) {
+        return reopenDigsUnder(job, filled, null);
+    }
+
+    /** The DONE reason a dig chunk gives when its bot built a pillar or dropped sand or gravel (see ClearProcess). */
+    static final String DISTURBED = "placed or dropped blocks around it";
+
+    /**
+     * Also after a dig chunk whose bot built pillars or let sand or gravel fall: the other dig tasks' DONE chunks over
+     * the same columns (the layers stacked under and over it) get another look (trench run 17, 2026-12-18: pillar
+     * cobblestone and fallen gravel stayed in finished lower layers).
+     */
+    int reopenDigsUnder(FleetJob job, ChunkEntry filled, String reason) {
         ProjectMeta meta = projectMetaFor(job);
-        if (!isFillTask(meta, taskIdOf(filled.chunkKey))) return 0;
+        boolean dig = reason != null && reason.contains(DISTURBED) && isDigTask(meta, taskIdOf(filled.chunkKey));
+        if (!dig && !isFillTask(meta, taskIdOf(filled.chunkKey))) return 0;
         int[] at = originOf(filled.chunkKey);
         if (at == null) return 0;
         int size = meta.chunkSize();
         int n = 0;
         for (ChunkEntry d : job.chunks.values()) {
             if (d == filled || d.state != ChunkState.DONE || d.reopenedByFill >= REVERIFY_LIMIT
-                    || !isDigTask(meta, taskIdOf(d.chunkKey))) continue;
+                    || !isDigTask(meta, taskIdOf(d.chunkKey))
+                    || (dig && taskIdOf(d.chunkKey).equals(taskIdOf(filled.chunkKey)))) continue;
             int[] o = originOf(d.chunkKey);
             if (o == null || Math.abs(o[0] - at[0]) >= size || Math.abs(o[1] - at[1]) >= size) continue;
             resetChunk(d, ChunkState.PENDING);
@@ -1482,7 +1496,8 @@ public final class FleetManager {
             d.doneBy = null;
             d.leaseEpoch++;   // a late DONE for the old lease no longer counts
             d.reopenedByFill++;
-            d.reason = "opened again: the water fill " + filled.chunkKey + " placed blocks over it";
+            d.reason = dig ? "opened again: the dig " + filled.chunkKey + " built pillars or dropped sand over these columns"
+                    : "opened again: the water fill " + filled.chunkKey + " placed blocks over it";
             Attempt a = recordAttempt(d, "server", "REOPENED", d.reason, null);
             a.category = "";
             a.startMs = a.endMs;
