@@ -1391,6 +1391,13 @@ impl WorkerState {
         self.inv.consume_one_hotbar(hb);
         self.place_cooldown_until = self.tick_num + 3;
         self.pillar_jump_until = 0;
+        // every block placed while felling trees is scaffolding to take down at the end (the fallbacks
+        // place pillar blocks and steps the step itself never sees)
+        if let Some(s) = &mut self.active_suite {
+            if matches!(s.steps.front(), Some(SuiteStep::ClearTrees { .. })) && !s.scaffolds_placed.contains(&target) {
+                s.scaffolds_placed.push(target);
+            }
+        }
         Ok(PlaceOutcome::Placed)
     }
 
