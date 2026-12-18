@@ -463,6 +463,10 @@ struct WorkerState {
     /// The out-of-reach target being chased, the closest we got to it and when: no progress for 5 s brings
     /// the fallbacks, for 30 s a skip.
     chase: Option<((i32, i32, i32), f64, u64)>,
+    /// tick a fallback path (path_target None) was first seen in a goto: such a path gets 80 ticks
+    fallback_path_since: Option<u64>,
+    /// block y of the feet when last on the ground (or in water): mid-jump block_pos reads a block high
+    ground_y: i32,
     /// A pillar jump is under way until this tick: no new break starts, so the block goes under the feet.
     pillar_jump_until: u64,
     /// Server position corrections received (debug).
@@ -528,6 +532,8 @@ impl WorkerState {
             active_lease: None,
             last_dig_tick: 0,
             chase: None,
+            fallback_path_since: None,
+            ground_y: i32::MIN,
             pillar_jump_until: 0,
             teleports: 0,
             sent_pos: None,
@@ -1151,6 +1157,9 @@ impl WorkerState {
         }
 
         let (on_ground, h_coll) = self.stepper.tick(&mut self.pose, &self.world);
+        if on_ground || self.stepper.in_water {
+            self.ground_y = self.pose.block_pos().1;
+        }
         self.send_movement(tx_wire, on_ground, h_coll).await?;
         tx_wire.send(SB_CLIENT_TICK_END, &[]).await?;
         Ok(())
@@ -2373,6 +2382,16 @@ impl WorkerState {
                         }
                         tick.saturating_sub(s.goto_best_tick) > 200
                     };
+                    if self.stepper.has_path() && self.path_target.is_none() {
+                        let since = *self.fallback_path_since.get_or_insert(self.tick_num);
+                        if self.tick_num.saturating_sub(since) > 80 {
+                            // a step the bot cannot take (two blocks up): back to the fallbacks
+                            self.stepper.clear_path();
+                            self.fallback_path_since = None;
+                        }
+                    } else {
+                        self.fallback_path_since = None;
+                    }
                     if stalled && self.stepper.has_path() && self.path_target.is_some() {
                         // following a path that leads nowhere (a waterfall, a ledge the server will not
                         // let us onto): drop it and use the fallbacks until we get closer. A path the
@@ -2380,6 +2399,27 @@ impl WorkerState {
                         self.stepper.clear_path();
                     }
                     let reached = if stalled { false } else { self.walk_toward_exact(goal) };
+                    if self.tick_num % 50 == 0 {
+                        let f = self.pose.block_pos();
+                        let mut around = Vec::new();
+                        for dy in -1..=2 {
+                            let row: String = [(-1, -1), (0, -1), (1, -1), (-1, 0), (0, 0), (1, 0), (-1, 1), (0, 1), (1, 1)]
+                                .iter()
+                                .map(|d| if self.world.is_solid(f.0 + d.0, f.1 + dy, f.2 + d.1) { '#' } else { '.' })
+                                .collect();
+                            around.push(row);
+                        }
+                        println!(
+                            "{}",
+                            json!({"event":"goto_work","worker":self.name,
+                                "caseId":self.active_suite.as_ref().map(|s| s.case_id.clone()),
+                                "pos":[self.pose.xyz[0],self.pose.xyz[1],self.pose.xyz[2]],"dist":dist,"stalled":stalled,
+                                "on_ground":self.stepper.on_ground,"vy":self.stepper.vy,"teleports":self.teleports,
+                                "path_target":self.path_target.map(|t| [t.0,t.1,t.2]),"reached":reached,
+                                "next":self.stepper.waypoints.iter().take(4).map(|w| [w.0,w.1,w.2]).collect::<Vec<_>>(),
+                                "around_dy-1..2_rows_z-1..1_cols_x-1..1":around})
+                        );
+                    }
                     if !reached && !self.stepper.has_path() && self.tick_num >= water_wait {
                         self.unstick_toward(tx_wire, target, allow_pillar, allow_bridge).await?;
                     } else {
@@ -2882,6 +2922,22 @@ impl WorkerState {
     /// No path leads to `target`: get closer another way. Pours water to drop down a cliff (once per suite
     /// run), mines the block underfoot to go down, pillars up, bridges over a gap, or mines through the block
     /// ahead.
+    /// The feet's block, but while in a jump the block it jumped from: a pillar's next block and a step
+    /// "one up" are measured from there.
+    fn grounded_block_pos(&self) -> (i32, i32, i32) {
+        let p = self.pose.block_pos();
+        if !self.stepper.on_ground
+            && !self.stepper.in_water
+            && self.ground_y != i32::MIN
+            && p.1 > self.ground_y
+            && self.pose.xyz[1] - f64::from(self.ground_y) < 1.4
+        {
+            (p.0, self.ground_y, p.2)
+        } else {
+            p
+        }
+    }
+
     async fn unstick_toward(
         &mut self,
         tx_wire: &mut WireWriter,
@@ -2889,7 +2945,7 @@ impl WorkerState {
         allow_pillar: bool,
         allow_bridge: bool,
     ) -> Result<()> {
-        let here = self.pose.block_pos();
+        let here = self.grounded_block_pos();
         let mut branch: String = String::new();
         // a gap to bridge: the floor ahead toward the target is missing
         let gap_ahead = {
@@ -3047,6 +3103,9 @@ impl WorkerState {
             if let Some(block_pos) = to_break {
                 let r = self.drive_break(tx_wire, block_pos).await?;
                 branch = format!("carve {block_pos:?} {r:?}");
+            } else if !self.stepper.on_ground && !self.stepper.in_water {
+                // mid-jump the feet read a block high, and a step "one up" from there is two: wait to land
+                branch = "step_in airborne".to_string();
             } else if !self.stepper.has_path() && (ahead_x != 0 || ahead_z != 0) {
                 // carved through: step into it (a tunnel toward a buried target goes on from there), or up
                 // onto the block ahead when only that is left
