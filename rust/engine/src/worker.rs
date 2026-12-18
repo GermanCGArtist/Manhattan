@@ -2829,6 +2829,16 @@ impl WorkerState {
         allow_bridge: bool,
     ) -> Result<()> {
         let here = self.pose.block_pos();
+        let mut branch: String = String::new();
+        // a gap to bridge: the floor ahead toward the target is missing
+        let gap_ahead = {
+            let (sx, sz) = ((target[0] - here.0).signum(), (target[2] - here.2).signum());
+            (sx != 0 || sz != 0)
+                && [(here.0 + sx, here.2 + sz), (here.0 + sx, here.2), (here.0, here.2 + sz)]
+                    .iter()
+                    .filter(|&&(x, z)| (x, z) != (here.0, here.2))
+                    .all(|&(x, z)| !self.world.is_solid(x, here.1 - 1, z))
+        };
         let tried_water = self.active_suite.as_ref().is_some_and(|s| s.tried_water);
         let bucket = self.inv.find_item_named("water_bucket");
         if self.active_suite.is_some()
@@ -2871,11 +2881,13 @@ impl WorkerState {
                 }
                 self.path_target = None;
             }
+            branch = "water".into();
         } else if target[1] < here.1 && dig_down_safe(&self.world, here) {
             // No walkable way down (a pillar, a pit's rim): mine the block under the feet and
             // ride it down, like the client's descend move.
             self.stepper.clear_path();
-            let _ = self.drive_break(tx_wire, (here.0, here.1 - 1, here.2)).await?;
+            let r = self.drive_break(tx_wire, (here.0, here.1 - 1, here.2)).await?;
+            branch = format!("dig_down {r:?}");
         } else if allow_pillar
             && target[1] > here.1 + 1
             && self.inv.has_placeable_block(None)
@@ -2886,13 +2898,15 @@ impl WorkerState {
                 if !self.world.is_unbreakable(over_head.0, over_head.1, over_head.2)
                     && !self.world.touches_fluid(over_head.0, over_head.1, over_head.2)
                 {
-                    let _ = self.drive_break(tx_wire, over_head).await?;
+                    let r = self.drive_break(tx_wire, over_head).await?;
+                    branch = format!("pillar_overhead {r:?}");
                 }
             } else {
                 let cell = self.pillar_target_cell(here.0, here.2);
-                let _ = self.try_place_block(tx_wire, cell, None).await?;
+                let r = self.try_place_block(tx_wire, cell, None).await?;
+                branch = format!("pillar {r:?}");
             }
-        } else if allow_bridge && self.inv.has_placeable_block(None) {
+        } else if allow_bridge && gap_ahead && self.inv.has_placeable_block(None) {
             let step_x = (target[0] - here.0).signum();
             let step_z = (target[2] - here.2).signum();
             let candidates = if step_x != 0 && step_z != 0 {
@@ -2907,10 +2921,9 @@ impl WorkerState {
             for c in candidates {
                 if !self.world.is_solid(c.0, c.1, c.2) {
                     self.set_sneak(tx_wire, true).await?;
-                    if matches!(
-                        self.try_place_block(tx_wire, c, None).await?,
-                        PlaceOutcome::Placed
-                    ) {
+                    let r = self.try_place_block(tx_wire, c, None).await?;
+                    branch = format!("bridge {c:?} {r:?}");
+                    if matches!(r, PlaceOutcome::Placed) {
                         placed = true;
                         break;
                     }
@@ -2931,7 +2944,10 @@ impl WorkerState {
                     None
                 };
                 if let Some(bpos) = to_break {
-                    let _ = self.drive_break(tx_wire, bpos).await?;
+                    let r = self.drive_break(tx_wire, bpos).await?;
+                    branch = format!("bridge_carve {bpos:?} {r:?}");
+                } else if branch.is_empty() {
+                    branch = "bridge_nothing".into();
                 }
             }
         } else {
@@ -2968,12 +2984,24 @@ impl WorkerState {
                 None
             };
             if let Some(block_pos) = to_break {
-                let _ = self.drive_break(tx_wire, block_pos).await?;
+                let r = self.drive_break(tx_wire, block_pos).await?;
+                branch = format!("carve {block_pos:?} {r:?}");
             } else if !self.stepper.has_path() && (ahead_x != 0 || ahead_z != 0) {
+                branch = format!("step_in {feet:?}");
                 // carved through: step into it (a tunnel toward a buried target goes on from there)
                 self.stepper.set_path(vec![feet]);
                 self.path_target = None;
+            } else {
+                branch = format!("carve_nothing head={head:?} feet={feet:?}");
             }
+        }
+        if self.tick_num % 100 == 0 {
+            println!(
+                "{}",
+                json!({"event":"unstick","worker":self.name,"target":target,"here":[here.0,here.1,here.2],
+                    "pillar":allow_pillar,"bridge":allow_bridge,"blocks":self.inv.has_placeable_block(None),
+                    "branch":branch})
+            );
         }
         Ok(())
     }
