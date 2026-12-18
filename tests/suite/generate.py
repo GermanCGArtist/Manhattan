@@ -223,6 +223,10 @@ def nav_climb(p, rng):
         for i in range(1, h):
             # two wide, against the tower's west face (beside it, the last step up would only touch it diagonally)
             setup += fill(tx - 1 - i, Y, O[2] - 1, tx - 1 - i, top - 1 - i, O[2], "cobblestone")
+        if tx - h <= O[0] + 1:
+            # the steps reach back over the start (12 high, 10 away): start past the lowest step, not in it
+            # (the bot suffocated in the step at its feet)
+            setup.append("tp @p %d %d %d 0 0" % (tx - h - 2, Y, O[2]))
     elif p["approach"] == "overhang":
         setup += fill(tx - 2, top - 1, O[2] - 2, tx + 2, top - 1, O[2] + 2, "stone")
     return dict(setup=setup, script=["goto(%s)" % P((tx, top, O[2]))], checks=[ALIVE, near((tx, top, O[2]), 1.8)],
