@@ -43,7 +43,8 @@ impl EntityTracker {
             ),
             None => ("unknown", false, false),
         };
-        if is_item || is_hostile {
+        // falling blocks too: a clear step must not end while sand it loosened is still in the air
+        if is_item || is_hostile || name == "falling_block" {
             self.by_id.insert(
                 id,
                 TrackedEntity {
@@ -207,6 +208,15 @@ impl EntityTracker {
             })
             .min_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
             .map(|(_, e)| e.clone())
+    }
+
+    /// A falling block (sand, gravel in the air) within `max_dist`.
+    pub fn falling_block_near(&self, xyz: [f64; 3], max_dist: f64) -> bool {
+        let max_d2 = max_dist * max_dist;
+        self.by_id.values().any(|e| {
+            e.name == "falling_block"
+                && (e.xyz[0] - xyz[0]).powi(2) + (e.xyz[1] - xyz[1]).powi(2) + (e.xyz[2] - xyz[2]).powi(2) <= max_d2
+        })
     }
 
     pub fn nearest_hostile(&self, xyz: [f64; 3], max_dist: f64) -> Option<TrackedEntity> {

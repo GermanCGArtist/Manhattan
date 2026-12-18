@@ -2717,7 +2717,12 @@ impl WorkerState {
                             self.log_left_in_area(&boxes, &excluded);
                             advance = true;
                         }
-                    } else if self.tick_num >= self.settle_until_tick && !self.retry_skipped_once() {
+                    } else if self.tick_num >= self.settle_until_tick
+                        && !self.entities.falling_block_near(self.pose.xyz, 48.0)
+                        && !self.retry_skipped_once()
+                    {
+                        // (sand still falling lands in the area after the step: clear_tunnel and
+                        // clear_falling each left one sand block in full9)
                         if let Some(pb) = self.pending_break.take() {
                             self.maybe_abort_break(tx_wire, pb.pos).await?;
                         }
