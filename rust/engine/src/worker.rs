@@ -1203,7 +1203,8 @@ impl WorkerState {
                 && !self.sneaking
                 && !eating
                 && self.food > 6
-                && self.pending_break.is_none();
+                && self.pending_break.is_none()
+                && std::env::var_os("MANHATTAN_NO_SPRINT").is_none();
             if want != self.stepper.sprint {
                 self.stepper.sprint = want;
                 let action = if want { 1 } else { 2 };
@@ -3589,11 +3590,12 @@ impl WorkerState {
             }
             let here = self.grounded_block_pos();
             let overhead = (target.0 - here.0).abs() <= 2 && (target.2 - here.2).abs() <= 2;
-            // a target up to 4 off sideways and 2 or more above: a pillar where the bot stands lifts the
+            // a target up to 5.5 off sideways and 2 or more above: a pillar where the bot stands lifts the
             // eye level with it, in reach (across the pit the job dug, with no way round, the bot stood
             // at the ledge until the skip)
             let horiz = (f64::from(target.0) + 0.5 - self.pose.xyz[0]).hypot(f64::from(target.2) + 0.5 - self.pose.xyz[2]);
-            let climb = overhead || (horiz <= 4.0 && target.1 >= here.1 + 2);
+            // (5.5: the 64-bot trench ended with bots 4.5 off and 5 under the last surface blocks)
+            let climb = overhead || (horiz <= 5.5 && target.1 >= here.1 + 2);
             if !climb && stalled <= 300 {
                 // a target on a cliff top: go to its foot first (within 2 sideways), from there the
                 // pillar reaches it. Only the pillar fallback needs that, and only when walking failed.

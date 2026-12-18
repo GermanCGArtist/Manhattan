@@ -425,18 +425,27 @@ impl Stepper {
                 let step = dist.min(speed);
                 let nx = pose.xyz[0] + dx / dist * step;
                 let nz = pose.xyz[2] + dz / dist * step;
-                if aabb_clear(world, nx, pose.xyz[1], nz) {
-                    pose.xyz[0] = nx;
-                    pose.xyz[2] = nz;
-                } else if aabb_clear(world, nx, pose.xyz[1], pose.xyz[2]) {
-                    pose.xyz[0] = nx;
-                    h_coll = true;
-                } else if aabb_clear(world, pose.xyz[0], pose.xyz[1], nz) {
-                    pose.xyz[2] = nz;
-                    h_coll = true;
-                } else {
-                    h_coll = true;
+                // one axis at a time, the longer first, as the server collides the move it is sent: checking
+                // only the end box let a diagonal step pass a block corner the server's first axis hits, and
+                // the server answered every tick with 'moved wrongly' (seen sprinting along a pit wall)
+                let y = pose.xyz[1];
+                let x_first = (nx - pose.xyz[0]).abs() >= (nz - pose.xyz[2]).abs();
+                let (mut cx, mut cz) = (pose.xyz[0], pose.xyz[2]);
+                for axis_x in if x_first { [true, false] } else { [false, true] } {
+                    if axis_x {
+                        if aabb_clear(world, nx, y, cz) {
+                            cx = nx;
+                        } else {
+                            h_coll = true;
+                        }
+                    } else if aabb_clear(world, cx, y, nz) {
+                        cz = nz;
+                    } else {
+                        h_coll = true;
+                    }
                 }
+                pose.xyz[0] = cx;
+                pose.xyz[2] = cz;
             }
         }
 
