@@ -3062,6 +3062,31 @@ impl WorkerState {
     /// No path leads to `target`: get closer another way. Pours water to drop down a cliff (once per suite
     /// run), mines the block underfoot to go down, pillars up, bridges over a gap, or mines through the block
     /// ahead.
+    /// The neighbour cell whose floor block holds the bot up when its own cell has air under it: the
+    /// bounding box (0.3 each way) overlaps that block.
+    fn supporting_cell(&self, here: (i32, i32, i32)) -> Option<(i32, i32, i32)> {
+        let [px, _, pz] = self.pose.xyz;
+        let mut best: Option<(f64, (i32, i32, i32))> = None;
+        for dx in -1..=1 {
+            for dz in -1..=1 {
+                let (x, z) = (here.0 + dx, here.2 + dz);
+                if (dx, dz) == (0, 0) || !self.world.is_solid(x, here.1 - 1, z) {
+                    continue;
+                }
+                let overlaps = px + 0.3 > f64::from(x) && px - 0.3 < f64::from(x + 1)
+                    && pz + 0.3 > f64::from(z) && pz - 0.3 < f64::from(z + 1);
+                if !overlaps || self.world.is_solid(x, here.1, z) || self.world.is_solid(x, here.1 + 1, z) {
+                    continue;
+                }
+                let d = (f64::from(x) + 0.5 - px).hypot(f64::from(z) + 0.5 - pz);
+                if best.is_none_or(|(bd, _)| d < bd) {
+                    best = Some((d, (x, here.1, z)));
+                }
+            }
+        }
+        best.map(|(_, c)| c)
+    }
+
     /// A standable dry cell within 2 sideways of the target, at most 4 below the feet and no higher than
     /// one above them, closest to the target sideways and then to the bot.
     fn foot_of(&self, target: (i32, i32, i32)) -> Option<(i32, i32, i32)> {
@@ -3243,6 +3268,17 @@ impl WorkerState {
                 self.path_target = None;
             }
             branch = "water".into();
+        } else if let Some(sup) = (self.stepper.on_ground
+            && !self.world.is_solid(here.0, here.1 - 1, here.2)
+            && !self.stepper.has_path())
+        .then(|| self.supporting_cell(here))
+        .flatten()
+        {
+            // standing on the rim of the block that holds us (air under our own cell, a 1-wide column
+            // left of a tower): every step is off a ledge and digging down mines nothing; get onto it
+            self.stepper.set_path(vec![sup]);
+            self.path_target = None;
+            branch = format!("center {sup:?}");
         } else if target[1] < here.1 && dig_down_safe(&self.world, here) {
             // No walkable way down (a pillar, a pit's rim): mine the block under the feet and
             // ride it down, like the client's descend move.
@@ -3381,7 +3417,19 @@ impl WorkerState {
                 // never off a ledge: ground at most 3 below the step (at a tower's edge the step past it
                 // was 30 blocks of air)
                 let floor_near = (1..=4).any(|d| self.world.is_solid(step.0, step.1 - d, step.2));
-                if floor_near {
+                // a longer drop when the fall leaves 6 health or more (fall damage is the height less 3): on a
+                // leftover block of a tall tower every way was a ledge and the bot stood until the timeout
+                let floor = (1..=24).find(|&d| {
+                    self.world.is_solid(step.0, step.1 - d, step.2) || self.world.is_fluid(step.0, step.1 - d, step.2)
+                });
+                let survivable = floor.is_some_and(|d| {
+                    let landing = (step.0, step.1 - d, step.2);
+                    !self.world.is_lava(landing.0, landing.1, landing.2)
+                        && !self.world.is_lava(landing.0, landing.1 + 1, landing.2)
+                        && (self.world.is_water(landing.0, landing.1, landing.2)
+                            || f64::from(d - 1 - 3) <= f64::from(self.health) - 6.0)
+                });
+                if floor_near || survivable {
                     branch = format!("step_in {step:?}");
                     self.stepper.set_path(vec![step]);
                     self.path_target = None;
