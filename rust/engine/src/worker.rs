@@ -1314,8 +1314,15 @@ impl WorkerState {
         let tz = f64::from(bz) + 0.5;
         // the server measures reach from the eye to the block's nearest point (range 4.5 plus a 1.0 buffer)
         if dist_to_block(ex, ey, ez, bx, by, bz) > 4.4 {
-            if let Some(old) = self.pending_break.take() {
-                self.maybe_abort_break(tx_wire, old.pos).await?;
+            // keep a break of another block that is in reach: the fallbacks that get us closer (dig down,
+            // carve steps, mine overhead) started it, and they run right after this
+            let keep = self.pending_break.as_ref().is_some_and(|pb| {
+                pb.pos != target && dist_to_block(ex, ey, ez, pb.pos.0, pb.pos.1, pb.pos.2) <= 4.4
+            });
+            if !keep {
+                if let Some(old) = self.pending_break.take() {
+                    self.maybe_abort_break(tx_wire, old.pos).await?;
+                }
             }
             return Ok(DigResult::OutOfReach);
         }
@@ -2870,14 +2877,15 @@ impl WorkerState {
             };
             if let Some(block_pos) = to_break {
                 let _ = self.drive_break(tx_wire, block_pos).await?;
+            } else if !self.stepper.has_path() && (ahead_x != 0 || ahead_z != 0) {
+                // carved through: step into it (a tunnel toward a buried target goes on from there)
+                self.stepper.set_path(vec![feet]);
+                self.path_target = None;
             }
         }
         Ok(())
     }
 
-    /// Get within reach of a dig target out of reach: walk, and pillar when it is high above.
-    /// No closer for 5 s: goto's fallbacks (dig down, carve steps, pillar, bridge) toward it. No closer for
-    /// 30 s: return true, the caller skips the target.
     /// Debug: the blocks a finished clear leaves in its area, and why.
     fn log_left_in_area(&self, boxes: &[Box3], excluded: &[Box3]) {
         let skipped = self.active_suite.as_ref().map(|s| &s.skipped);
@@ -2933,6 +2941,9 @@ impl WorkerState {
         );
     }
 
+    /// Get within reach of a dig target out of reach: walk, and pillar when it is high above.
+    /// No closer for 5 s: goto's fallbacks (dig down, carve steps, pillar, bridge) toward it. No closer for
+    /// 30 s: return true, the caller skips the target.
     async fn chase_out_of_reach(&mut self, tx_wire: &mut WireWriter, target: (i32, i32, i32)) -> Result<bool> {
         let eye = [self.pose.xyz[0], self.pose.xyz[1] + 1.62, self.pose.xyz[2]];
         let dist = ((f64::from(target.0) + 0.5 - eye[0]).powi(2)
@@ -2960,7 +2971,12 @@ impl WorkerState {
             return Ok(true);
         }
         if stalled > 100 {
+            // a path the fallbacks set (path_target None) is walked out; a walk path that got no closer is dropped
+            if self.stepper.has_path() && self.path_target.is_none() {
+                return Ok(false);
+            }
             self.stepper.clear_path();
+            self.path_target = None;
             self.unstick_toward(tx_wire, [target.0, target.1, target.2], true, true).await?;
             return Ok(false);
         }
@@ -3148,9 +3164,11 @@ fn pick_clear_target(
                         0.0
                     };
                     let reach_bonus = if d2 <= 4.1 * 4.1 { -100.0 } else { 0.0 };
-                    // top-down: a block with an area block still over it leaves an overhang when mined
-                    // first, which ends out of reach; take it only when nothing on top is left
+                    // top-down: a block with an area block over it that is in reach leaves an overhang when
+                    // mined first, which ends out of reach; take the one on top first. (A tower taller than
+                    // reach is mined from below.)
                     let covered = world.is_solid(x, y + 1, z)
+                        && dist_to_block(px, py, pz, x, y + 1, z) <= 4.4
                         && in_any_box(boxes, x, y + 1, z)
                         && !in_any_box(excluded, x, y + 1, z);
                     let cover_penalty = if covered { 200.0 } else { 0.0 };
