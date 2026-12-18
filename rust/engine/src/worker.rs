@@ -3726,10 +3726,14 @@ impl WorkerState {
         .sqrt();
         // a pillar jump lifts the eye closer: counted as progress it reset the stall count, and at the top
         // of the jump the chase was back to walking, so the block was never placed (clear_tall 10 high
-        // timed out with 'pillar NeedJumpWait' every ~118 ticks). While pillaring the count stands.
+        // timed out with 'pillar NeedJumpWait' every ~118 ticks). In the air the count stands; landed on
+        // the new block the bot is a block higher, which is progress (held throughout, a 10-high pillar ran
+        // past the give-up and the rim of the 64-bot trench was skipped bot after bot)
         let pillaring = self.tick_num < self.pillar_jump_until + 20;
         let stalled = match self.chase {
-            Some((key, _, since)) if pillaring && key == target => self.tick_num.saturating_sub(since),
+            Some((key, _, since)) if pillaring && key == target && !self.stepper.on_ground => {
+                self.tick_num.saturating_sub(since)
+            }
             _ => self.stall_ticks(target, dist),
         };
         self.expire_fallback_path();
@@ -3738,7 +3742,9 @@ impl WorkerState {
             self.stepper.clear_path();
             return Ok(true);
         }
-        if stalled > 100 {
+        // a pillar under way goes on at once (after each block the stall count starts again)
+        let pillar_on = pillaring && self.chase.is_some_and(|c| c.0 == target);
+        if stalled > 100 || pillar_on {
             // a path the fallbacks set (path_target None) is walked out; a walk path that got no closer is dropped
             if self.stepper.has_path() && self.path_target.is_none() {
                 return Ok(false);
