@@ -2556,6 +2556,7 @@ impl WorkerState {
                                 PlaceOutcome::TooFar => {
                                     self.walk_toward(cell);
                                 }
+                                PlaceOutcome::NoBlocks if self.fetch_drop_for_blocks() => {}
                                 PlaceOutcome::NoSupport | PlaceOutcome::NoBlocks => {
                                     self.active_suite
                                         .as_mut()
@@ -3035,6 +3036,34 @@ impl WorkerState {
             }
         }
         None
+    }
+
+    /// Out of blocks to seal with: walk to the nearest dropped item within 20 (the area's mined blocks lie
+    /// where they fell). False when there is none, or after 15 s without getting closer to it.
+    fn fetch_drop_for_blocks(&mut self) -> bool {
+        let p = self.pose.xyz;
+        let ignored = self.active_suite.as_ref().map(|s| s.ignored_items.clone()).unwrap_or_default();
+        let Some((d, id, xyz)) = self
+            .entities
+            .by_id
+            .values()
+            .filter(|e| e.is_item && !ignored.contains(&e.id))
+            .map(|e| (((e.xyz[0] - p[0]).powi(2) + (e.xyz[1] - p[1]).powi(2) + (e.xyz[2] - p[2]).powi(2)).sqrt(), e.id, e.xyz))
+            .filter(|(d, _, _)| *d <= 20.0)
+            .min_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
+        else {
+            return false;
+        };
+        if self.stall_ticks((id, 0, i32::MIN), d) > 300 {
+            if let Some(s) = &mut self.active_suite {
+                s.ignored_items.insert(id);
+            }
+            self.chase = None;
+            return false;
+        }
+        let goal = nearest_standable(&self.world, (xyz[0].floor() as i32, xyz[1].floor() as i32, xyz[2].floor() as i32));
+        let _ = self.walk_toward_exact(goal);
+        true
     }
 
     /// Nothing but skipped blocks left: forget the skips once and try them again from where the bot is
