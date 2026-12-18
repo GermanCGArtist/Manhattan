@@ -216,6 +216,15 @@ pub async fn connect_play(
         }
     }
 
+    // ClientInformation: without it the server assumes view distance 2 and sends each bot 7x7 chunks.
+    // A lease 4 or more chunks away was never loaded and the bot stood still in "travel".
+    // language, view distance, chat visibility FULL, chat colours, skin parts, main hand RIGHT,
+    // text filtering, allows listing, particles ALL
+    io.send(
+        0,
+        &[crate::wire::string("en_us"), vec![VIEW_DISTANCE], var(0), vec![1, 0x7f], var(1), vec![0, 1], var(0)].concat(),
+    )
+    .await?;
     let mut efficiency_id = None;
     loop {
         let packet = io.recv().await.context("configuration receive")?;
@@ -241,6 +250,9 @@ pub async fn connect_play(
     }
     Ok((io, efficiency_id))
 }
+
+/// Chunk radius asked of the server (it sends at most its own view-distance)
+const VIEW_DISTANCE: u8 = 8;
 
 struct ActiveLease {
     job_id: String,
