@@ -413,6 +413,7 @@ struct ActiveSuiteRun {
     scaffolds_placed: Vec<(i32, i32, i32)>,
 }
 
+#[derive(Debug)]
 enum PlaceOutcome {
     Placed,
     Cooldown,
@@ -1315,12 +1316,16 @@ impl WorkerState {
         let tx = f64::from(bx) + 0.5;
         let ty = f64::from(by) + 0.5;
         let tz = f64::from(bz) + 0.5;
-        // the server measures reach from the eye to the block's nearest point (range 4.5 plus a 1.0 buffer)
-        if dist_to_block(ex, ey, ez, bx, by, bz) > 4.4 {
+        // the server measures reach from the eye to the block's nearest point (range 4.5 plus a 1.0 buffer).
+        // Start within the client's 4.5, keep a break going within 5.2: a bot that jumps to pillar would
+        // otherwise start it at the top of the jump and abort it on landing, forever
+        let breaking_this = self.pending_break.as_ref().is_some_and(|pb| pb.pos == target);
+        let reach = if breaking_this { 5.2 } else { 4.5 };
+        if dist_to_block(ex, ey, ez, bx, by, bz) > reach {
             // keep a break of another block that is in reach: the fallbacks that get us closer (dig down,
             // carve steps, mine overhead) started it, and they run right after this
             let keep = self.pending_break.as_ref().is_some_and(|pb| {
-                pb.pos != target && dist_to_block(ex, ey, ez, pb.pos.0, pb.pos.1, pb.pos.2) <= 4.4
+                pb.pos != target && dist_to_block(ex, ey, ez, pb.pos.0, pb.pos.1, pb.pos.2) <= 5.2
             });
             if !keep {
                 if let Some(old) = self.pending_break.take() {
@@ -2416,10 +2421,25 @@ impl WorkerState {
                     let b0 = boxes[0];
                     self.walk_toward(((b0.x + b0.east) / 2, b0.top + 1, (b0.z + b0.south) / 2));
                 } else if let Some(cell) = pick_fill_fluid_cell(&self.world, &boxes, &self.pose) {
-                    match self
-                        .try_place_block(tx_wire, cell, block.as_deref())
-                        .await?
-                    {
+                    let outcome = self.try_place_block(tx_wire, cell, block.as_deref()).await?;
+                    if self.tick_num % 100 == 0 {
+                        let f = self.pose.block_pos();
+                        let around: Vec<_> = [(0, -1, 0), (0, 0, 0), (0, 1, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (1, -1, 0), (-1, -1, 0), (0, -1, 1), (0, -1, -1)]
+                            .iter()
+                            .map(|d| format!("{},{},{}={}", d.0, d.1, d.2, self.world.block_name(f.0 + d.0, f.1 + d.1, f.2 + d.2).unwrap_or("?")))
+                            .collect();
+                        println!(
+                            "{}",
+                            json!({"event":"fill_work","worker":self.name,
+                                "caseId":self.active_suite.as_ref().map(|s| s.case_id.clone()),
+                                "cell":[cell.0,cell.1,cell.2],"outcome":format!("{outcome:?}"),
+                                "pos":[self.pose.xyz[0],self.pose.xyz[1],self.pose.xyz[2]],
+                                "on_ground":self.stepper.on_ground,"in_water":self.stepper.in_water,
+                                "next":self.stepper.waypoints.iter().take(4).map(|w| [w.0,w.1,w.2]).collect::<Vec<_>>(),
+                                "around":around})
+                        );
+                    }
+                    match outcome {
                         PlaceOutcome::Placed => {
                             self.settle_until_tick = self.tick_num + 2;
                         }
@@ -3021,13 +3041,19 @@ impl WorkerState {
             }
             self.stepper.clear_path();
             self.path_target = None;
-            self.unstick_toward(tx_wire, [target.0, target.1, target.2], true, true).await?;
+            // the feet one below a dig target reach it: a target at head height is tunnelled to straight.
+            // A pillar only for a target about overhead: one far off leaves a scaffold in the area that
+            // the clear mines again, and the bot pillars and mines in a loop
+            let here = self.pose.block_pos();
+            let overhead = (target.0 - here.0).abs() <= 2 && (target.2 - here.2).abs() <= 2;
+            self.unstick_toward(tx_wire, [target.0, target.1 - 1, target.2], overhead, true).await?;
             return Ok(false);
         }
         let reached = self.walk_toward(target);
         let here = self.pose.block_pos();
         let cell = self.pillar_target_cell(here.0, here.2);
-        if !reached && target.1 > cell.1 + 3 && self.inv.has_placeable_block(None) {
+        let overhead = (target.0 - here.0).abs() <= 2 && (target.2 - here.2).abs() <= 2;
+        if !reached && overhead && target.1 > cell.1 + 3 && self.inv.has_placeable_block(None) {
             let _ = self.try_place_block(tx_wire, cell, None).await?;
         }
         Ok(false)
