@@ -2433,7 +2433,7 @@ impl WorkerState {
                     self.walk_toward(((b0.x + b0.east) / 2, b0.top + 1, (b0.z + b0.south) / 2));
                 } else if let Some(target) = found {
                     match self.drive_break(tx_wire, target).await? {
-                        DigResult::Breaking => {}
+                        DigResult::Breaking => self.last_dig_tick = self.tick_num,
                         DigResult::Done => {
                             if let Some(s) = &mut self.active_suite {
                                 if !s.mined_positions.contains(&target) {
@@ -2445,11 +2445,8 @@ impl WorkerState {
                             self.active_suite.as_mut().unwrap().skipped.insert(target);
                         }
                         DigResult::OutOfReach => {
-                            let reached = self.walk_toward(target);
-                            let here = self.pose.block_pos();
-                            let cell = self.pillar_target_cell(here.0, here.2);
-                            if !reached && target.1 > cell.1 + 3 {
-                                let _ = self.try_place_block(tx_wire, cell, None).await?;
+                            if self.chase_out_of_reach(tx_wire, target).await? {
+                                self.active_suite.as_mut().unwrap().skipped.insert(target);
                             }
                         }
                     }
@@ -2469,7 +2466,13 @@ impl WorkerState {
                             item_ent.xyz[2].floor() as i32,
                         ),
                     );
-                    let _ = self.walk_toward_exact(goal);
+                    if !self.walk_toward_exact(goal)
+                        && !self.stepper.has_path()
+                        && self.tick_num >= self.repath_cooldown_until
+                    {
+                        // an item on a ledge or a block top: climb or carve up to it like goto
+                        self.unstick_toward(tx_wire, [goal.0, goal.1, goal.2], true, true).await?;
+                    }
                 } else {
                     let next_idx = {
                         let s = self.active_suite.as_ref().unwrap();
