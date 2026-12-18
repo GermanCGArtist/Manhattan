@@ -488,6 +488,8 @@ struct WorkerState {
     /// failed break attempts per block; kept when the bot switches targets in between (a target that
     /// flipped back and forth restarted the count, and a block was retried 161 times)
     break_failures: HashMap<(i32, i32, i32), u8>,
+    /// MANHATTAN_TRACE set: the 100-tick debug events (unstick, goto_work) every tick
+    trace: bool,
     /// A pillar jump is under way until this tick: no new break starts, so the block goes under the feet.
     pillar_jump_until: u64,
     /// Server position corrections received (debug).
@@ -558,6 +560,7 @@ impl WorkerState {
             lease_attack_tick: 0,
             chunk_batches: 0,
             break_failures: HashMap::new(),
+            trace: std::env::var_os("MANHATTAN_TRACE").is_some(),
             pillar_jump_until: 0,
             teleports: 0,
             sent_pos: None,
@@ -2450,7 +2453,7 @@ impl WorkerState {
                         self.stepper.clear_path();
                     }
                     let reached = if stalled { false } else { self.walk_toward_exact(goal) };
-                    if self.tick_num % 50 == 0 {
+                    if self.tick_num % 50 == 0 || self.trace {
                         let f = self.pose.block_pos();
                         let mut around = Vec::new();
                         for dy in -1..=2 {
@@ -3251,14 +3254,21 @@ impl WorkerState {
                 // carved through: step into it (a tunnel toward a buried target goes on from there), or up
                 // onto the block ahead when only that is left
                 let step = if self.world.is_solid(feet.0, feet.1, feet.2) { (feet.0, feet.1 + 1, feet.2) } else { feet };
-                branch = format!("step_in {step:?}");
-                self.stepper.set_path(vec![step]);
-                self.path_target = None;
+                // never off a ledge: ground at most 3 below the step (at a tower's edge the step past it
+                // was 30 blocks of air)
+                let floor_near = (1..=4).any(|d| self.world.is_solid(step.0, step.1 - d, step.2));
+                if floor_near {
+                    branch = format!("step_in {step:?}");
+                    self.stepper.set_path(vec![step]);
+                    self.path_target = None;
+                } else {
+                    branch = format!("step_in ledge {step:?}");
+                }
             } else {
                 branch = format!("carve_nothing head={head:?} feet={feet:?}");
             }
         }
-        if self.tick_num % 100 == 0 {
+        if self.tick_num % 100 == 0 || self.trace {
             println!(
                 "{}",
                 json!({"event":"unstick","worker":self.name,"target":target,"here":[here.0,here.1,here.2],
