@@ -2434,8 +2434,12 @@ impl WorkerState {
                     self.pose.xyz[1] - f64::from(target[1])
                 };
                 let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+                // arrived only when standing (or swimming): at the top of a pillar jump the bot is within the
+                // radius for a few ticks and falls back 2 below the target (nav_climb 'player 2.2 blocks
+                // from target')
+                let standing = self.sent_flags.map_or(false, |f| f.0) || self.stepper.in_water;
                 if dist <= radius
-                    && (ignore_y || (self.pose.xyz[1] - f64::from(target[1])).abs() <= 1.2)
+                    && (ignore_y || ((self.pose.xyz[1] - f64::from(target[1])).abs() <= 1.2 && standing))
                 {
                     self.stepper.clear_path();
                     self.set_sneak(tx_wire, false).await?;
