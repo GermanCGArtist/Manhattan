@@ -479,9 +479,13 @@ impl Stepper {
             if aabb_clear(world, pose.xyz[0], next_y, pose.xyz[2]) {
                 pose.xyz[1] = next_y;
             } else if self.vy < 0.0
-                && has_floor_support(world, pose.xyz[0], next_y.floor(), pose.xyz[2])
+                // land on the top of the block the box would enter: next_y.ceil(). floor() put a bot sinking
+                // from -60.0 to -60.02 at -61, inside the block, and the server set it back every tick (a
+                // dig there restarted each time: clear_wet timed out)
+                && pose.xyz[1] >= next_y.ceil() - 0.01
+                && has_floor_support(world, pose.xyz[0], next_y.ceil(), pose.xyz[2])
             {
-                pose.xyz[1] = next_y.floor();
+                pose.xyz[1] = next_y.ceil();
                 self.vy = 0.0;
                 self.on_ground = true;
             } else {
@@ -490,7 +494,8 @@ impl Stepper {
         } else if !self.on_ground {
             let next_y = pose.xyz[1] + self.vy;
             if self.vy <= 0.0 {
-                let test_floor = next_y.floor();
+                // the top of the block the feet would enter (floor() was one block too low)
+                let test_floor = next_y.ceil();
                 if has_floor_support(world, pose.xyz[0], test_floor, pose.xyz[2])
                     && pose.xyz[1] >= test_floor - 0.01
                 {

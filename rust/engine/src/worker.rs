@@ -391,6 +391,8 @@ struct ActiveSuiteRun {
     steps: VecDeque<SuiteStep>,
     monitors: SuiteMonitors,
     skipped: HashSet<(i32, i32, i32)>,
+    /// the mine step's current target, kept while it is there to mine
+    mine_target: Option<(i32, i32, i32)>,
     /// skipped blocks get one more try once nothing else is left (the bot stands elsewhere by then)
     skip_retried: bool,
     plugged_fluids: HashSet<(i32, i32, i32)>,
@@ -666,6 +668,7 @@ impl WorkerState {
                     steps: steps.into_iter().collect(),
                     monitors,
                     skipped: HashSet::new(),
+                    mine_target: None,
                     skip_retried: false,
                     plugged_fluids: HashSet::new(),
                     wait_until_tick: 0,
@@ -1013,9 +1016,17 @@ impl WorkerState {
             }
             CB_PING => tx_wire.send(SB_PONG, b).await?,
             CB_PLAYER_POSITION => {
+                let before = self.pose.xyz;
                 tx_wire
                     .send(SB_ACCEPT_TELEPORTATION, &self.pose.teleport(b)?)
                     .await?;
+                if self.trace && self.teleports % 50 == 5 {
+                    println!(
+                        "{}",
+                        json!({"event":"teleport","worker":self.name,"before":before,"after":self.pose.xyz,
+                            "sent":self.sent_pos,"n":self.teleports})
+                    );
+                }
                 self.positioned = true;
                 self.teleports += 1;
                 self.sent_pos = None;
@@ -2663,7 +2674,11 @@ impl WorkerState {
                                     "target":[target.0,target.1,target.2],"block":self.world.block_name(target.0,target.1,target.2),
                                     "result":format!("{result:?}"),"pos":[self.pose.xyz[0],self.pose.xyz[1],self.pose.xyz[2]],
                                     "has_path":self.stepper.has_path(),"teleports":self.teleports,
-                                    "chase":self.chase.map(|c| self.tick_num.saturating_sub(c.2))})
+                                    "chase":self.chase.map(|c| self.tick_num.saturating_sub(c.2)),
+                                    "pb":self.pending_break.as_ref().map(|pb| json!({"pos":[pb.pos.0,pb.pos.1,pb.pos.2],
+                                        "expected":pb.expected_ticks,"elapsed":self.tick_num.saturating_sub(pb.started_tick),
+                                        "stop":pb.stop_sent,"retries":pb.retries})),
+                                    "water":self.stepper.in_water,"ground":self.stepper.on_ground})
                             );
                         }
                         match result {
@@ -2811,20 +2826,46 @@ impl WorkerState {
                 }
             }
             SuiteStep::MineBlocks { boxes, names } => {
+                // keep the target while it is there: two blockers in front of a hidden ore took turns
+                // being the best (the bot shook between two spots), each turn restarted the chase's stall
+                // count and the bot stood at the box's corner until the timeout (mine_ores)
+                let kept = {
+                    let s = self.active_suite.as_ref().unwrap();
+                    s.mine_target.filter(|&t| {
+                        !s.skipped.contains(&t)
+                            && self.world.is_solid(t.0, t.1, t.2)
+                            && is_exposed(&self.world, t.0, t.1, t.2)
+                    })
+                };
                 // mine what is loaded first: a search box can be wider than the view distance
-                let found = pick_mine_target(
-                    &self.world,
-                    &boxes,
-                    &names,
-                    &self.active_suite.as_ref().unwrap().skipped,
-                    &self.pose,
-                );
+                let found = kept.or_else(|| {
+                    pick_mine_target(
+                        &self.world,
+                        &boxes,
+                        &names,
+                        &self.active_suite.as_ref().unwrap().skipped,
+                        &self.pose,
+                    )
+                });
+                self.active_suite.as_mut().unwrap().mine_target = found;
                 let loaded = found.is_some() || boxes.iter().all(|b| self.world.is_box_loaded(b));
                 if !loaded {
                     let b0 = boxes[0];
                     self.walk_toward(((b0.x + b0.east) / 2, b0.top + 1, (b0.z + b0.south) / 2));
                 } else if let Some(target) = found {
-                    match self.drive_break(tx_wire, target).await? {
+                    let result = self.drive_break(tx_wire, target).await?;
+                    if self.tick_num % 100 == 0 {
+                        println!(
+                            "{}",
+                            json!({"event":"mine_work","worker":self.name,
+                                "caseId":self.active_suite.as_ref().map(|s| s.case_id.clone()),
+                                "target":[target.0,target.1,target.2],"result":format!("{result:?}"),
+                                "pos":[self.pose.xyz[0],self.pose.xyz[1],self.pose.xyz[2]],
+                                "has_path":self.stepper.has_path(),"path_target":self.path_target.map(|p| [p.0,p.1,p.2]),
+                                "chase":self.chase.map(|c| (self.tick_num.saturating_sub(c.2), [c.0.0,c.0.1,c.0.2]))})
+                        );
+                    }
+                    match result {
                         DigResult::Breaking => self.last_dig_tick = self.tick_num,
                         DigResult::Done => {
                             if let Some(s) = &mut self.active_suite {
@@ -2932,6 +2973,19 @@ impl WorkerState {
                         let _ = self.walk_toward_exact(goal);
                     }
                 } else {
+                    // no drop is tracked within 28: a mined spot within 20 has none left (its drop would be
+                    // tracked). Going to each in turn (80 ticks for one the bot cannot reach) took 49 spots
+                    // over 3 minutes after every drop was picked up (mine_ores timeouts)
+                    {
+                        let p = self.pose.xyz;
+                        let s = self.active_suite.as_mut().unwrap();
+                        s.mined_positions.retain(|m| {
+                            (f64::from(m.0) + 0.5 - p[0]).powi(2)
+                                + (f64::from(m.1) - p[1]).powi(2)
+                                + (f64::from(m.2) + 0.5 - p[2]).powi(2)
+                                > 20.0 * 20.0
+                        });
+                    }
                     let next_idx = {
                         let s = self.active_suite.as_ref().unwrap();
                         let px = self.pose.xyz[0];
