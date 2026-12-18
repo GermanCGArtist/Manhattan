@@ -1312,8 +1312,8 @@ impl WorkerState {
         let tx = f64::from(bx) + 0.5;
         let ty = f64::from(by) + 0.5;
         let tz = f64::from(bz) + 0.5;
-        let dist = ((ex - tx).powi(2) + (ey - ty).powi(2) + (ez - tz).powi(2)).sqrt();
-        if dist > 4.2 {
+        // the server measures reach from the eye to the block's nearest point (range 4.5 plus a 1.0 buffer)
+        if dist_to_block(ex, ey, ez, bx, by, bz) > 4.4 {
             if let Some(old) = self.pending_break.take() {
                 self.maybe_abort_break(tx_wire, old.pos).await?;
             }
@@ -1598,6 +1598,8 @@ impl WorkerState {
         }
 
         if self.tick_num % 100 == 0 {
+            let feet = self.pose.block_pos();
+            let below = self.world.block_name(feet.0, feet.1 - 1, feet.2);
             let (key, skipped) = self
                 .active_lease
                 .as_ref()
@@ -1608,7 +1610,9 @@ impl WorkerState {
                     "block":self.world.block_name(target.0,target.1,target.2),
                     "pos":[self.pose.xyz[0],self.pose.xyz[1],self.pose.xyz[2]],"has_path":self.stepper.has_path(),
                     "pending_break":self.pending_break.as_ref().map(|p| [p.pos.0,p.pos.1,p.pos.2]),
-                    "skipped":skipped,"chase":self.chase.map(|c| self.tick_num.saturating_sub(c.2))})
+                    "skipped":skipped,"chase":self.chase.map(|c| self.tick_num.saturating_sub(c.2)),
+                    "ground":self.stepper.on_ground,
+                    "below":below})
             );
         }
         match self.drive_break(tx_wire, target).await? {
@@ -2321,7 +2325,19 @@ impl WorkerState {
                         false,
                     );
                     if let Some(target) = next_dry {
-                        match self.drive_break(tx_wire, target).await? {
+                        let result = self.drive_break(tx_wire, target).await?;
+                        if self.tick_num % 100 == 0 {
+                            println!(
+                                "{}",
+                                json!({"event":"clear_work","worker":self.name,
+                                    "caseId":self.active_suite.as_ref().map(|s| s.case_id.clone()),
+                                    "target":[target.0,target.1,target.2],"block":self.world.block_name(target.0,target.1,target.2),
+                                    "result":format!("{result:?}"),"pos":[self.pose.xyz[0],self.pose.xyz[1],self.pose.xyz[2]],
+                                    "has_path":self.stepper.has_path(),
+                                    "chase":self.chase.map(|c| self.tick_num.saturating_sub(c.2))})
+                            );
+                        }
+                        match result {
                             DigResult::Breaking | DigResult::Done => self.last_dig_tick = self.tick_num,
                             DigResult::Unbreakable => {
                                 self.log_skip(target, "unbreakable");
@@ -2329,6 +2345,7 @@ impl WorkerState {
                             }
                             DigResult::OutOfReach => {
                                 if self.chase_out_of_reach(tx_wire, target).await? {
+                                    self.log_skip(target, "out of reach");
                                     self.active_suite.as_mut().unwrap().skipped.insert(target);
                                 }
                             }
@@ -2367,12 +2384,14 @@ impl WorkerState {
                             // Every reachable fluid cell beside the area is plugged: the blocks that were wet
                             // are dry now and the loop above mined them. A block still beside fluid could not
                             // be sealed (no block to seal with, no support): mining it would let the fluid in.
+                            self.log_left_in_area(&boxes, &excluded);
                             advance = true;
                         }
                     } else if self.tick_num >= self.settle_until_tick {
                         if let Some(pb) = self.pending_break.take() {
                             self.maybe_abort_break(tx_wire, pb.pos).await?;
                         }
+                        self.log_left_in_area(&boxes, &excluded);
                         advance = true;
                     }
                 }
@@ -2859,6 +2878,51 @@ impl WorkerState {
     /// Get within reach of a dig target out of reach: walk, and pillar when it is high above.
     /// No closer for 5 s: goto's fallbacks (dig down, carve steps, pillar, bridge) toward it. No closer for
     /// 30 s: return true, the caller skips the target.
+    /// Debug: the blocks a finished clear leaves in its area, and why.
+    fn log_left_in_area(&self, boxes: &[Box3], excluded: &[Box3]) {
+        let skipped = self.active_suite.as_ref().map(|s| &s.skipped);
+        let mut left = Vec::new();
+        for b in boxes {
+            for y in b.y..=b.top {
+                for z in b.z..=b.south {
+                    for x in b.x..=b.east {
+                        if in_any_box(excluded, x, y, z) {
+                            continue;
+                        }
+                        let why = match self.world.get_block(x, y, z) {
+                            None => "unloaded",
+                            Some(st) => {
+                                let info = registry::block_info(st);
+                                if info.is_air() || info.is_fluid() {
+                                    continue;
+                                }
+                                if skipped.is_some_and(|s| s.contains(&(x, y, z))) {
+                                    "skipped"
+                                } else if self.world.touches_fluid_side_or_top(x, y, z) {
+                                    "wet"
+                                } else if !(y == b.top || is_exposed(&self.world, x, y, z)) {
+                                    "buried"
+                                } else {
+                                    "?"
+                                }
+                            }
+                        };
+                        if left.len() < 12 {
+                            left.push(json!({"at":[x,y,z],"block":self.world.block_name(x,y,z),"why":why}));
+                        }
+                    }
+                }
+            }
+        }
+        if !left.is_empty() {
+            println!(
+                "{}",
+                json!({"event":"area_left","worker":self.name,
+                    "caseId":self.active_suite.as_ref().map(|s| s.case_id.clone()),"left":left})
+            );
+        }
+    }
+
     fn log_skip(&self, target: (i32, i32, i32), why: &str) {
         println!(
             "{}",
@@ -3006,6 +3070,21 @@ fn is_exposed(world: &World, x: i32, y: i32, z: i32) -> bool {
 }
 
 #[allow(clippy::type_complexity)]
+/// Distance from a point to the nearest point of a block's cube.
+fn dist_to_block(px: f64, py: f64, pz: f64, bx: i32, by: i32, bz: i32) -> f64 {
+    let axis = |p: f64, b: i32| {
+        let lo = f64::from(b);
+        if p < lo {
+            lo - p
+        } else if p > lo + 1.0 {
+            p - lo - 1.0
+        } else {
+            0.0
+        }
+    };
+    (axis(px, bx).powi(2) + axis(py, by).powi(2) + axis(pz, bz).powi(2)).sqrt()
+}
+
 fn pick_clear_target(
     world: &World,
     boxes: &[Box3],
