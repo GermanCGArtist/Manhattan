@@ -1593,13 +1593,59 @@ impl WorkerState {
         Ok(DigResult::Breaking)
     }
 
-    async fn step_active_lease(&mut self, tx_wire: &mut WireWriter) -> Result<()> {
-        // a zombie or pillager at night killed working bots: hit back what comes close
-        if let Some(mob) = self.entities.nearest_hostile(self.pose.xyz, 4.0) {
-            if mob.name != "creeper" {
-                self.step_defend_mob(tx_wire, mob).await?;
-                return Ok(());
+    /// Under water: swim up, and short of air mine the block over the head. True when it used the tick.
+    async fn drown_guard(&mut self, tx_wire: &mut WireWriter) -> Result<bool> {
+        let feet = self.pose.block_pos();
+        if self.stepper.in_water
+            && (self.air_supply < 240 || self.world.is_water(feet.0, feet.1 + 1, feet.2))
+        {
+            self.stepper.swim_up = true;
+            if self.air_supply < 210 {
+                let eye_lid = (feet.0, feet.1 + 1, feet.2);
+                let head_lid = (feet.0, (self.pose.xyz[1] + 2.05).floor() as i32, feet.2);
+                let blocker = if self.world.is_solid(eye_lid.0, eye_lid.1, eye_lid.2)
+                    && !self.world.is_unbreakable(eye_lid.0, eye_lid.1, eye_lid.2)
+                {
+                    Some(eye_lid)
+                } else if self.world.is_solid(head_lid.0, head_lid.1, head_lid.2)
+                    && !self.world.is_unbreakable(head_lid.0, head_lid.1, head_lid.2)
+                {
+                    Some(head_lid)
+                } else {
+                    None
+                };
+                if let Some(bpos) = blocker {
+                    let _ = self.drive_break(tx_wire, bpos).await?;
+                    return Ok(true);
+                }
             }
+        } else {
+            self.stepper.swim_up = false;
+        }
+        Ok(false)
+    }
+
+    async fn step_active_lease(&mut self, tx_wire: &mut WireWriter) -> Result<()> {
+        // drowning: 6 bots drowned in the 64-bot trench where it crosses water (only suite steps had this)
+        if self.drown_guard(tx_wire).await? {
+            return Ok(());
+        }
+        // a zombie or pillager at night killed working bots: hit back what comes close. Archers shoot from
+        // afar (7 of 64 trench bots were shot by a pillager patrol): go for those within 14
+        let near = self.entities.nearest_hostile(self.pose.xyz, 4.0).filter(|m| m.name != "creeper");
+        let archer = || {
+            self.entities
+                .by_id
+                .values()
+                .filter(|e| e.is_hostile && matches!(e.name, "pillager" | "skeleton" | "stray" | "bogged"))
+                .map(|e| ((e.xyz[0] - self.pose.xyz[0]).hypot(e.xyz[2] - self.pose.xyz[2]), e))
+                .filter(|(d, e)| *d <= 14.0 && (e.xyz[1] - self.pose.xyz[1]).abs() <= 6.0)
+                .min_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
+                .map(|(_, e)| e.clone())
+        };
+        if let Some(mob) = near.or_else(archer) {
+            self.step_defend_mob(tx_wire, mob).await?;
+            return Ok(());
         }
         let now_millis = now_ms();
         let (loaded, center, kind, next_target) = {
@@ -1956,33 +2002,10 @@ impl WorkerState {
         };
 
         // 1. Drowning protection / escape interrupt.
-        let feet = self.pose.block_pos();
-        if self.stepper.in_water
-            && (self.air_supply < 240 || self.world.is_water(feet.0, feet.1 + 1, feet.2))
-        {
-            self.stepper.swim_up = true;
-            if self.air_supply < 210 {
-                let eye_lid = (feet.0, feet.1 + 1, feet.2);
-                let head_lid = (feet.0, (self.pose.xyz[1] + 2.05).floor() as i32, feet.2);
-                let blocker = if self.world.is_solid(eye_lid.0, eye_lid.1, eye_lid.2)
-                    && !self.world.is_unbreakable(eye_lid.0, eye_lid.1, eye_lid.2)
-                {
-                    Some(eye_lid)
-                } else if self.world.is_solid(head_lid.0, head_lid.1, head_lid.2)
-                    && !self.world.is_unbreakable(head_lid.0, head_lid.1, head_lid.2)
-                {
-                    Some(head_lid)
-                } else {
-                    None
-                };
-                if let Some(bpos) = blocker {
-                    let _ = self.drive_break(tx_wire, bpos).await?;
-                    return Ok(());
-                }
-            }
-        } else {
-            self.stepper.swim_up = false;
+        if self.drown_guard(tx_wire).await? {
+            return Ok(());
         }
+        let feet = self.pose.block_pos();
 
         // 2. Active eating loop.
         let (eating_until, eating_start_food, eating_cd, monitors) = {
