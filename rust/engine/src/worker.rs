@@ -2956,6 +2956,32 @@ impl WorkerState {
     /// No path leads to `target`: get closer another way. Pours water to drop down a cliff (once per suite
     /// run), mines the block underfoot to go down, pillars up, bridges over a gap, or mines through the block
     /// ahead.
+    /// A standable dry cell within 2 sideways of the target, at most 4 below the feet and no higher than
+    /// one above them, closest to the target sideways and then to the bot.
+    fn foot_of(&self, target: (i32, i32, i32)) -> Option<(i32, i32, i32)> {
+        let here = self.pose.block_pos();
+        let mut best: Option<((i32, i32), (i32, i32, i32))> = None;
+        for dx in -2..=2i32 {
+            for dz in -2..=2i32 {
+                let (x, z) = (target.0 + dx, target.2 + dz);
+                for y in (here.1 - 4..=here.1 + 1).rev() {
+                    if y >= target.1 {
+                        continue;
+                    }
+                    if movement::is_standable_dry(&self.world, x, y, z) {
+                        let side = dx.abs().max(dz.abs());
+                        let far = (x - here.0).abs() + (z - here.2).abs() + (y - here.1).abs();
+                        if best.is_none_or(|(k, _)| (side, far) < k) {
+                            best = Some(((side, far), (x, y, z)));
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        best.map(|(_, c)| c)
+    }
+
     /// Where the bot lands stepping off toward the target: the first cell ahead (straight or diagonal)
     /// with a floor at most 4 below the feet and room for the body, no fluid.
     fn drop_landing(&self, here: (i32, i32, i32), target: [i32; 3]) -> Option<(i32, i32, i32)> {
@@ -3315,6 +3341,20 @@ impl WorkerState {
             // a path the fallbacks set (path_target None) is walked out; a walk path that got no closer is dropped
             if self.stepper.has_path() && self.path_target.is_none() {
                 return Ok(false);
+            }
+            let here = self.pose.block_pos();
+            let overhead = (target.0 - here.0).abs() <= 2 && (target.2 - here.2).abs() <= 2;
+            if !overhead {
+                // a target on a cliff top: go to its foot first (within 2 sideways), from there the
+                // pillar reaches it. Only the pillar fallback needs that, and only when walking failed.
+                if let Some(foot) = self.foot_of(target) {
+                    if self.stepper.has_path() && self.path_target == Some(foot) {
+                        return Ok(false);
+                    }
+                    if self.walk_toward_exact(foot) || self.stepper.has_path() {
+                        return Ok(false);
+                    }
+                }
             }
             self.stepper.clear_path();
             self.path_target = None;
