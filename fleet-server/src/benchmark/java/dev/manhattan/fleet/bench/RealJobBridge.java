@@ -165,6 +165,11 @@ public final class RealJobBridge implements ModInitializer {
         ServerPlayer p = server.getPlayerList().getPlayerByName(name);
         if (p == null) return;
         run(server, String.format(Locale.ROOT, "tp %s %.1f %.1f %.1f", name, start[0], start[1], start[2]));
+        // many bots on one block die of entity cramming: spread them on the ground around the start
+        if (bots > 8) {
+            run(server, String.format(Locale.ROOT, "spreadplayers %.1f %.1f 1 %d false %s", start[0], start[2],
+                    Math.max(4, (int) Math.ceil(Math.sqrt(bots)) + 2), name));
+        }
         if (equipped.add(name)) {
             run(server, "clear " + name);
             String ub = "[unbreakable={}]";
@@ -334,7 +339,10 @@ public final class RealJobBridge implements ModInitializer {
         LOG.info("[Real] {}", line);
         StringBuilder where = new StringBuilder();
         for (var p : server.getPlayerList().getPlayers()) {
-            where.append(String.format(Locale.ROOT, " %s@%.0f,%.0f,%.0f", p.getGameProfile().name(), p.getX(), p.getY(), p.getZ()));
+            var below = p.blockPosition().below();
+            where.append(String.format(Locale.ROOT, " %s@%.2f,%.2f,%.2f[%s %s]", p.getGameProfile().name(), p.getX(), p.getY(),
+                    p.getZ(), p.onGround() ? "ground" : "air",
+                    net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(p.level().getBlockState(below).getBlock()).getPath()));
         }
         LOG.info("[Real] REAL_BOTS{}", where);
         JsonObject r = new JsonObject();

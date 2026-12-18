@@ -52,12 +52,9 @@ pub const SB_CONTAINER_CLICK: usize = 18;
 pub const SB_CONTAINER_CLOSE: usize = 19;
 pub const SB_CUSTOM_PAYLOAD: usize = 22;
 pub const SB_KEEP_ALIVE: usize = 28;
-#[allow(dead_code)]
 pub const SB_MOVE_PLAYER_POS: usize = 30;
 pub const SB_MOVE_PLAYER_POS_ROT: usize = 31;
-#[allow(dead_code)]
 pub const SB_MOVE_PLAYER_ROT: usize = 32;
-#[allow(dead_code)]
 pub const SB_MOVE_PLAYER_STATUS_ONLY: usize = 33;
 pub const SB_PLAYER_ACTION: usize = 41;
 pub const SB_PLAYER_INPUT: usize = 43;
@@ -147,6 +144,31 @@ pub fn encode_move_pos_rot(pose: &Pose, on_ground: bool, horizontal_collision: b
     let flags = u8::from(on_ground) | (u8::from(horizontal_collision) << 1);
     out.push(flags);
     out
+}
+
+fn move_flags(on_ground: bool, horizontal_collision: bool) -> u8 {
+    u8::from(on_ground) | (u8::from(horizontal_collision) << 1)
+}
+
+pub fn encode_move_pos(pose: &Pose, on_ground: bool, horizontal_collision: bool) -> Vec<u8> {
+    let mut out = Vec::with_capacity(25);
+    out.extend(pose.xyz[0].to_be_bytes());
+    out.extend(pose.xyz[1].to_be_bytes());
+    out.extend(pose.xyz[2].to_be_bytes());
+    out.push(move_flags(on_ground, horizontal_collision));
+    out
+}
+
+pub fn encode_move_rot(pose: &Pose, on_ground: bool, horizontal_collision: bool) -> Vec<u8> {
+    let mut out = Vec::with_capacity(9);
+    out.extend(pose.angles[0].to_be_bytes());
+    out.extend(pose.angles[1].to_be_bytes());
+    out.push(move_flags(on_ground, horizontal_collision));
+    out
+}
+
+pub fn encode_move_status(on_ground: bool, horizontal_collision: bool) -> Vec<u8> {
+    vec![move_flags(on_ground, horizontal_collision)]
 }
 
 pub fn encode_player_action(

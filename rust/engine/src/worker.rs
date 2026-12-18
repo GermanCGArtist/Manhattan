@@ -4,7 +4,7 @@ use crate::entities::{EntityTracker, TrackedEntity};
 use crate::inventory::{decode_login_entity_id, Inventory, SlotChoice};
 use crate::movement::{self, is_standable, look_at, Stepper};
 use crate::protocol::{
-    encode_attack, encode_container_close, encode_container_quick_move, encode_move_pos_rot,
+    encode_attack, encode_container_close, encode_container_quick_move, encode_move_pos, encode_move_pos_rot, encode_move_rot, encode_move_status,
     encode_player_action, encode_player_input, encode_set_carried_item, encode_swap_to_hotbar,
     encode_use_item, encode_use_item_on, Direction, PlayerActionKind, Pose, CB_ADD_ENTITY,
     CB_BLOCK_UPDATE, CB_CHUNK_BATCH_FINISHED, CB_CONTAINER_CLOSE, CB_CONTAINER_SET_CONTENT,
@@ -15,7 +15,7 @@ use crate::protocol::{
     CB_SET_HELD_SLOT, CB_SET_PLAYER_INVENTORY, CB_TAKE_ITEM_ENTITY, CB_TELEPORT_ENTITY,
     CB_UPDATE_MOB_EFFECT, PROTOCOL, SB_ACCEPT_TELEPORTATION, SB_ATTACK, SB_CHUNK_BATCH_RECEIVED,
     SB_CLIENT_COMMAND, SB_CLIENT_TICK_END, SB_CONTAINER_CLICK, SB_CONTAINER_CLOSE,
-    SB_CUSTOM_PAYLOAD, SB_KEEP_ALIVE, SB_MOVE_PLAYER_POS_ROT, SB_PLAYER_ACTION, SB_PLAYER_INPUT,
+    SB_CUSTOM_PAYLOAD, SB_KEEP_ALIVE, SB_MOVE_PLAYER_POS, SB_MOVE_PLAYER_POS_ROT, SB_MOVE_PLAYER_ROT, SB_MOVE_PLAYER_STATUS_ONLY, SB_PLAYER_ACTION, SB_PLAYER_INPUT,
     SB_PLAYER_LOADED, SB_PONG, SB_PUNCH, SB_SET_CARRIED_ITEM, SB_USE_ITEM, SB_USE_ITEM_ON,
 };
 use crate::registry;
@@ -467,6 +467,11 @@ struct WorkerState {
     pillar_jump_until: u64,
     /// Server position corrections received (debug).
     teleports: u32,
+    /// What the last movement packets told the server, and ticks since a position went out.
+    sent_pos: Option<[f64; 3]>,
+    sent_rot: Option<[f32; 2]>,
+    sent_flags: Option<(bool, bool)>,
+    pos_reminder: u32,
     active_suite: Option<ActiveSuiteRun>,
     pending_claim: Option<String>,
     pending_report: Option<PendingReport>,
@@ -525,6 +530,10 @@ impl WorkerState {
             chase: None,
             pillar_jump_until: 0,
             teleports: 0,
+            sent_pos: None,
+            sent_rot: None,
+            sent_flags: None,
+            pos_reminder: 0,
             active_suite: None,
             pending_claim: None,
             pending_report: None,
@@ -959,12 +968,14 @@ impl WorkerState {
                     .await?;
                 self.positioned = true;
                 self.teleports += 1;
+                self.sent_pos = None;
                 self.stepper.reset();
                 self.pending_break = None;
                 self.path_target = None;
                 self.last_pos = Some(self.pose.xyz);
             }
             CB_RESPAWN => {
+                self.sent_pos = None;
                 self.stepper.reset();
                 self.entities.clear();
                 self.inv.open_container = None;
@@ -1140,13 +1151,40 @@ impl WorkerState {
         }
 
         let (on_ground, h_coll) = self.stepper.tick(&mut self.pose, &self.world);
-        tx_wire
-            .send(
-                SB_MOVE_PLAYER_POS_ROT,
-                &encode_move_pos_rot(&self.pose, on_ground, h_coll),
-            )
-            .await?;
+        self.send_movement(tx_wire, on_ground, h_coll).await?;
         tx_wire.send(SB_CLIENT_TICK_END, &[]).await?;
+        Ok(())
+    }
+
+    /// Like the vanilla client: position when it moved (or every 20 ticks), rotation when it turned, the
+    /// flags alone when only they changed, otherwise nothing. Each position packet costs the server entity
+    /// tracking work; one every tick from every bot starved a server with 64 of them.
+    async fn send_movement(&mut self, tx_wire: &mut WireWriter, on_ground: bool, h_coll: bool) -> Result<()> {
+        let moved = self.sent_pos.is_none_or(|p| {
+            (p[0] - self.pose.xyz[0]).powi(2) + (p[1] - self.pose.xyz[1]).powi(2) + (p[2] - self.pose.xyz[2]).powi(2)
+                > 2.0e-4 * 2.0e-4
+        }) || self.pos_reminder >= 19;
+        let rotated = self.sent_rot != Some(self.pose.angles);
+        let flags_changed = self.sent_flags != Some((on_ground, h_coll));
+        if moved && rotated {
+            tx_wire.send(SB_MOVE_PLAYER_POS_ROT, &encode_move_pos_rot(&self.pose, on_ground, h_coll)).await?;
+        } else if moved {
+            tx_wire.send(SB_MOVE_PLAYER_POS, &encode_move_pos(&self.pose, on_ground, h_coll)).await?;
+        } else if rotated {
+            tx_wire.send(SB_MOVE_PLAYER_ROT, &encode_move_rot(&self.pose, on_ground, h_coll)).await?;
+        } else if flags_changed {
+            tx_wire.send(SB_MOVE_PLAYER_STATUS_ONLY, &encode_move_status(on_ground, h_coll)).await?;
+        }
+        if moved {
+            self.sent_pos = Some(self.pose.xyz);
+            self.pos_reminder = 0;
+        } else {
+            self.pos_reminder += 1;
+        }
+        if rotated {
+            self.sent_rot = Some(self.pose.angles);
+        }
+        self.sent_flags = Some((on_ground, h_coll));
         Ok(())
     }
 
