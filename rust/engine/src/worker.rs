@@ -467,6 +467,8 @@ struct WorkerState {
     fallback_path_since: Option<u64>,
     /// block y of the feet when last on the ground (or in water): mid-jump block_pos reads a block high
     ground_y: i32,
+    /// attack cooldown outside a suite case (lease work)
+    lease_attack_tick: u64,
     /// A pillar jump is under way until this tick: no new break starts, so the block goes under the feet.
     pillar_jump_until: u64,
     /// Server position corrections received (debug).
@@ -534,6 +536,7 @@ impl WorkerState {
             chase: None,
             fallback_path_since: None,
             ground_y: i32::MIN,
+            lease_attack_tick: 0,
             pillar_jump_until: 0,
             teleports: 0,
             sent_pos: None,
@@ -1542,6 +1545,13 @@ impl WorkerState {
     }
 
     async fn step_active_lease(&mut self, tx_wire: &mut WireWriter) -> Result<()> {
+        // a zombie or pillager at night killed working bots: hit back what comes close
+        if let Some(mob) = self.entities.nearest_hostile(self.pose.xyz, 4.0) {
+            if mob.name != "creeper" {
+                self.step_defend_mob(tx_wire, mob).await?;
+                return Ok(());
+            }
+        }
         let now_millis = now_ms();
         let (loaded, center, kind, next_target) = {
             let lease = self.active_lease.as_ref().unwrap();
@@ -1776,7 +1786,7 @@ impl WorkerState {
         let (last_atk, kiting_until) = self
             .active_suite
             .as_ref()
-            .map_or((0, 0), |s| (s.last_attack_tick, s.kiting_until_tick));
+            .map_or((self.lease_attack_tick, 0), |s| (s.last_attack_tick, s.kiting_until_tick));
 
         if mob.name == "creeper" && self.tick_num < kiting_until {
             let away = (
@@ -1793,6 +1803,7 @@ impl WorkerState {
             if self.tick_num >= last_atk + 13 {
                 tx_wire.send(SB_ATTACK, &encode_attack(mob.id)).await?;
                 tx_wire.send(SB_PUNCH, &[]).await?;
+                self.lease_attack_tick = self.tick_num;
                 if let Some(s) = &mut self.active_suite {
                     s.last_attack_tick = self.tick_num;
                     if mob.name == "creeper" {
