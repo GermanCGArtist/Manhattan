@@ -2654,16 +2654,25 @@ impl WorkerState {
                     self.walk_toward(((b0.x + b0.east) / 2, b0.top + 1, (b0.z + b0.south) / 2));
                 } else {
                     let skipped = &self.active_suite.as_ref().unwrap().skipped;
-                    let next_dry = pick_clear_target(
-                        &self.world,
-                        &boxes,
-                        &excluded,
-                        None,
-                        skipped,
-                        &self.pose,
-                        false,
-                        self.chase.map(|c| c.0),
-                    );
+                    // during a pillar jump keep the target the pillar is for: the jump moved the eye and the
+                    // pick flipped between two rim blocks, each flip restarting the chase (clear_tall 10 high)
+                    let pillar_for = self
+                        .chase
+                        .map(|c| c.0)
+                        .filter(|t| self.tick_num < self.pillar_jump_until + 20 && !skipped.contains(t))
+                        .filter(|t| self.world.is_solid(t.0, t.1, t.2));
+                    let next_dry = pillar_for.or_else(|| {
+                        pick_clear_target(
+                            &self.world,
+                            &boxes,
+                            &excluded,
+                            None,
+                            skipped,
+                            &self.pose,
+                            false,
+                            self.chase.map(|c| c.0),
+                        )
+                    });
                     if let Some(target) = next_dry {
                         let result = self.drive_break(tx_wire, target).await?;
                         if self.tick_num % 100 == 0 {
@@ -3683,7 +3692,14 @@ impl WorkerState {
             + (f64::from(target.1) + 0.5 - eye[1]).powi(2)
             + (f64::from(target.2) + 0.5 - eye[2]).powi(2))
         .sqrt();
-        let stalled = self.stall_ticks(target, dist);
+        // a pillar jump lifts the eye closer: counted as progress it reset the stall count, and at the top
+        // of the jump the chase was back to walking, so the block was never placed (clear_tall 10 high
+        // timed out with 'pillar NeedJumpWait' every ~118 ticks). While pillaring the count stands.
+        let pillaring = self.tick_num < self.pillar_jump_until + 20;
+        let stalled = match self.chase {
+            Some((key, _, since)) if pillaring && key == target => self.tick_num.saturating_sub(since),
+            _ => self.stall_ticks(target, dist),
+        };
         self.expire_fallback_path();
         if stalled > 450 {
             self.chase = None;
