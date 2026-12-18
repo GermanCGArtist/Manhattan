@@ -31,6 +31,9 @@ pub struct OpenContainer {
     pub state_id: i32,
     pub slot_count: usize,
     pub slots: Vec<Option<SlotItem>>,
+    /// its contents arrived (they come in a packet after the screen opens; read before, the chest
+    /// looked empty and the bot left it)
+    pub loaded: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -91,6 +94,7 @@ impl Inventory {
             state_id: 0,
             slot_count,
             slots: vec![None; slot_count + 36],
+            loaded: false,
         });
         Ok(())
     }
@@ -101,6 +105,11 @@ impl Inventory {
             self.open_container = None;
         }
         Ok(())
+    }
+
+    /// An open container whose contents have arrived.
+    pub fn open_container_loaded(&self) -> bool {
+        self.open_container.as_ref().is_some_and(|c| c.loaded)
     }
 
     pub fn open_container_id(&self) -> Option<usize> {
@@ -114,6 +123,7 @@ impl Inventory {
         if cid != 0 {
             if let Some(oc) = self.open_container.as_mut().filter(|c| c.id == cid) {
                 oc.state_id = sid;
+                oc.loaded = true;
                 if len > oc.slots.len() {
                     oc.slots.resize(len, None);
                 }

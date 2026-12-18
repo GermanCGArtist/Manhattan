@@ -2054,7 +2054,8 @@ impl WorkerState {
         }
         self.stepper.clear_path();
         if self.inv.open_container_id().is_some() {
-            return Ok(true);
+            // open, but read it only once its contents are in
+            return Ok(self.inv.open_container_loaded());
         }
         let last_open = self
             .active_suite
