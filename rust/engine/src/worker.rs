@@ -1274,11 +1274,9 @@ impl WorkerState {
         let ex = self.pose.xyz[0];
         let ey = self.pose.xyz[1] + 1.62;
         let ez = self.pose.xyz[2];
-        let hx = f64::from(sup.0) + 0.5;
-        let hy = f64::from(sup.1) + 0.5;
-        let hz = f64::from(sup.2) + 0.5;
-        let dist = ((ex - hx).powi(2) + (ey - hy).powi(2) + (ez - hz).powi(2)).sqrt();
-        if dist > 4.5 {
+        // the server measures from the eye to the clicked block's nearest point (4.5 plus a 1.0 buffer);
+        // to its centre, a cell at a pool's floor was out of reach from the surface
+        if dist_to_block(ex, ey, ez, sup.0, sup.1, sup.2) > 4.5 {
             return Ok(PlaceOutcome::TooFar);
         }
 
@@ -2371,9 +2369,10 @@ impl WorkerState {
                         }
                         tick.saturating_sub(s.goto_best_tick) > 200
                     };
-                    if stalled && self.stepper.has_path() {
+                    if stalled && self.stepper.has_path() && self.path_target.is_some() {
                         // following a path that leads nowhere (a waterfall, a ledge the server will not
-                        // let us onto): drop it and use the fallbacks until we get closer
+                        // let us onto): drop it and use the fallbacks until we get closer. A path the
+                        // fallbacks set (path_target None: a step up, into a carved cell) is walked out.
                         self.stepper.clear_path();
                     }
                     let reached = if stalled { false } else { self.walk_toward_exact(goal) };
@@ -3466,10 +3465,7 @@ fn pick_fill_fluid_cell(
                     if stick == Some((x, y, z)) {
                         stick_ok = true;
                     }
-                    let in_reach = (f64::from(sup.0) + 0.5 - eye[0]).powi(2)
-                        + (f64::from(sup.1) + 0.5 - eye[1]).powi(2)
-                        + (f64::from(sup.2) + 0.5 - eye[2]).powi(2)
-                        <= 4.5 * 4.5;
+                    let in_reach = dist_to_block(eye[0], eye[1], eye[2], sup.0, sup.1, sup.2) <= 4.5;
                     let d2 = (f64::from(x) + 0.5 - px).powi(2)
                         + (f64::from(z) + 0.5 - pz).powi(2);
                     let src_bonus = if world.is_fluid_source(x, y, z) {

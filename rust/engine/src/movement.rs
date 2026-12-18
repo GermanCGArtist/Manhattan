@@ -749,6 +749,45 @@ mod tests {
     }
 
     #[test]
+    fn steps_from_a_pillar_onto_a_column_top() {
+        for &(px, pz) in &[(0.5, 1.5), (0.7, 1.5), (0.5, 1.9), (0.3, 1.1), (0.69, 1.69)] {
+            let mut world = flat_test_world();
+            for x in -10..=20 {
+                for z in -10..=20 {
+                    world.set_block(x, -61, z, 9);
+                }
+            }
+            for x in 1..=3 {
+                for z in 0..=2 {
+                    for y in -60..=-58 {
+                        world.set_block(x, y, z, 9);
+                    }
+                }
+            }
+            world.set_block(0, -60, 1, 9);
+            world.set_block(0, -59, 1, 9);
+            let mut pose = Pose { xyz: [px, -58.0, pz], angles: [0.0, 0.0] };
+            let mut stepper = Stepper::default();
+            stepper.on_ground = true;
+            stepper.set_path(vec![(1, -57, 1)]);
+            let mut trail = Vec::new();
+            for _ in 0..80 {
+                stepper.tick(&mut pose, &world);
+                trail.push(pose.xyz);
+                if !stepper.has_path() {
+                    break;
+                }
+            }
+            assert!(
+                pose.xyz[1] >= -57.0 && (pose.xyz[0] - 1.5).abs() < 0.3,
+                "from ({px},{pz}) stuck at {:?}; trail {:?}",
+                pose.xyz,
+                &trail[..trail.len().min(12)]
+            );
+        }
+    }
+
+    #[test]
     fn walks_along_a_pool_to_reach_its_far_end() {
         let mut world = flat_test_world();
         let water = crate::registry::find_block_by_name("water").unwrap().start_id;
