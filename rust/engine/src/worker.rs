@@ -3346,7 +3346,11 @@ fn pick_clear_target(
                     let d2 = (f64::from(x) + 0.5 - px).powi(2)
                         + (f64::from(y) + 0.5 - py).powi(2)
                         + (f64::from(z) + 0.5 - pz).powi(2);
-                    let feet_penalty = if x == feet.0 && z == feet.2 && y <= feet.1 {
+                    // the block we stand on last: mined while pillaring under a target above, it was the
+                    // scaffold just placed, and the bot placed and mined it in a loop
+                    let feet_penalty = if x == feet.0 && z == feet.2 && y == feet.1 - 1 {
+                        1000.0
+                    } else if x == feet.0 && z == feet.2 && y <= feet.1 {
                         25.0
                     } else {
                         0.0
