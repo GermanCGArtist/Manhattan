@@ -471,6 +471,8 @@ struct WorkerState {
     reach_walk_until: u64,
     /// Lease clear: the target and the tick it was first picked (a target held 60 s is skipped).
     target_since: Option<((i32, i32, i32), u64)>,
+    /// Lease clear: where the bot last moved a block or more, and when (the no-movement watchdog).
+    moved_at: ([f64; 3], u64),
     /// No reach search before this tick (the last one found nothing, or one is being walked).
     reach_search_after: u64,
     health: f32,
@@ -569,6 +571,7 @@ impl WorkerState {
             work_world: WorkWorld::new("local", "minecraft:overworld").unwrap(),
             reach_walk_until: 0,
             target_since: None,
+            moved_at: ([0.0; 3], 0),
             reach_search_after: 0,
             health: 20.0,
             food: 20,
@@ -1828,7 +1831,7 @@ impl WorkerState {
             .filter(|p| !p.is_empty())
             .or_else(|| {
                 if self.inv.has_placeable_block(None) {
-                    find_reach_spot_path(&self.world, start, &cands, 3000, 6)
+                    find_reach_spot_path(&self.world, start, &cands, 3000, 12)
                 } else {
                     None
                 }
@@ -2176,6 +2179,31 @@ impl WorkerState {
                 }
                 self.target_since = None;
                 self.chase = None;
+                return Ok(());
+            }
+            // a path the bot does not move along (in a pit, the next waypoint a step it cannot take) and no
+            // break under way: 10 s without a block of movement drops the path and runs the fallbacks
+            // (4-bot trench: a bot stood 190 s in a stone pit with a path, replanning every target)
+            let p = self.pose.xyz;
+            let m = self.moved_at.0;
+            if (p[0] - m[0]).abs() + (p[1] - m[1]).abs() + (p[2] - m[2]).abs() >= 1.0 {
+                self.moved_at = (p, self.tick_num);
+            } else if self.pending_break.is_none()
+                && self.tick_num > self.moved_at.1 + 200
+                && self.tick_num > self.last_dig_tick + 200
+                && self.tick_num >= self.pillar_jump_until + 20
+            {
+                println!(
+                    "{}",
+                    json!({"event":"no_move","worker":self.name,"target":[target.0,target.1,target.2],
+                        "pos":[p[0],p[1],p[2]],"has_path":self.stepper.has_path()})
+                );
+                self.moved_at = (p, self.tick_num);
+                self.stepper.clear_path();
+                self.path_target = None;
+                self.reach_walk_until = 0;
+                self.reach_search_after = self.tick_num + 100;
+                self.unstick_toward(tx_wire, [target.0, target.1 - 1, target.2], true, false).await?;
                 return Ok(());
             }
             if self.step_reach_walk(target) {
