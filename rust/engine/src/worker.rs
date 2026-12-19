@@ -263,6 +263,10 @@ struct ActiveLease {
     assignment: Assignment,
     boxes: Vec<Box3>,
     skipped: HashSet<(i32, i32, i32)>,
+    /// Fluid cells this lease gave up plugging (no support, no blocks, or not reached in time).
+    plug_given_up: HashSet<(i32, i32, i32)>,
+    /// The fluid cell being plugged and the tick the bot started on it.
+    plug_chase: Option<((i32, i32, i32), u64)>,
 }
 
 struct PendingReport {
@@ -447,6 +451,8 @@ enum DigResult {
     Done,
     Unbreakable,
     OutOfReach,
+    /// Fluid beside or over it (fleet work only): left until the fluid is plugged.
+    Wet,
 }
 
 struct WorkerState {
@@ -863,6 +869,8 @@ impl WorkerState {
                     assignment,
                     boxes: work.boxes,
                     skipped: HashSet::new(),
+                    plug_given_up: HashSet::new(),
+                    plug_chase: None,
                 });
                 self.pending_break = None;
                 self.path_target = None;
@@ -1474,6 +1482,15 @@ impl WorkerState {
         if registry::block_info(state).is_unbreakable() {
             return Ok(DigResult::Unbreakable);
         }
+        // Fleet work never opens a fluid: a block with fluid beside or over it holds that fluid back.
+        // Travel, unstick and pillar digs broke the floor of a lava pool over the dug trench and the lava
+        // ran over the trench floor (and killed bots). The fluid is plugged first; then the block is dry.
+        if self.active_lease.is_some() && self.world.touches_fluid_side_or_top(bx, by, bz) {
+            if let Some(old) = self.pending_break.take() {
+                self.maybe_abort_break(tx_wire, old.pos).await?;
+            }
+            return Ok(DigResult::Wet);
+        }
         if self.tick_num < self.pillar_jump_until
             && !self.pending_break.as_ref().is_some_and(|pb| pb.pos == target)
             && dist_to_block(self.pose.xyz[0], self.pose.xyz[1] + 1.62, self.pose.xyz[2], bx, by, bz) > 3.0
@@ -1757,6 +1774,63 @@ impl WorkerState {
         Ok(false)
     }
 
+    /// One tick of plugging the fluid in and beside the lease's boxes. False when nothing is left to plug.
+    async fn step_lease_plug(&mut self, tx_wire: &mut WireWriter) -> Result<bool> {
+        let (cell, since) = {
+            let lease = self.active_lease.as_ref().unwrap();
+            let stick = lease.plug_chase.map(|c| c.0);
+            let Some(cell) = pick_lease_plug_cell(&self.world, &lease.boxes, &lease.plug_given_up, &self.pose, stick)
+            else {
+                return Ok(false);
+            };
+            let since = match lease.plug_chase {
+                Some((c, t)) if c == cell => t,
+                _ => self.tick_num,
+            };
+            (cell, since)
+        };
+        self.active_lease.as_mut().unwrap().plug_chase = Some((cell, since));
+        let give_up = |w: &mut Self, why: &str| {
+            println!(
+                "{}",
+                json!({"event":"plug_give_up","worker":w.name,"cell":[cell.0,cell.1,cell.2],"why":why,
+                    "block":w.world.block_name(cell.0,cell.1,cell.2),
+                    "pos":[w.pose.xyz[0],w.pose.xyz[1],w.pose.xyz[2]]})
+            );
+            let l = w.active_lease.as_mut().unwrap();
+            l.plug_given_up.insert(cell);
+            l.plug_chase = None;
+        };
+        // 60 s on one cell: a cell the bot cannot get near does not hold the section for ever
+        if self.tick_num > since + 1200 {
+            give_up(self, "timeout");
+            return Ok(true);
+        }
+        match self.try_place_block(tx_wire, cell, None).await? {
+            PlaceOutcome::Placed => {
+                // (not in own_placed: the end-of-section teardown would open a plug outside the boxes again)
+                self.active_lease.as_mut().unwrap().plug_chase = None;
+                self.settle_until_tick = self.tick_num + 4;
+                if self.tick_num % 20 == 0 {
+                    println!(
+                        "{}",
+                        json!({"event":"plug_work","worker":self.name,"cell":[cell.0,cell.1,cell.2],
+                            "pos":[self.pose.xyz[0],self.pose.xyz[1],self.pose.xyz[2]]})
+                    );
+                }
+            }
+            PlaceOutcome::TooFar => {
+                self.walk_toward(cell);
+            }
+            PlaceOutcome::NoBlocks if self.fetch_drop_for_blocks() => {}
+            PlaceOutcome::NoSupport => give_up(self, "no support"),
+            // out of blocks: wait (drops, a top-up); the 60 s timeout still ends the wait for this cell
+            PlaceOutcome::NoBlocks => {}
+            PlaceOutcome::Cooldown | PlaceOutcome::NeedJumpWait => {}
+        }
+        Ok(true)
+    }
+
     async fn step_lease_work(&mut self, tx_wire: &mut WireWriter) -> Result<()> {
         let now_millis = now_ms();
         let (loaded, center, kind, next_target) = {
@@ -1826,6 +1900,7 @@ impl WorkerState {
                     .filter(|c| {
                         !lease.skipped.contains(c)
                             && self.world.is_solid(c.0, c.1, c.2)
+                            && !self.world.touches_fluid_side_or_top(c.0, c.1, c.2)
                             && (c.0 - feet.0).abs() <= 24
                             && (c.2 - feet.2).abs() <= 24
                             && !self.lock_boxes.iter().any(|l| l.protects(&self.work_world, c.0, c.2))
@@ -1914,6 +1989,12 @@ impl WorkerState {
             if self.tick_num < self.settle_until_tick {
                 return Ok(());
             }
+            // Dry blocks are all mined. Fluid in the boxes (a lava pool in the trench) and the blocks beside
+            // it are left: fill every fluid cell in the boxes, and every fluid cell beside them, with a
+            // block. The fills are dry blocks then, and the pick above mines them with the rest.
+            if kind == "CLEAR_AREA" && self.step_lease_plug(tx_wire).await? {
+                return Ok(());
+            }
             if let Some(pb) = self.pending_break.take() {
                 self.maybe_abort_break(tx_wire, pb.pos).await?;
             }
@@ -2000,6 +2081,8 @@ impl WorkerState {
         }
         match self.drive_break(tx_wire, target).await? {
             DigResult::Breaking | DigResult::Done => self.last_dig_tick = self.tick_num,
+            // a kept pillar target that turned wet: pick again
+            DigResult::Wet => self.chase = None,
             DigResult::Unbreakable => {
                 if let Some(lease) = &mut self.active_lease {
                     lease.skipped.insert(target);
@@ -2463,6 +2546,7 @@ impl WorkerState {
                 ) {
                     match self.drive_break(tx_wire, target).await? {
                         DigResult::Breaking | DigResult::Done => self.last_dig_tick = self.tick_num,
+                        DigResult::Wet => {}
                         DigResult::Unbreakable => {
                             self.log_skip(target, "unbreakable");
                             self.active_suite.as_mut().unwrap().skipped.insert(target);
@@ -2772,6 +2856,7 @@ impl WorkerState {
                         }
                         match result {
                             DigResult::Breaking | DigResult::Done => self.last_dig_tick = self.tick_num,
+                            DigResult::Wet => {}
                             DigResult::Unbreakable => {
                                 self.log_skip(target, "unbreakable");
                                 self.active_suite.as_mut().unwrap().skipped.insert(target);
@@ -2974,6 +3059,7 @@ impl WorkerState {
                     }
                     match result {
                         DigResult::Breaking => self.last_dig_tick = self.tick_num,
+                        DigResult::Wet => {}
                         DigResult::Done => {
                             if let Some(s) = &mut self.active_suite {
                                 if !s.mined_positions.contains(&target) {
@@ -4153,6 +4239,61 @@ fn pick_seal_plug_cell(
         }
     }
     best
+}
+
+/// The fluid cell to fill next while clearing: a fluid cell in the boxes, or one beside a box cell (fluid
+/// outside that would run into the cleared area). Sources first, then the nearest; the one being
+/// chased is kept while it is still fluid.
+fn pick_lease_plug_cell(
+    world: &World,
+    boxes: &[Box3],
+    given_up: &HashSet<(i32, i32, i32)>,
+    pose: &Pose,
+    stick: Option<(i32, i32, i32)>,
+) -> Option<(i32, i32, i32)> {
+    if let Some(c) = stick {
+        if world.is_fluid(c.0, c.1, c.2) && !given_up.contains(&c) && world.find_place_support(c.0, c.1, c.2).is_some() {
+            return Some(c);
+        }
+    }
+    let (px, py, pz) = (pose.xyz[0], pose.xyz[1], pose.xyz[2]);
+    let mut best: Option<(f64, (i32, i32, i32))> = None;
+    let mut consider = |c: (i32, i32, i32)| {
+        if given_up.contains(&c) || !world.is_fluid(c.0, c.1, c.2) || world.find_place_support(c.0, c.1, c.2).is_none() {
+            return;
+        }
+        let d2 = (f64::from(c.0) + 0.5 - px).powi(2)
+            + (f64::from(c.1) + 0.5 - py).powi(2)
+            + (f64::from(c.2) + 0.5 - pz).powi(2);
+        let score = d2 - if world.is_fluid_source(c.0, c.1, c.2) { 20.0 } else { 0.0 };
+        if best.is_none_or(|b| score < b.0 || (score == b.0 && c < b.1)) {
+            best = Some((score, c));
+        }
+    };
+    for b in boxes {
+        for y in b.y..=b.top {
+            for z in b.z..=b.south {
+                for x in b.x..=b.east {
+                    let Some(state) = world.get_block(x, y, z) else {
+                        continue;
+                    };
+                    if registry::block_info(state).is_fluid() {
+                        consider((x, y, z));
+                    }
+                    // fluid outside the boxes beside this cell
+                    let edge = x == b.x || x == b.east || y == b.y || y == b.top || z == b.z || z == b.south;
+                    if edge {
+                        for c in world.adjacent_fluid_cells(x, y, z) {
+                            if !in_any_box(boxes, c.0, c.1, c.2) {
+                                consider(c);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    best.map(|b| b.1)
 }
 
 fn pick_fill_fluid_cell(
