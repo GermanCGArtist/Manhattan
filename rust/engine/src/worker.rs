@@ -1918,7 +1918,8 @@ impl WorkerState {
                 let feet = self.pose.block_pos();
                 self.reach_on_own_pillar = !here_ok
                     && self.stepper.on_ground
-                    && self.own_placed.contains(&(feet.0, feet.1 - 1, feet.2));
+                    && self.own_placed.contains(&(feet.0, feet.1 - 1, feet.2))
+                    && self.world.is_solid(feet.0, feet.1 - 1, feet.2);
                 if self.reach_on_own_pillar {
                     // one block down: look again from there at once
                     self.reach_search_after = self.tick_num + 10;
@@ -2298,15 +2299,15 @@ impl WorkerState {
                 // their pillars 5 from the wall for 10+ minutes, skipping a block a minute)
                 let feet = self.pose.block_pos();
                 let r = self.drive_break(tx_wire, (feet.0, feet.1 - 1, feet.2)).await?;
+                if r == DigResult::Breaking {
+                    self.reach_on_own_pillar = true;
+                    return Ok(());
+                }
                 println!(
                     "{}",
                     json!({"event":"pillar_down","worker":self.name,"pos":[self.pose.xyz[0],self.pose.xyz[1],self.pose.xyz[2]],
                         "result":format!("{r:?}")})
                 );
-                if r == DigResult::Breaking {
-                    self.reach_on_own_pillar = true;
-                    return Ok(());
-                }
             }
         }
 
