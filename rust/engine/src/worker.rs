@@ -467,6 +467,12 @@ struct WorkerState {
     locks: Protection,
     lock_boxes: Vec<Lock>,
     work_world: WorkWorld,
+    /// Lease work: walking to a spot with clear targets in reach (see find_reach_spot_path) until this tick.
+    reach_walk_until: u64,
+    /// Lease clear: the target and the tick it was first picked (a target held 60 s is skipped).
+    target_since: Option<((i32, i32, i32), u64)>,
+    /// No reach search before this tick (the last one found nothing, or one is being walked).
+    reach_search_after: u64,
     health: f32,
     food: i32,
     air_supply: i32,
@@ -561,6 +567,9 @@ impl WorkerState {
             locks: Protection::empty(),
             lock_boxes: Vec::new(),
             work_world: WorkWorld::new("local", "minecraft:overworld").unwrap(),
+            reach_walk_until: 0,
+            target_since: None,
+            reach_search_after: 0,
             health: 20.0,
             food: 20,
             air_supply: 300,
@@ -1774,6 +1783,72 @@ impl WorkerState {
         Ok(false)
     }
 
+    /// Lease clear with the picked target out of reach: walk to the nearest spot with any clear target in
+    /// reach instead of chasing that one block. True while such a walk is under way.
+    fn step_reach_walk(&mut self, target: (i32, i32, i32)) -> bool {
+        if self.tick_num < self.reach_walk_until {
+            if self.stepper.has_path() {
+                return true;
+            }
+            // arrived (or the path was dropped): pick from here
+            self.reach_walk_until = 0;
+            self.reach_search_after = self.tick_num + 10;
+            return false;
+        }
+        let eye = (self.pose.xyz[0], self.pose.xyz[1] + 1.62, self.pose.xyz[2]);
+        if dist_to_block(eye.0, eye.1, eye.2, target.0, target.1, target.2) <= 4.5
+            || self.pending_break.is_some()
+            || self.tick_num < self.reach_search_after
+            || self.tick_num < self.pillar_jump_until + 20
+            || !self.stepper.on_ground
+        {
+            return false;
+        }
+        let now_millis = now_ms();
+        let cands = {
+            let lease = self.active_lease.as_ref().unwrap();
+            clear_candidates(
+                &self.world,
+                &lease.boxes,
+                &[],
+                Some((
+                    &lease.assignment,
+                    &self.work_world,
+                    &lease.chunk_key,
+                    lease.lease_epoch,
+                    now_millis,
+                    &self.lock_boxes,
+                )),
+                &lease.skipped,
+                false,
+            )
+        };
+        let start = nearest_standable(&self.world, self.pose.block_pos());
+        match find_reach_spot_path(&self.world, start, &cands, 3000) {
+            Some(p) if !p.is_empty() => {
+                let n = p.len() as u64;
+                if self.tick_num % 20 == 0 {
+                    println!(
+                        "{}",
+                        json!({"event":"reach_walk","worker":self.name,"target":[target.0,target.1,target.2],
+                            "to":p.last().map(|c| [c.0,c.1,c.2]),"len":n,
+                            "pos":[self.pose.xyz[0],self.pose.xyz[1],self.pose.xyz[2]]})
+                    );
+                }
+                self.stepper.set_path(p);
+                self.path_target = None;
+                self.chase = None;
+                self.reach_walk_until = self.tick_num + 40 + n * 12;
+                true
+            }
+            _ => {
+                // nothing in reach of any walkable spot: the chase's fallbacks (dig, pillar) for a while
+                self.reach_search_after = self.tick_num + 100;
+                false
+            }
+        }
+    }
+
     /// One tick of plugging the fluid in and beside the lease's boxes. False when nothing is left to plug.
     async fn step_lease_plug(&mut self, tx_wire: &mut WireWriter) -> Result<bool> {
         let (cell, since) = {
@@ -1856,6 +1931,19 @@ impl WorkerState {
                         &lease.skipped,
                         &self.pose,
                     ),
+                    // a break under way goes on: two blocks at the edge of reach with near-equal scores
+                    // swapped every tick, each swap restarted the break, and a 64-bot trench bot stood
+                    // there for the rest of the run with neither mined
+                    _ if self.pending_break.as_ref().is_some_and(|pb| {
+                        self.tick_num < pb.started_tick + pb.expected_ticks * 3 + 60
+                            && self.world.is_solid(pb.pos.0, pb.pos.1, pb.pos.2)
+                            && in_any_box(&lease.boxes, pb.pos.0, pb.pos.1, pb.pos.2)
+                            && !lease.skipped.contains(&pb.pos)
+                            && !self.world.touches_fluid_side_or_top(pb.pos.0, pb.pos.1, pb.pos.2)
+                    }) =>
+                    {
+                        self.pending_break.as_ref().map(|pb| pb.pos)
+                    }
                     // during a pillar jump keep the target the pillar is for (see the clear step)
                     _ if self.tick_num < self.pillar_jump_until + 20
                         && self.chase.is_some_and(|c| {
@@ -2057,6 +2145,33 @@ impl WorkerState {
                 _ => {}
             }
             return Ok(());
+        }
+
+        if kind == "CLEAR_AREA" {
+            let since = match self.target_since {
+                Some((t, since)) if t == target => since,
+                _ => {
+                    self.target_since = Some((target, self.tick_num));
+                    self.tick_num
+                }
+            };
+            // one block for a minute: whatever holds it (a break that never lands, a chase that never
+            // stalls out), leave it to the section's DEFERRED report and the server's audit
+            if self.tick_num > since + 1200 {
+                self.log_skip(target, "held 60 s");
+                if let Some(pb) = self.pending_break.take() {
+                    self.maybe_abort_break(tx_wire, pb.pos).await?;
+                }
+                if let Some(lease) = &mut self.active_lease {
+                    lease.skipped.insert(target);
+                }
+                self.target_since = None;
+                self.chase = None;
+                return Ok(());
+            }
+            if self.step_reach_walk(target) {
+                return Ok(());
+            }
         }
 
         if self.tick_num % 100 == 0 {
@@ -4087,10 +4202,22 @@ fn pick_clear_target(
     let py = pose.xyz[1] + 1.62;
     let pz = pose.xyz[2];
     let feet = pose.block_pos();
-    let mut best_score = f64::MAX;
-    let mut best_pos = None;
-    let mut best_in_reach = false;
-    let mut stick_ok = false;
+    let cands = clear_candidates(world, boxes, excluded, lease_guard, skipped, allow_wet_adjacent);
+    pick_from_candidates(world, boxes, excluded, &cands, pose, stick, px, py, pz, feet)
+        .map(|(pos, in_reach, stick_ok)| if stick_ok && !in_reach { stick.unwrap() } else { pos })
+}
+
+/// The blocks a clear may mine next: exposed area blocks (not air, fluid or unbreakable, not skipped, not
+/// excluded, permitted by the lease), with the bottom of their box.
+#[allow(clippy::type_complexity)]
+fn clear_candidates(
+    world: &World,
+    boxes: &[Box3],
+    excluded: &[Box3],
+    lease_guard: Option<(&Assignment, &WorkWorld, &str, i64, i64, &[Lock])>,
+    skipped: &HashSet<(i32, i32, i32)>,
+    allow_wet_adjacent: bool,
+) -> Vec<(i32, i32, i32, i32)> {
     let mut cands: Vec<(i32, i32, i32, i32)> = Vec::new();
 
     for b in boxes {
@@ -4136,6 +4263,27 @@ fn pick_clear_target(
             }
         }
     }
+    cands
+}
+
+/// The best of the candidates, whether it is in reach, and whether `stick` was among them.
+#[allow(clippy::too_many_arguments)]
+fn pick_from_candidates(
+    world: &World,
+    boxes: &[Box3],
+    excluded: &[Box3],
+    cands: &[(i32, i32, i32, i32)],
+    _pose: &Pose,
+    stick: Option<(i32, i32, i32)>,
+    px: f64,
+    py: f64,
+    pz: f64,
+    feet: (i32, i32, i32),
+) -> Option<((i32, i32, i32), bool, bool)> {
+    let mut best_score = f64::MAX;
+    let mut best_pos = None;
+    let mut best_in_reach = false;
+    let mut stick_ok = false;
     // the highest area block within 5 sideways: while one 3 or more above the feet remains, digging below
     // the feet sinks the bot into a pit with that rim out of reach above it (the 64-bot trench left bots
     // in pits under the surface layer, chasing it until the skip)
@@ -4145,7 +4293,7 @@ fn pick_clear_target(
         .map(|c| c.1)
         .max();
     let rim_above = rim.is_some_and(|r| r >= feet.1 + 3);
-    for &(x, y, z, b_y) in &cands {
+    for &(x, y, z, b_y) in cands {
         let d2 = (f64::from(x) + 0.5 - px).powi(2)
             + (f64::from(y) + 0.5 - py).powi(2)
             + (f64::from(z) + 0.5 - pz).powi(2);
@@ -4184,10 +4332,45 @@ fn pick_clear_target(
     }
     // Out of reach, the best one changes as the bot moves: keep the one being chased (a new path every
     // tick is no walking at all) unless one in reach turns up
-    if stick_ok && !best_in_reach {
-        return stick;
+    best_pos.map(|p| (p, best_in_reach, stick_ok))
+}
+
+/// A walk to the nearest cell from which one of `cands` is in reach (eye within 4.3 of the block), or None.
+/// The clear's pick goes for the best block and the walk planner for that one block; in a half-dug pit the
+/// best block is mostly on a rim no walk leads to, and the bot stood 5-20 s in the stall fallbacks for
+/// each one (4-bot trench: 97% of the samples had the target out of reach).
+fn find_reach_spot_path(
+    world: &World,
+    start: (i32, i32, i32),
+    cands: &[(i32, i32, i32, i32)],
+    max_nodes: usize,
+) -> Option<Vec<(i32, i32, i32)>> {
+    let all: crate::fasthash::FxHashSet<(i32, i32, i32)> = cands.iter().map(|c| (c.0, c.1, c.2)).collect();
+    // a block with a candidate on top is taken after that one (the pick's top-down rule): not a goal
+    let set: crate::fasthash::FxHashSet<(i32, i32, i32)> =
+        all.iter().copied().filter(|c| !all.contains(&(c.0, c.1 + 1, c.2))).collect();
+    if set.is_empty() {
+        return None;
     }
-    best_pos
+    let mut offs: Vec<(i32, i32, i32)> = Vec::new();
+    for dy in -4..=6 {
+        for dz in -5..=5 {
+            for dx in -5..=5 {
+                if dist_to_block(0.5, 1.62, 0.5, dx, dy, dz) <= 4.3 {
+                    offs.push((dx, dy, dz));
+                }
+            }
+        }
+    }
+    let goal = |x: i32, y: i32, z: i32| {
+        offs.iter().any(|&(dx, dy, dz)| {
+            // not the block under the feet: mined, the bot drops and the spot is gone
+            !(dx == 0 && dz == 0 && dy == -1) && set.contains(&(x + dx, y + dy, z + dz))
+        })
+    };
+    let p = movement::find_path(world, start, goal, |_, _, _| 0, max_nodes)?;
+    let end = p.last().copied()?;
+    goal(end.0, end.1, end.2).then_some(p)
 }
 
 fn pick_seal_plug_cell(
