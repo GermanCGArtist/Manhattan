@@ -37,6 +37,13 @@ public final class FleetConfig {
     /** A chunk whose only leftovers touch water, unchanged since the last look, waits this long before the next one. */
     public int wetCooldownSeconds = 1800;
     public int recordingFailureCooldownSeconds = 60;
+    /**
+     * When every chunk of a job is done, the server counts what is still in each chunk's boxes and opens the
+     * chunks with blocks left again, up to this many times per job (0: off). Bots pillar and step into chunks
+     * other bots finished, and a dig can leave a block a bot gave up on: the job is done when its boxes are
+     * empty, not when every bot said so.
+     */
+    public int auditRounds = 4;
     /** Offers the optional Westside companion (shift-to-grid, recipe list) to Manhattan clients. */
     public boolean westsideEnabled = true;
 
@@ -53,6 +60,7 @@ public final class FleetConfig {
         if (supplyCooldownSeconds < 0) supplyCooldownSeconds = 0;
         if (wetCooldownSeconds < 0) wetCooldownSeconds = 0;
         if (recordingFailureCooldownSeconds < 5) recordingFailureCooldownSeconds = 60;
+        if (auditRounds < 0) auditRounds = 0;
     }
 
     public boolean isEditorWhitelisted(UUID uuid, String name) {

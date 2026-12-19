@@ -197,6 +197,8 @@ public final class FleetModels {
         public String recordingSessionId = "";
         public int nextSegmentSeq = 1;
         public List<RecordingSlot> activeRecorders = new ArrayList<>();
+        /** Audits of the finished job's boxes so far (see FleetConfig.auditRounds). */
+        public int auditRound;
 
         public void ensureInitialized() {
             if (dimension == null || dimension.isBlank()) dimension = "minecraft:overworld";

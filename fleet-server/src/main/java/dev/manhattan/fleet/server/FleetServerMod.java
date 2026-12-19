@@ -118,6 +118,7 @@ public final class FleetServerMod implements ModInitializer {
         });
 
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
+            manager.setSectionAudit(new SectionAuditor(server));
             Path statePath = server.getWorldPath(LevelResource.ROOT).resolve("data").resolve("manhattan-fleet.json");
             acceptedPeers.clear();
             waiting.clear();

@@ -51,6 +51,17 @@ public final class FleetManager {
 
     private static final int DEFAULT_CHUNK_SIZE = 16;
 
+    /** Counts the blocks still to be done in one chunk of a job (the server mod reads the world). */
+    public interface SectionAudit {
+        int left(FleetJob job, String chunkKey);
+    }
+
+    private SectionAudit audit;
+
+    public void setSectionAudit(SectionAudit audit) {
+        this.audit = audit;
+    }
+
     private record TaskMeta(String id, String kind, Boolean waitForPrevious, List<String> requiresDone,
                             List<dev.manhattan.jobs.Work.Box> footprint) {}
     private dev.manhattan.jobs.Protection protection = dev.manhattan.jobs.Protection.empty();
@@ -2518,6 +2529,31 @@ public final class FleetManager {
                 return;
             }
             if (ce.state == ChunkState.FAILED) failed++;
+        }
+        // every bot said done: look at the boxes. Chunks with blocks left (another bot's pillar or step, a block
+        // given up on) go back in the queue
+        if (audit != null && job.auditRound < config.auditRounds) {
+            job.auditRound++;
+            int reopened = 0;
+            for (ChunkEntry ce : job.chunks.values()) {
+                if (ce.state != ChunkState.DONE) continue;
+                int left;
+                try {
+                    left = audit.left(job, ce.chunkKey);
+                } catch (RuntimeException e) {
+                    left = 0;
+                }
+                if (left > 0) {
+                    resetChunk(ce, ChunkState.PENDING);
+                    ce.reason = "audit " + job.auditRound + ": " + left + " block(s) left";
+                    reopened++;
+                }
+            }
+            if (reopened > 0) {
+                job.statusReason = "audit " + job.auditRound + " opened " + reopened + " chunk(s) again";
+                dirty = true;
+                return;
+            }
         }
         // a FAILED chunk is settled, not finished: the job ends INCOMPLETE so it does not pass for done with work left
         if (failed > 0) {
