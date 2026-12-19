@@ -267,6 +267,14 @@ struct ActiveLease {
     plug_given_up: HashSet<(i32, i32, i32)>,
     /// The fluid cell being plugged and the tick the bot started on it.
     plug_chase: Option<((i32, i32, i32), u64)>,
+    /// The tick the lease was granted.
+    started_tick: u64,
+    /// The tick of the last 'held 60 s' skip.
+    held_skip_tick: u64,
+    /// The tick a block of the section was last mined (or a fluid cell plugged).
+    progress_tick: u64,
+    /// On the way: the best distance to the section so far and when it got 8 closer.
+    travel_best: (f64, u64),
 }
 
 struct PendingReport {
@@ -883,6 +891,10 @@ impl WorkerState {
                     skipped: HashSet::new(),
                     plug_given_up: HashSet::new(),
                     plug_chase: None,
+                    started_tick: self.tick_num,
+                    held_skip_tick: 0,
+                    progress_tick: 0,
+                    travel_best: (f64::MAX, self.tick_num),
                 });
                 self.pending_break = None;
                 self.path_target = None;
@@ -1786,6 +1798,46 @@ impl WorkerState {
         Ok(false)
     }
 
+    /// Hands the lease back with this outcome and asks for the next one in the same message.
+    async fn report_lease(
+        &mut self,
+        tx_wire: &mut WireWriter,
+        lease: ActiveLease,
+        outcome: String,
+        reason: String,
+    ) -> Result<()> {
+        let msg_id = uuid::Uuid::new_v4().to_string();
+        self.claim_serial += 1;
+        let next_cid = format!("{}-{}", self.name, self.claim_serial);
+        let msg = chunk_report_msg(
+            &msg_id,
+            &lease.job_id,
+            &lease.chunk_key,
+            &outcome,
+            &reason,
+            lease.lease_epoch,
+            true,
+            Some(&next_cid),
+            Some(&lease.project_hash),
+        );
+        tx_wire.send_fleet(&msg).await?;
+        self.pending_claim = Some(next_cid.clone());
+        self.pending_report = Some(PendingReport {
+            msg_id,
+            job_id: lease.job_id,
+            chunk_key: lease.chunk_key,
+            outcome,
+            reason,
+            lease_epoch: lease.lease_epoch,
+            claim_id: Some(next_cid),
+            known_project_hash: Some(lease.project_hash),
+            last_sent: Instant::now(),
+        });
+        self.path_target = None;
+        self.stepper.clear_path();
+        Ok(())
+    }
+
     /// Lease clear with the picked target out of reach: walk to the nearest spot with any clear target in
     /// reach instead of chasing that one block. True while such a walk is under way.
     fn step_reach_walk(&mut self, target: (i32, i32, i32)) -> bool {
@@ -1827,10 +1879,14 @@ impl WorkerState {
             )
         };
         let start = nearest_standable(&self.world, self.pose.block_pos());
-        let found = find_reach_spot_path(&self.world, start, &cands, 3000, 0)
+        let flat = find_reach_spot_path(&self.world, start, &cands, 3000, 0);
+        // standing in reach of a candidate already (the pick prefers another): no pillar walk either,
+        // two bots walked back and forth between two cells for the rest of a 64-bot run
+        let here_ok = flat.as_ref().is_some_and(|p| p.is_empty());
+        let found = flat
             .filter(|p| !p.is_empty())
             .or_else(|| {
-                if self.inv.has_placeable_block(None) {
+                if !here_ok && self.inv.has_placeable_block(None) {
                     find_reach_spot_path(&self.world, start, &cands, 3000, 12)
                 } else {
                     None
@@ -1896,7 +1952,10 @@ impl WorkerState {
         match self.try_place_block(tx_wire, cell, None).await? {
             PlaceOutcome::Placed => {
                 // (not in own_placed: the end-of-section teardown would open a plug outside the boxes again)
-                self.active_lease.as_mut().unwrap().plug_chase = None;
+                let now = self.tick_num;
+                let l = self.active_lease.as_mut().unwrap();
+                l.plug_chase = None;
+                l.progress_tick = now;
                 self.settle_until_tick = self.tick_num + 4;
                 if self.tick_num % 20 == 0 {
                     println!(
@@ -2018,6 +2077,31 @@ impl WorkerState {
             // goto's fallbacks, carve steps or pillar, toward the lease. The 64-bot trench ended with
             // dozens of bots standing in the pit with no path to their next lease.
             let d = (f64::from(center.0) + 0.5 - self.pose.xyz[0]).hypot(f64::from(center.2) + 0.5 - self.pose.xyz[2]);
+            // 3 minutes without getting 8 closer: hand the section back for a bot that can get there (a
+            // 64-bot trench bot sat in a stone pit 196 off for the rest of the run, holding the last lease)
+            let gave_up = {
+                let now = self.tick_num;
+                let l = self.active_lease.as_mut().unwrap();
+                if d < l.travel_best.0 - 8.0 {
+                    l.travel_best = (d, now);
+                }
+                now > l.travel_best.1 + 3600
+            };
+            if gave_up {
+                println!(
+                    "{}",
+                    json!({"event":"lease_unreached","worker":self.name,"dist":d,
+                        "pos":[self.pose.xyz[0],self.pose.xyz[1],self.pose.xyz[2]]})
+                );
+                if let Some(pb) = self.pending_break.take() {
+                    self.maybe_abort_break(tx_wire, pb.pos).await?;
+                }
+                let lease = self.active_lease.take().unwrap();
+                self.chase = None;
+                self.report_lease(tx_wire, lease, "DEFERRED".to_owned(),
+                    format!("could not reach the chunk: stuck {d:.0} blocks away")).await?;
+                return Ok(());
+            }
             let stalled = self.stall_ticks((center.0, center.1 + 8192, center.2), d);
             self.expire_fallback_path();
             let reached = if stalled > 100 {
@@ -2114,35 +2198,7 @@ impl WorkerState {
             } else {
                 ("DEFERRED".to_owned(), format!("{left} unbreakable block(s)"))
             };
-            let msg_id = uuid::Uuid::new_v4().to_string();
-            self.claim_serial += 1;
-            let next_cid = format!("{}-{}", self.name, self.claim_serial);
-            let msg = chunk_report_msg(
-                &msg_id,
-                &lease.job_id,
-                &lease.chunk_key,
-                &outcome,
-                &reason,
-                lease.lease_epoch,
-                true,
-                Some(&next_cid),
-                Some(&lease.project_hash),
-            );
-            tx_wire.send_fleet(&msg).await?;
-            self.pending_claim = Some(next_cid.clone());
-            self.pending_report = Some(PendingReport {
-                msg_id,
-                job_id: lease.job_id,
-                chunk_key: lease.chunk_key,
-                outcome,
-                reason,
-                lease_epoch: lease.lease_epoch,
-                claim_id: Some(next_cid),
-                known_project_hash: Some(lease.project_hash),
-                last_sent: Instant::now(),
-            });
-            self.path_target = None;
-            self.stepper.clear_path();
+            self.report_lease(tx_wire, lease, outcome, reason).await?;
             return Ok(());
         };
 
@@ -2160,16 +2216,29 @@ impl WorkerState {
         }
 
         if kind == "CLEAR_AREA" {
-            let since = match self.target_since {
-                Some((t, since)) if t == target => since,
-                _ => {
-                    self.target_since = Some((target, self.tick_num));
-                    self.tick_num
+            if !matches!(self.target_since, Some((t, _)) if t == target) {
+                // the last target is gone: a block of the section was mined
+                if let Some((t, _)) = self.target_since {
+                    if !self.world.is_solid(t.0, t.1, t.2) {
+                        let now = self.tick_num;
+                        if let Some(l) = &mut self.active_lease {
+                            l.progress_tick = now;
+                        }
+                    }
                 }
+                self.target_since = Some((target, self.tick_num));
+            }
+            // a minute with no block mined in the section: whatever holds it (a break that never lands, a
+            // chase that never stalls out, two targets taking turns, a reach walk back and forth between
+            // two cells), skip the target and leave it to the DEFERRED report and the server's audit
+            let since = {
+                let l = self.active_lease.as_ref().unwrap();
+                l.started_tick.max(l.held_skip_tick).max(l.progress_tick)
             };
-            // one block for a minute: whatever holds it (a break that never lands, a chase that never
-            // stalls out), leave it to the section's DEFERRED report and the server's audit
             if self.tick_num > since + 1200 {
+                if let Some(l) = &mut self.active_lease {
+                    l.held_skip_tick = self.tick_num;
+                }
                 self.log_skip(target, "held 60 s");
                 if let Some(pb) = self.pending_break.take() {
                     self.maybe_abort_break(tx_wire, pb.pos).await?;
@@ -2232,7 +2301,13 @@ impl WorkerState {
             );
         }
         match self.drive_break(tx_wire, target).await? {
-            DigResult::Breaking | DigResult::Done => self.last_dig_tick = self.tick_num,
+            DigResult::Breaking => self.last_dig_tick = self.tick_num,
+            DigResult::Done => {
+                self.last_dig_tick = self.tick_num;
+                if let Some(l) = &mut self.active_lease {
+                    l.progress_tick = self.tick_num;
+                }
+            }
             // a kept pillar target that turned wet: pick again
             DigResult::Wet => self.chase = None,
             DigResult::Unbreakable => {
