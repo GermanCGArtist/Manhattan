@@ -504,6 +504,9 @@ struct WorkerState {
     trace: bool,
     /// A pillar jump is under way until this tick: no new break starts, so the block goes under the feet.
     pillar_jump_until: u64,
+    /// blocks this bot placed (pillars, steps): taken down before a lease is reported, so a pillar built from
+    /// a finished section below does not stay in the cut (the trench ended DONE with dirt columns standing)
+    own_placed: HashSet<(i32, i32, i32)>,
     /// Server position corrections received (debug).
     teleports: u32,
     /// What the last movement packets told the server, and ticks since a position went out.
@@ -581,6 +584,7 @@ impl WorkerState {
             break_failures: HashMap::new(),
             trace: std::env::var_os("MANHATTAN_TRACE").is_some(),
             pillar_jump_until: 0,
+            own_placed: HashSet::new(),
             teleports: 0,
             sent_pos: None,
             sent_rot: None,
@@ -1445,6 +1449,9 @@ impl WorkerState {
         self.inv.consume_one_hotbar(hb);
         self.place_cooldown_until = self.tick_num + 3;
         self.pillar_jump_until = 0;
+        if self.active_suite.is_none() {
+            self.own_placed.insert(target);
+        }
         // every block placed while felling trees is scaffolding to take down at the end (the fallbacks
         // place pillar blocks and steps the step itself never sees)
         if let Some(s) = &mut self.active_suite {
@@ -1811,6 +1818,23 @@ impl WorkerState {
             } else {
                 None
             };
+            // the section is clear: take down this bot's own pillars and steps nearby, top first
+            let target = if target.is_none() && loaded && lease.kind != "FILL_WATER" {
+                let feet = self.pose.block_pos();
+                self.own_placed
+                    .iter()
+                    .filter(|c| {
+                        !lease.skipped.contains(c)
+                            && self.world.is_solid(c.0, c.1, c.2)
+                            && (c.0 - feet.0).abs() <= 24
+                            && (c.2 - feet.2).abs() <= 24
+                            && !self.lock_boxes.iter().any(|l| l.protects(&self.work_world, c.0, c.2))
+                    })
+                    .max_by_key(|c| (c.1, std::cmp::Reverse((c.0 - feet.0).abs() + (c.2 - feet.2).abs()), *c))
+                    .copied()
+            } else {
+                target
+            };
             (loaded, center, lease.kind.clone(), target)
         };
 
@@ -1894,13 +1918,20 @@ impl WorkerState {
                 self.maybe_abort_break(tx_wire, pb.pos).await?;
             }
             let lease = self.active_lease.take().unwrap();
-            let (outcome, reason) = if lease.skipped.is_empty() {
+            {
+                let world = &self.world;
+                self.own_placed.retain(|c| world.is_solid(c.0, c.1, c.2));
+            }
+            // own pillar blocks given up on outside the section do not hold the section back
+            let left = lease
+                .skipped
+                .iter()
+                .filter(|c| in_any_box(&lease.boxes, c.0, c.1, c.2))
+                .count();
+            let (outcome, reason) = if left == 0 {
                 ("DONE".to_owned(), "cleared".to_owned())
             } else {
-                (
-                    "DEFERRED".to_owned(),
-                    format!("{} unbreakable block(s)", lease.skipped.len()),
-                )
+                ("DEFERRED".to_owned(), format!("{left} unbreakable block(s)"))
             };
             let msg_id = uuid::Uuid::new_v4().to_string();
             self.claim_serial += 1;
