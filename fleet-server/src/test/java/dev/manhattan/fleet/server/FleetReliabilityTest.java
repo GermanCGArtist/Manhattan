@@ -47,6 +47,7 @@ final class FleetReliabilityTest {
         testFillOverDoneDigReopensIt();
         testLeftoverWithAndWithoutWetCountIsTheSame();
         testFailureCategories();
+        testAuditReopensChunksWithBlocksLeft();
         for (long seed = 1; seed <= 12; seed++) {
             testChaosSimulation(seed, 8, 120);
         }
@@ -98,6 +99,54 @@ final class FleetReliabilityTest {
         for (int i = 0; i < chunks; i++) specs.add(new ChunkSpec("t/" + (i * 64) + ",0", i * 4, 0, i * 64, 0));
         fm.submitJob("p", "P", "{\"id\":\"p\"}", "minecraft:overworld", p, specs, List.of(), "Ed");
         return fm;
+    }
+
+    /** The audit of a finished job opens chunks with blocks left (DONE and FAILED) again, up to auditRounds. */
+    private static void testAuditReopensChunksWithBlocksLeft() {
+        AtomicLong clock = new AtomicLong(10_000_000L);
+        FleetManager fm = oneJob(clock, 2, "A");
+        Map<String, Integer> left = new HashMap<>();
+        fm.setSectionAudit((job, key) -> left.getOrDefault(key, 0));
+        WorkGrant a = fm.claimWork("u0", "minecraft:overworld", 0, 64, 0, null);
+        fm.reportChunk("u0", a.jobId, a.chunkKey, ChunkState.DONE, "", a.leaseEpoch, "a");
+        left.put(a.chunkKey, 3);   // a pillar another bot left in a's chunk
+        FleetJob job = fm.jobsView().get(a.jobId);
+        String bKey = null;
+        // the other chunk fails until it runs out of retries; the audit then runs
+        for (int i = 0; i < 20 && job.auditRound == 0; i++) {
+            clock.addAndGet(60_000L);
+            fm.tick(clock.get());
+            WorkGrant b = fm.claimWork("u0", "minecraft:overworld", 0, 64, 0, null);
+            if (b.idle) continue;
+            bKey = b.chunkKey;
+            left.put(bKey, 2);
+            fm.reportChunk("u0", b.jobId, b.chunkKey, ChunkState.FAILED, "2 left", b.leaseEpoch, "b" + i);
+        }
+        check(job.auditRound == 1, "audited once: " + job.auditRound);
+        check(job.status == JobStatus.ACTIVE, "the audit keeps the job open: " + job.status + " " + job.statusReason);
+        check(job.chunks.get(a.chunkKey).state == ChunkState.PENDING, "done chunk with blocks left reopened");
+        check(job.chunks.get(bKey).state == ChunkState.PENDING && job.chunks.get(bKey).tries == 0,
+                "failed chunk with blocks left reopened with fresh retries");
+        // cleared now: the next end passes the audit
+        left.clear();
+        for (int i = 0; i < 2; i++) {
+            WorkGrant g = fm.claimWork("u0", "minecraft:overworld", 0, 64, 0, null);
+            fm.reportChunk("u0", g.jobId, g.chunkKey, ChunkState.DONE, "", g.leaseEpoch, "c" + i);
+        }
+        check(job.status == JobStatus.DONE, "empty boxes: job done, " + job.status);
+        // a job whose blocks never go away ends after auditRounds audits
+        FleetManager fm2 = oneJob(clock, 1, "A");
+        fm2.setSectionAudit((j, key) -> 1);
+        int rounds = 0;
+        while (true) {
+            WorkGrant g = fm2.claimWork("u0", "minecraft:overworld", 0, 64, 0, null);
+            if (g.idle) break;
+            fm2.reportChunk("u0", g.jobId, g.chunkKey, ChunkState.DONE, "", g.leaseEpoch, "r" + rounds);
+            rounds++;
+            check(rounds <= 10, "audit rounds are bounded");
+        }
+        check(rounds == new FleetConfig().auditRounds + 1, "one pass plus auditRounds re-opens: " + rounds);
+        passed++;
     }
 
     private static void testStaleEpochRejectedAfterLeaseExpiry() {

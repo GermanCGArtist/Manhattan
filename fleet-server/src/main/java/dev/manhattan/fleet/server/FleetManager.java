@@ -2536,7 +2536,8 @@ public final class FleetManager {
             job.auditRound++;
             int reopened = 0;
             for (ChunkEntry ce : job.chunks.values()) {
-                if (ce.state != ChunkState.DONE) continue;
+                // a FAILED chunk ran out of retries on a block or two: the audit gives it fresh ones
+                if (ce.state != ChunkState.DONE && ce.state != ChunkState.FAILED) continue;
                 int left;
                 try {
                     left = audit.left(job, ce.chunkKey);
@@ -2544,6 +2545,11 @@ public final class FleetManager {
                     left = 0;
                 }
                 if (left > 0) {
+                    if (ce.state == ChunkState.FAILED) {
+                        ce.tries = 0;
+                        ce.supplyShort = 0;
+                        ce.wetUnchanged = 0;
+                    }
                     resetChunk(ce, ChunkState.PENDING);
                     ce.reason = "audit " + job.auditRound + ": " + left + " block(s) left";
                     reopened++;
