@@ -3892,8 +3892,19 @@ impl WorkerState {
                 }
             } else {
                 let cell = self.pillar_target_cell(here.0, here.2);
-                let r = self.try_place_block(tx_wire, cell, None).await?;
-                branch = format!("pillar {r:?}");
+                let plant = self.world.get_block(cell.0, cell.1, cell.2).is_some_and(|st| {
+                    let b = registry::block_info(st);
+                    !b.is_air() && !b.is_fluid() && !b.is_solid() && !b.is_unbreakable()
+                });
+                if plant {
+                    // a flower in the pillar's cell: no block goes over it, and the pillar failed in a
+                    // loop under the job's last block (64-bot trench, an oxeye daisy)
+                    let r = self.drive_break(tx_wire, cell).await?;
+                    branch = format!("pillar_plant {r:?}");
+                } else {
+                    let r = self.try_place_block(tx_wire, cell, None).await?;
+                    branch = format!("pillar {r:?}");
+                }
             }
         } else if let Some(land) = (target[1] < here.1 - 1 && gap_ahead && !self.stepper.has_path())
             .then(|| self.drop_landing(here, target))
