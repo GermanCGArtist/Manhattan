@@ -531,6 +531,8 @@ struct WorkerState {
     /// blocks this bot placed (pillars, steps): taken down before a lease is reported, so a pillar built from
     /// a finished section below does not stay in the cut (the trench ended DONE with dirt columns standing)
     own_placed: HashSet<(i32, i32, i32)>,
+    /// Lease clear: pillar blocks the bot stands on, the column it may ride down when stuck on top.
+    pillar_cells: HashSet<(i32, i32, i32)>,
     /// Server position corrections received (debug).
     teleports: u32,
     /// What the last movement packets told the server, and ticks since a position went out.
@@ -614,6 +616,7 @@ impl WorkerState {
             trace: std::env::var_os("MANHATTAN_TRACE").is_some(),
             pillar_jump_until: 0,
             own_placed: HashSet::new(),
+            pillar_cells: HashSet::new(),
             teleports: 0,
             sent_pos: None,
             sent_rot: None,
@@ -1918,7 +1921,7 @@ impl WorkerState {
                 let feet = self.pose.block_pos();
                 self.reach_on_own_pillar = !here_ok
                     && self.stepper.on_ground
-                    && self.own_placed.contains(&(feet.0, feet.1 - 1, feet.2))
+                    && self.pillar_cells.contains(&(feet.0, feet.1 - 1, feet.2))
                     && self.world.is_solid(feet.0, feet.1 - 1, feet.2);
                 if self.reach_on_own_pillar {
                     // one block down: look again from there at once
@@ -2299,6 +2302,10 @@ impl WorkerState {
                 // their pillars 5 from the wall for 10+ minutes, skipping a block a minute)
                 let feet = self.pose.block_pos();
                 let r = self.drive_break(tx_wire, (feet.0, feet.1 - 1, feet.2)).await?;
+                if r != DigResult::Breaking {
+                    // one try a block: the column ends at the first block that is not a pillar block
+                    self.pillar_cells.remove(&(feet.0, feet.1 - 1, feet.2));
+                }
                 if r == DigResult::Breaking {
                     self.reach_on_own_pillar = true;
                     return Ok(());
@@ -3932,6 +3939,13 @@ impl WorkerState {
                     branch = format!("pillar_plant {r:?}");
                 } else {
                     let r = self.try_place_block(tx_wire, cell, None).await?;
+                    if matches!(r, PlaceOutcome::Placed) && self.active_lease.is_some() {
+                        if self.pillar_cells.len() > 256 {
+                            let world = &self.world;
+                            self.pillar_cells.retain(|c| world.is_solid(c.0, c.1, c.2));
+                        }
+                        self.pillar_cells.insert(cell);
+                    }
                     branch = format!("pillar {r:?}");
                 }
             }
