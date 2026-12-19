@@ -1824,7 +1824,16 @@ impl WorkerState {
             )
         };
         let start = nearest_standable(&self.world, self.pose.block_pos());
-        match find_reach_spot_path(&self.world, start, &cands, 3000) {
+        let found = find_reach_spot_path(&self.world, start, &cands, 3000, 0)
+            .filter(|p| !p.is_empty())
+            .or_else(|| {
+                if self.inv.has_placeable_block(None) {
+                    find_reach_spot_path(&self.world, start, &cands, 3000, 6)
+                } else {
+                    None
+                }
+            });
+        match found {
             Some(p) if !p.is_empty() => {
                 let n = p.len() as u64;
                 if self.tick_num % 20 == 0 {
@@ -4339,11 +4348,15 @@ fn pick_from_candidates(
 /// The clear's pick goes for the best block and the walk planner for that one block; in a half-dug pit the
 /// best block is mostly on a rim no walk leads to, and the bot stood 5-20 s in the stall fallbacks for
 /// each one (4-bot trench: 97% of the samples had the target out of reach).
+/// With `pillar` > 0 a cell also counts when a pillar of up to that many blocks there (headroom clear)
+/// lifts the eye into reach of one: the chase pillars from there (a rim 5-6 off and 2-4 up, beside a pit,
+/// had no cell in reach and the bot spent the stall fallbacks on it).
 fn find_reach_spot_path(
     world: &World,
     start: (i32, i32, i32),
     cands: &[(i32, i32, i32, i32)],
     max_nodes: usize,
+    pillar: i32,
 ) -> Option<Vec<(i32, i32, i32)>> {
     let all: crate::fasthash::FxHashSet<(i32, i32, i32)> = cands.iter().map(|c| (c.0, c.1, c.2)).collect();
     // a block with a candidate on top is taken after that one (the pick's top-down rule): not a goal
@@ -4363,9 +4376,19 @@ fn find_reach_spot_path(
         }
     }
     let goal = |x: i32, y: i32, z: i32| {
-        offs.iter().any(|&(dx, dy, dz)| {
-            // not the block under the feet: mined, the bot drops and the spot is gone
-            !(dx == 0 && dz == 0 && dy == -1) && set.contains(&(x + dx, y + dy, z + dz))
+        (0..=pillar).any(|k| {
+            // headroom for the pillar: k blocks under the feet, the player's two cells over them
+            if k > 0 && world.is_solid(x, y + k + 1, z) {
+                return false;
+            }
+            if k > 0 && (world.is_fluid(x, y, z) || world.is_fluid(x, y + k, z)) {
+                return false;
+            }
+            let ey = y + k;
+            offs.iter().any(|&(dx, dy, dz)| {
+                // not the block under the feet: mined, the bot drops and the spot is gone
+                !(dx == 0 && dz == 0 && dy == -1) && set.contains(&(x + dx, ey + dy, z + dz))
+            })
         })
     };
     let p = movement::find_path(world, start, goal, |_, _, _| 0, max_nodes)?;
