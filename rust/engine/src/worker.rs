@@ -477,6 +477,8 @@ struct WorkerState {
     work_world: WorkWorld,
     /// Lease work: walking to a spot with clear targets in reach (see find_reach_spot_path) until this tick.
     reach_walk_until: u64,
+    /// The reach search found nothing while the bot stood on a block it placed (a pillar top).
+    reach_on_own_pillar: bool,
     /// Lease clear: the target and the tick it was first picked (a target held 60 s is skipped).
     target_since: Option<((i32, i32, i32), u64)>,
     /// Lease clear: where the bot last moved a block or more, and when (the no-movement watchdog).
@@ -579,6 +581,7 @@ impl WorkerState {
             work_world: WorkWorld::new("local", "minecraft:overworld").unwrap(),
             reach_walk_until: 0,
             target_since: None,
+            reach_on_own_pillar: false,
             moved_at: ([0.0; 3], 0),
             reach_search_after: 0,
             health: 20.0,
@@ -1912,6 +1915,14 @@ impl WorkerState {
             _ => {
                 // nothing in reach of any walkable spot: the chase's fallbacks (dig, pillar) for a while
                 self.reach_search_after = self.tick_num + 100;
+                let feet = self.pose.block_pos();
+                self.reach_on_own_pillar = !here_ok
+                    && self.stepper.on_ground
+                    && self.own_placed.contains(&(feet.0, feet.1 - 1, feet.2));
+                if self.reach_on_own_pillar {
+                    // one block down: look again from there at once
+                    self.reach_search_after = self.tick_num + 10;
+                }
                 false
             }
         }
@@ -2279,6 +2290,23 @@ impl WorkerState {
             }
             if self.step_reach_walk(target) {
                 return Ok(());
+            }
+            if std::mem::take(&mut self.reach_on_own_pillar) {
+                // on top of its own pillar with nothing in reach from there or from anywhere it can walk to
+                // (a pillar top 5 over the floor drops further than a path step): ride the pillar down, and
+                // the search from the floor finds a pillar spot by the wall (two 16-bot trench bots stood on
+                // their pillars 5 from the wall for 10+ minutes, skipping a block a minute)
+                let feet = self.pose.block_pos();
+                let r = self.drive_break(tx_wire, (feet.0, feet.1 - 1, feet.2)).await?;
+                println!(
+                    "{}",
+                    json!({"event":"pillar_down","worker":self.name,"pos":[self.pose.xyz[0],self.pose.xyz[1],self.pose.xyz[2]],
+                        "result":format!("{r:?}")})
+                );
+                if r == DigResult::Breaking {
+                    self.reach_on_own_pillar = true;
+                    return Ok(());
+                }
             }
         }
 
