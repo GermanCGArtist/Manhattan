@@ -2217,9 +2217,11 @@ impl WorkerState {
 
         if kind == "CLEAR_AREA" {
             if !matches!(self.target_since, Some((t, _)) if t == target) {
-                // the last target is gone: a block of the section was mined
+                // the last target is gone: a block of the section was mined (not one the bot placed: a
+                // bot in a pocket pillared, mined its pillar block and pillared again, and each of those
+                // counted, so the skip never came; 64-bot run, 5+ min on oak leaves 6 up)
                 if let Some((t, _)) = self.target_since {
-                    if !self.world.is_solid(t.0, t.1, t.2) {
+                    if !self.world.is_solid(t.0, t.1, t.2) && !self.own_placed.contains(&t) {
                         let now = self.tick_num;
                         if let Some(l) = &mut self.active_lease {
                             l.progress_tick = now;
