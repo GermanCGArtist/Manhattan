@@ -3558,6 +3558,7 @@ impl WorkerState {
 
     /// Walks within 3.7 blocks of `target`. Returns `true` if A* found a full path to reach range.
     fn walk_toward(&mut self, target: (i32, i32, i32)) -> bool {
+        let _t = crate::prof::WALK.time();
         if self.stepper.has_path() && self.path_target == Some(target) {
             return true;
         }
@@ -3572,7 +3573,10 @@ impl WorkerState {
         // only for a near target (a dig target): on a long trip a partial path is the normal step, and the
         // wide search with its 40-tick wait slowed travel (terrain_nav 119 -> 112 of 125)
         let near = (start.0 - target.0).abs() + (start.1 - target.1).abs() + (start.2 - target.2).abs() <= 32;
-        let wide = near && self.walk_short == Some(target);
+        // lease clear: the reach walk finds the cells in reach; a wide search toward one block in the pit
+        // mostly fails, and walk_toward was 12 s of a 4-bot Engine's minute (two 60k-node searches a miss)
+        let lease_clear = self.active_lease.as_ref().is_some_and(|l| l.kind == "CLEAR_AREA");
+        let wide = near && self.walk_short == Some(target) && !lease_clear;
         let budget = if wide {
             WIDE_NODES
         } else {
@@ -3628,12 +3632,12 @@ impl WorkerState {
                 self.stepper.set_path(p);
             }
             if !full {
-                self.repath_cooldown_until = self.tick_num + if wide { 40 } else { 6 };
+                self.repath_cooldown_until = self.tick_num + if wide || lease_clear { 40 } else { 6 };
             }
             self.walk_short = (!full).then_some(target);
             return full;
         }
-        self.repath_cooldown_until = self.tick_num + if wide { 40 } else { 6 };
+        self.repath_cooldown_until = self.tick_num + if wide || lease_clear { 40 } else { 6 };
         self.walk_short = Some(target);
         false
     }
@@ -4188,6 +4192,7 @@ impl WorkerState {
     }
 
     fn walk_toward_exact(&mut self, goal: (i32, i32, i32)) -> bool {
+        let _t = crate::prof::EXACT.time();
         if self.stepper.has_path() && self.path_target == Some(goal) {
             return true;
         }
@@ -4461,6 +4466,7 @@ fn find_reach_spot_path(
     max_nodes: usize,
     pillar: i32,
 ) -> Option<Vec<(i32, i32, i32)>> {
+    let _t = crate::prof::REACH.time();
     let all: crate::fasthash::FxHashSet<(i32, i32, i32)> = cands.iter().map(|c| (c.0, c.1, c.2)).collect();
     // a block with a candidate on top is taken after that one (the pick's top-down rule): not a goal
     let set: crate::fasthash::FxHashSet<(i32, i32, i32)> =

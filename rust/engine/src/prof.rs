@@ -5,6 +5,10 @@ use std::time::Instant;
 
 pub static PICK: Slot = Slot::new();
 pub static PATH: Slot = Slot::new();
+/// The lease clear's reach search (its find_path counts in PATH too).
+pub static REACH: Slot = Slot::new();
+pub static WALK: Slot = Slot::new();
+pub static EXACT: Slot = Slot::new();
 pub static CHUNK: Slot = Slot::new();
 pub static TICK: Slot = Slot::new();
 pub static PACKET: Slot = Slot::new();
@@ -44,7 +48,7 @@ impl Drop for Guard {
 /// Prints the last minute's totals (ms of CPU and calls) and starts over.
 pub fn report() {
     let mut parts = Vec::new();
-    for (name, slot) in [("tick", &TICK), ("packet", &PACKET), ("pick", &PICK), ("path", &PATH), ("chunk", &CHUNK)] {
+    for (name, slot) in [("tick", &TICK), ("packet", &PACKET), ("pick", &PICK), ("path", &PATH), ("reach", &REACH), ("walk", &WALK), ("exact", &EXACT), ("chunk", &CHUNK)] {
         let (ns, n) = slot.take();
         parts.push(format!("\"{name}_ms\":{},\"{name}_n\":{n}", ns / 1_000_000));
     }
