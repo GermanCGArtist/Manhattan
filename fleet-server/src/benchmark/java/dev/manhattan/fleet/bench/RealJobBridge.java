@@ -253,6 +253,7 @@ public final class RealJobBridge implements ModInitializer {
             jobStartMs = now;
             lastProgressMs = now;
             startSolid = solidLeft(server);
+            logLeft(server, "REAL_CENSUS");
             LOG.info("[Real] submitted {} ({} sections, {} solid blocks) to {} workers", jobId, sections.size(), startSolid, bots);
             System.out.println("REAL_START job=" + jobId + " sections=" + sections.size() + " solid=" + startSolid + " bots=" + bots);
             return;
@@ -340,7 +341,12 @@ public final class RealJobBridge implements ModInitializer {
         return n;
     }
 
-    /** Solid blocks (not air, not fluid, not plants without collision) left in the job's boxes. */
+    /** The job is done when no block but air and bedrock is left in the boxes: fluids and plants count too. */
+    private static boolean counts(BlockState st) {
+        return !st.isAir() && !st.is(net.minecraft.world.level.block.Blocks.BEDROCK);
+    }
+
+    /** Blocks left in the job's boxes, by {@link #counts}. */
     private int solidLeft(MinecraftServer server) {
         ServerLevel level = server.overworld();
         Set<Long> seen = new HashSet<>();
@@ -352,7 +358,7 @@ public final class RealJobBridge implements ModInitializer {
                 if (!seen.add(q.asLong())) continue;
                 if (!level.isLoaded(q)) continue;
                 BlockState st = level.getBlockState(q);
-                if (!st.isAir() && st.getFluidState().isEmpty() && !st.getCollisionShape(level, q).isEmpty()) n++;
+                if (counts(st)) n++;
             }
         }
         return n;
@@ -407,11 +413,11 @@ public final class RealJobBridge implements ModInitializer {
                 startSolid, left, dead);
         LOG.info("[Real] {}", line);
         System.out.println(line);
-        if (left > 0) logLeft(server);
+        if (left > 0) logLeft(server, "REAL_LEFT");
     }
 
     /** What is left in the boxes: counts by block and by whether it touches fluid, and the first positions. */
-    private void logLeft(MinecraftServer server) {
+    private void logLeft(MinecraftServer server, String tag) {
         ServerLevel level = server.overworld();
         java.util.Map<String, Integer> byBlock = new java.util.TreeMap<>();
         int wet = 0;
@@ -424,7 +430,7 @@ public final class RealJobBridge implements ModInitializer {
                 q.set(x, y, z);
                 if (!seen.add(q.asLong()) || !level.isLoaded(q)) continue;
                 BlockState st = level.getBlockState(q);
-                if (st.isAir() || !st.getFluidState().isEmpty() || st.getCollisionShape(level, q).isEmpty()) continue;
+                if (!counts(st)) continue;
                 String name = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(st.getBlock()).getPath();
                 boolean touches = false;
                 for (net.minecraft.core.Direction d : net.minecraft.core.Direction.values()) {
@@ -438,7 +444,7 @@ public final class RealJobBridge implements ModInitializer {
                 }
             }
         }
-        String msg = "REAL_LEFT wet=" + wet + " by_block=" + byBlock + " first=" + first;
+        String msg = tag + " wet=" + wet + " by_block=" + byBlock + " first=" + first;
         LOG.info("[Real] {}", msg);
         System.out.println(msg);
     }
