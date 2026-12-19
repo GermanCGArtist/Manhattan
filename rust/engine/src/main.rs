@@ -150,6 +150,21 @@ enum Mode {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    if std::env::var_os("MUB_VIEW_CONTROL").is_some() {
+        println!("{}", viewer_protocol::CAP);
+        std::thread::spawn(|| {
+            for line in std::io::stdin().lines().map_while(Result::ok) {
+                let mut fields = line.split_whitespace();
+                if let (Some(name), Some(port), Some(token)) = (
+                    fields.next(),
+                    fields.next().and_then(|v| v.parse().ok()),
+                    fields.next(),
+                ) {
+                    let _ = viewer_protocol::attach(name, port, token.to_owned());
+                }
+            }
+        });
+    }
     let mut args = std::env::args().skip(1);
     let mode = match args.next().as_deref() {
         Some("join-probe") => Mode::JoinProbe,

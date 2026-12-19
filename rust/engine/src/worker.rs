@@ -426,7 +426,10 @@ enum DigResult {
     OutOfReach,
 }
 
+#[path = "spectator.rs"]
+mod spectator;
 struct WorkerState {
+    viewer: spectator::Spectator,
     name: String,
     entity_id: i32,
     pose: Pose,
@@ -478,6 +481,7 @@ impl WorkerState {
     fn new(name: String, efficiency_ench_id: Option<usize>) -> Self {
         let now = Instant::now();
         Self {
+            viewer: spectator::Spectator::new(&name),
             name,
             entity_id: 0,
             pose: Pose::default(),
@@ -1004,6 +1008,7 @@ impl WorkerState {
     }
 
     async fn on_tick(&mut self, tx_wire: &mut WireWriter) -> Result<()> {
+        self.view_tick();
         if !self.loaded || !self.welcome {
             return Ok(());
         }

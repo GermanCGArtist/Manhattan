@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+viewer-protocol = { path = "../viewer-protocol" }
 anyhow = "1"
 flate2 = "1"
 manhattan-core = { path = "../core" }
