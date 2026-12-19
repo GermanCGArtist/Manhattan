@@ -4478,20 +4478,28 @@ fn find_reach_spot_path(
             }
         }
     }
+    // the cells whose eye reaches a candidate, built once: the goal test is a few lookups per node (testing
+    // every offset at every node made one search ~60 ms, 45 s of path time a minute with 16 bots)
+    let mut reach: crate::fasthash::FxHashSet<(i32, i32, i32)> = crate::fasthash::FxHashSet::default();
+    for c in &set {
+        for &(dx, dy, dz) in &offs {
+            // not the block under the feet: mined, the bot drops and the spot is gone
+            if dx == 0 && dz == 0 && dy == -1 {
+                continue;
+            }
+            reach.insert((c.0 - dx, c.1 - dy, c.2 - dz));
+        }
+    }
     let goal = |x: i32, y: i32, z: i32| {
-        (0..=pillar).any(|k| {
-            // headroom for the pillar: k blocks under the feet, the player's two cells over them
-            if k > 0 && world.is_solid(x, y + k + 1, z) {
-                return false;
-            }
-            if k > 0 && (world.is_fluid(x, y, z) || world.is_fluid(x, y + k, z)) {
-                return false;
-            }
-            let ey = y + k;
-            offs.iter().any(|&(dx, dy, dz)| {
-                // not the block under the feet: mined, the bot drops and the spot is gone
-                !(dx == 0 && dz == 0 && dy == -1) && set.contains(&(x + dx, ey + dy, z + dz))
-            })
+        if reach.contains(&(x, y, z)) {
+            return true;
+        }
+        (1..=pillar).any(|k| {
+            reach.contains(&(x, y + k, z))
+                // headroom for the pillar: k blocks under the feet, the player's two cells over them
+                && (1..=k + 1).all(|j| !world.is_solid(x, y + j, z))
+                && !world.is_fluid(x, y, z)
+                && !world.is_fluid(x, y + k, z)
         })
     };
     let p = movement::find_path(world, start, goal, |_, _, _| 0, max_nodes)?;
