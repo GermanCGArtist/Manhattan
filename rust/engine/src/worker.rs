@@ -479,6 +479,8 @@ struct WorkerState {
     reach_walk_until: u64,
     /// The reach walk's goal is a pillar spot: (column x, z, the target), climbed at once on arrival.
     reach_pillar: Option<(i32, i32, (i32, i32, i32))>,
+    /// The block the reach search's spot reaches: the lease's next target while it stands.
+    reach_goal: Option<(i32, i32, i32)>,
     /// The climb's highest feet y and the tick it got there.
     reach_pillar_rise: (i32, u64),
     /// The reach search found nothing while the bot stood on a block it placed (a pillar top).
@@ -589,6 +591,7 @@ impl WorkerState {
             target_since: None,
             reach_on_own_pillar: false,
             reach_pillar: None,
+            reach_goal: None,
             reach_pillar_rise: (i32::MIN, 0),
             moved_at: ([0.0; 3], 0),
             reach_search_after: 0,
@@ -1897,10 +1900,16 @@ impl WorkerState {
         };
         let start = nearest_standable(&self.world, self.pose.block_pos());
         let flat = find_reach_spot_path(&self.world, start, &cands, 3000, 0);
+        if let Some((p, c)) = &flat {
+            if p.is_empty() {
+                // in reach of a candidate already: that one next (the pick's own may be out of reach)
+                self.reach_goal = Some(*c);
+            }
+        }
         // standing in reach of a candidate already (the pick prefers another): no pillar walk either,
         // two bots walked back and forth between two cells for the rest of a 64-bot run
-        let here_ok = flat.as_ref().is_some_and(|p| p.is_empty());
-        let flat = flat.filter(|p| !p.is_empty());
+        let here_ok = flat.as_ref().is_some_and(|(p, _)| p.is_empty());
+        let flat = flat.filter(|(p, _)| !p.is_empty());
         let pillar_walk = flat.is_none();
         let found = flat.or_else(|| {
             if !here_ok && self.inv.has_placeable_block(None) {
@@ -1912,15 +1921,22 @@ impl WorkerState {
         // the goal of a pillar search: climb there at once (the chase's pillar waited out a 5 s stall
         // before every block, a block up counted as progress, and 7 blocks ran past the 60 s skip; two
         // 64-bot trench bots skipped a grass block 12 over the floor round after round)
+        // the walk's goal block is the next target: the pick's own was out of reach, and pillaring toward
+        // it while the reach search walked to another block's spot ended in a climb-and-ride-down loop
+        // under floating blocks (16-bot trench, 1100 pillar_down events for one bot)
+        if let Some((_, c)) = &found {
+            self.reach_goal = Some(*c);
+        }
+        let goal_t = found.as_ref().map_or(target, |(_, c)| *c);
         self.reach_pillar = match (&found, pillar_walk) {
             // an empty path: the pillar spot is the cell the bot stands in
-            (Some(p), true) => Some(p.last().map_or((start.0, start.2, target), |c| (c.0, c.2, target))),
+            (Some((p, _)), true) => Some(p.last().map_or((start.0, start.2, goal_t), |c| (c.0, c.2, goal_t))),
             _ => None,
         };
         if self.reach_pillar.is_some_and(|(x, z, _)| (x, z) != (start.0, start.2)) || self.reach_pillar.is_none() {
             self.reach_pillar_rise = (i32::MIN, self.tick_num);
         }
-        match found {
+        match found.map(|(p, _)| p) {
             Some(p) if !p.is_empty() => {
                 let n = p.len() as u64;
                 if self.tick_num % 20 == 0 {
@@ -2080,6 +2096,17 @@ impl WorkerState {
                         }) =>
                     {
                         self.chase.map(|c| c.0)
+                    }
+                    // the block the reach search walked or climbed to reach goes first
+                    _ if lease.kind == "CLEAR_AREA"
+                        && self.reach_goal.is_some_and(|g| {
+                            self.world.is_solid(g.0, g.1, g.2)
+                                && in_any_box(&lease.boxes, g.0, g.1, g.2)
+                                && !lease.skipped.contains(&g)
+                                && !self.world.touches_fluid_side_or_top(g.0, g.1, g.2)
+                        }) =>
+                    {
+                        self.reach_goal
                     }
                     _ => pick_clear_target(
                         &self.world,
@@ -4583,7 +4610,7 @@ fn find_reach_spot_path(
     cands: &[(i32, i32, i32, i32)],
     max_nodes: usize,
     pillar: i32,
-) -> Option<Vec<(i32, i32, i32)>> {
+) -> Option<(Vec<(i32, i32, i32)>, (i32, i32, i32))> {
     let _t = crate::prof::REACH.time();
     let all: crate::fasthash::FxHashSet<(i32, i32, i32)> = cands.iter().map(|c| (c.0, c.1, c.2)).collect();
     // a block with a candidate on top is taken after that one (the pick's top-down rule): not a goal
@@ -4604,31 +4631,38 @@ fn find_reach_spot_path(
     }
     // the cells whose eye reaches a candidate, built once: the goal test is a few lookups per node (testing
     // every offset at every node made one search ~60 ms, 45 s of path time a minute with 16 bots)
-    let mut reach: crate::fasthash::FxHashSet<(i32, i32, i32)> = crate::fasthash::FxHashSet::default();
+    // eye cell -> the highest candidate it reaches (the pick's top-down order)
+    let mut reach: crate::fasthash::FxHashMap<(i32, i32, i32), (i32, i32, i32)> = crate::fasthash::FxHashMap::default();
     for c in &set {
         for &(dx, dy, dz) in &offs {
             // not the block under the feet: mined, the bot drops and the spot is gone
             if dx == 0 && dz == 0 && dy == -1 {
                 continue;
             }
-            reach.insert((c.0 - dx, c.1 - dy, c.2 - dz));
+            let e = reach.entry((c.0 - dx, c.1 - dy, c.2 - dz)).or_insert(*c);
+            if (c.1, *c) > (e.1, *e) {
+                *e = *c;
+            }
         }
     }
-    let goal = |x: i32, y: i32, z: i32| {
-        if reach.contains(&(x, y, z)) {
-            return true;
+    let goal_k = |x: i32, y: i32, z: i32| -> Option<i32> {
+        if reach.contains_key(&(x, y, z)) {
+            return Some(0);
         }
-        (1..=pillar).any(|k| {
-            reach.contains(&(x, y + k, z))
+        (1..=pillar).find(|&k| {
+            reach.contains_key(&(x, y + k, z))
                 // headroom for the pillar: k blocks under the feet, the player's two cells over them
                 && (1..=k + 1).all(|j| !world.is_solid(x, y + j, z))
                 && !world.is_fluid(x, y, z)
                 && !world.is_fluid(x, y + k, z)
         })
     };
+    let goal = |x: i32, y: i32, z: i32| goal_k(x, y, z).is_some();
     let p = movement::find_path(world, start, goal, |_, _, _| 0, max_nodes)?;
-    let end = p.last().copied()?;
-    goal(end.0, end.1, end.2).then_some(p)
+    let end = p.last().copied().unwrap_or(start);
+    let k = goal_k(end.0, end.1, end.2)?;
+    let cand = *reach.get(&(end.0, end.1 + k, end.2))?;
+    Some((p, cand))
 }
 
 fn pick_seal_plug_cell(
