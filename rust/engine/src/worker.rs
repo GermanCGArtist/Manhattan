@@ -2238,6 +2238,12 @@ impl WorkerState {
             (loaded, center, lease.kind.clone(), target, far && target.is_some())
         };
         self.active_lease.as_mut().unwrap().travelling = travelling;
+        // a far section with work: travel to its next block, not the box top's centre (in the open trench
+        // that is a cell in the air, no path ends there, and a 4-bot trench bot wandered 35 off for minutes)
+        let center = match (travelling, next_target) {
+            (true, Some(t)) => (t.0, t.1, t.2),
+            _ => center,
+        };
 
         if !loaded {
             // no closer for 5 s (no way out of the pit the job dug: the walls are higher than a step):
