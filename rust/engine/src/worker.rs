@@ -1616,7 +1616,7 @@ impl WorkerState {
             }
             return Ok(DigResult::Done);
         }
-        if registry::block_info(state).is_unbreakable() {
+        if registry::block_info(state).is_unbreakable() || self.world.is_unbreakable(bx, by, bz) {
             return Ok(DigResult::Unbreakable);
         }
         // Fleet work never opens a fluid: a block with fluid beside or over it holds that fluid back.

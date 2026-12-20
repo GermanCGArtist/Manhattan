@@ -175,7 +175,9 @@ impl World {
     }
 
     pub fn is_unbreakable(&self, x: i32, y: i32, z: i32) -> bool {
-        self.info(x, y, z).is_some_and(BlockInfo::is_unbreakable)
+        // beds count as unbreakable: the base beds hold the bots' respawn points (a bot carving its way out
+        // of the base broke the bed it had just set its spawn at)
+        self.info(x, y, z).is_some_and(|b| b.is_unbreakable() || b.name.ends_with("_bed"))
     }
 
     pub fn block_name(&self, x: i32, y: i32, z: i32) -> Option<&'static str> {
