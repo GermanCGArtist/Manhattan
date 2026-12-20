@@ -126,6 +126,8 @@ where
         if expanded >= max_nodes {
             break;
         }
+        // leaving a cell near where this bot died costs extra: the search goes round it when it can
+        let g = g + world.danger_cost(cur.0, cur.2);
 
         let (x, y, z) = cur;
         let cur_h = heuristic(x, y, z);
@@ -672,6 +674,23 @@ mod tests {
         world.set_block(1, -60, 0, 9);
         assert!(!aabb_clear(&world, 0.85, -60.0, 0.5));
         assert!(aabb_clear(&world, 0.5, -60.0, 0.5));
+    }
+
+    #[test]
+    fn goes_round_a_death_spot() {
+        let mut world = flat_test_world();
+        world.note_death(8, 0);
+        let path = find_path(
+            &world,
+            (0, -60, 0),
+            |x, y, z| (x, y, z) == (16, -60, 0),
+            |x, y, z| ((16 - x).abs() + (-60 - y).abs() + z.abs()) * 10,
+            20000,
+        )
+        .unwrap();
+        assert_eq!(path.last().copied(), Some((16, -60, 0)));
+        // the straight line passes the death spot; the path keeps some distance from it
+        assert!(path.iter().all(|&(x, _, z)| (x - 8).abs().max(z.abs()) >= 4), "{path:?}");
     }
 
     #[test]
