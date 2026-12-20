@@ -2046,7 +2046,7 @@ impl WorkerState {
     }
 
     /// One tick of plugging the fluid in and beside the lease's boxes. False when nothing is left to plug.
-    async fn step_lease_plug(&mut self, tx_wire: &mut WireWriter) -> Result<bool> {
+    async fn step_lease_plug(&mut self, tx_wire: &mut WireWriter, near_only: bool) -> Result<bool> {
         let (cell, since) = {
             let lease = self.active_lease.as_ref().unwrap();
             let stick = lease.plug_chase.map(|c| c.0);
@@ -2054,6 +2054,12 @@ impl WorkerState {
             else {
                 return Ok(false);
             };
+            if near_only {
+                let eye = (self.pose.xyz[0], self.pose.xyz[1] + 1.62, self.pose.xyz[2]);
+                if dist_to_block(eye.0, eye.1, eye.2, cell.0, cell.1, cell.2) > 4.0 {
+                    return Ok(false);
+                }
+            }
             let since = match lease.plug_chase {
                 Some((c, t)) if c == cell => t,
                 _ => self.tick_num,
@@ -2337,7 +2343,7 @@ impl WorkerState {
             // Dry blocks are all mined. Fluid in the boxes (a lava pool in the trench) and the blocks beside
             // it are left: fill every fluid cell in the boxes, and every fluid cell beside them, with a
             // block. The fills are dry blocks then, and the pick above mines them with the rest.
-            if kind == "CLEAR_AREA" && self.step_lease_plug(tx_wire).await? {
+            if kind == "CLEAR_AREA" && self.step_lease_plug(tx_wire, false).await? {
                 return Ok(());
             }
             if let Some(pb) = self.pending_break.take() {
@@ -2362,6 +2368,19 @@ impl WorkerState {
             self.report_lease(tx_wire, lease, outcome, reason).await?;
             return Ok(());
         };
+
+        // swimming with the target out of reach: plug the water in reach first, a floor to stand and pillar
+        // on (16-bot trench: bots in a water pit under the floor carved at its walls for 10+ minutes; the
+        // plug came only once no dry block was left, and the dry ones were out of reach from the water)
+        if kind == "CLEAR_AREA" && self.stepper.in_water && self.pending_break.is_none() {
+            let eye = (self.pose.xyz[0], self.pose.xyz[1] + 1.62, self.pose.xyz[2]);
+            if dist_to_block(eye.0, eye.1, eye.2, target.0, target.1, target.2) > 4.5
+                && self.inv.has_placeable_block(None)
+                && self.step_lease_plug(tx_wire, true).await?
+            {
+                return Ok(());
+            }
+        }
 
         if kind == "FILL_WATER" {
             match self.try_place_block(tx_wire, target, None).await? {
