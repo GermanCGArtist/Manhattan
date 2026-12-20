@@ -336,3 +336,24 @@ What it took, in the order the runs found it:
 - A break's stop is timed by the player's state when it is sent (off the ground or in water is 5x slower).
 
 Bot deaths in these runs were mobs (pillagers, skeletons); the bots respawn and go on.
+
+Final engine 2297054 (v27), every run checked again by reading the region files (0 left in each):
+
+| job | bots | seconds |
+|---|---|---|
+| 48 | 4 | 901 |
+| 48 | 16 | 614 |
+| 48 | 64 | 469 |
+| 97 | 4 | 5247 |
+| 97 | 16 | 2073 |
+| 97 | 64 | 1270 |
+
+Times vary by about a third from run to run (where the bots spawn, mobs, which sections end last); the best
+97-job runs were 822 s with 64 bots and 1382 s with 16. Per bot the rate is about the same at every count
+(~95 blocks a minute), so 4 bots take about 4 times as long as 16.
+
+Fixed after v20, from the runs that stalled: a margin between travel and work (12 in, 20 out) and a no-move
+watchdog on net movement; a bot with 9 others in its cell steps aside (7 bots died of cramming on the
+path from spawn); a swimming bot plugs water in reach, or steps out of a water pit on a block it places;
+travel to a far section with work goes to its next block; 5 minutes of work with no block mined hands the
+section back; no pillar ride-down with the target above.
