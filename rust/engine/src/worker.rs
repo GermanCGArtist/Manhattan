@@ -547,6 +547,14 @@ struct WorkerState {
     /// water under a low roof waited 9 minutes for a jump it had no room for)
     water_step_tries: ((i32, i32, i32), u32),
     water_step_off_until: u64,
+    /// the job's base (chests and areas to restock from and dump into, survival settings), by project hash
+    base: Option<(String, std::sync::Arc<BasePlan>)>,
+    /// a base trip under way (dump, then tools and food, then scaffold blocks)
+    trip: Option<Trip>,
+    /// kinds a trip found none of: they start no trip until this tick
+    trip_unmet_until: HashMap<String, u64>,
+    /// when a chest was last asked open outside a suite case
+    lease_chest_open_tick: u64,
     /// chunk batches the server finished (each acknowledged)
     chunk_batches: u64,
     /// failed break attempts per block; kept when the bot switches targets in between (a target that
@@ -651,6 +659,10 @@ impl WorkerState {
             flee_until: 0,
             water_step_tries: ((0, i32::MIN, 0), 0),
             water_step_off_until: 0,
+            base: None,
+            trip: None,
+            trip_unmet_until: HashMap::new(),
+            lease_chest_open_tick: 0,
             chunk_batches: 0,
             break_failures: HashMap::new(),
             trace: std::env::var_os("MANHATTAN_TRACE").is_some(),
@@ -903,6 +915,16 @@ impl WorkerState {
                     .project_cache
                     .get(&project_hash)
                     .with_context(|| format!("missing cached project for hash {project_hash}"))?;
+                if self.base.as_ref().is_none_or(|(h, _)| *h != project_hash) {
+                    let plan = BasePlan::from_project(proj);
+                    println!(
+                        "{}",
+                        json!({"event":"base_plan","worker":self.name,"tools":plan.tools.0.len() + plan.tools.1.len(),
+                               "scaffold":plan.scaffold.0.len() + plan.scaffold.1.len(),"dump":plan.dump.0.len() + plan.dump.1.len(),
+                               "want":plan.want,"keep":plan.keep})
+                    );
+                    self.base = Some((project_hash.clone(), std::sync::Arc::new(plan)));
+                }
                 let work = resolve_section_work(proj, &chunk_key)?;
                 let kind_upper = work.kind.to_ascii_uppercase();
                 ensure!(
@@ -1308,7 +1330,13 @@ impl WorkerState {
                     self.done = true;
                     return Ok(());
                 }
-                if now >= self.next_claim {
+                // a base trip comes before the next section (batchBaseTrips: everything in one go)
+                if self.positioned && self.trip.is_none() && self.tick_num % 20 == 0 {
+                    if let Some(reason) = self.trip_reason(false) {
+                        self.start_trip(reason);
+                    }
+                }
+                if now >= self.next_claim && self.trip.is_none() {
                     self.claim_serial += 1;
                     let cid = format!("{}-{}", self.name, self.claim_serial);
                     let msg = claim_work_msg(&cid, self.last_project_hash.as_deref());
@@ -1328,7 +1356,9 @@ impl WorkerState {
             } else if self.active_suite.is_none() && self.positioned {
                 // waiting for work: the last sections of the 64-bot trench left most bots idle at night and
                 // zombies killed 24 of them, standing
-                let _ = self.survive(tx_wire).await?;
+                if !self.survive(tx_wire).await? && self.trip.is_some() {
+                    self.step_trip(tx_wire).await?;
+                }
             }
         }
 
@@ -1815,6 +1845,18 @@ impl WorkerState {
     async fn step_active_lease(&mut self, tx_wire: &mut WireWriter) -> Result<()> {
         if self.survive(tx_wire).await? {
             return Ok(());
+        }
+        // no pickaxe, a full inventory, or no food while hungry: hand the section back and go to the base
+        if self.tick_num % 20 == 0 {
+            if let Some(reason) = self.trip_reason(true) {
+                if let Some(pb) = self.pending_break.take() {
+                    self.maybe_abort_break(tx_wire, pb.pos).await?;
+                }
+                let lease = self.active_lease.take().unwrap();
+                self.report_lease(tx_wire, lease, "DEFERRED".to_owned(), format!("base trip: {reason}")).await?;
+                self.start_trip(reason);
+                return Ok(());
+            }
         }
         self.step_lease_work(tx_wire).await
     }
@@ -2818,6 +2860,263 @@ impl WorkerState {
         Ok(true)
     }
 
+    /// What the bot should take on a base trip: the project's `want` kinds below their count (with `fill`)
+    /// or low (without: no tool of the kind, food or a keep block under a quarter), then `keep` blocks.
+    fn trip_kinds(&self, base: &BasePlan, fill: bool, keep_only: bool) -> Vec<String> {
+        let now = self.tick_num;
+        let mut out = Vec::new();
+        let low = |k: &str, have: u32, n: u32| {
+            if fill {
+                have < n
+            } else if crate::inventory::tool_category(k).is_some() {
+                have == 0
+            } else {
+                have < (n / 4).max(1)
+            }
+        };
+        if base.restock && !keep_only {
+            for (k, n) in &base.want {
+                if !fill && self.trip_unmet_until.get(k).is_some_and(|t| *t > now) {
+                    continue;
+                }
+                if low(k, self.inv.count_kind(k), *n) {
+                    out.push(k.clone());
+                }
+            }
+        }
+        if base.restock && (keep_only || !fill) {
+            for (k, n) in &base.keep {
+                if !fill && self.trip_unmet_until.get(k).is_some_and(|t| *t > now) {
+                    continue;
+                }
+                if low(k, self.inv.count_kind(k), *n) {
+                    out.push(k.clone());
+                }
+            }
+        }
+        out
+    }
+
+    fn trip_dump_due(&self, base: &BasePlan, fill: bool) -> bool {
+        let keep: Vec<String> = base.keep.iter().map(|(k, _)| k.clone()).collect();
+        base.dump_on
+            && !(base.dump.0.is_empty() && base.dump.1.is_empty())
+            && (fill || self.trip_unmet_until.get("dump").is_none_or(|t| *t <= self.tick_num))
+            && self.inv.has_trip_dumpable(&keep)
+            && (fill || self.inv.free_player_slots() <= base.dump_free_below)
+    }
+
+    /// Why the bot should go to the base now, if it should. `urgent`: only what stops the work (no pickaxe,
+    /// a full inventory, no food while hungry), worth handing a section back for.
+    fn trip_reason(&self, urgent: bool) -> Option<String> {
+        let base = self.base.as_ref()?.1.clone();
+        if urgent {
+            // (a full inventory does not stop the digging, the drops stay on the ground: it waits for the
+            // section's end)
+            let kinds = self.trip_kinds(&base, false, false);
+            let pick = kinds.iter().find(|k| crate::inventory::tool_category(k) == Some("pickaxe"));
+            if let Some(k) = pick.filter(|_| base.has_tools()) {
+                return Some(format!("no {k}"));
+            }
+            if kinds.iter().any(|k| k == "food") && self.food < 14 && base.has_tools() {
+                return Some("no food".into());
+            }
+            return None;
+        }
+        if self.trip_dump_due(&base, false) {
+            return Some("dump".into());
+        }
+        let kinds = self.trip_kinds(&base, false, false);
+        let have_src = kinds.iter().any(|k| {
+            if base.keep.iter().any(|(kk, _)| kk == k) {
+                base.has_scaffold() || base.has_tools()
+            } else {
+                base.has_tools()
+            }
+        });
+        (!kinds.is_empty() && have_src).then(|| format!("restock {}", kinds.join(",")))
+    }
+
+    fn start_trip(&mut self, reason: String) {
+        println!(
+            "{}",
+            json!({"event":"trip_start","worker":self.name,"reason":reason,"free":self.inv.free_player_slots(),"food":self.food})
+        );
+        self.stepper.clear_path();
+        self.path_target = None;
+        self.trip = Some(Trip { started: self.tick_num, reason, ..Trip::default() });
+    }
+
+    async fn end_trip(&mut self, tx_wire: &mut WireWriter, why: &str) -> Result<()> {
+        self.close_container_if_open(tx_wire).await?;
+        let Some(trip) = self.trip.take() else { return Ok(()) };
+        let base = self.base.as_ref().map(|b| b.1.clone());
+        let mut unmet = Vec::new();
+        if let Some(base) = base {
+            // the dump chests are full: no dump trip for 10 minutes
+            if self.trip_dump_due(&base, false) {
+                self.trip_unmet_until.insert("dump".to_owned(), self.tick_num + 12_000);
+                unmet.push("dump".to_owned());
+            }
+            for k in self.trip_kinds(&base, false, false) {
+                self.trip_unmet_until.insert(k.clone(), self.tick_num + 12_000);
+                unmet.push(k);
+            }
+        }
+        println!(
+            "{}",
+            json!({"event":"trip_end","worker":self.name,"why":why,"reason":trip.reason,"secs":(self.tick_num - trip.started) / 20,
+                   "took":trip.took,"dumped":trip.dumped,"unmet":unmet,"free":self.inv.free_player_slots()})
+        );
+        self.stepper.clear_path();
+        self.path_target = None;
+        Ok(())
+    }
+
+    /// The containers (chest, trapped chest, barrel, shulker box) of one source: its chests and every
+    /// container inside its areas, nearest first. None while an area is not loaded yet.
+    fn trip_containers(&self, src: &(Vec<[i32; 3]>, Vec<Box3>)) -> Option<Vec<[i32; 3]>> {
+        let mut out: Vec<[i32; 3]> = src.0.clone();
+        for b in &src.1 {
+            if !self.world.is_box_loaded(b) {
+                return None;
+            }
+            for x in b.x..=b.east {
+                for y in b.y..=b.top {
+                    for z in b.z..=b.south {
+                        let is_container = self.world.block_name(x, y, z).is_some_and(|n| {
+                            matches!(n, "chest" | "trapped_chest" | "barrel") || n.ends_with("shulker_box")
+                        });
+                        if is_container && !out.contains(&[x, y, z]) {
+                            out.push([x, y, z]);
+                        }
+                    }
+                }
+            }
+        }
+        let me = self.pose.xyz;
+        out.sort_by(|a, b| {
+            let d = |c: &[i32; 3]| (f64::from(c[0]) - me[0]).powi(2) + (f64::from(c[1]) - me[1]).powi(2) + (f64::from(c[2]) - me[2]).powi(2);
+            d(a).partial_cmp(&d(b)).unwrap_or(std::cmp::Ordering::Equal)
+        });
+        Some(out)
+    }
+
+    /// One tick of a base trip: dump into the dump chests, take tools and food from the tool chests and
+    /// supply areas (the best tier there is), then keep blocks from the scaffold chests.
+    async fn step_trip(&mut self, tx_wire: &mut WireWriter) -> Result<()> {
+        let Some(base) = self.base.as_ref().map(|b| b.1.clone()) else {
+            self.trip = None;
+            return Ok(());
+        };
+        let now = self.tick_num;
+        let (stage, started) = {
+            let t = self.trip.as_ref().unwrap();
+            (t.stage, t.started)
+        };
+        if now >= started + 6000 {
+            return self.end_trip(tx_wire, "timeout").await;
+        }
+        let keep: Vec<String> = base.keep.iter().map(|(k, _)| k.clone()).collect();
+        // what this stage still has to do, and from where
+        let (kinds, src): (Vec<String>, (Vec<[i32; 3]>, Vec<Box3>)) = match stage {
+            0 => {
+                if !self.trip_dump_due(&base, true) {
+                    (Vec::new(), (Vec::new(), Vec::new()))
+                } else {
+                    (vec!["dump".to_owned()], base.dump.clone())
+                }
+            }
+            1 => (self.trip_kinds(&base, true, false), base.tools.clone()),
+            2 => {
+                let mut src = base.scaffold.clone();
+                src.0.extend(base.tools.0.iter().copied());
+                src.1.extend(base.tools.1.iter().copied());
+                (self.trip_kinds(&base, true, true), src)
+            }
+            _ => return self.end_trip(tx_wire, "done").await,
+        };
+        let next_stage = |t: &mut Trip| {
+            t.stage += 1;
+            t.chests = None;
+            t.idx = 0;
+            t.chest_since = 0;
+        };
+        if kinds.is_empty() || (src.0.is_empty() && src.1.is_empty()) {
+            self.close_container_if_open(tx_wire).await?;
+            next_stage(self.trip.as_mut().unwrap());
+            return Ok(());
+        }
+        if self.trip.as_ref().unwrap().chests.is_none() {
+            match self.trip_containers(&src) {
+                Some(c) => self.trip.as_mut().unwrap().chests = Some(c),
+                None => {
+                    // walk to the area until it is loaded
+                    let b = src.1.iter().find(|b| !self.world.is_box_loaded(b)).copied().unwrap_or(src.1[0]);
+                    self.walk_toward(((b.x + b.east) / 2, b.top + 1, (b.z + b.south) / 2));
+                    return Ok(());
+                }
+            }
+        }
+        let (chest, since) = {
+            let t = self.trip.as_mut().unwrap();
+            let chests = t.chests.as_ref().unwrap();
+            if t.idx >= chests.len() {
+                next_stage(t);
+                return self.close_container_if_open(tx_wire).await;
+            }
+            if t.chest_since == 0 {
+                t.chest_since = now;
+            }
+            (chests[t.idx], t.chest_since)
+        };
+        let next_chest = |t: &mut Trip| {
+            t.idx += 1;
+            t.chest_since = 0;
+            t.same_slot = (-1, 0);
+        };
+        // a chest it cannot get to or open in 20 s is passed over
+        if now >= since + 400 {
+            self.close_container_if_open(tx_wire).await?;
+            self.lease_chest_open_tick = 0;
+            next_chest(self.trip.as_mut().unwrap());
+            return Ok(());
+        }
+        if !self.ensure_chest_open(tx_wire, chest).await? {
+            return Ok(());
+        }
+        if now < self.trip.as_ref().unwrap().click_cd {
+            return Ok(());
+        }
+        let pick = if stage == 0 {
+            self.inv.trip_dump_slot(&keep)
+        } else {
+            self.inv.best_container_take(&kinds)
+        };
+        let Some((cid, sid, slot, name)) = pick else {
+            self.close_container_if_open(tx_wire).await?;
+            self.lease_chest_open_tick = 0;
+            next_chest(self.trip.as_mut().unwrap());
+            return Ok(());
+        };
+        let t = self.trip.as_mut().unwrap();
+        // the same slot clicked 5 times did not move (no room): next chest
+        t.same_slot = if t.same_slot.0 == slot { (slot, t.same_slot.1 + 1) } else { (slot, 1) };
+        if t.same_slot.1 >= 5 {
+            next_chest(t);
+            self.lease_chest_open_tick = 0;
+            return self.close_container_if_open(tx_wire).await;
+        }
+        t.click_cd = now + 3;
+        if stage == 0 {
+            t.dumped += 1;
+        } else {
+            t.took.push(name.to_owned());
+        }
+        tx_wire.send(SB_CONTAINER_CLICK, &encode_container_quick_move(cid as i32, sid, slot)).await?;
+        Ok(())
+    }
+
     /// Lets go of a drawn bow (the arrow flies wherever the bot looks).
     async fn release_bow(&mut self, tx_wire: &mut WireWriter) -> Result<()> {
         if self.bow_draw.take().is_some() {
@@ -3016,7 +3315,7 @@ impl WorkerState {
         let last_open = self
             .active_suite
             .as_ref()
-            .map_or(0, |s| s.chest_open_sent_tick);
+            .map_or(self.lease_chest_open_tick, |s| s.chest_open_sent_tick);
         if last_open == 0 || self.tick_num >= last_open + 15 {
             let (yaw, pitch) = look_at(ex, ey, ez, cx, cy + 0.3, cz);
             self.pose.angles = [yaw, pitch];
@@ -3040,6 +3339,8 @@ impl WorkerState {
             tx_wire.send(SB_PUNCH, &[]).await?;
             if let Some(s) = &mut self.active_suite {
                 s.chest_open_sent_tick = self.tick_num;
+            } else {
+                self.lease_chest_open_tick = self.tick_num;
             }
         }
         Ok(false)
@@ -4796,6 +5097,80 @@ impl WorkerState {
         self.repath_cooldown_until = self.tick_num + 6;
         false
     }
+}
+
+/// The job's base for restock and dump trips: chests and areas by use, and the survival settings.
+#[derive(Debug, Default)]
+struct BasePlan {
+    /// tool chests and supply areas (tools and food)
+    tools: (Vec<[i32; 3]>, Vec<Box3>),
+    /// scaffold chests and areas (keep blocks; the tool sources too)
+    scaffold: (Vec<[i32; 3]>, Vec<Box3>),
+    /// dump chests and areas
+    dump: (Vec<[i32; 3]>, Vec<Box3>),
+    want: Vec<(String, u32)>,
+    keep: Vec<(String, u32)>,
+    restock: bool,
+    dump_on: bool,
+    dump_free_below: u32,
+}
+
+impl BasePlan {
+    fn from_project(p: &Project) -> Self {
+        let pl = &p.places;
+        let sv = &p.survival;
+        let boxes = |v: &Vec<[i32; 6]>| v.iter().map(|b| Box3::from_bounds(*b)).collect::<Vec<_>>();
+        let mut dump_chests: Vec<[i32; 3]> = pl.dump_chest.into_iter().collect();
+        dump_chests.extend(pl.extra_dump_chests.iter().copied());
+        let mut tool_chests = pl.extra_tool_chests.clone();
+        tool_chests.extend(pl.material_chests.iter().copied());
+        let mut tool_boxes = boxes(&pl.supply_areas);
+        tool_boxes.extend(boxes(&pl.material_areas));
+        let mut want: Vec<(String, u32)> = sv.want.iter().map(|(k, v)| (k.clone(), *v)).collect();
+        if want.is_empty() {
+            // no list in the project: one tool of each kind and some food
+            want = [("diamond_pickaxe", 1), ("diamond_shovel", 1), ("diamond_axe", 1), ("diamond_sword", 1), ("food", 16)]
+                .into_iter()
+                .map(|(k, v)| (k.to_owned(), v))
+                .collect();
+        }
+        want.sort();
+        let mut keep: Vec<(String, u32)> = sv.keep.iter().map(|(k, v)| (k.clone(), *v)).collect();
+        keep.sort();
+        Self {
+            tools: (tool_chests, tool_boxes),
+            scaffold: (pl.extra_scaffold_chests.clone(), boxes(&pl.scaffold_areas)),
+            dump: (dump_chests, boxes(&pl.dump_areas)),
+            want,
+            keep,
+            restock: sv.restock_enabled,
+            dump_on: sv.dump_enabled,
+            dump_free_below: sv.dump_free_slots_below,
+        }
+    }
+
+    fn has_tools(&self) -> bool {
+        !(self.tools.0.is_empty() && self.tools.1.is_empty())
+    }
+
+    fn has_scaffold(&self) -> bool {
+        !(self.scaffold.0.is_empty() && self.scaffold.1.is_empty())
+    }
+}
+
+#[derive(Debug, Default)]
+struct Trip {
+    /// 0 dump, 1 tools and food, 2 keep blocks, 3 done
+    stage: u8,
+    chests: Option<Vec<[i32; 3]>>,
+    idx: usize,
+    chest_since: u64,
+    started: u64,
+    click_cd: u64,
+    same_slot: (i16, u32),
+    took: Vec<String>,
+    dumped: u32,
+    reason: String,
 }
 
 /// `p` lies within `r` of the segment from `a` to `b`, between its ends.

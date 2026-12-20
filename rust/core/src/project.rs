@@ -35,6 +35,79 @@ pub struct Places {
     pub areas: HashMap<String, Vec<[i32; 6]>>,
     #[serde(default)]
     pub protected_areas: HashMap<String, Vec<[i32; 6]>>,
+    /// Boxes whose chests hold the bots' tools and food.
+    #[serde(default)]
+    pub supply_areas: Vec<[i32; 6]>,
+    #[serde(default)]
+    pub extra_tool_chests: Vec<[i32; 3]>,
+    /// Where worn tools go back.
+    #[serde(default)]
+    pub return_chest: Option<[i32; 3]>,
+    #[serde(default)]
+    pub extra_return_chests: Vec<[i32; 3]>,
+    #[serde(default)]
+    pub return_areas: Vec<[i32; 6]>,
+    /// Where dug blocks and other loot go.
+    #[serde(default)]
+    pub dump_chest: Option<[i32; 3]>,
+    #[serde(default)]
+    pub extra_dump_chests: Vec<[i32; 3]>,
+    #[serde(default)]
+    pub dump_areas: Vec<[i32; 6]>,
+    /// Blocks for pillars and plugs.
+    #[serde(default)]
+    pub extra_scaffold_chests: Vec<[i32; 3]>,
+    #[serde(default)]
+    pub scaffold_areas: Vec<[i32; 6]>,
+    #[serde(default)]
+    pub material_chests: Vec<[i32; 3]>,
+    #[serde(default)]
+    pub material_areas: Vec<[i32; 6]>,
+    #[serde(default)]
+    pub bed: Option<[i32; 3]>,
+    #[serde(default)]
+    pub bed_pool: Vec<[i32; 3]>,
+}
+
+/// The project's survival settings the Engine follows on lease work (restock and dump trips).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Survival {
+    #[serde(default = "yes")]
+    pub restock_enabled: bool,
+    /// Items to carry and how many: tool names stand for their kind at any tier, "food" for any food.
+    #[serde(default)]
+    pub want: HashMap<String, u32>,
+    /// Blocks to keep (never dumped) and top up from the scaffold chests.
+    #[serde(default)]
+    pub keep: HashMap<String, u32>,
+    #[serde(default = "yes")]
+    pub dump_enabled: bool,
+    #[serde(default = "one")]
+    pub dump_free_slots_below: u32,
+    #[serde(default = "yes")]
+    pub batch_base_trips: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn one() -> u32 {
+    1
+}
+
+impl Default for Survival {
+    fn default() -> Self {
+        Self {
+            restock_enabled: true,
+            want: HashMap::new(),
+            keep: HashMap::new(),
+            dump_enabled: true,
+            dump_free_slots_below: 1,
+            batch_base_trips: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -82,6 +155,8 @@ pub struct Project {
     pub places: Places,
     #[serde(default)]
     pub tasks: Vec<TaskSpec>,
+    #[serde(default)]
+    pub survival: Survival,
 }
 
 fn default_version() -> i32 {
@@ -219,6 +294,22 @@ pub fn resolve_section_work(project: &Project, chunk_key: &str) -> Result<Sectio
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn reads_survival_and_every_place_list() {
+        let p: super::Project = serde_json::from_str(r#"{"places":{"areas":{},"supplyAreas":[[1,2,3,4,5,6]],
+            "extraToolChests":[[7,8,9]],"dumpChest":[1,1,1],"dumpAreas":[[0,0,0,1,1,1]],"scaffoldAreas":[[2,2,2,3,3,3]],
+            "returnChest":[5,5,5],"bedPool":[[9,9,9]]},"tasks":[],
+            "survival":{"want":{"diamond_sword":1,"food":32},"keep":{"dirt":128},"dumpFreeSlotsBelow":2}}"#)
+        .unwrap();
+        assert_eq!(p.places.supply_areas, vec![[1, 2, 3, 4, 5, 6]]);
+        assert_eq!(p.places.extra_tool_chests, vec![[7, 8, 9]]);
+        assert_eq!(p.places.dump_chest, Some([1, 1, 1]));
+        assert_eq!(p.survival.want["food"], 32);
+        assert_eq!(p.survival.keep["dirt"], 128);
+        assert_eq!(p.survival.dump_free_slots_below, 2);
+        assert!(p.survival.restock_enabled && p.survival.batch_base_trips);
+    }
+
     use super::*;
 
     #[test]

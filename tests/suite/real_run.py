@@ -42,6 +42,7 @@ manhattan-real-timeout=%(timeout)d
 manhattan-real-retries=%(retries)d
 manhattan-real-drops=%(drops)s
 manhattan-real-raid=%(raid)d
+manhattan-real-kit=%(kit)s
 entity-broadcast-range-percentage=%(entity_range)d
 """
 
@@ -66,6 +67,8 @@ def main():
                     help="dug blocks drop nothing (gamerule): thousands of item entities slow the server with many bots")
     ap.add_argument("--raid", type=int, default=0,
                     help="every N seconds a skeleton or pillager appears near a working bot (tests the defence)")
+    ap.add_argument("--kit", default="full", choices=["full", "bare"],
+                    help="bare: armour only, the bots fetch tools, food and dirt from the project's chests")
     ap.add_argument("--view", type=int, default=8)
     ap.add_argument("--sim", type=int, default=6)
     ap.add_argument("--server-ram-mb", type=int, default=8192)
@@ -92,7 +95,7 @@ def main():
     open(os.path.join(run_dir, "server.properties"), "w").write(PROPERTIES % {
         "port": port, "view": a.view, "sim": a.sim, "project": esc(os.path.abspath(a.project)), "bots": a.bots,
         "start": a.start, "timeout": a.minutes * 60, "retries": a.retries, "drops": "false" if a.no_drops else "true",
-        "entity_range": a.entity_range, "raid": a.raid})
+        "entity_range": a.entity_range, "raid": a.raid, "kit": a.kit})
     tmp = os.path.join(REPO, "tmp", "jt")
     os.makedirs(tmp, exist_ok=True)
     senv = dict(os.environ, TMP=tmp, TEMP=tmp)

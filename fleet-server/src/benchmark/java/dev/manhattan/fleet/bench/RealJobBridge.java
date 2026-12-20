@@ -76,6 +76,8 @@ public final class RealJobBridge implements ModInitializer {
     /** Test of the bots' defence: every this many seconds a skeleton or pillager appears near a working bot
      * (0 = off), see {@link #raid}. */
     private int raidEvery;
+    /** manhattan-real-kit=bare: armour only; the bots fetch tools, food and dirt from the project's chests. */
+    private boolean bareKit;
     private int raidSpawned, raidKilledByBots, raidDiedOther;
     private final java.util.Random rnd = new java.util.Random(7);
 
@@ -90,6 +92,7 @@ public final class RealJobBridge implements ModInitializer {
         timeoutMs = 1000L * Long.parseLong(readProperty("manhattan-real-timeout", "3600").trim());
         retriesLeft = Integer.parseInt(readProperty("manhattan-real-retries", "3").trim());
         raidEvery = Integer.parseInt(readProperty("manhattan-real-raid", "0").trim());
+        bareKit = "bare".equalsIgnoreCase(readProperty("manhattan-real-kit", "full").trim());
         try {
             projectJson = Files.readString(projectPath, StandardCharsets.UTF_8);
             project = JsonParser.parseString(projectJson).getAsJsonObject();
@@ -199,6 +202,14 @@ public final class RealJobBridge implements ModInitializer {
             run(server, "clear " + name);
             String ub = "[unbreakable={}]";
             String prot = "[unbreakable={},enchantments={protection:4}]";
+            if (bareKit) {
+                run(server, "item replace entity " + name + " armor.head with diamond_helmet" + prot);
+                run(server, "item replace entity " + name + " armor.chest with diamond_chestplate" + prot);
+                run(server, "item replace entity " + name + " armor.legs with diamond_leggings" + prot);
+                run(server, "item replace entity " + name + " armor.feet with diamond_boots" + prot);
+                LOG.info("[Real] equipped {} (bare kit)", name);
+                return;
+            }
             run(server, "give " + name + " diamond_pickaxe" + "[unbreakable={},enchantments={efficiency:5}] 1");
             run(server, "give " + name + " diamond_shovel" + "[unbreakable={},enchantments={efficiency:5}] 1");
             run(server, "give " + name + " diamond_axe" + "[unbreakable={},enchantments={efficiency:5}] 1");
@@ -240,7 +251,7 @@ public final class RealJobBridge implements ModInitializer {
     private void onTick(MinecraftServer server) {
         if (projectPath == null || finished) return;
         ++ticks;
-        if (!drops && ticks % 600 == 0) topUpScaffold(server);
+        if (!drops && !bareKit && ticks % 600 == 0) topUpScaffold(server);
         for (var it = pending.entrySet().iterator(); it.hasNext(); ) {
             var e = it.next();
             if (ticks - e.getValue() >= 40) {

@@ -468,6 +468,94 @@ impl Inventory {
         best.map(|c| (c, false))
     }
 
+    /// How many of a wanted kind the bot carries: a tool name counts its kind at any tier (an iron sword
+    /// for "diamond_sword"), "food" counts any good food, anything else its own name.
+    pub fn count_kind(&self, kind: &str) -> u32 {
+        let kind = kind.strip_prefix("minecraft:").unwrap_or(kind);
+        let cat = tool_category(kind);
+        (9..=45)
+            .filter_map(|i| self.slots.get(i).and_then(|s| s.as_ref()))
+            .filter_map(|st| item_info(st.item_id).map(|i| (st, i)))
+            .filter(|(_, i)| match cat {
+                Some(c) => tool_category(i.name) == Some(c),
+                None if kind == "food" => good_food(i.name, i.is_food),
+                None => i.name == kind,
+            })
+            .map(|(st, _)| st.count)
+            .sum()
+    }
+
+    /// Empty slots of the main inventory and hotbar.
+    pub fn free_player_slots(&self) -> u32 {
+        (9..=44).filter(|&i| self.slots.get(i).is_none_or(|s| s.is_none())).count() as u32
+    }
+
+    /// The best item in the open container for one of `kinds` (see count_kind): the highest tier of a tool
+    /// (netherite, diamond, iron, copper, stone, gold, wood), else the biggest stack.
+    pub fn best_container_take(&self, kinds: &[String]) -> Option<(usize, i32, i16, &'static str)> {
+        let oc = self.open_container.as_ref()?;
+        let mut best: Option<(u32, i16, &'static str)> = None;
+        for (idx, slot) in oc.slots.iter().take(oc.slot_count).enumerate() {
+            let Some(st) = slot else { continue };
+            let Some(info) = item_info(st.item_id) else { continue };
+            let cat = tool_category(info.name);
+            let score = kinds.iter().find_map(|k| {
+                let k = k.strip_prefix("minecraft:").unwrap_or(k);
+                match tool_category(k) {
+                    Some(c) if cat == Some(c) => Some(1000 + tool_tier(info.name)),
+                    Some(_) => None,
+                    None if k == "food" && good_food(info.name, info.is_food) => Some(st.count),
+                    None if k == info.name => Some(st.count),
+                    None => None,
+                }
+            });
+            let Some(score) = score else { continue };
+            if best.is_none_or(|b| score > b.0) {
+                best = Some((score, idx as i16, info.name));
+            }
+        }
+        best.map(|(_, slot, name)| (oc.id, oc.state_id, slot, name))
+    }
+
+    /// A player slot (in the open container's numbering) to put away on a dump trip: not a tool, armour,
+    /// food, bucket, bow or arrow, and not one of the `keep` blocks; the container must have room for it.
+    pub fn trip_dump_slot(&self, keep: &[String]) -> Option<(usize, i32, i16, &'static str)> {
+        let oc = self.open_container.as_ref()?;
+        for pk in 0..36usize {
+            let oc_idx = oc.slot_count + pk;
+            let st_opt = oc
+                .slots
+                .get(oc_idx)
+                .and_then(|s| s.as_ref())
+                .or_else(|| self.slots.get(9 + pk).and_then(|s| s.as_ref()));
+            let Some(st) = st_opt else { continue };
+            let Some(info) = item_info(st.item_id) else { continue };
+            if !is_dumpable_item(st)
+                || matches!(info.name, "bow" | "crossbow" | "arrow" | "spectral_arrow")
+                || keep.iter().any(|k| k.strip_prefix("minecraft:").unwrap_or(k) == info.name)
+            {
+                continue;
+            }
+            if self.container_has_space_for(st.item_id) {
+                return Some((oc.id, oc.state_id, oc_idx as i16, info.name));
+            }
+        }
+        None
+    }
+
+    /// Something a dump trip would put away (see trip_dump_slot).
+    pub fn has_trip_dumpable(&self, keep: &[String]) -> bool {
+        (9usize..=44)
+            .filter_map(|idx| self.slots.get(idx).and_then(|s| s.as_ref()))
+            .any(|st| {
+                is_dumpable_item(st)
+                    && item_info(st.item_id).is_some_and(|i| {
+                        !matches!(i.name, "bow" | "crossbow" | "arrow" | "spectral_arrow")
+                            && !keep.iter().any(|k| k.strip_prefix("minecraft:").unwrap_or(k) == i.name)
+                    })
+            })
+    }
+
     pub fn find_container_item(&self, item_name: &str) -> Option<(usize, i32, i16, u32)> {
         let oc = self.open_container.as_ref()?;
         let target = item_name.strip_prefix("minecraft:").unwrap_or(item_name);
@@ -683,6 +771,37 @@ pub fn decode_login_entity_id(mut data: &[u8]) -> Result<i32> {
     Ok(i32::from_be_bytes(raw))
 }
 
+pub fn tool_category(name: &str) -> Option<&'static str> {
+    if name.ends_with("_pickaxe") {
+        Some("pickaxe")
+    } else if name.ends_with("_shovel") {
+        Some("shovel")
+    } else if name.ends_with("_axe") {
+        Some("axe")
+    } else if name.ends_with("_sword") {
+        Some("sword")
+    } else {
+        None
+    }
+}
+
+pub fn tool_tier(name: &str) -> u32 {
+    match name.split('_').next().unwrap_or("") {
+        "netherite" => 60,
+        "diamond" => 50,
+        "iron" => 40,
+        "copper" => 35,
+        "stone" => 30,
+        "golden" => 20,
+        "wooden" => 10,
+        _ => 5,
+    }
+}
+
+fn good_food(name: &str, is_food: bool) -> bool {
+    is_food && !matches!(name, "rotten_flesh" | "spider_eye" | "poisonous_potato" | "pufferfish" | "chorus_fruit")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -753,6 +872,23 @@ mod tests {
         let st = inv.hotbar_item(0).unwrap();
         assert_eq!(st.item_id, dpick as u32);
         assert_eq!(st.efficiency, 5);
+    }
+
+    #[test]
+    fn counts_kinds_at_any_tier_and_takes_the_best_tier_there_is() {
+        let mut inv = Inventory::default();
+        let id = |n: &str| find_item_by_name(n).unwrap().id;
+        inv.slots[36] = Some(SlotItem { item_id: id("stone_pickaxe"), count: 1, efficiency: 0 });
+        inv.slots[10] = Some(SlotItem { item_id: id("bread"), count: 5, efficiency: 0 });
+        assert_eq!(inv.count_kind("diamond_pickaxe"), 1);
+        assert_eq!(inv.count_kind("diamond_sword"), 0);
+        assert_eq!(inv.count_kind("food"), 5);
+        assert_eq!(inv.count_kind("minecraft:bread"), 5);
+        assert_eq!(inv.free_player_slots(), 34);
+        assert_eq!(tool_tier("iron_sword"), 40);
+        assert!(tool_tier("diamond_sword") > tool_tier("copper_sword"));
+        assert_eq!(tool_category("diamond_pickaxe"), Some("pickaxe"));
+        assert_eq!(tool_category("golden_axe"), Some("axe"));
     }
 
     #[test]
