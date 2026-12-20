@@ -303,6 +303,10 @@ def analyze(run_dir):
                          "why": "%d recommended for %d bots, %d in the chests" % (s["recommended"], bots, s["in_chests"])})
     if pf.get("world_version") and pf.get("world_version") != "26.3":
         prep.append({"what": "world saved by Minecraft %s" % pf["world_version"], "why": "the test server runs 26.3"})
+    armour = ("_helmet", "_chestplate", "_leggings", "_boots")
+    if not any(k.endswith(armour) for k in want) and not any(k.endswith(armour) for k in present):
+        prep.append({"what": "put armour in the supply chests and on the want-list (survival.want)",
+                     "why": "no armour in any chest and none wanted: the bots work without armour"})
     deaths = sum(b["deaths"] for b in per_bot)
     if deaths:
         prep.append({"what": "light up / wall off the work area against mobs",
