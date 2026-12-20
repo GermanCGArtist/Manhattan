@@ -477,6 +477,10 @@ struct WorkerState {
     work_world: WorkWorld,
     /// Lease work: walking to a spot with clear targets in reach (see find_reach_spot_path) until this tick.
     reach_walk_until: u64,
+    /// The reach walk's goal is a pillar spot: (column x, z, the target), climbed at once on arrival.
+    reach_pillar: Option<(i32, i32, (i32, i32, i32))>,
+    /// The climb's highest feet y and the tick it got there.
+    reach_pillar_rise: (i32, u64),
     /// The reach search found nothing while the bot stood on a block it placed (a pillar top).
     reach_on_own_pillar: bool,
     /// Lease clear: the target and the tick it was first picked (a target held 60 s is skipped).
@@ -584,6 +588,8 @@ impl WorkerState {
             reach_walk_until: 0,
             target_since: None,
             reach_on_own_pillar: false,
+            reach_pillar: None,
+            reach_pillar_rise: (i32::MIN, 0),
             moved_at: ([0.0; 3], 0),
             reach_search_after: 0,
             health: 20.0,
@@ -1856,6 +1862,11 @@ impl WorkerState {
             self.reach_search_after = self.tick_num + 10;
             return false;
         }
+        let feet = self.pose.block_pos();
+        if self.reach_pillar.is_some_and(|(x, z, t)| t == target && x == feet.0 && z == feet.2) {
+            // climbing at the spot: no new search until the climb ends
+            return false;
+        }
         let eye = (self.pose.xyz[0], self.pose.xyz[1] + 1.62, self.pose.xyz[2]);
         if dist_to_block(eye.0, eye.1, eye.2, target.0, target.1, target.2) <= 4.5
             || self.pending_break.is_some()
@@ -1889,15 +1900,26 @@ impl WorkerState {
         // standing in reach of a candidate already (the pick prefers another): no pillar walk either,
         // two bots walked back and forth between two cells for the rest of a 64-bot run
         let here_ok = flat.as_ref().is_some_and(|p| p.is_empty());
-        let found = flat
-            .filter(|p| !p.is_empty())
-            .or_else(|| {
-                if !here_ok && self.inv.has_placeable_block(None) {
-                    find_reach_spot_path(&self.world, start, &cands, 3000, 12)
-                } else {
-                    None
-                }
-            });
+        let flat = flat.filter(|p| !p.is_empty());
+        let pillar_walk = flat.is_none();
+        let found = flat.or_else(|| {
+            if !here_ok && self.inv.has_placeable_block(None) {
+                find_reach_spot_path(&self.world, start, &cands, 3000, 12)
+            } else {
+                None
+            }
+        });
+        // the goal of a pillar search: climb there at once (the chase's pillar waited out a 5 s stall
+        // before every block, a block up counted as progress, and 7 blocks ran past the 60 s skip; two
+        // 64-bot trench bots skipped a grass block 12 over the floor round after round)
+        self.reach_pillar = match (&found, pillar_walk) {
+            // an empty path: the pillar spot is the cell the bot stands in
+            (Some(p), true) => Some(p.last().map_or((start.0, start.2, target), |c| (c.0, c.2, target))),
+            _ => None,
+        };
+        if self.reach_pillar.is_some_and(|(x, z, _)| (x, z) != (start.0, start.2)) || self.reach_pillar.is_none() {
+            self.reach_pillar_rise = (i32::MIN, self.tick_num);
+        }
         match found {
             Some(p) if !p.is_empty() => {
                 let n = p.len() as u64;
@@ -2294,6 +2316,32 @@ impl WorkerState {
             }
             if self.step_reach_walk(target) {
                 return Ok(());
+            }
+            if let Some((cx, cz, t)) = self.reach_pillar {
+                let feet = self.pose.block_pos();
+                let eye = (self.pose.xyz[0], self.pose.xyz[1] + 1.62, self.pose.xyz[2]);
+                let in_reach = dist_to_block(eye.0, eye.1, eye.2, target.0, target.1, target.2) <= 4.3;
+                if t != target || in_reach || !self.world.is_solid(t.0, t.1, t.2) || !self.inv.has_placeable_block(None) {
+                    self.reach_pillar = None;
+                } else if feet.0 == cx && feet.2 == cz && !self.stepper.has_path() {
+                    if self.stepper.on_ground && feet.1 > self.reach_pillar_rise.0 {
+                        if self.reach_pillar_rise.0 != i32::MIN {
+                            if let Some(l) = self.active_lease.as_mut() {
+                                // every block up is progress for the 60 s skip
+                                l.progress_tick = self.tick_num;
+                            }
+                        }
+                        self.reach_pillar_rise = (feet.1, self.tick_num);
+                    }
+                    if self.tick_num > self.reach_pillar_rise.1 + 200 {
+                        // 10 s without a block up (another bot in the cell, no support): the chase decides
+                        self.reach_pillar = None;
+                    } else {
+                        self.chase = None;
+                        self.unstick_toward(tx_wire, [target.0, target.1 - 1, target.2], true, false).await?;
+                        return Ok(());
+                    }
+                }
             }
             if std::mem::take(&mut self.reach_on_own_pillar) {
                 // on top of its own pillar with nothing in reach from there or from anywhere it can walk to
