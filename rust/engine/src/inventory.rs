@@ -485,6 +485,11 @@ impl Inventory {
             .sum()
     }
 
+    /// Items in the main inventory, hotbar and offhand.
+    pub fn count_player_items(&self) -> u32 {
+        (9..=45).filter_map(|i| self.slots.get(i).and_then(|s| s.as_ref())).map(|s| s.count).sum()
+    }
+
     /// Empty slots of the main inventory and hotbar.
     pub fn free_player_slots(&self) -> u32 {
         (9..=44).filter(|&i| self.slots.get(i).is_none_or(|s| s.is_none())).count() as u32

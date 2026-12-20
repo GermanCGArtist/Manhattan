@@ -3100,6 +3100,13 @@ impl WorkerState {
         if now < self.trip.as_ref().unwrap().click_cd {
             return Ok(());
         }
+        let carried = self.inv.count_player_items();
+        if let Some((before, at)) = self.trip.as_ref().unwrap().carried_at_click {
+            if carried == before && now < at + 10 {
+                return Ok(());
+            }
+            self.trip.as_mut().unwrap().carried_at_click = None;
+        }
         let pick = if stage == 0 {
             self.inv.trip_dump_slot(&keep)
         } else {
@@ -3120,6 +3127,7 @@ impl WorkerState {
             return self.close_container_if_open(tx_wire).await;
         }
         t.click_cd = now + 3;
+        t.carried_at_click = Some((carried, now));
         if stage == 0 {
             t.dumped += 1;
         } else {
@@ -5180,6 +5188,9 @@ struct Trip {
     started: u64,
     click_cd: u64,
     same_slot: (i16, u32),
+    /// items the bot carried when it last clicked: the next click waits for the inventory to change (or
+    /// 10 ticks), else it saw the old inventory and took 5 pickaxes for 2
+    carried_at_click: Option<(u32, u64)>,
     took: Vec<String>,
     dumped: u32,
     reason: String,
