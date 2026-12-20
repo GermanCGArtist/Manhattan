@@ -2024,6 +2024,20 @@ impl WorkerState {
                 return Ok(());
             }
             let loaded = lease.boxes.iter().all(|b| self.world.is_box_loaded(b));
+            // far from every box the bot is travelling, loaded or not: in work mode two 64-bot trench bots
+            // sealed in a water cave 50 off skipped the section's blocks one by one for 10+ minutes, with
+            // neither the travel watchdog nor travel's leave to dig its way out
+            let (px, pz) = (self.pose.xyz[0], self.pose.xyz[2]);
+            let box_dist = lease
+                .boxes
+                .iter()
+                .map(|b| {
+                    let dx = (f64::from(b.x) - px).max(px - f64::from(b.east + 1)).max(0.0);
+                    let dz = (f64::from(b.z) - pz).max(pz - f64::from(b.south + 1)).max(0.0);
+                    dx.hypot(dz)
+                })
+                .fold(f64::MAX, f64::min);
+            let loaded = loaded && (box_dist <= 20.0 || lease.kind == "FILL_WATER");
             let b0 = lease.boxes[0];
             let center = (
                 (b0.x + b0.east).div_euclid(2),
