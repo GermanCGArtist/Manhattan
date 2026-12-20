@@ -2372,13 +2372,60 @@ impl WorkerState {
         // swimming with the target out of reach: plug the water in reach first, a floor to stand and pillar
         // on (16-bot trench: bots in a water pit under the floor carved at its walls for 10+ minutes; the
         // plug came only once no dry block was left, and the dry ones were out of reach from the water)
-        if kind == "CLEAR_AREA" && self.stepper.in_water && self.pending_break.is_none() {
+        let feet = self.pose.block_pos();
+        // (floating at the surface the feet cell is air over the water: in_water is not set)
+        let swimming = self.stepper.in_water
+            || (!self.stepper.on_ground
+                && (self.world.is_fluid(feet.0, feet.1, feet.2) || self.world.is_fluid(feet.0, feet.1 - 1, feet.2)));
+        if kind == "CLEAR_AREA" && swimming && self.pending_break.is_none() {
             let eye = (self.pose.xyz[0], self.pose.xyz[1] + 1.62, self.pose.xyz[2]);
             if dist_to_block(eye.0, eye.1, eye.2, target.0, target.1, target.2) > 4.5
                 && self.inv.has_placeable_block(None)
-                && self.step_lease_plug(tx_wire, true).await?
             {
-                return Ok(());
+                if self.step_lease_plug(tx_wire, true).await? {
+                    return Ok(());
+                }
+                // a pit under the job (water at y62, the boxes from 69): no plug cell; a block in the water
+                // at the feet or beside them, toward the target, to stand on and pillar from
+                if target.1 > feet.1 + 1 && self.tick_num >= self.place_cooldown_until {
+                    let mut best: Option<(i32, (i32, i32, i32))> = None;
+                    for dy in [-1, 0] {
+                        for dz in -1..=1 {
+                            for dx in -1..=1 {
+                                let c = (feet.0 + dx, feet.1 + dy, feet.2 + dz);
+                                if !self.world.is_fluid(c.0, c.1, c.2)
+                                    || self.world.is_solid(c.0, c.1 + 1, c.2)
+                                    || self.world.find_place_support(c.0, c.1, c.2).is_none()
+                                {
+                                    continue;
+                                }
+                                let d = (target.0 - c.0).abs() + (target.2 - c.2).abs() + (dy + 1) * 2;
+                                if best.is_none_or(|b| d < b.0) {
+                                    best = Some((d, c));
+                                }
+                            }
+                        }
+                    }
+                    if let Some((_, c)) = best {
+                        let r = self.try_place_block(tx_wire, c, None).await?;
+                        if self.tick_num % 20 == 0 || matches!(r, PlaceOutcome::Placed) {
+                            println!(
+                                "{}",
+                                json!({"event":"water_step","worker":self.name,"cell":[c.0,c.1,c.2],"result":format!("{r:?}"),
+                                    "pos":[self.pose.xyz[0],self.pose.xyz[1],self.pose.xyz[2]]})
+                            );
+                        }
+                        if matches!(r, PlaceOutcome::Placed) {
+                            // stand on it: walk onto the new block
+                            self.stepper.set_path(vec![(c.0, c.1 + 1, c.2)]);
+                            self.path_target = None;
+                            return Ok(());
+                        }
+                        if matches!(r, PlaceOutcome::NeedJumpWait | PlaceOutcome::Cooldown) {
+                            return Ok(());
+                        }
+                    }
+                }
             }
         }
 
