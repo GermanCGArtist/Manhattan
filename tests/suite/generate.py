@@ -111,8 +111,16 @@ def fill_material(a, b, mat, rng):
     return cmds
 
 
+def climb_column(x, z, y):
+    return ["goto(%s)" % P((x, Y, z)), "pillar_to(%s)" % P((x, y, z))]
+
+
+def selection(a, b):
+    return "select(%s, %s)" % (P(a), P(b))
+
+
 def clear_job(a, b):
-    return ["select(%s, %s)" % (P(a), P(b)), "clear_area()"]
+    return [selection(a, b), "clear_area()"]
 
 
 def check_air(a, b, label="area cleared", wet_ok=False, tol=0):
@@ -229,7 +237,16 @@ def nav_climb(p, rng):
             setup.append("tp @p %d %d %d 0 0" % (tx - h - 2, Y, O[2]))
     elif p["approach"] == "overhang":
         setup += fill(tx - 2, top - 1, O[2] - 2, tx + 2, top - 1, O[2] + 2, "stone")
-    return dict(setup=setup, script=["goto(%s)" % P((tx, top, O[2]))], checks=[ALIVE, near((tx, top, O[2]), 1.8)],
+    script = []
+    if p["approach"] != "steps":
+        if not p["blocks"]:
+            # Start empty. Authorize harvesting the exact number of blocks
+            # needed from a strip of grass beside the route, then collect them.
+            script += clear_job((O[0], GROUND, O[2] + 4), (O[0] + h - 1, GROUND, O[2] + 4))
+            script.append("goto(%s)" % P((O[0] + h // 2, GROUND, O[2] + 4)))
+            script.append("pickup()")
+        script += climb_column(tx - (3 if p["approach"] == "overhang" else 2), O[2], top)
+    return dict(setup=setup, script=script + ["goto(%s)" % P((tx, top, O[2]))], checks=[ALIVE, near((tx, top, O[2]), 1.8)],
                 est=20 + p["dist"] * 0.6 + h * 5)
 
 
@@ -247,7 +264,12 @@ def nav_descend(p, rng):
     if p["water_bucket"]:
         setup += give("water_bucket", 1)
     setup.append("tp @p %d %d %d 0 0" % (O[0], Y + h, O[2]))
-    return dict(setup=setup, script=["goto(%s)" % P((tx, Y, O[2]))], checks=[ALIVE, near((tx, Y, O[2]))],
+    # Explicitly carve a descent on the forward edge when the drop is unsafe.
+    script = []
+    if h > 3 and p["landing"] != "water_pool":
+        edge = (O[0] + 1, Y + h, O[2])
+        script = ["goto(%s)" % P(edge)] + clear_job((edge[0], Y, edge[2]), (edge[0], Y + h - 1, edge[2]))
+    return dict(setup=setup, script=script + ["goto(%s)" % P((tx, Y, O[2]))], checks=[ALIVE, near((tx, Y, O[2]))],
                 est=20 + p["dist"] + h * 3)
 
 
@@ -294,7 +316,7 @@ def terrain_nav(p, rng):
     setup = ["kill @e[type=!player]", "difficulty easy", "time set noon", "weather clear", "tick rate 20",
              "effect give @p resistance 10 255 true", "suite:surface %d %d %d" % (sx, sz, p["dist"] + 24),
              "gamemode survival @p", "clear @p"] + tools("diamond") + give("dirt", 64) + give("bread", 8)
-    return dict(setup=setup, script=["let p = here", "goto(p.x + %d, p.z + %d)" % (ox, oz)],
+    return dict(setup=setup, script=['enable("escape")', "let p = here", "goto(p.x + %d, p.z + %d)" % (ox, oz)],
                 checks=[ALIVE, near((ox, 0, oz), 2.5, ignore_y=True, rel=True)], est=40 + p["dist"] * 1.2,
                 world_seed=REAL_SEEDS[p["seed"]], min_start_y=-40)
 
@@ -364,7 +386,7 @@ def clear_seal(p, rng):
             setup += fill(x1, Y, z1, x2, Y + p["sy"] - 1, z2, p["fluid"])
     checks = [ALIVE, check_air(a, b, "every block mined, also beside the fluid"),
               {"type": "dry", "from": a, "to": b, "label": "no fluid got in"}]
-    return dict(setup=setup, script=clear_job(a, b), checks=checks,
+    return dict(setup=setup, script=[selection(a, b), 'clear_area(3, "seal")'], checks=checks,
                 est=40 + clear_seconds(vol(a, b), p["material"], "haste") * 1.4)
 
 
@@ -384,11 +406,12 @@ def clear_falling(p, rng):
         extra += fill(a[0], b[1] + 1, a[2], b[0], b[1] + 1, b[2], p["material"])
     else:
         extra += fill(a[0], a[1], a[2], b[0], a[1], b[2], p["material"])
-    # blocks above the selection fall into it; whatever ends up inside must be cleared too
+    # Include the gravity load in the grant, retaining the original air checks.
+    roof = [b[0], b[1] + {"columns_above": 3, "layer_on_top": 1, "under": 0}[p["layout"]], b[2]]
     checks = [ALIVE, check_air(a, b)]
     # a whole layer on top keeps falling onto the cells just cleared: about a second more for each of its blocks
     est = 40 + vol(a, b) * 0.15 + (s * s * 1.0 if p["layout"] == "layer_on_top" else 0)
-    return dict(setup=setup + extra, script=clear_job(a, b), checks=checks, est=est)
+    return dict(setup=setup + extra, script=clear_job(a, roof), checks=checks, est=est)
 
 
 @family("clear_tunnel", "digging", {"length": [8, 16, 32], "w": [1, 2, 3], "h": [2, 3], "material": ["stone", "dirt", "mixed"],
@@ -401,11 +424,17 @@ def clear_tunnel(p, rng):
     setup += fill(a[0], Y + 5, a[2], b[0], Y + 5, b[2], "stone")
     t1 = [a[0], Y, O[2] - p["w"] // 2]
     t2 = [a[0] + p["length"] - 1, Y + p["h"] - 1, t1[2] + p["w"] - 1]
+    # Cap the bore itself. A roof at Y+5 alone leaves two or three
+    # unselected layers of sand/gravel that can fall into the finished dig.
+    if p["material"] == "mixed":
+        setup += fill(t1[0], t2[1] + 1, t1[2], t2[0], t2[1] + 1, t2[2], "stone")
     if p["ores"]:
         for _ in range(6):
             setup.append("setblock %d %d %d %s" % (rng.randint(t1[0], t2[0]), rng.randint(t1[1], t2[1]),
                                                    rng.randint(t1[2], t2[2]), rng.choice(["coal_ore", "iron_ore", "diamond_ore"])))
-    return dict(setup=setup, script=clear_job(t1, t2),
+    # The tunnel helper can craft wall torches from mixed drops. The
+    # requested final state is completely empty, including lighting.
+    return dict(setup=setup, script=clear_job(t1, t2) + ['mine("wall_torch", "torch")'],
                 checks=[ALIVE, check_air(t1, t2, "tunnel dug"),
                         {"type": "blocks", "from": [a[0], Y + 5, a[2]], "to": [b[0], Y + 5, b[2]], "not": ["air"],
                          "label": "roof above the tunnel untouched", "tolerance": 0}],
@@ -418,7 +447,12 @@ def clear_tall(p, rng):
     a = [O[0] + 4, Y, O[2] - p["size"] // 2]
     b = [a[0] + p["size"] - 1, Y + p["height"] - 1, a[2] + p["size"] - 1]
     setup = base_setup() + tools("haste") + give("dirt", p["blocks"]) + fill(*a, *b, p["material"])
-    return dict(setup=setup, script=clear_job(a, b), checks=[ALIVE, check_air(a, b)], est=40 + vol(a, b) * 0.25)
+    script = []
+    start = a.copy()
+    if p["height"] > 6 and p["blocks"]:
+        start[0] -= 1
+        script = climb_column(start[0], O[2], b[1] + 1)
+    return dict(setup=setup, script=script + clear_job(start, b), checks=[ALIVE, check_air(a, b)], est=40 + vol(a, b) * 0.25)
 
 
 # --- water ------------------------------------------------------------------
@@ -527,7 +561,8 @@ def schem_build(p, rng):
     name = "suite-%s" % hashlib.sha1(json.dumps(sorted(model.items())).encode()).hexdigest()[:8]
     files = {("schem", name): (dims, model, origin)}
     # with dirt in the footprint, "fix" (replace wrong blocks); the default "add" leaves foreign blocks alone by design
-    return dict(setup=setup, script=['schem_build("all", "fix")' if p["clutter"] else "schem_build()"],
+    mode = "fix" if p["clutter"] else "add"
+    return dict(setup=setup, script=['schem_build("all", "%s", "skip", "scaffold")' % mode],
                 checks=[ALIVE, {"type": "block_list", "cells": cells, "label": "schematic built"}],
                 est=40 + len(model) * 1.6, files=files)
 
@@ -582,7 +617,9 @@ def defend_work(p, rng):
         ang = rng.uniform(0, 6.283)
         import math
         setup.append("summon %s %d %d %d" % (p["mob"], O[0] + int(8 * math.cos(ang)), Y, O[2] + int(8 * math.sin(ang))))
-    script = ["on mobs > 0", "  defend()", "end", "on food < 14", "  eat()", "end"]
+    # A group on opposite sides of the start can be sixteen blocks
+    # apart even before the player moves. Keep the whole group in range.
+    script = ["on mobs_near(24) > 0", "  defend()", "end", "on food < 14", "  eat()", "end", "defend()"]
     checks = [ALIVE]
     if p["task"] == "clear":
         a, b = [O[0] + 3, Y, O[2] - 3], [O[0] + 9, Y + 1, O[2] + 3]
@@ -591,7 +628,9 @@ def defend_work(p, rng):
         checks.append(check_air(a, b, tol=4 if p["mob"] == "creeper" else 0))
     elif p["task"] == "walk":
         t = (O[0] + 50, Y, O[2])
-        script += ["goto(%s)" % P(t), "wait 10"]
+        # Mobs that only catch up during the wait pull the player away in the fight; the walk then has to be
+        # finished again (validation-005b: arrived in 9 s, chased spiders 33 blocks back while waiting).
+        script += ["goto(%s)" % P(t), "wait 10", "goto(%s)" % P(t)]
         checks.append(near(t, 2.5))
     else:
         script += ["wait 45"]
@@ -609,7 +648,9 @@ def drown_escape(p, rng):
         setup += tools("diamond")
     setup += fill(O[0] - 1, GROUND, O[2] - 1, O[0] + 1, Y + d + p["lid"] - 1, O[2] + 1, p["material"])
     setup += fill(O[0], Y, O[2], O[0], Y + d - 1, O[2], "water")
-    return dict(setup=setup, script=["wait 45"], checks=[ALIVE], est=50, max_deaths=0, no_disable=True)
+    lid = (O[0], Y + d, O[2])
+    script = clear_job(lid, (O[0], Y + d + p["lid"] - 1, O[2])) + ["wait 45"]
+    return dict(setup=setup, script=script, checks=[ALIVE], est=50, max_deaths=0, no_disable=True)
 
 
 @family("dump_chest", "logistics", {"junk": [3, 8, 20], "chest_dist": [3, 12, 30], "full_inv": [0, 1],
@@ -617,7 +658,7 @@ def drown_escape(p, rng):
 def dump_chest(p, rng):
     junk = ["rotten_flesh", "bone", "string", "cobblestone", "gravel", "andesite", "spider_eye", "gunpowder"]
     cx = O[0] + p["chest_dist"]
-    setup = base_setup() + tools("diamond") + give("bread", 12) + give("golden_apple", 2)
+    setup = base_setup() + tools("diamond") + give("bread", 12) + give("golden_apple", 2) + give("tuff", 64)
     setup.append("setblock %d -60 100 chest" % cx)
     used = {"empty": 0, "half": 13, "almost_full": 24}[p["chest_state"]]
     for i in range(used):
@@ -632,6 +673,7 @@ def dump_chest(p, rng):
               {"type": "item_count", "item": "diamond_pickaxe", "min": 1, "label": "pickaxe kept"}]
     room = 27 - used
     if room >= 4 + (20 if p["full_inv"] else 0):
+        checks.append({"type": "item_count", "item": "tuff", "min": 64, "label": "sealing reserve kept"})
         for it in picks:
             checks.append({"type": "item_count", "item": it, "max": 0, "label": "%s dumped" % it})
     script = ["dump(pos(%d, -60, 100))" % cx]
@@ -653,6 +695,10 @@ def dump_overflow(p, rng):
     for cx, cz in chests[:-1]:
         for k in range(27):
             setup.append("item replace block %d -60 %d container.%d with oak_sapling 64" % (cx, cz, k))
+    # ChestProcess.keepPlan reserves the first stack of sealing material
+    # during a script. Supply it separately so all test cargo must move.
+    # Dirt is separately protected by the default LoadChest keep rules.
+    setup += give("tuff", 64)
     picks = ["cobblestone", "gravel", "andesite", "diorite"]
     per = p["junk_stacks"] // len(picks)
     for it in picks:
@@ -661,8 +707,12 @@ def dump_overflow(p, rng):
               {"type": "item_count", "item": "diamond_pickaxe", "min": 1, "label": "pickaxe kept"}]
     if p["form"] == "list":
         arg = "[" + ", ".join("pos(%d, -60, %d)" % c for c in chests) + "]"
+        checks.append({"type": "item_count", "item": "tuff", "min": 64, "max": 64, "label": "sealing reserve kept"})
+        x, z = chests[-1]
         for it in picks:
             checks.append({"type": "item_count", "item": it, "max": 0, "label": "%s dumped into the free chest" % it})
+            checks.append({"type": "container", "pos": [x, Y, z], "item": it,
+                           "min": 64 * per, "max": 64 * per, "label": "%s arrived in the free chest" % it})
         script = ["dump(%s)" % arg]
     else:
         script = ["try", "  dump(pos(%d, -60, %d))" % chests[0], "catch e", "  print(\"full: {e}\")", "end"]
@@ -714,7 +764,8 @@ def combo_clear(p, rng):
         setup.append("effect give @p hunger 120 10 true")
     for _ in range(p["mobs"]):
         setup.append("summon zombie %d -60 %d" % (O[0] - 6, O[2] + rng.randint(-6, 6)))
-    script = ["on mobs > 0", "  defend()", "end", "on food < 14", "  eat()", "end"] + clear_job(a, b)
+    roof = [b[0], b[1] + (2 if p["sand_above"] else 0), b[2]]
+    script = ["on mobs > 0", "  defend()", "end", "on food < 14", "  eat()", "end"] + clear_job(a, roof)
     return dict(setup=setup, script=script, checks=[ALIVE, check_air(a, b, wet_ok=wet)], est=est, max_deaths=0)
 
 
@@ -901,6 +952,11 @@ ORE_DROP = {"coal_ore": "coal", "iron_ore": "raw_iron", "diamond_ore": "diamond"
 def mine_ores(p, rng):
     a, b = [O[0] + 3, Y, O[2] - 7], [O[0] + 16, Y + 4, O[2] + 6]
     setup = base_setup() + tools("diamond") + fill(*a, *b, "stone")
+    # Drops can bounce off an edge. A five-block fall is unsafe and the
+    # selection grants no excavation outside the ore body. Leave stairs
+    # down the north side, away from the mandatory western access pillar.
+    for step in range(1, b[1] - Y + 1):
+        setup += fill(a[0], Y, a[2] - step, b[0], b[1] - step, a[2] - step, "stone")
     spots = set()
     while len(spots) < p["ores"]:
         y = b[1] if p["exposed"] else rng.randint(a[1], b[1] - 1)
@@ -908,7 +964,33 @@ def mine_ores(p, rng):
     for x, y, z in sorted(spots):
         setup.append("setblock %d %d %d %s" % (x, y, z, p["kind"]))
     # disable() keeps the pickup helper from acting by itself, so the script picks the drops up
-    script = ["mine(\"%s\")" % p["kind"], "pickup()"]
+    # The ore face is five blocks high. Use an explicit access column and a selective grant.
+    setup += give("dirt", 5)
+    script = climb_column(a[0] - 1, O[2], b[1] + 1)
+    if not p["exposed"]:
+        # A selective ore grant cannot remove overburden. Explicitly mine
+        # only the stone in narrow stepped approaches to each buried vein.
+        access = {}
+        for x, y, z in sorted(spots):
+            depth = b[1] - y
+            def ramp_cost(direction):
+                dx, dz = direction
+                # Another vein in the staircase blocks the only route back
+                # out before the separate ore grant takes effect.
+                return sum(1 for step in range(1, depth + 1)
+                           for sx, sy, sz in spots
+                           if (sx, sz) == (x + dx * step, z + dz * step) and sy >= y + step)
+            dx, dz = min((delta for delta in ((1, 0), (-1, 0), (0, 1), (0, -1))
+                          if a[0] <= x + delta[0] * depth <= b[0] and a[2] <= z + delta[1] * depth <= b[2]),
+                         key=ramp_cost)
+            for step in range(b[1] - y + 1):
+                key = (x + dx * step, z + dz * step)
+                access[key] = min(access.get(key, b[1]), y + max(1, step))
+        for i, ((x, z), bottom) in enumerate(sorted(access.items())):
+            script.append("%s(%s, %s)" % ("add_box" if i else "select",
+                                          P((x, bottom, z)), P((x, b[1], z))))
+        script.append('mine("stone")')
+    script += [selection(a, b), "mine(\"%s\")" % p["kind"], "pickup()"]
     checks = [ALIVE, {"type": "blocks", "from": a, "to": b, "not": [p["kind"]], "label": "every ore mined"},
               {"type": "item_count", "item": ORE_DROP[p["kind"]], "min": p["ores"], "label": "drops picked up"}]
     return dict(setup=setup, script=script, checks=checks, est=40 + 15 * p["ores"])
@@ -1038,6 +1120,30 @@ def generate(total, smoke=False, only=None):
     return cases
 
 
+def randomized_cases(fixed, run_seed):
+    """Cover every family first, then sample in proportion to fixed coverage."""
+    rng = random.Random(run_seed)
+    names = [c["family"] for c in fixed]
+    schedule = sorted(set(names))
+    count = round(len(fixed) / 10)
+    if count < len(schedule):
+        raise ValueError("10% sample too small for all families")
+    schedule.extend(rng.choices(names, k=count - len(schedule)))
+    seen = {c["id"] for c in fixed}
+    for name in schedule:
+        family = FAMILIES[name]
+        for _ in range(500):
+            params = {k: rng.choice(v) for k, v in family["params"].items()}
+            case = make_case(family, params, rng.getrandbits(63))
+            if case and case["id"] not in seen:
+                seen.add(case["id"])
+                case["random_batch"] = str(run_seed)
+                yield case
+                break
+        else:
+            raise RuntimeError("Could not sample " + name)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--total", type=int, default=2500)
@@ -1045,12 +1151,18 @@ def main():
     ap.add_argument("--only", help="only families whose name contains this")
     ap.add_argument("--out", default=os.path.join(REPO, "tmp", "suite", "cases"))
     ap.add_argument("--list", action="store_true")
+    ap.add_argument("--validation", action="store_true", help="add 10 percent fresh cases")
+    ap.add_argument("--batch-seed", type=int, help="replay a validation sample")
     a = ap.parse_args()
     if a.list:
         for f in FAMILIES.values():
             print("%-16s %-12s %s" % (f["name"], f["area"], ", ".join("%s=%s" % kv for kv in f["params"].items())))
         return
     cases = generate(a.total, a.smoke, a.only)
+    if a.validation or a.batch_seed is not None:
+        seed = a.batch_seed if a.batch_seed is not None else random.SystemRandom().getrandbits(63)
+        print("Validation batch seed", seed)
+        cases.extend(list(randomized_cases(cases, seed)))
     os.makedirs(a.out, exist_ok=True)
     for old in os.listdir(a.out):
         if old.endswith(".json"):

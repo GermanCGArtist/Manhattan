@@ -38,6 +38,8 @@ final class TunnelPlan {
         /** Walk-through and dry (air, grass, a torch ...). */
         boolean open(int x, int y, int z);
         boolean fluid(int x, int y, int z);
+        /** Tree leaves: a canopy over the area, not a roof that makes it a tunnel. */
+        default boolean canopy(int x, int y, int z) { return false; }
     }
 
     /** A place to stand and the slice it digs (it digs that slice and the next); tall: the top rows from a pillar. */
@@ -96,7 +98,7 @@ final class TunnelPlan {
         int covered = 0;
         lastRoof = null;
         for (int[] c : t.cols.values()) {
-            if (w.open(c[0], c[3] + 1, c[1])) continue;
+            if (w.open(c[0], c[3] + 1, c[1]) || w.canopy(c[0], c[3] + 1, c[1])) continue;
             covered++;
             if (lastRoof == null) lastRoof = new int[]{c[0], c[3] + 1, c[1]};
         }

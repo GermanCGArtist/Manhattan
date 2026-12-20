@@ -284,10 +284,22 @@ public final class BodyController {
      * @return {@code true} if destroy packets were sent this tick
      */
     public boolean breakBlockTick(Minecraft mc, BlockPos pos) {
+        return breakBlockTick(mc, pos, false);
+    }
+
+    /**
+     * As {@link #breakBlockTick(Minecraft, BlockPos)}; {@code travelGranted} is for Midtown travel, whose engine write
+     * gate has already admitted {@code pos} (inside the area the active job granted, see MidtownEngine#setWriteArea):
+     * travel runs outside any job's WorkBoundary step, so that check would refuse every travel break. Protected
+     * blocks and blocks another bot stands on are still refused.
+     */
+    public boolean breakBlockTick(Minecraft mc, BlockPos pos, boolean travelGranted) {
         if (mc == null || mc.player == null || mc.gameMode == null || pos == null) {
             return false;
         }
-        if (!dev.manhattan.WorkBoundary.permits(pos,dev.manhattan.jobs.Work.Action.BREAK) || dev.midtown.plan.PeerTraffic.protectsBreakHere(mc, pos)) {
+        boolean permitted = travelGranted ? !dev.buildtools.Api.protectedAt(pos)
+                : dev.manhattan.WorkBoundary.permits(pos,dev.manhattan.jobs.Work.Action.BREAK);
+        if (!permitted || dev.midtown.plan.PeerTraffic.protectsBreakHere(mc, pos)) {
             stopBreaking(mc); // another bot stands on it (or in it): wait until it has moved on
             return false;
         }

@@ -103,6 +103,12 @@ public interface PathEngine {
     default void setNoPlaceArea(String name, List<Area> boxes) {}
 
     /**
+     * Grants navigation writes (breaking with allowBreak, placing with allowPlace) inside {@code boxes} under
+     * {@code name}; null or empty withdraws the grant. Without any grant navigation never breaks or places.
+     */
+    default void setWriteArea(String name, List<Area> boxes) {}
+
+    /**
      * Boxes nothing should be placed into when there is another way: a path is first planned without placing in
      * them, and only when none reaches the goal is it planned again without them. Null or empty removes them.
      * Used for areas the bot has cleared, so a later trip walks out by their stair instead of pillaring up

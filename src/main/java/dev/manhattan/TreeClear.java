@@ -491,6 +491,36 @@ final class TreeClear {
         return true;
     }
 
+    // A movement goal cannot create its own support. On a retry, build only
+    // inside the cleared trunk, leaving the last log within mining reach.
+    private static void climbTrunk(Interp in, int line, Level level, Tree tree, List<int[]> clipped) {
+        BlockPos base = tree.seed;
+        int lowest = Integer.MAX_VALUE, highest = Integer.MIN_VALUE;
+        for (BlockPos log : tree.blocks) {
+            if (log.getX() != base.getX() || log.getZ() != base.getZ()) return;
+            lowest = Math.min(lowest, log.getY());
+            highest = Math.max(highest, log.getY());
+        }
+        while (base.getY() < lowest && dev.buildtools.Api.isScaffold(level, base)) base = base.above();
+        BlockPos foot = base;
+        // Leave headroom for the last jump and account for the highest log
+        // before descending again. Reuse earlier scaffold instead of abandoning it.
+        int height = Math.min(lowest - 3, highest - 5) - foot.getY();
+        if (height < 0 || height > scaffoldCount(player(line)) || !dev.buildtools.Api.solid(level, foot.below())) return;
+        for (int i = 0; i < lowest - foot.getY(); i++) {
+            BlockPos pos = foot.above(i);
+            if (!inside(clipped, pos.getX(), pos.getY(), pos.getZ()) || !ScaffoldZones.inAny(pos)
+                    || !level.getBlockState(pos).isAir()) return;
+        }
+        String go = "goto " + foot.getX() + " " + foot.getY() + " " + foot.getZ();
+        try {
+            in.await(() -> new Actions.MidtownCommand(go), go, line);
+            in.await(() -> new Actions.Pillar(foot.above(height)), "climb cleared trunk", line);
+        } catch (Values.ScriptError e) {
+            Util.msg("clear_trees: could not climb the trunk: " + e.getMessage());
+        }
+    }
+
     static Object run(Interp in, int line, BlockPos chest, String chestText) {
         return run(in, line, chest, chestText, null, null, true, null, 0);
     }
@@ -644,7 +674,7 @@ final class TreeClear {
                 // cannot hold chunks that were not loaded then (a forest far from the base), so this chunk is added now
                 ground.addAll(throwaway(in, level, clipped, null));
                 long sc0 = System.nanoTime();
-                List<Tree> found = scan(in, level, clipped, boxes, seen);
+                List<Tree> found = scan(in, level, clipped, clipped, seen);
                 r.lap("scan", sc0);
                 trees.addAll(found);
                 total += found.size();
@@ -732,20 +762,49 @@ final class TreeClear {
                     long tryStart = System.nanoTime();
                     Util.msg("Tree " + (cleared + gaveUp + 1) + "/" + total + (t.tries > 1 ? " (second try)" : "") + ": " + n + " blocks ("
                             + String.join(", ", kinds) + ") at " + t.seed.getX() + " " + t.seed.getY() + " " + t.seed.getZ());
-                    List<int[]> box = List.of(new int[]{x0, y0 - 2, z0, x1, y1, z1});
+                    List<int[]> box = List.of(new int[]{x0, Math.min(t.seed.getY(), y0 - 2), z0, x1, y1, z1});
                     ScaffoldZones.Zone zone = ScaffoldZones.add(x0, y0, z0, x1, y1, z1);   // scaffolding comes down only in here
                     zone.current = true;
                     zone.pending = true;
                     Set<BlockPos> before = throwaway(in, level, box, null);
-                    dev.midtown.api.BlockFilter filter = dev.midtown.api.BlockFilter.ofNames(kinds.toArray(String[]::new));
-                    dev.midtown.api.Area treeArea = dev.midtown.api.Area.of(x0, y0, z0, x1, y1, z1);
+                    var trunks = dev.midtown.api.BlockFilter.ofNames(kinds);
+                    // Low oak canopies reach two cells sideways. On retry include
+                    // that outer ring and the leaves below any remaining high log.
+                    int radius = 3;
+                    int base = Math.min(t.seed.getY(), y0);
+                    // Cut wood first. Decaying leaves need no path of their own.
+                    // Only clear nearby natural leaves when access is blocked.
+                    var filter = t.tries == 1 || y0 > t.seed.getY() + 2 ? trunks : dev.midtown.api.BlockFilter.matching(s -> trunks.matches(s)
+                            || (s.getBlock() instanceof LeavesBlock && !s.getValue(LeavesBlock.PERSISTENT)));
+                    List<int[]> targets = new ArrayList<>();
+                    for (int[] b : clipped) {
+                        int[] part = {Math.max(x0, b[0]), Math.max(base, b[1]), Math.max(z0, b[2]),
+                                      Math.min(x1, b[3]), Math.min(y1, b[4]), Math.min(z1, b[5])};
+                        if (part[0] <= part[3] && part[1] <= part[4] && part[2] <= part[5]) targets.add(part);
+                        if (filter != trunks) {
+                            // Open the approach at walking height. Chasing every
+                            // leaf at canopy height leaves the trunk out of reach.
+                            BlockPos approach = player(line).blockPosition();
+                            int ax = Math.max(x0 - radius, Math.min(x1 + radius, approach.getX()));
+                            int az = Math.max(z0 - radius, Math.min(z1 + radius, approach.getZ()));
+                            int[] low = {Math.max(Math.min(x0 - 1, ax), b[0]), Math.max(base, b[1]), Math.max(Math.min(z0 - 1, az), b[2]),
+                                    Math.min(Math.max(x1 + 1, ax), b[3]), Math.min(base + 3, b[4]), Math.min(Math.max(z1 + 1, az), b[5])};
+                            if (low[0] <= low[3] && low[1] <= low[4] && low[2] <= low[5]) targets.add(low);
+                        }
+                    }
                     long m0 = System.nanoTime();
-                    in.await(() -> new Actions.MineArea(filter, treeArea, "mine tree"), "mine tree", line);
+                    if (t.tries > 1 && !fleetMode) climbTrunk(in, line, level, t, clipped);
+                    in.await(() -> GameBuiltins.clearFeature(3, targets, filter), "mine tree", line);
                     r.lap("mining + pillars", m0);
                     BlockPos mid = new BlockPos((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
                     r.collect(level, mid);   // the drops that are close; the others are not worth a walk
                     // every scaffolding block that is new around the tree, also those BuildTools' recorder did not see
                     markNew(in, level, box, before);
+                    // A tall pillar inside dense foliage can have no safe
+                    // walking exit. Descend it before routing to another tree.
+                    BlockPos footing = player(line).blockPosition().below();
+                    if (dev.buildtools.Api.isScaffold(level, footing) && ScaffoldZones.inAny(footing))
+                        r.scaffold(footing);
                     t.blocks.removeIf(b -> level.hasChunkAt(b) && !tree(level, b));
                     zone.current = false;
                     // pillars stay up for the next tree; only taken down when blocks run low or too many stand
@@ -769,6 +828,10 @@ final class TreeClear {
                         cleared++;
                         spots.add(t.seed);
                         spotTimes.put(t.seed, System.currentTimeMillis());
+                    } else if (t.tries >= TRIES && t.blocks.size() < n) {
+                        // A prior quick miss must not consume the climb after
+                        // a productive cut. The remaining set strictly shrank.
+                        t.tries = TRIES - 1;
                     } else if (t.tries >= TRIES) {
                         Util.msg("clear_trees: " + t.blocks.size() + " blocks of the tree at " + t.seed.getX() + " " + t.seed.getY() + " "
                                 + t.seed.getZ() + " are out of reach; leaving them.");

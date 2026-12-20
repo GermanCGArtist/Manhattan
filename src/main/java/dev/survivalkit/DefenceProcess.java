@@ -459,6 +459,10 @@ final class DefenceProcess extends Feature {
         int base;
         if (id.endsWith("_sword")) base = 10;
         else if (id.endsWith("_axe") && !id.endsWith("pickaxe")) base = 6;
+        // No sword or axe (supply chest empty, trench run 2026-12-16: 169 bare-handed fights, most deaths):
+        // a diamond pickaxe still hits for 5 where a fist hits for 1.
+        else if (id.endsWith("_pickaxe")) base = 3;
+        else if (id.endsWith("_shovel")) base = 2;
         else return 0;
         int material;
         if (id.startsWith("netherite")) material = 7;
@@ -497,6 +501,8 @@ final class DefenceProcess extends Feature {
             Util.warn("noweapon", "Fighting " + target.getName().getString() + " bare-handed: no usable sword or axe in the inventory.");
             return;
         }
+        if (bestScore < 60) Util.warn("noweapon", "Fighting " + target.getName().getString() + " with a "
+                + Util.pathOf(inv.getItem(best)).replace('_', ' ') + ": no usable sword or axe in the inventory.");
         if (best < 9) {
             inv.setSelectedSlot(best);
             return;

@@ -21,7 +21,13 @@ python tests/suite/merge.py --cases tmp/suite/cases tmp/suite/runs/<out> <run> <
 python tests/suite/generate.py --list                   # families and parameters
 ```
 
-Build first (`build.bat`). A run folder `tmp/suite/runs/<time>/` holds `report.md`, `summary.json`,
+Build both jars first with `build.bat testBridgeJar`. Regenerate cases after changing the generator. Archived cases retain the exact scripts from their run. A matching case ID identifies the family, parameters and seed. Compare the saved scripts and setup when comparing runs across generator changes.
+
+Travel by itself cannot change blocks. Generated cases grant specific work where needed. Climbing and tall clears use an explicit pillar, high descents clear a column, and the submerged player opens the lid before waiting for the escape helper. Exposed ore work has five dirt blocks for access and a bounded mining selection. Gravity loads are part of the dig selection. Sealing explicitly permits plugs beside the selection.
+
+The runner stages local jars with per-case names and uses the Gradle cache for the configured Fabric API when available. The bridge saves `suite-result.txt` before printing its result so an immediate exit cannot lose the server checks.
+
+A run folder `tmp/suite/runs/<time>/` holds `report.md`, `summary.json`,
 `results.jsonl`, the cases it used, the logs of passing games and the whole game folder (world, log, telemetry) of
 every failing one. Copy a run's `summary.json` to `tests/suite/baseline/` to make it the baseline.
 

@@ -305,9 +305,19 @@ final class GameBuiltins {
             String cmd = "goto " + p;
             return in.await(() -> new Actions.MidtownCommand(cmd), cmd, l);
         });
+        def(g, "pillar_to", 1, 1, "pillar_to(pos)", "jump and place spare blocks directly below until standing at pos", (in,a,l) -> {
+            BlockPos top = toPos(a, 0, "pillar_to()", l).block();
+            return in.await(() -> new Actions.Pillar(top), "pillar_to", l);
+        });
         def(g, "mine", 1, -1, "mine(\"block\", ...)", "mine matching blocks with Midtown", (in, a, l) -> {
             List<String> targets = new ArrayList<>();
             for (Object o : a) targets.add(str(o));
+            List<int[]> selected = Areas.read();
+            if (!selected.isEmpty()) {
+                var filter = dev.midtown.api.BlockFilter.ofNames(targets);
+                if (filter.isEmpty()) throw error("No valid mining targets.", l);
+                return in.await(() -> clearFeature(3, selected, filter), "mine", l);
+            }
             String cmd = "mine " + String.join(" ", targets);
             return in.await(() -> new Actions.MidtownCommand(cmd), cmd, l);
         });
@@ -425,8 +435,10 @@ final class GameBuiltins {
                 Util.msg("Another round: " + Values.num(left) + " water left.");
             }
         });
-        def(g, "schem_build", 0, 3, "schem_build([n | \"name\" | \"all\"] [, \"add\" | \"fix\" | \"exact\"] [, \"skip\" | \"strict\"])", "build the Litematica placement n (or all enabled ones) with Midtown's builder, phase by phase (clear, full blocks, shaped, attached, redstone, power); add = only fill empty spots, fix = also replace wrong blocks, exact = also dig out schematic air; skip (default) = blocks you have no item for are left out and the rest is built, strict = stop when an item is missing; waits; returns the blocks still wrong (0 = done)", (in, a, l) -> {
-            String[] sm = schemArgs(a, "schem_build()", l, "add");
+        def(g, "schem_build", 0, 4, "schem_build([n | \"name\" | \"all\"] [, \"add\" | \"fix\" | \"exact\"] [, \"skip\" | \"strict\"] [, \"scaffold\"])", "build the Litematica placement n (or all enabled ones) with Midtown's builder, phase by phase (clear, full blocks, shaped, attached, redstone, power); add = only fill empty spots, fix = also replace wrong blocks, exact = also dig out schematic air; skip (default) = blocks you have no item for are left out and the rest is built, strict = stop when an item is missing; scaffold permits local access pillars with spare blocks; waits; returns the blocks still wrong (0 = done)", (in, a, l) -> {
+            boolean scaffold = a.size() == 4;
+            if (scaffold && !"scaffold".equals(str(a.get(3)))) throw error("Expected scaffold as the fourth argument.", l);
+            String[] sm = schemArgs(scaffold ? a.subList(0, 3) : a, "schem_build()", l, "add");
             QueueMod.schem.skipMissing(!"strict".equals(sm[2]));
             Schem.Mode mode = Schem.Mode.of(sm[1]);
             Object r = in.await(() -> {
@@ -444,7 +456,7 @@ final class GameBuiltins {
                 List<int[]> bounds = SchemProcess.placementBounds(pls);
                 if (!ChunkGrid.shouldChunk(bounds, cfg.chunkSize, cfg.chunkEnabled)) {
                     QueueMod.schem.setChunkBounds(null);
-                    return schemFeature(pls, mode, null);
+                    return schemFeature(pls, mode, null, scaffold);
                 }
                 return new ChunkRunner(new ChunkRunner.ChunkWorkload() {
                     @Override public String actionKind() { return "schem_build"; }
@@ -457,7 +469,7 @@ final class GameBuiltins {
                         QueueMod.schem.setChunkBounds(null);
                     }
                     @Override public Actions.Action createChunkAction(ChunkGrid.ColumnBox chunk, List<int[]> clippedBoxes) {
-                        return schemFeature(pls, mode, chunk);
+                        return schemFeature(pls, mode, chunk, scaffold);
                     }
                     @Override public int countRemaining(ChunkGrid.ColumnBox chunk, List<int[]> clippedBoxes) {
                         Minecraft mc = Minecraft.getInstance();
@@ -471,8 +483,16 @@ final class GameBuiltins {
             }, "schem_build", l);
             return r instanceof Double d ? d : 0.0;
         });
-        def(g, "clear_area", 0, 1, "clear_area([layers])", "mine out the selection from the top, 3 layers per pass (or 2: clear_area(2)), everything in reach at each stop, picking up drops on the way; returns the blocks left (finish those with #sel ca)", (in, a, l) -> {
+        def(g, "clear_area", 0, 2, "clear_area([layers [, \"seal\"]])", "mine out the selection from the top, 3 layers per pass (or 2: clear_area(2)), everything in reach at each stop, picking up drops on the way; returns the blocks left (finish those with #sel ca)", (in, a, l) -> {
             int layers = a.isEmpty() ? 3 : toInt(a.get(0), "The layers of clear_area()", l);
+            if (a.size() == 2) {
+                if (!"seal".equals(str(a.get(1)))) throw error("Expected 'seal'.", l);
+                return in.await(() -> {
+                    List<int[]> boxes = Areas.read();
+                    Shaft.current = Shaft.find(boxes);
+                    return clearFeature(layers, boxes, null, true);
+                }, "clear_area", l);
+            }
             return in.await(() -> {
                 List<int[]> boxes = Areas.read();
                 Shaft.current = Shaft.find(boxes);   // the stair shaft of this dig, if a "stairs" area lies in it
@@ -554,8 +574,13 @@ final class GameBuiltins {
     }
 
     static Actions.Action clearFeature(int layers, List<int[]> explicitBoxes,dev.midtown.api.BlockFilter filter) {
+        return clearFeature(layers, explicitBoxes, filter, false);
+    }
+
+    private static Actions.Action clearFeature(int layers, List<int[]> explicitBoxes,
+                                               dev.midtown.api.BlockFilter filter, boolean seal) {
         return new Actions.Feature(
-                () -> QueueMod.clear.begin(layers, explicitBoxes,filter),
+                () -> QueueMod.clear.begin(layers, explicitBoxes, filter, seal),
                 QueueMod.clear::working,
                 QueueMod.clear::cancel,
                 () -> QueueMod.clear.failure() != null ? new Modules.Failure(QueueMod.clear.failure()) : (Object) QueueMod.clear.result())
@@ -587,10 +612,14 @@ final class GameBuiltins {
     }
 
     static Actions.Action schemFeature(List<SchemSource.Placement> pls, Schem.Mode mode, ChunkGrid.ColumnBox bounds) {
+        return schemFeature(pls, mode, bounds, false);
+    }
+
+    private static Actions.Action schemFeature(List<SchemSource.Placement> pls, Schem.Mode mode, ChunkGrid.ColumnBox bounds, boolean scaffold) {
         return new Actions.Feature(
                 () -> {
                     QueueMod.schem.setChunkBounds(bounds);
-                    return QueueMod.schem.begin(pls, mode);
+                    return QueueMod.schem.begin(pls, mode, scaffold);
                 },
                 QueueMod.schem::working,
                 QueueMod.schem::cancel,

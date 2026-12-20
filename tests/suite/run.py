@@ -44,6 +44,19 @@ def prepare_game(case, case_path, gd):
             f.write(litematic.placements_json(items))
 
 
+def cached_fabric_api():
+    # Use the same version as the build when available. Parallel Modrinth
+    # downloads otherwise race on a single shared partial file in Deming.
+    with open(os.path.join(REPO, "gradle.properties"), encoding="utf-8") as f:
+        version = next((line.partition("=")[2].strip() for line in f if line.startswith("fabric_api_version=")), None)
+    if not version:
+        return None
+    gradle = os.environ.get("GRADLE_USER_HOME") or os.path.expanduser("~/.gradle")
+    jars = glob.glob(os.path.join(gradle, "caches", "modules-2", "files-2.1",
+                                  "net.fabricmc.fabric-api", "fabric-api", version, "*", "fabric-api-" + version + ".jar"))
+    return jars[0] if len(jars) == 1 else None
+
+
 def instance(case, case_path, gd, k, base, ver, ram):
     i = json.loads(json.dumps(base))
     i["id"] = os.path.basename(case_path)[:-5]
@@ -54,6 +67,25 @@ def instance(case, case_path, gd, k, base, ver, ram):
         {"local_path": os.path.join(REPO, "build", "libs", "manhattan-%s.jar" % ver)},
         {"local_path": os.path.join(REPO, "build", "libs", "manhattan-testbridge-%s.jar" % ver)}]
     waves.add_liskov(i["mods"])
+    # Deming stages local jars at a shared local-{sha256}-{filename} path.
+    # Give concurrent copies distinct basenames even when the bytes are identical.
+    staging = os.path.join(gd, "suite-input")
+    os.makedirs(staging, exist_ok=True)
+    fabric = cached_fabric_api()
+    for mod in i["mods"]:
+        remote = mod.get("modrinth", {})
+        if fabric and remote.get("project_id_or_slug") == "fabric-api" and not remote.get("version_id"):
+            mod.clear()
+            mod["local_path"] = fabric
+        source = mod.get("local_path")
+        if not source:
+            continue
+        dest = os.path.join(staging, "%s-%s" % (i["id"], os.path.basename(source)))
+        try:
+            os.link(source, dest)
+        except OSError:
+            shutil.copyfile(source, dest)
+        mod["local_path"] = dest
     i["jvm_args"] = ["-Dmanhattan.tests=true", "-Dmanhattan.engine=midtown", "-Dmanhattan.benchmark=suite",
                      "-Dmanhattan.suite.case=%s" % case_path, "-Dmanhattan.testbridge.port=%d" % (26000 + k % 2000)]
     if case.get("world_seed") is not None:
@@ -67,9 +99,14 @@ def instance(case, case_path, gd, k, base, ver, ram):
 
 def parse_log(gd):
     log = os.path.join(gd, "logs", "latest.log")
-    if not os.path.isfile(log):
+    saved = os.path.join(gd, "suite-result.txt")
+    text = ""
+    for path in (log, saved):
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8", errors="replace") as f:
+                text += f.read() + "\n"
+    if not text:
         return None, "no game log (the game never started?)"
-    text = open(log, encoding="utf-8", errors="replace").read()
     m = None
     for m in RESULT_RX.finditer(text):
         pass
@@ -108,7 +145,7 @@ def run_chunk(cases, run_dir, attempt, a, base, ver, cfg, tag):
     env.setdefault("SDL_WINDOW_ACTIVATE_WHEN_SHOWN", "0")
     env.setdefault("SDL_WINDOW_ACTIVATE_WHEN_RAISED", "0")
     with open(os.path.join(run_dir, "jobs", "%s.result.json" % tag), "w") as out:
-        subprocess.call([waves.DEMING_DEFAULT, "--json", "--config", cfg, "run", "submit", spec_path],
+        code = subprocess.call([waves.DEMING_DEFAULT, "--json", "--config", cfg, "run", "submit", spec_path],
                         stdout=out, cwd=REPO, env=env)
     status = {}
     try:
@@ -116,10 +153,21 @@ def run_chunk(cases, run_dir, attempt, a, base, ver, cfg, tag):
         status = {i["instance_id"]: i for i in res.get("instances", [])}
     except (OSError, ValueError):
         pass
+    job_error = None
+    if a.no_retry:
+        if set(status) != {i["id"] for i in inst} or len(res["instances"]) != len(inst):
+            job_error = "missing or duplicated Deming results"
+        elif all(i.get("passed") for i in status.values()) and (code or res.get("status") != "passed"):
+            job_error = "Deming job failed despite passing instances (exit %d)" % code
     results = []
     for (case, path), gd in zip(cases, games):
         r, err = parse_log(gd)
         st = status.get(os.path.basename(path)[:-5], {})
+        if r and r["id"] != case["id"]:
+            r, err = None, "wrong case result " + r["id"]
+        if a.no_retry and r and r["pass"] and (job_error or not st.get("passed") or st.get("state") != "passed"):
+            r["pass"] = False
+            r["reason"] = job_error or "Deming failure: %s" % st.get("reason", "missing status")
         if r is None:
             r = {"id": case["id"], "pass": False, "script_pass": False, "checks": "none", "elapsed_ms": -1,
                  "blocks_moved": -1, "stuck_count": -1, "interrupts_handled": -1, "deaths": -1,
@@ -137,6 +185,7 @@ def run_chunk(cases, run_dir, attempt, a, base, ver, cfg, tag):
             shutil.rmtree(gd, ignore_errors=True)
         else:
             shutil.rmtree(os.path.join(gd, "mods"), ignore_errors=True)
+            shutil.rmtree(os.path.join(gd, "suite-input"), ignore_errors=True)
     return results
 
 
@@ -156,10 +205,14 @@ def main():
         return
 
     run_dir = os.path.join(REPO, "tmp", "suite", "runs", a.run or time.strftime("%Y%m%d-%H%M%S"))
-    os.makedirs(run_dir, exist_ok=True)
+    if not 1 <= a.j <= 64 or a.chunk < 1:
+        ap.error("expected 1 to 64 instances and a positive chunk size")
+    os.makedirs(run_dir, exist_ok=False)
     paths = sorted(glob.glob(os.path.join(a.cases, "*.json")))
     cases = [(json.load(open(p, encoding="utf-8")), p) for p in paths]
     cases = [(c, p) for c, p in cases if not a.only or a.only in c["id"]]
+    if not cases or len({c["id"] for c, _ in cases}) != len(cases):
+        ap.error("empty suite or duplicate case IDs")
     # snapshot of the cases this run used
     shutil.copytree(a.cases, os.path.join(run_dir, "cases"), dirs_exist_ok=True)
     cases = [(c, os.path.join(run_dir, "cases", os.path.basename(p))) for c, p in cases]
@@ -225,6 +278,8 @@ def main():
     json.dump(meta, open(os.path.join(run_dir, "meta.json"), "w"), indent=1)
     path = report.write(run_dir)
     print("report: %s" % path, flush=True)
+    if a.no_retry and (failed or len(by_id) != len(cases)):
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

@@ -26,7 +26,7 @@ at once.
 ## Fleet scenarios (a dedicated server and several bots)
 
 `bench-fleet-*.json` start a dedicated Fabric server with manhattan-fleet-server and its test-only bench bridge
-(`manhattan-fleet-benchbridge-<version>.jar`, built next to the server jar in `../manhattan-fleet-server`) and 4 or 8
+(`manhattan-fleet-benchbridge-<version>.jar`, built next to the server jar in `fleet-server/build/libs`) and 4 or 8
 clients that Deming connects to it. `server.properties` names the scenario (`manhattan-fleet-bench=<scenario>`).
 
 1. The server bridge builds the terrain (a dirt box, for `fleet_doorway_4` also a bedrock pen with one 1-wide door),
@@ -39,6 +39,18 @@ clients that Deming connects to it. `server.properties` names the scenario (`man
 4. When the job is done the server checks the box block by block, that every chunk is DONE exactly once and none
    FAILED, and says `[FleetBench] RESULT scenario=... pass=...`; each client logs its `BENCHMARK_RESULT` from that.
    The server log also gets a `FLEET_BENCH_RESULT` line and a progress line every 30 s.
+
+### A real job on a copy of a real world (`fleet_real`)
+
+`manhattan-fleet-bench=fleet_real` leaves the world as it is: no terrain, no game rules, no items. The bridge reads
+the project file named by `manhattan-fleet-real-project`, moves every bot to `manhattan-fleet-real-start` and waits
+for `manhattan-fleet-real-bots` workers. The editor client (`-Dmanhattan.realjob.project=<same file>`) submits that
+project unchanged. When the job ends the server checks every box of the enabled CLEAR_AREA tasks block by block.
+Point `level-name` at a copy of the world (an absolute path works) and delete `data/manhattan-fleet*.json` and
+`data/manhattan-roads.json*` from the copy first, or the server picks up the real server's old jobs.
+`-Dmanhattan.fleetBench.timeoutMin` and `manhattan-fleet-real-timeout` (seconds) raise the time limits for long jobs.
+Start Deming with a short `TMP` and `JAVA_TOOL_OPTIONS=-Djdk.net.unixdomain.tmpdir=<short dir>`, or the server fails
+with "Unable to establish loopback connection".
 
 `waves.py` runs a spec that has a `server` alone in its wave, with its own accounts (the server knows the bots by
 name). `--only fleet` runs just these. Restarting the fleet server in the middle of a job is not covered here

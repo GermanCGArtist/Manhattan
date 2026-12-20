@@ -284,8 +284,13 @@ final class EscapeProcess extends Feature {
             Util.warn("noair", "Could not get up to the air. Help needed!");
             return;
         }
-        if (mc.gameMode != null && mc.gameMode.isDestroying() && breakingUp == null) mc.gameMode.stopDestroyBlock();
         BlockPos feet = p.blockPosition();
+        // A running dig may already be opening the selected ceiling. Do not
+        // reset its progress each tick while swimming up beneath that block.
+        BlockPos dig = dev.midtown.body.BodyController.INSTANCE.breakingPos();
+        boolean overhead = dig != null && dig.getX() == feet.getX() && dig.getZ() == feet.getZ()
+                && dig.getY() > feet.getY();
+        if (mc.gameMode != null && mc.gameMode.isDestroying() && !overhead) mc.gameMode.stopDestroyBlock();
         BlockPos column = TerminatorProcess.surfaceAbove(level, feet.above()) != null || TerminatorProcess.surfaceAbove(level, feet) != null ? feet : null;
         if (column == null) {   // something over the head: the nearest column next to us that is open to the surface
             double best = Double.MAX_VALUE;
@@ -302,6 +307,12 @@ final class EscapeProcess extends Feature {
                 }
             }
         }
+        if (column == null) {
+            // Flooded cave under a dig (trench run, 2026-12-16: 19 drownings at one spot): the way up is the hole the
+            // bot fell through, round a corner and out of a straight line. Follow the connected water to it.
+            BlockPos step = firstStepToSurface(level, feet);
+            if (step != null) column = step;
+        }
         if (column != null && !column.equals(feet)) {
             breakingUp = null;
             Util.aimAt(p, new Vec3(column.getX() + 0.5, p.getEyeY(), column.getZ() + 0.5));
@@ -316,6 +327,36 @@ final class EscapeProcess extends Feature {
     }
 
     private BlockPos breakingUp;
+
+    private static final int CAVE_SEARCH = 10;
+
+    /**
+     * Breadth-first through cells with no collision (the player is 2 high, so the cell above must be free too)
+     * to the nearest one open to the surface; returns the first cell of that route, or null if none is in reach.
+     */
+    private static BlockPos firstStepToSurface(Level level, BlockPos feet) {
+        java.util.Map<BlockPos, BlockPos> parent = new java.util.HashMap<>();
+        java.util.ArrayDeque<BlockPos> todo = new java.util.ArrayDeque<>();
+        parent.put(feet, feet);
+        todo.add(feet);
+        BlockPos goal = null;
+        while (!todo.isEmpty() && parent.size() < 6000) {
+            BlockPos c = todo.poll();
+            if (!c.equals(feet) && TerminatorProcess.surfaceAbove(level, c) != null) { goal = c; break; }
+            for (var d : net.minecraft.core.Direction.values()) {
+                BlockPos n = c.relative(d);
+                if (Math.abs(n.getX() - feet.getX()) > CAVE_SEARCH || Math.abs(n.getZ() - feet.getZ()) > CAVE_SEARCH
+                        || n.getY() - feet.getY() < -3 || n.getY() - feet.getY() > CAVE_SEARCH) continue;
+                if (parent.containsKey(n) || !passable(level, n) || !passable(level, n.above())) continue;
+                parent.put(n, c);
+                todo.add(n);
+            }
+        }
+        if (goal == null) return null;
+        BlockPos c = goal;
+        while (!parent.get(c).equals(feet)) c = parent.get(c);
+        return c;
+    }
 
     /** A straight swim at head height from a to b with nothing solid in between. */
     private static boolean swimmable(Level level, BlockPos a, BlockPos b) {

@@ -1076,11 +1076,12 @@ public final class JobStudioWindow implements UiLayer {
         drawBool("Item saver (keep tools alive)", sp.itemSaver, v -> { sp.itemSaver = v; markDirty(); });
         drawBool("Respawn & resume after death", sp.resumeAfterDeath, v -> { sp.resumeAfterDeath = v; markDirty(); });
         ImGui.setNextItemWidth(120f * s);
-        if (ImGui.inputInt("Max deaths##sp_deaths", maxDeathsInt)) {
-            sp.maxDeaths = Math.max(1, maxDeathsInt.get());
+        if (ImGui.inputInt("Max deaths in 10 min##sp_deaths", maxDeathsInt)) {
+            sp.maxDeaths = Math.max(0, maxDeathsInt.get());   // 0: never stop (fine with keepInventory)
             maxDeathsInt.set(sp.maxDeaths);
             markDirty();
         }
+        if (ImGui.isItemHovered()) ImGui.setTooltip("More deaths than this within 10 minutes stop the job. 0: never stop.");
         drawBool("Logoff on done", sp.logoffOnDone, v -> { sp.logoffOnDone = v; markDirty(); });
         drawBool("Logoff on error", sp.logoffOnError, v -> { sp.logoffOnError = v; markDirty(); });
         ImGui.separator();

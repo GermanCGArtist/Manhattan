@@ -54,6 +54,88 @@ final class Actions {
         }
     }
 
+    /** Explicit single-column work, independent of movement path permissions. */
+    static final class Pillar extends Action {
+        private static final String OWNER = "manhattan-pillar";
+        private final BlockPos top;
+        private BlockPos next;
+        private WorkBoundary boundary;
+        private int wait;
+
+        private final java.util.function.Predicate<net.minecraft.world.item.ItemStack> suitable;
+
+        Pillar(BlockPos top) { this(top, null); }
+        Pillar(BlockPos top, java.util.function.Predicate<net.minecraft.world.item.ItemStack> suitable) {
+            this.top = top;
+            this.suitable = suitable;
+        }
+
+        void start() {
+            var mc = Minecraft.getInstance();
+            if (mc.player == null || mc.level == null || dev.manhattan.fleet.FleetClient.instance().isWorkerActive()) {
+                fail("Pillaring requires a local player.");
+                return;
+            }
+            next = mc.player.blockPosition();
+            if (next.getX() != top.getX() || next.getZ() != top.getZ() || next.getY() > top.getY()
+                    || top.getY() > mc.level.getMaxY() - 1) {
+                fail("Stand directly below the pillar target.");
+                return;
+            }
+            if (next.equals(top)) { finish(true); return; }
+            boundary = new WorkBoundary(java.util.List.of(new int[]{next.getX(),next.getY(),next.getZ(),
+                    top.getX(),top.getY()-1,top.getZ()}), pos -> pos.equals(next),
+                    dev.manhattan.jobs.Work.Action.PLACE);
+            wait = 0;
+        }
+
+        void tick() {
+            var mc = Minecraft.getInstance();
+            var player = mc.player;
+            if (player == null || mc.level == null || ++wait > 80
+                    || player.getBlockX() != top.getX() || player.getBlockZ() != top.getZ()) {
+                cancel();
+                fail("Lost the pillar or could not place the next block.");
+                return;
+            }
+            if (next.equals(top)) {
+                cancel();
+                if (player.onGround() && player.blockPosition().equals(top)) finish(true);
+                return;
+            }
+            if (!dev.midtown.body.BodyController.INSTANCE.acquire(mc, OWNER)) return;
+            // A player stopped at the edge can clip an overhang on the
+            // next jump. Centre on the footing before leaving the ground.
+            if (player.onGround()) {
+                double dx = next.getX() + 0.5 - player.getX(), dz = next.getZ() + 0.5 - player.getZ();
+                if (dx * dx + dz * dz > 0.025) {
+                    player.setYRot(dev.midtown.body.BodyController.yawTo(dx, dz));
+                    dev.midtown.body.BodyController.INSTANCE.setMovementKeys(mc, true, false, false, false, false, false, false);
+                    return;
+                }
+                dev.midtown.body.BodyController.INSTANCE.clearMovementKeys(mc);
+                if (player.getDeltaMovement().horizontalDistanceSqr() > 0.0009) return;
+            }
+            dev.midtown.body.BodyController.INSTANCE.setMovementKeys(mc, false, false, false, false, true, false, false);
+            if (player.getY() < next.getY() + 1.0) return;
+            boundary.run(() -> {
+                if (mc.level.getBlockState(next).isAir()
+                        && (suitable == null ? dev.midtown.body.HotbarController.selectExpendableBlock(mc, player)
+                        : dev.midtown.body.HotbarController.selectItem(mc, player, suitable))
+                        && WorkBoundary.permits(next, dev.manhattan.jobs.Work.Action.PLACE)
+                        && dev.midtown.body.BodyController.INSTANCE.placePillarBlock(mc, player, next)
+                        && !mc.level.getBlockState(next).canBeReplaced()) {
+                    next = next.above();
+                    wait = 0;
+                }
+            });
+        }
+
+        void cancel() {
+            dev.midtown.body.BodyController.INSTANCE.releaseIfOwner(Minecraft.getInstance(), OWNER);
+        }
+    }
+
     // ------------------------------------------------------------------ done on the game thread at once
 
     /** A function that changes the game (a message, a setting, the selection ...): run by the game thread, then on. */
@@ -115,7 +197,26 @@ final class Actions {
         private static final int IDLE_DONE = 6;
 
         final String command;
-        private int sinceStart, idle, noProgress, still, kicks;
+        private int sinceStart, idle, noProgress, still, kicks, gotoRetries;
+
+        private boolean nearGotoTarget() {
+            var p = Minecraft.getInstance().player;
+            if (p == null || command == null) return true;
+            try {
+                String[] w = Util.normalize(command).trim().split("\\s+");
+                if (w.length >= 4) {
+                    double dx = p.getX() - (Integer.parseInt(w[1]) + 0.5), dz = p.getZ() - (Integer.parseInt(w[3]) + 0.5);
+                    return dx * dx + dz * dz <= 2.25 && Math.abs(p.getY() - Integer.parseInt(w[2])) <= 1.5;
+                }
+                if (w.length == 3) {
+                    double dx = p.getX() - (Integer.parseInt(w[1]) + 0.5), dz = p.getZ() - (Integer.parseInt(w[2]) + 0.5);
+                    return dx * dx + dz * dz <= 2.25;
+                }
+            } catch (RuntimeException e) {
+                return true;
+            }
+            return true;
+        }
         private double ax, ay, az;
         private boolean anchored;
         private boolean wasBusyOnSuspend;
@@ -303,10 +404,19 @@ final class Actions {
             }
             noProgress = 0;
             var st = dev.midtown.api.EngineSelector.current().status();
+            boolean walking = command != null && command.startsWith("goto");
             int needIdle = (st == dev.midtown.api.EngineStatus.DONE || st == dev.midtown.api.EngineStatus.FAILED)
-                    ? terminalSettleTicks()
+                    ? (walking && st == dev.midtown.api.EngineStatus.DONE ? 10 : terminalSettleTicks())
                     : IDLE_DONE;
             if (++idle >= needIdle) {
+                // A lagging server can reject the last steps and move the player
+                // back after the client arrived. Walk again from where it put us.
+                if (walking && st == dev.midtown.api.EngineStatus.DONE && gotoRetries < 3 && !nearGotoTarget()) {
+                    gotoRetries++;
+                    idle = 0;
+                    execute(command, false);
+                    return;
+                }
                 if (st == dev.midtown.api.EngineStatus.FAILED && command != null && command.startsWith("goto")) {
                     // the walk gave up short of the goal: goto() returns false instead of reporting success
                     Util.msg("goto " + command.substring(4).trim() + ": did not get there, Midtown found no way to it.");

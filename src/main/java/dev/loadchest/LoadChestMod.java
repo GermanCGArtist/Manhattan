@@ -957,10 +957,14 @@ public class LoadChestMod implements ClientModInitializer {
         private boolean staleFound;   // a drop has been lying around for at least cfg.pickupWait seconds
         volatile boolean forced;      // the script asked for a sweep: every item nearby, pickup on or not
         private int forcedTicks;
+        private final Set<BlockPos> pathCells = new HashSet<>();
+        private int emptySince;
 
         void force() {
             forced = true;
             forcedTicks = 0;
+            ignored.clear();
+            emptySince = -1;
             collecting = true;
             targetItem = null;
             pathTicks = 0;
@@ -1048,6 +1052,12 @@ public class LoadChestMod implements ClientModInitializer {
                         targetItem = null;
                     }
                 } else if (targetItem == null) {
+                    if (forced) {
+                        // The server can acknowledge a break before its item
+                        // entity reaches the client. Require a quiet interval.
+                        if (emptySince < 0) emptySince = mc.player.tickCount;
+                        if (mc.player.tickCount - emptySince < 10) return false;
+                    }
                     collecting = false;
                     forced = false;
                     owningPath = false;
@@ -1065,6 +1075,8 @@ public class LoadChestMod implements ClientModInitializer {
                 triedNear = false;
                 lastGoalPos = null;
                 if (targetItem != null) {
+                    pathCells.clear();
+                    emptySince = -1;
                     debug("target " + targetItem.getItem().getHoverName().getString() + " x" + targetItem.getItem().getCount()
                             + " at " + String.format("%.1f %.1f %.1f", targetItem.getX(), targetItem.getY(), targetItem.getZ())
                             + ", " + String.format("%.1f", Math.sqrt(targetItem.distanceToSqr(mc.player))) + " blocks away");
@@ -1089,6 +1101,12 @@ public class LoadChestMod implements ClientModInitializer {
 
             if (p.getBoundingBox().inflate(1.0, 0.5, 1.0).intersects(targetItem.getBoundingBox())) {
                 if (++touchTimer > 50) giveUp(mc, "in reach but not picked up (pickup delay / no room)");
+                // The client can finish both path goals before the pickup
+                // acknowledgement arrives. Stay in contact until it does.
+                releaseDirectWalk(mc);
+                if (owningPath) EngineSelector.current().cancel();
+                owningPath = false;
+                return;
             } else {
                 touchTimer = 0;
             }
@@ -1097,6 +1115,9 @@ public class LoadChestMod implements ClientModInitializer {
             if (targetItem != null) {
                 double dist = Math.sqrt(targetItem.distanceToSqr(p));
                 if (dist < itemBest - 0.5) { itemBest = dist; pathTicks = 0; }
+                // A path down from a ledge can initially lead away from the
+                // drop. Only a new cell counts, so oscillation still stalls.
+                if (owningPath && EngineSelector.current().isBusy() && pathCells.add(p.blockPosition())) pathTicks = 0;
                 if (++pathTicks > PICKUP_TIMEOUT || ++itemTicks > PICKUP_ITEM_LIMIT) giveUp(mc, "took too long to reach");
             }
             if (targetItem == null) {
@@ -1181,6 +1202,9 @@ public class LoadChestMod implements ClientModInitializer {
         }
 
         private void giveUp(Minecraft mc, String why) {
+            if (forced && targetItem != null)
+                System.out.println("[pickup] " + why + " at " + targetItem.blockPosition().toShortString()
+                        + " from " + mc.player.blockPosition().toShortString());
             debug("skipping item: " + why);
             if (targetItem != null) ignored.add(targetItem.getId());
             resetTarget();

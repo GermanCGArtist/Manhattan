@@ -64,11 +64,49 @@ public final class FleetBenchBridge implements ModInitializer {
             case "fleet_death_4" -> new Scenario(name, 4, clear9, "kill", "FBWorker1", 1200, false);
             case "fleet_doorway_4" -> new Scenario(name, 4, east4, "", "", 900, true);
             case "fleet_scale_4" -> new Scenario(name, 4, clear25, "scale", "FBWorker2", 1500, false);
+            // a real job on a copy of a real world: nothing is built or given, the boxes come from the project file
+            case "fleet_real" -> new Scenario(name, Integer.parseInt(prop("manhattan-fleet-real-bots", "4")),
+                    new int[6], "", "", Integer.parseInt(prop("manhattan-fleet-real-timeout", "43200")), false);
             default -> null;
         };
     }
 
     private Scenario sc;
+    private boolean real;
+    /** fleet_real: the boxes of the project's enabled CLEAR_AREA tasks. */
+    private final List<int[]> realBoxes = new ArrayList<>();
+    private static Properties props;
+
+    private static String prop(String key, String def) {
+        String v = props == null ? null : props.getProperty(key);
+        return v == null || v.isBlank() ? def : v.trim();
+    }
+
+    /** Reads the boxes of every enabled CLEAR_AREA task of the project file (places.areas by area name). */
+    private void loadRealBoxes() {
+        String file = prop("manhattan-fleet-real-project", "");
+        try (Reader r = Files.newBufferedReader(Path.of(file), StandardCharsets.UTF_8)) {
+            com.google.gson.JsonObject root = com.google.gson.JsonParser.parseReader(r).getAsJsonObject();
+            com.google.gson.JsonObject areas = root.getAsJsonObject("places").getAsJsonObject("areas");
+            for (com.google.gson.JsonElement te : root.getAsJsonArray("tasks")) {
+                com.google.gson.JsonObject t = te.getAsJsonObject();
+                if (!"CLEAR_AREA".equals(t.get("kind").getAsString())) continue;
+                if (t.has("enabled") && !t.get("enabled").getAsBoolean()) continue;
+                com.google.gson.JsonArray boxes = areas.getAsJsonArray(t.get("areaName").getAsString());
+                if (boxes == null) continue;
+                for (com.google.gson.JsonElement be : boxes) {
+                    com.google.gson.JsonArray a = be.getAsJsonArray();
+                    int[] b = new int[6];
+                    for (int i = 0; i < 6; i++) b[i] = a.get(i).getAsInt();
+                    realBoxes.add(new int[]{Math.min(b[0], b[3]), Math.min(b[1], b[4]), Math.min(b[2], b[5]),
+                            Math.max(b[0], b[3]), Math.max(b[1], b[4]), Math.max(b[2], b[5])});
+                }
+            }
+            LOG.info("[FleetBench] Real job {}: {} box(es) to clear", file, realBoxes.size());
+        } catch (Exception e) {
+            LOG.error("[FleetBench] Cannot read the project {}: {}", file, e.toString());
+        }
+    }
     private int ticks;
     private boolean terrainDone;
     private boolean ready;
@@ -99,6 +137,8 @@ public final class FleetBenchBridge implements ModInitializer {
         }
         if (name == null || name.isBlank()) return;
         sc = scenario(name.trim());
+        real = sc != null && "fleet_real".equals(sc.name());
+        if (real) loadRealBoxes();
         if (sc == null) {
             LOG.error("[FleetBench] Unknown scenario '{}'", name);
             return;
@@ -116,6 +156,7 @@ public final class FleetBenchBridge implements ModInitializer {
         Path props = Path.of("server.properties");
         if (!Files.exists(props)) return null;
         Properties p = new Properties();
+        FleetBenchBridge.props = p;
         try (Reader r = Files.newBufferedReader(props, StandardCharsets.UTF_8)) {
             p.load(r);
         } catch (IOException e) {
@@ -132,6 +173,11 @@ public final class FleetBenchBridge implements ModInitializer {
 
     private void setUpWorld(MinecraftServer server) {
         ServerLevel ow = server.overworld();
+        if (real) {
+            terrainDone = true;
+            LOG.info("[FleetBench] Real world left as it is ({} solid blocks in the job's boxes)", solidInBox(server));
+            return;
+        }
         GameRules gr = server.getGameRules();
         gr.set(GameRules.BLOCK_DROPS, false, server);
         gr.set(GameRules.SPAWN_MOBS, false, server);
@@ -172,6 +218,15 @@ public final class FleetBenchBridge implements ModInitializer {
 
     private void setUpPlayer(MinecraftServer server, String name) {
         if (server.getPlayerList().getPlayerByName(name) == null) return;
+        if (real) {
+            if (equipped.add(name)) {
+                run(server, "gamemode survival " + name);
+                String at = prop("manhattan-fleet-real-start", "");
+                if (!at.isBlank()) run(server, "tp " + name + " " + at);
+                LOG.info("[FleetBench] {} joined the real job", name);
+            }
+            return;
+        }
         if (equipped.add(name)) {
             int slot = equipped.size() - 1;
             double x = sc.pen() ? -3.5 + (slot % 4) * 2 : -6.5 + (slot % 4) * 2;
@@ -324,7 +379,7 @@ public final class FleetBenchBridge implements ModInitializer {
             }
         }
         if ("scale".equals(sc.chaos())) scaleStep(server, fm, job, now, elapsed);
-        if (elapsed % 30 == 0) {
+        if (elapsed % (real ? 300 : 30) == 0) {
             int done = 0, claimed = 0;
             for (ChunkEntry ce : job.chunks.values()) {
                 if (ce.state == ChunkState.DONE) done++;
@@ -353,8 +408,10 @@ public final class FleetBenchBridge implements ModInitializer {
             else if (!targetBackOnJob) problems.add(sc.chaosTarget() + " never got a chunk after it was added back");
             problems.addAll(scaleProblems);
         }
-        int solid = solidInBox(server);
+        List<String> sample = new ArrayList<>();
+        int solid = real ? solidInRealBoxes(server, sample) : solidInBox(server);
         if (solid > 0) problems.add(solid + " block(s) still in the box");
+        if (!sample.isEmpty()) LOG.info("[FleetBench] left in the boxes: {}", String.join(" ", sample));
         String detail = String.format(Locale.ROOT, "chunks=%d secs=%d bots=%d %s", job.chunks.size(), elapsed,
                 sc.bots(), problems.isEmpty() ? "ok" : String.join("; ", problems));
         finish(server, problems.isEmpty(), detail);
@@ -436,6 +493,7 @@ public final class FleetBenchBridge implements ModInitializer {
     }
 
     private int solidInBox(MinecraftServer server) {
+        if (real) return solidInRealBoxes(server, null);
         ServerLevel ow = server.overworld();
         int[] b = sc.box();
         int n = 0;
@@ -445,6 +503,29 @@ public final class FleetBenchBridge implements ModInitializer {
                 for (int z = b[2]; z <= b[5]; z++) {
                     m.set(x, y, z);
                     if (!ow.getBlockState(m).isAir()) n++;
+                }
+            }
+        }
+        return n;
+    }
+
+    /** Non-air blocks in the real job's boxes (each counted once); the first few go into {@code sample}. */
+    private int solidInRealBoxes(MinecraftServer server, List<String> sample) {
+        ServerLevel ow = server.overworld();
+        Set<Long> seen = new HashSet<>();
+        int n = 0;
+        BlockPos.MutableBlockPos m = new BlockPos.MutableBlockPos();
+        for (int[] b : realBoxes) {
+            for (int x = b[0]; x <= b[3]; x++) {
+                for (int y = b[1]; y <= b[4]; y++) {
+                    for (int z = b[2]; z <= b[5]; z++) {
+                        m.set(x, y, z);
+                        if (!seen.add(m.asLong())) continue;
+                        var st = ow.getBlockState(m);
+                        if (st.isAir()) continue;
+                        n++;
+                        if (sample != null && sample.size() < 40) sample.add(x + "," + y + "," + z + "=" + st.getBlock().getDescriptionId());
+                    }
                 }
             }
         }

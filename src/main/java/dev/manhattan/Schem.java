@@ -92,9 +92,17 @@ final class Schem {
         return ph;
     }
 
+    static boolean uprightPillar(BlockState st) {
+        return st != null && st.getBlock() instanceof net.minecraft.world.level.block.RotatedPillarBlock
+                && st.getValue(BlockStateProperties.AXIS) == net.minecraft.core.Direction.Axis.Y;
+    }
+
     static Phase phaseOf(BlockState st) {
         Block b = st.getBlock();
         if (b instanceof LiquidBlock) return Phase.FLUID;
+        // Build upright pillars with their own layer, before later walls
+        // and ceilings hide their top/bottom support faces.
+        if (uprightPillar(st)) return Phase.FULL;
         if (oriented(st)) return Phase.ORIENTED;
         String p = BuiltInRegistries.BLOCK.getKey(b).getPath();
         if (p.equals("lever") || p.endsWith("_button") || p.endsWith("_pressure_plate") || p.equals("redstone_torch") || p.equals("redstone_wall_torch")

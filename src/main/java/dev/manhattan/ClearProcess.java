@@ -54,12 +54,17 @@ public final class ClearProcess {
     private enum State { NEXT, TRAVEL, WALK, WORK, SEAL, PICK, EXIT, TORCH, CRAFT }
     /** Name of the no-place area that keeps the cleared boxes clear while the bot climbs out of its pit. */
     private static final String KEEP_CLEAR = "clear_area_keep_clear";
+    private static final String WRITES = "clear_area_writes";
+    /** Earlier sections travel may still dig through but not build in: they are done, nobody clears them again. */
+    private static final String DONE_SECTIONS = "clear_area_done_sections";
     /** Cleared boxes later trips should not pillar up in when there is another way out (see setSoftNoPlaceArea). */
     private static final String CLEARED = "clear_area_cleared";
     private static final int CLEARED_MAX = 64;
     private static final java.util.ArrayDeque<Area> cleared = new java.util.ArrayDeque<>();
     private static Object clearedWorld;
     private BlockPos exitStand;
+    private final java.util.ArrayDeque<BlockPos> ascent = new java.util.ArrayDeque<>();
+    private boolean swimmingUp;
 
     private static volatile boolean activeClear;
 
@@ -80,8 +85,18 @@ public final class ClearProcess {
     private int stop;
     private BlockPos target, breaking;
     private boolean exactTarget;     // target is a spot in the air reached by pillaring: go exactly there
+    private boolean pillarChosen;    // this stop's stand is a pillar top (pillarStand)
+    // a pillar built below the job's floor, into ground an earlier section already cleared: dug back down once its
+    // stop is done, else it stays there for good (trench r11: overhangs at y 81 over a cleared 14 deep trench)
+    private BlockPos teardownTop;
+    // the foot of this stop's pillar: reached first, then the pillar straight up from it (trench r12: a search for
+    // the pillar top from afar ran out of budget on the surface above it and never tried the 12 high pillar)
+    private BlockPos footLeg;
+    private int teardownFootY;
+    private BlockPos teardownBlock;
+    private int teardownTicks;
     private ItemEntity item;
-    private int stateTicks, breakTicks, stuck;
+    private int stateTicks, breakTicks, stuck, fallResets;
     private double lastDist;
     private Boolean breakBefore;
     private final Set<BlockPos> skipped = new HashSet<>();
@@ -171,11 +186,23 @@ public final class ClearProcess {
         return begin(layers,explicitBoxes,null);
     }
 
+    private WorkBoundary sealBoundary;
+
+    private boolean placementEnabled() {
+        return sealBoundary != null || dev.buildtools.Api.placeAllowed();
+    }
+
     String begin(int layers,List<int[]> explicitBoxes,dev.midtown.api.BlockFilter requested) {
+        return begin(layers, explicitBoxes, requested, false);
+    }
+
+    String begin(int layers,List<int[]> explicitBoxes,dev.midtown.api.BlockFilter requested, boolean seal) {
         pass = Math.max(1, Math.min(3, layers));
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.level == null) return "Not in a world.";
         if (working) return "clear_area is already running.";
+        if (seal && (requested != null || dev.manhattan.fleet.FleetClient.instance().isWorkerActive()))
+            return "Adjacent sealing requires a local, unfiltered clear.";
         filter = requested;
         paused = false;
         boxes.clear();
@@ -197,14 +224,23 @@ public final class ClearProcess {
         Shaft.stopClimb();
         keepShaft();
         if (boxes.isEmpty()) return "Select the area first: area(\"name\") or select(corner1, corner2).";
+        // A separate placement-only grant for the explicitly requested fluid shell.
+        sealBoundary = seal ? new WorkBoundary(boxes.stream().map(b -> new int[]{
+                b[0]-1,b[1],b[2]-1,b[3]+1,b[4]+1,b[5]+1}).toList(),
+                pos -> pos.equals(sealCell) && (mayMine(pos) || (!mc.level.getFluidState(pos).isEmpty()
+                        && java.util.Arrays.stream(Direction.values()).anyMatch(d -> mayMine(pos.relative(d))))),
+                Action.PLACE) : null;
         boundary = requested==null ? new WorkBoundary(boxes, pos -> true, Action.BREAK,Action.PLACE)
                 : new WorkBoundary(boxes,pos -> requested.matches(mc.level.getBlockState(pos)),Action.BREAK);
         yTop = Integer.MIN_VALUE;
         yBottom = Integer.MAX_VALUE;
         for (int[] b : boxes) { yTop = Math.max(yTop, b[4]); yBottom = Math.min(yBottom, b[1]); }
-        feetY = Math.max(yBottom, yTop - (pass - 1));
+        // Sparse targets do not form walkable layers. Begin from available
+        // ground, where a lower cut can expose higher targets in the same pass.
+        feetY = filter == null ? Math.max(yBottom, yTop - (pass - 1)) : yBottom;
         lastPass = feetY == yBottom;
         leftoverCleanupPass = false;
+        teardownTop = null; released.clear(); disturbedRun = false; settleWait = settleRescans = 0; settling = false;
         cleanupRound = 0;
         wetLeft = 0;
         scaffoldCleanupPass = false;
@@ -249,8 +285,17 @@ public final class ClearProcess {
         state = State.NEXT;
         breaking = null;
         item = null;
+        planAscent(mc.level, mc.player);
+        swimmingUp = false;
+        if (boxes.size() == 1 && mc.player.isUnderWater() && tunnel == null && filter == null) {
+            int[] b = boxes.get(0);
+            swimmingUp = b[0] == b[3] && b[2] == b[5] && mc.player.getBlockX() == b[0]
+                    && mc.player.getBlockZ() == b[2] && mc.player.getBlockY() < yBottom && lastPass;
+        }
         // the way between stops may need digging: Midtown may break blocks while this runs
         breakBefore = dev.buildtools.Api.setOwnBreak(true);   // near a safe area it still stays off there
+        writesOn = false;
+        grantWrites();
         working = true;
         activeClear = true;
         if (tunnel == null) Util.msg("Clearing the area from the top, " + pass + " layers per pass.");
@@ -263,6 +308,8 @@ public final class ClearProcess {
     void cancel() {
         paused = false;
         releaseShaft();
+        EngineSelector.current().setWriteArea(WRITES, null);   // a paused run kept it
+        EngineSelector.current().setNoPlaceArea(DONE_SECTIONS, null);
         if (!working) return;
         working = false;
         activeClear = false;
@@ -275,6 +322,7 @@ public final class ClearProcess {
         working = false;
         activeClear = false;
         end();
+        grantWrites();   // the trip to a chest or the bed starts in the dig: its way out may need a step cut
         paused = true;
         pausedBoxes = new ArrayList<>(boxes);
         // leaving the hole (food, a chest, the bed): by the stairs, not by whatever the pathfinder makes of the pit
@@ -285,7 +333,8 @@ public final class ClearProcess {
     String carryOn() {
         Minecraft mc = Minecraft.getInstance();
         if (!paused || mc.player == null || mc.level == null) {
-            return usingExplicitBoxes && pausedBoxes != null ? begin(pass, pausedBoxes,filter) : begin(pass,null,filter);
+            return usingExplicitBoxes && pausedBoxes != null
+                    ? begin(pass, pausedBoxes, filter, sealBoundary != null) : begin(pass, null, filter);
         }
         if (!usingExplicitBoxes) {
             List<int[]> now = Areas.read();
@@ -300,6 +349,7 @@ public final class ClearProcess {
         item = null;
         resumes++;
         breakBefore = dev.buildtools.Api.setOwnBreak(true);
+        grantWrites();
         working = true;
         activeClear = true;
         Util.msg("Carrying on clearing at stop " + Math.min(stop + 1, stops.size()) + " of " + stops.size()
@@ -339,6 +389,10 @@ public final class ClearProcess {
             }
             @Override public boolean fluid(int x, int y, int z) {
                 return !level.getFluidState(new BlockPos(x, y, z)).isEmpty();
+            }
+            @Override public boolean canopy(int x, int y, int z) {
+                return level.getBlockState(new BlockPos(x, y, z)).getBlock()
+                        instanceof net.minecraft.world.level.block.LeavesBlock;
             }
         };
     }
@@ -457,7 +511,7 @@ public final class ClearProcess {
      * tunnel wall at head height (or crafting torches first). True when it did (state is then TORCH or CRAFT).
      */
     private boolean startTorch(Level level, LocalPlayer p) {
-        if (tunnel == null || !Config.cfg.tunnelTorches || face < tunnel.minSlice) return false;
+        if (filter != null || tunnel == null || !Config.cfg.tunnelTorches || face < tunnel.minSlice) return false;
         if (!dark(level)) return false;
         if (dev.buildtools.Api.carried(p, net.minecraft.world.item.Items.TORCH) == 0) return startCraft(p);
         Vec3 eye = p.getEyePosition();
@@ -579,6 +633,92 @@ public final class ClearProcess {
         breakBefore = null;
         if (sealCell != null) { filler.cancel(); sealCell = null; }
         EngineSelector.current().setNoPlaceArea(KEEP_CLEAR, null);
+        EngineSelector.current().setWriteArea(WRITES, null);
+        EngineSelector.current().setNoPlaceArea(DONE_SECTIONS, null);
+    }
+
+    /**
+     * Lets travel between stops break and place inside the job's own boxes, and nowhere else: a step cut into a
+     * ledge, a pillar up to a high block, a way out of a pit the digging left (trench run 2026-12-16: without it
+     * workers stranded on ledges and in pits of their own dig for hours). What is placed there is cleared with
+     * the rest; the job's allowBreak/allowPlace still decide whether either happens.
+     */
+    private void grantWrites() {
+        if (!writesOn && !fallenUnder()) {   // plain travel first: it found every stop the suite asks for without writes
+            deepGrant = false;
+            EngineSelector.current().setWriteArea(WRITES, null);
+            EngineSelector.current().setNoPlaceArea(DONE_SECTIONS, null);
+            return;
+        }
+        for (int[] b : boxes) {
+            boolean known = false;
+            for (int[] r : RECENT_BOXES) if (java.util.Arrays.equals(r, b)) { known = true; break; }
+            if (!known) RECENT_BOXES.addLast(b.clone());
+        }
+        // only the neighbourhood of this job: earlier sections of the same dig, not some other job's area
+        RECENT_BOXES.removeIf(r -> { for (int[] b : boxes) if (r[0] <= b[3] + NEAR && r[3] >= b[0] - NEAR
+                && r[2] <= b[5] + NEAR && r[5] >= b[2] - NEAR) return false; return true; });
+        while (RECENT_BOXES.size() > 96) RECENT_BOXES.removeFirst();
+        List<Area> grant = new ArrayList<>();
+        for (int[] b : RECENT_BOXES) grant.add(new Area(b[0], b[1], b[2], b[3], b[4], b[5]));
+        // fallen under a box's bottom (a cave or a flooded hole below the floor): the way back up may need a
+        // pillar or a step cut there; the pillar refills the column it climbs. Only while the player is down there.
+        LocalPlayer player = Minecraft.getInstance().player;
+        deepGrant = false;
+        if (player != null) {
+            int px = player.getBlockX(), py = player.getBlockY(), pz = player.getBlockZ();
+            for (int[] b : RECENT_BOXES) {
+                if (px >= b[0] - 1 && px <= b[3] + 1 && pz >= b[2] - 1 && pz <= b[5] + 1 && py < b[1] && py >= b[1] - DEEP) {
+                    grant.add(new Area(b[0] - 1, b[1] - DEEP, b[2] - 1, b[3] + 1, b[1] - 1, b[5] + 1));
+                    deepGrant = true;
+                }
+            }
+        }
+        EngineSelector.current().setWriteArea(WRITES, grant);
+        List<Area> done = new ArrayList<>();
+        for (int[] r : RECENT_BOXES) {
+            boolean touches = false;
+            for (int[] b : boxes) if (r[0] <= b[3] + 1 && r[3] >= b[0] - 1 && r[1] <= b[4] + 1 && r[4] >= b[1] - 1
+                    && r[2] <= b[5] + 1 && r[5] >= b[2] - 1) { touches = true; break; }
+            if (!touches) done.add(new Area(r[0], r[1], r[2], r[3], r[4], r[5]));
+        }
+        EngineSelector.current().setNoPlaceArea(DONE_SECTIONS, done);
+    }
+
+    /**
+     * Boxes of the clears this client ran lately, all still granted: a worker that built a pillar or a bridge in its
+     * last section must be able to step off it once a new section is its job (trench run 7: the editor stood an
+     * hour on its own pillar, every way down needing a write outside the new section).
+     */
+    private static final java.util.ArrayDeque<int[]> RECENT_BOXES = new java.util.ArrayDeque<>();
+    /** How far under a box's bottom a fallen player may still dig or pillar its way back up. */
+    private static final int DEEP = 24;
+    /** Earlier boxes further than this from every box of the current job are no longer granted. */
+    private static final int NEAR = 32;
+    private boolean deepGrant;
+    /**
+     * Set once travel to a stop has failed in this run: from then on travel may write in the granted boxes. Not
+     * from the start, because a path that tunnels in from the side when walking round would do loses to falling
+     * gravel and sand (clear_falling/clear_box, clearcheck-3).
+     */
+    private boolean writesOn;
+
+    private void needWrites() {
+        if (writesOn) return;
+        writesOn = true;
+        grantWrites();
+    }
+
+    /** Under a granted box's bottom, inside its footprint (fallen into a cave or a flooded hole below the floor). */
+    private boolean fallenUnder() {
+        LocalPlayer p = Minecraft.getInstance().player;
+        if (p == null) return false;
+        List<int[]> all = new ArrayList<>(boxes);
+        all.addAll(RECENT_BOXES);
+        for (int[] b : all)
+            if (p.getBlockX() >= b[0] - 1 && p.getBlockX() <= b[3] + 1 && p.getBlockZ() >= b[2] - 1
+                    && p.getBlockZ() <= b[5] + 1 && p.getBlockY() < b[1] && p.getBlockY() >= b[1] - DEEP) return true;
+        return false;
     }
 
     /** Inside the cleared boxes' x/z footprint (any height). */
@@ -681,6 +821,20 @@ public final class ClearProcess {
         shaftStops.clear();
         plugStops.clear();
         addShaftStops();
+        // A selective dig leaves the surrounding rock in place. Lane centers
+        // inside that rock are neither usable stands nor evidence of coverage.
+        if (filter != null) {
+            addUncoveredBridgeStops(level);
+            // A selective job may start on a scaffold built for a high log.
+            // Work here before following a canopy stop that walks off it.
+            LocalPlayer player = Minecraft.getInstance().player;
+            if (player != null && player.onGround() && workAt(level, player.blockPosition(), reach(player))) {
+                BlockPos here = player.blockPosition();
+                stops.remove(here);
+                stops.add(0, here);
+            }
+            return;
+        }
         for (int[] b : boxes) {
             if (feetY < b[1] || feetY > b[4] + pass) continue;
             boolean alongZ = (b[5] - b[2]) >= (b[3] - b[0]);
@@ -703,6 +857,13 @@ public final class ClearProcess {
             }
         }
         addUncoveredBridgeStops(level);
+        LocalPlayer player = Minecraft.getInstance().player;
+        if (player != null && shaft == null && player.getBlockY() > feetY
+                && (wanted(level, player.blockPosition().below()) || workAt(level, player.blockPosition(), reach(player)))) {
+            // Start the cut from the top instead of routing off a ledge
+            // toward a stop still buried inside this pass.
+            stops.add(0, player.blockPosition());
+        }
     }
 
     /**
@@ -726,7 +887,7 @@ public final class ClearProcess {
         for (BlockPos s : stops) {
             if (dev.buildtools.Api.solid(level, s.below())) validStops.add(s);
         }
-        int bandTop = Math.min(yTop, feetY + pass);
+        int bandTop = filter == null ? Math.min(yTop, feetY + pass) : yTop;
         for (int[] b : boxes) {
             int yMin = Math.max(feetY, b[1]);
             int yMax = Math.min(bandTop, b[4]);
@@ -777,33 +938,82 @@ public final class ClearProcess {
         return dx * dx + dy * dy + dz * dz;
     }
 
-    private static boolean coveredByStop(List<BlockPos> validStops, BlockPos target, double reachSq) {
+    private boolean coveredByStop(List<BlockPos> validStops, BlockPos target, double reachSq) {
+        var mc = Minecraft.getInstance();
         for (BlockPos s : validStops) {
             if (Math.abs(s.getX() - target.getX()) <= 5
                     && Math.abs(s.getZ() - target.getZ()) <= 5
-                    && eyeDistSq(s, target) <= reachSq) {
+                    && eyeDistSq(s, target) <= reachSq
+                    && (filter == null || clipAt(mc.player, mc.level, Vec3.atBottomCenterOf(s).add(0, 1.62, 0),
+                    Vec3.atCenterOf(target), target) != null)) {
                 return true;
             }
         }
         return false;
     }
 
+    /** Lowest layer of the job in the target's column (the floor the player walks on once it is cleared). */
+    private int floorAt(BlockPos target) {
+        int floor = Integer.MAX_VALUE, any = Integer.MAX_VALUE;
+        for (int[] b : boxes) {
+            any = Math.min(any, b[1]);
+            if (target.getX() >= b[0] && target.getX() <= b[3] && target.getZ() >= b[2] && target.getZ() <= b[5])
+                floor = Math.min(floor, b[1]);
+        }
+        return floor != Integer.MAX_VALUE ? floor : any == Integer.MAX_VALUE ? Integer.MIN_VALUE : any;
+    }
+
+    /**
+     * A stand (or the foot of a pillar) more than a step below the job's floor under {@code target} while the player
+     * works at the floor or above it: a pit or cave under the floor, often with no way back up (trench run
+     * 2026-12-16: a worker went down a 5 deep opening for a floating block and found no path anywhere for an hour).
+     */
+    private boolean underFloor(BlockPos stand, BlockPos target) {
+        LocalPlayer player = Minecraft.getInstance().player;
+        int floor = floorAt(target);
+        return stand.getY() < floor - 1 && player != null && player.getBlockY() >= floor - 1;
+    }
+
     /** Finds a safe standable spot within eye reach of {@code target}, preferring floor below over bridge top. */
-    private static BlockPos findStand(Level level, BlockPos target, double reachSq) {
+    private BlockPos findStand(Level level, BlockPos target, double reachSq) {
+        LocalPlayer player = Minecraft.getInstance().player;
+        // The underside of a full block six cells up is 4.38 blocks
+        // above a standing eye, even when its centre is out of range.
+        BlockPos under = target.below(6);
+        if (leftoverCleanupPass && reachSq >= 4.38 * 4.38 && player != null && under.getY() >= floorAt(target) - 1
+                && dev.buildtools.Api.solid(level, under.below())
+                && passable(level, under) && passable(level, under.above())
+                && clipAt(player, level, Vec3.atBottomCenterOf(under).add(0, 1.62, 0),
+                        Vec3.atCenterOf(target), target) != null) return under;
         BlockPos best = null;
         int bestTier = Integer.MAX_VALUE;
         int bestDistSq = Integer.MAX_VALUE;
-        for (int dy = -4; dy <= 2; dy++) {
+        for (int dy = -5; dy <= 2; dy++) {
             for (int dx = -4; dx <= 4; dx++) {
                 for (int dz = -4; dz <= 4; dz++) {
                     int distSq = dx * dx + dy * dy + dz * dz;
-                    if (distSq > 25) continue;
+                    if (distSq > 36) continue;
                     BlockPos stand = target.offset(dx, dy, dz);
                     if (!level.hasChunkAt(stand)) continue;
-                    if (eyeDistSq(stand, target) > reachSq) continue;
+                    if (eyeDistSq(stand, target) > reachSq && !(leftoverCleanupPass
+                            && faceDistanceSq(Vec3.atBottomCenterOf(stand).add(0, 1.62, 0), target) <= reachSq)) continue;
                     if (!dev.buildtools.Api.solid(level, stand.below())) continue;
                     if (!passable(level, stand) || !passable(level, stand.above())) continue;
                     int tier = stand.getY() <= target.getY() ? 0 : (!stand.below().equals(target) ? 1 : 2);
+                    if ((filter != null || leftoverCleanupPass) && player != null && clipAt(player, level,
+                            Vec3.atBottomCenterOf(stand).add(0, 1.62, 0), Vec3.atCenterOf(target), target) == null)
+                        tier += 100;
+                    // Prefer staying on the accessible surface over dropping to a ledge below it.
+                    if (filter != null && player != null)
+                        tier += 3 * Math.abs(stand.getY() - player.getBlockY());
+                    // Below the bottom of the job is a cave or pit under the floor: often no way back up without
+                    // placing in the cleared area (trench run 2026-12-16: bots dropped 5 blocks into an opening
+                    // under the floor and found no way anywhere for hours, even as a last resort). A step down
+                    // is fine; deeper is not a stand while the player works at the floor or above it (a raised
+                    // box, a tree crown, is still reached from the ground below). The block is reached later
+                    // from the cleared neighbours.
+                    if (underFloor(stand, target)) continue;
+                    if (stand.getY() < floorAt(target)) tier += 50;
                     if (tier < bestTier || (tier == bestTier && distSq < bestDistSq)) {
                         best = stand;
                         bestTier = tier;
@@ -822,7 +1032,7 @@ public final class ClearProcess {
         // blocks beside water or lava that could not be sealed or plugged from their lane stop: another try from
         // right next to them, where the fluid behind can be seen through the hole once the block is mined
         LocalPlayer pl = Minecraft.getInstance().player;
-        if (pl != null && dev.buildtools.Api.placeAllowed() && dev.buildtools.Api.sealBlock(pl) != null) {
+        if (pl != null && placementEnabled() && dev.buildtools.Api.sealBlock(pl) != null) {
             for (BlockPos w : wetSkipped) if (skipped.remove(w)) nearFluid--;
             for (BlockPos w : plugGaveUp.keySet()) if (skipped.remove(w)) nearFluid--;   // once more, from right beside it
             sealFailed.clear();   // a fluid cell out of sight from a lane stop may be in sight from beside the block
@@ -851,6 +1061,13 @@ public final class ClearProcess {
                         if (wet) stand = findStand(level, pos, nearSq);
                         if (wet && stand != null) { stops.add(stand); wetStops.add(stand); plugStops.add(stand); continue; }
                         stand = findStand(level, pos, reachSq);
+                        // a stand that cannot see the block (an overhang under ground outside the job, trench r11)
+                        // is no stand: from a pillar below it can be reached
+                        if (stand != null && pl != null && clipAt(pl, level, Vec3.atBottomCenterOf(stand).add(0, 1.62, 0),
+                                Vec3.atCenterOf(pos), pos) == null) {
+                            BlockPos pillar = pillarStand(level, pos, reach);
+                            if (pillar != null) stand = pillar;
+                        }
                         if (stand == null) {
                             stand = pillarStand(level, pos, reach);
                         }
@@ -961,7 +1178,7 @@ public final class ClearProcess {
 
     /** A block of the selection this pass (and anything above it that is still there) should break. */
     private boolean wanted(Level level, BlockPos p) {
-        if ((tunnel == null && p.getY() < feetY) || skipped.contains(p)) return false;
+        if ((ascent.isEmpty() && tunnel == null && p.getY() < feetY) || skipped.contains(p)) return false;
         if (dev.midtown.plan.PeerTraffic.protectsBreakHere(Minecraft.getInstance(), p)) return false; // a bot stands on it
         if (shaft != null && Shaft.inFootprint(shaft, p) && !Shaft.isCarve(shaft, p, feetY)) return false;   // the shaft stays
         if (tunnel != null) {
@@ -972,7 +1189,7 @@ public final class ClearProcess {
         BlockState s = level.getBlockState(p);
         if (s.isAir() || !s.getFluidState().isEmpty()) return false;
         if (filter != null && !filter.matches(s)) return false;
-        if (tunnel != null && isTorch(s)) return false;   // the tunnel's lights stay
+        if (filter == null && tunnel != null && isTorch(s)) return false;   // unless explicitly targeted
         float hard = s.getDestroySpeed(level, p);
         if (hard < 0) return false;
         return !protectedOrForbidden(s, p);
@@ -991,7 +1208,7 @@ public final class ClearProcess {
             for (int dz = -r; dz <= r; dz++) {
                 for (int dy = minDy; dy <= r + 1; dy++) {
                     BlockPos b = feet.offset(dx, dy, dz);
-                    if (eye.distanceTo(Vec3.atCenterOf(b)) > reach) continue;
+                    if (faceDistanceSq(eye, b) > reach * reach) continue;
                     if (wanted(level, b) && !skipWet(level, b)) return true;
                 }
             }
@@ -1003,13 +1220,13 @@ public final class ClearProcess {
     private boolean skipWet(Level level, BlockPos pos) {
         if (!nextToFluid(level, pos)) return false;
         LocalPlayer p = Minecraft.getInstance().player;
-        return p == null || !dev.buildtools.Api.placeAllowed() || dev.buildtools.Api.sealBlock(p) == null;
+        return p == null || !placementEnabled() || dev.buildtools.Api.sealBlock(p) == null;
     }
 
     /** Sealing is possible: placing is allowed and the player carries a junk block to seal with. */
     private boolean canSeal(LocalPlayer p) {
         if (sealStop != stop) { sealStop = stop; sealsHere = 0; }
-        return sealsHere < MAX_SEALS_PER_STOP && dev.buildtools.Api.placeAllowed() && dev.buildtools.Api.sealBlock(p) != null;
+        return sealsHere < MAX_SEALS_PER_STOP && placementEnabled() && dev.buildtools.Api.sealBlock(p) != null;
     }
 
     /**
@@ -1107,7 +1324,7 @@ public final class ClearProcess {
     /** Starts a junk block into a fluid cell beside the hole left by {@link #plugAfter}; false when none is left. */
     private boolean startPlug(LocalPlayer p, Level level) {
         net.minecraft.world.item.Item junk = dev.buildtools.Api.sealBlock(p);
-        if (junk == null || !dev.buildtools.Api.placeAllowed()) return false;
+        if (junk == null || !placementEnabled()) return false;
         Vec3 eye = p.getEyePosition();
         for (Direction d : Direction.values()) {
             if (d == Direction.DOWN) continue;
@@ -1183,13 +1400,28 @@ public final class ClearProcess {
         return fs.isSource() || !inSelection(f);
     }
 
+    private static double faceDistanceSq(Vec3 eye, BlockPos b) {
+        double x = Math.max(0, Math.abs(eye.x - b.getX() - 0.5) - 0.5);
+        double y = Math.max(0, Math.abs(eye.y - b.getY() - 0.5) - 0.5);
+        double z = Math.max(0, Math.abs(eye.z - b.getZ() - 0.5) - 0.5);
+        return x*x + y*y + z*z;
+    }
+
     /** The aim at a block's outline if it can be seen from the eye, else null. */
     private static BlockHitResult clipTo(LocalPlayer p, Level level, BlockPos b) {
         Vec3 eye = p.getEyePosition();
         var shape = level.getBlockState(b).getShape(level, b);
         Vec3 to = shape.isEmpty() ? Vec3.atCenterOf(b) : shape.bounds().getCenter().add(b.getX(), b.getY(), b.getZ());
         double range = Math.min(4.4, p.blockInteractionRange() - 0.1);
-        if (eye.distanceTo(to) > range) return null;
+        if (eye.distanceTo(to) > range) {
+            if (faceDistanceSq(eye, b) > range * range) return null;
+            BlockHitResult edge = clipAt(p, level, eye, to, b);
+            if (edge != null && eye.distanceTo(edge.getLocation()) <= range) return edge;
+            Vec3 near = new Vec3(Mth.clamp(eye.x, b.getX() + .01, b.getX() + .99),
+                    Mth.clamp(eye.y, b.getY() + .01, b.getY() + .99),
+                    Mth.clamp(eye.z, b.getZ() + .01, b.getZ() + .99));
+            return eye.distanceTo(near) <= range ? clipAt(p, level, eye, near, b) : null;
+        }
         BlockHitResult hit = clipAt(p, level, eye, to, b);
         if (hit != null || shape.isEmpty()) return hit;
         // the line to the middle can graze a block next to it (a wall block under stone, seen from below its top):
@@ -1234,12 +1466,13 @@ public final class ClearProcess {
             for (int dz = -r; dz <= r; dz++) {
                 for (int dy = -r; dy <= r; dy++) {
                     BlockPos b = base.offset(dx, dy, dz);
-                    if (eye.distanceTo(Vec3.atCenterOf(b)) > reach || !wanted(level, b)) continue;
+                    if (faceDistanceSq(eye, b) > reach * reach) continue;
+                    if (!wanted(level, b)) continue;
                     if (nextToFluid(level, b)) {
                         if (canSeal) wetInReach.add(b);   // sealed first (see startSeal), skipped only if that fails
                         // no junk block yet (the first stops of a dig carry none): left for now, not for good, so a
                         // later stop comes back once the bot has picked some up; skipped for good only if placing is off
-                        else if (!dev.buildtools.Api.placeAllowed() && skipped.add(b)) nearFluid++;
+                        else if (!placementEnabled() && skipped.add(b)) nearFluid++;
                         continue;
                     }
                     cand.add(b);
@@ -1263,6 +1496,11 @@ public final class ClearProcess {
                         ? Double.compare(eye.distanceToSqr(Vec3.atCenterOf(b)), eye.distanceToSqr(Vec3.atCenterOf(a)))
                         : Double.compare(eye.distanceToSqr(Vec3.atCenterOf(a)), eye.distanceToSqr(Vec3.atCenterOf(b)))));
         for (BlockPos b : cand) {
+            if (eye.distanceTo(Vec3.atCenterOf(b)) > reach) {
+                BlockHitResult edge = clipTo(p, level, b);
+                if (edge != null) return edge;
+                continue;
+            }
             // aim at the middle of the block's outline, not of its cell: a thin layer (leaf litter, a carpet, snow)
             // lies at the bottom of its cell, and a ray to the cell's centre passes over it
             var shape = level.getBlockState(b).getShape(level, b);
@@ -1342,6 +1580,44 @@ public final class ClearProcess {
 
     /** Every client tick: drives clear_area when active, or releases keys if paused. */
     private WorkBoundary boundary;
+    private final Set<BlockPos> released = new HashSet<>();
+    /**
+     * This run built a pillar, let travel place or dig, or dropped sand or gravel: blocks may have landed in a
+     * finished chunk stacked under or over this one (trench run 17). Said in the chunk's DONE report, so the fleet
+     * gives those chunks another look.
+     */
+    static volatile boolean disturbedRun;
+    public static final String DISTURBED = "placed or dropped blocks around it";
+    private int settleWait, settleRescans;
+    private boolean settling;
+
+    /** A falling sand or gravel entity over (or in) the area. */
+    private boolean fallingOverBoxes(Level level) {
+        for (int[] b : boxes) {
+            var box = new net.minecraft.world.phys.AABB(b[0], b[1], b[2], b[3] + 1, b[4] + 9, b[5] + 1);
+            if (!level.getEntitiesOfClass(net.minecraft.world.entity.item.FallingBlockEntity.class, box).isEmpty()) return true;
+        }
+        return false;
+    }
+    /** A wanted block at the top of the area that holds up a short stack of sand or gravel outside it: the
+     *  stack is let fall into the area (where it is mined like the rest) instead of leaving the block behind. */
+    private boolean releaseFalling(Level level, BlockPos b) {
+        if (filter != null || !mayMine(b) || !released.add(b.immutable())) return false;
+        int n = 0;
+        BlockPos q = b.above();
+        while (n < 7 && level.getBlockState(q).getBlock() instanceof net.minecraft.world.level.block.FallingBlock
+                && !mayMine(q)) { n++; q = q.above(); }
+        if (n == 0 || n > 6) return false;
+        for (int i = 1; i <= n; i++) if (dev.buildtools.Api.protectedAt(b.above(i))) return false;
+        List<int[]> wider = new ArrayList<>(boxes);
+        wider.add(new int[]{b.getX(), b.getY() + 1, b.getZ(), b.getX(), b.getY() + n, b.getZ()});
+        boundary = new WorkBoundary(wider, pos -> true, Action.BREAK, Action.PLACE);
+        disturbedRun = true;
+        System.out.println("[Queue] clear_area lets " + n + " falling block(s) above " + b.toShortString()
+                + " drop into the area");
+        return true;
+    }
+
     private boolean mayMine(BlockPos target) {
         if (!working || target == null || dev.buildtools.Api.protectedAt(target)) return false;
         for (int[] b : boxes) {
@@ -1358,10 +1634,12 @@ public final class ClearProcess {
             releaseKeys();
             return;
         }
+        if ((working || paused) && tickCount % 20 == 0 && fallenUnder() != deepGrant) grantWrites();
+        if (working && (pillarChosen || deepGrant)) disturbedRun = true;
         if (working) {
             stepTick = tickCount;
             try {
-                boundary.run(this::step);
+                (state == State.SEAL && sealBoundary != null ? sealBoundary : boundary).run(this::step);
             } catch (Throwable t) {
                 t.printStackTrace();
                 failure = "clear_area hit an error (" + t + "). Details are in the game log.";
@@ -1417,6 +1695,90 @@ public final class ClearProcess {
 
     // ------------------------------------------------------------------ step
 
+    // A tall solid selection has no walkable route to its first pass.
+    // Carve a temporary spiral from the outside, leaving the steps for
+    // the normal top-down passes. No placement or outside digging.
+    private void planAscent(Level level, LocalPlayer player) {
+        ascent.clear();
+        if (filter != null || shaft != null || tunnel != null || boxes.size() != 1
+                || player.getBlockY() != yBottom || yTop - yBottom < 5) return;
+        int[] box = boxes.get(0);
+        if (box[3] <= box[0] || box[5] <= box[2]) return;
+        int x = box[0], z = box[2];
+        BlockPos approach = new BlockPos(x - 1, yBottom, z);
+        if (!passable(level, approach) || !passable(level, approach.above())
+                || !dev.buildtools.Api.solid(level, approach.below())) return;
+        ascent.add(approach);
+        for (int i = 0; i <= yTop - yBottom; i++) {
+            BlockPos floor = new BlockPos(x + ((i + 1) / 2 % 2), yBottom + i, z + (i / 2 % 2));
+            if (!level.hasChunkAt(floor) || !dev.buildtools.Api.solid(level, floor)
+                    || nextToFluid(level, floor) || dev.buildtools.Api.protectedAt(floor)) {
+                ascent.clear();
+                return;
+            }
+            ascent.add(floor.above());
+        }
+    }
+
+    private void ascend(Minecraft mc, LocalPlayer player, Level level) {
+        BlockPos next = ascent.getFirst();
+        if (player.blockPosition().equals(next) && player.onGround()) {
+            if (midtownTraveling) EngineSelector.current().cancel();
+            midtownTraveling = false;
+            ascent.removeFirst();
+            stateTicks = 0;
+            if (ascent.isEmpty()) planPass(level);
+            return;
+        }
+        if (stateTicks > TRAVEL_TIMEOUT || (midtownTraveling && EngineSelector.current().status() == EngineStatus.FAILED)) {
+            if (midtownTraveling) EngineSelector.current().cancel();
+            midtownTraveling = false;
+            needWrites();
+            ascent.clear();
+            stateTicks = 0;
+            return;
+        }
+        if (midtownTraveling) return;
+        if (next.getY() > yBottom) {
+            for (BlockPos b : List.of(player.blockPosition().above(2), next, next.above())) {
+                if (passable(level, b)) continue;
+                BlockHitResult hit = clipTo(player, level, b);
+                if (hit == null || !mayMine(b) || !wanted(level, b) || nextToFluid(level, b)
+                        || !WorkBoundary.permits(b, Action.BREAK)) {
+                    ascent.clear();
+                    return;
+                }
+                BodyController.INSTANCE.acquire(mc, MOTOR_OWNER);
+                equipFor(mc, player, level.getBlockState(b));
+                if (aim(player, hit.getLocation())) {
+                    breaking = b;
+                    breakTicks = 0;
+                    fallResets = 0;
+                    BodyController.INSTANCE.breakBlockTick(mc, b);
+                }
+                return;
+            }
+        }
+        releaseKeys();
+        EngineSelector.current().goTo(GoalSpec.exact(next));
+        midtownTraveling = true;
+    }
+
+    /** A falling block (sand, gravel) dropping into {@code pos}. */
+    private static boolean fallingInto(Level level, BlockPos pos) {
+        return !level.getEntitiesOfClass(net.minecraft.world.entity.item.FallingBlockEntity.class,
+                new net.minecraft.world.phys.AABB(pos).expandTowards(0, 3, 0)).isEmpty();
+    }
+
+    private int breakLimit(LocalPlayer p, Level level, BlockPos pos) {
+        if (!swimmingUp) return BREAK_TIMEOUT;
+        // Glass takes 225 ticks and dirt 375 when submerged and floating.
+        // Derive the bound from the actual tool and mining penalties.
+        float progress = level.getBlockState(pos).getDestroyProgress(p, level, pos);
+        if (!(progress > 0)) return BREAK_TIMEOUT;
+        return Math.max(BREAK_TIMEOUT, (int) Math.min(20 * 30, Math.ceil(1.0 / progress) + 10));
+    }
+
     private void step() {
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer p = mc.player;
@@ -1424,6 +1786,42 @@ public final class ClearProcess {
         if (p == null || level == null || mc.gameMode == null) return;
         stateTicks++;
         if (++workTicks % REPORT_EVERY == 0) report("progress");
+
+        // Swim into reach of an explicitly selected overhead column. The
+        // escape helper alone has no authority to open the lid.
+        if (swimmingUp) {
+            BlockPos lid = new BlockPos(p.getBlockX(), yBottom, p.getBlockZ());
+            if (!p.isInWater() || !inSelection(lid) || workTicks > 20 * 30) {
+                swimmingUp = false;
+                releaseKeys();
+            } else if (BodyController.INSTANCE.acquire(mc, MOTOR_OWNER)) {
+                // Mining while floating is five times slower. Keep ground
+                // contact while the ceiling is reachable from the bottom.
+                BodyController.INSTANCE.setMovementKeys(mc, false, false, false, false,
+                        !p.onGround() || clipTo(p, level, lid) == null, false, false);
+                keysHeld = true;
+                if (breaking == null) {
+                    while (lid.getY() <= yTop && level.getBlockState(lid).isAir()) lid = lid.above();
+                    if (lid.getY() > yTop || !level.getFluidState(lid).isEmpty()) {
+                        swimmingUp = false;
+                        releaseKeys();
+                        return;
+                    }
+                    if (!wanted(level, lid) || nextToFluid(level, lid) || !WorkBoundary.permits(lid, Action.BREAK)) {
+                        swimmingUp = false;
+                        releaseKeys();
+                        return;
+                    }
+                    BlockHitResult hit = clipTo(p, level, lid);
+                    if (hit == null) return;
+                    equipFor(mc, p, level.getBlockState(lid));
+                    if (!aim(p, hit.getLocation())) return;
+                    breaking = lid;
+                    breakTicks = 0;
+                    fallResets = 0;
+                }
+            } else return;
+        }
 
         // a block being broken that takes several ticks
         if (breaking != null) {
@@ -1438,14 +1836,28 @@ public final class ClearProcess {
                 dev.buildtools.Api.forgetScaffold(breaking);
                 breaking = null;
                 broken++;
-            } else if (++breakTicks > BREAK_TIMEOUT) {
+            } else if (fallingInto(level, breaking) && fallResets++ < 20 * 60) {
+                // sand or gravel from above refills the cell as it is mined (trench r13: a gravel column outside
+                // the job over the last block; each fall counted against one block's break timeout)
+                breakTicks = 0;
+                BodyController.INSTANCE.acquire(mc, MOTOR_OWNER);
+                aim(p, Vec3.atCenterOf(breaking));
+                BodyController.INSTANCE.breakBlockTick(mc, breaking);
+                return;
+            } else if (++breakTicks > breakLimit(p, level, breaking)) {
+                System.out.println("[Queue] clear_area skip " + breaking.toShortString() + ": no progress in " + breakTicks + " ticks ("
+                        + level.getBlockState(breaking).getBlock() + ", progress " + level.getBlockState(breaking).getDestroyProgress(p, level, breaking)
+                        + ", on ground " + p.onGround() + ", in water " + p.isInWater() + ")");
                 skipped.add(breaking);
                 BodyController.INSTANCE.stopBreaking(mc);
                 breaking = null;
             } else {
                 BodyController.INSTANCE.acquire(mc, MOTOR_OWNER);
                 aim(p, Vec3.atCenterOf(breaking));
-                if (!mayMine(breaking)) {
+                if (!mayMine(breaking) || !WorkBoundary.permits(breaking, Action.BREAK)) {
+                    if (releaseFalling(level, breaking)) return;
+                    System.out.println("[Queue] clear_area skip " + breaking.toShortString() + ": mayMine " + mayMine(breaking));
+                    skipped.add(breaking);
                     BodyController.INSTANCE.stopBreaking(mc);
                     breaking = null;
                     return;
@@ -1455,6 +1867,10 @@ public final class ClearProcess {
             }
         }
 
+        if (!ascent.isEmpty()) {
+            ascend(mc, p, level);
+            return;
+        }
         switch (state) {
             case WORK -> {
                 if (keysHeld) {
@@ -1472,7 +1888,14 @@ public final class ClearProcess {
                     }
                     if (!ps.isAir() && ps.getFluidState().isEmpty()) {   // still there: break it
                         hit = clipTo(p, level, plugAfter);
-                        if (hit == null) { if (SEAL_DEBUG) System.out.println("[seal] plug target hidden " + plugAfter.toShortString()); if (skipped.add(plugAfter)) nearFluid++; plugAfter = null; return; }
+                        if (hit == null) {
+                            if (SEAL_DEBUG) System.out.println("[seal] plug target hidden " + plugAfter.toShortString());
+                            // Sealed but out of sight from this stand: the cleanup pass tries again from beside it.
+                            plugGaveUp.putIfAbsent(plugAfter.immutable(), p.blockPosition());
+                            if (skipped.add(plugAfter)) nearFluid++;
+                            plugAfter = null;
+                            return;
+                        }
                     } else {   // gone: plug each fluid cell beside the hole
                         if (startPlug(p, level)) { state = State.SEAL; stateTicks = 0; return; }
                         if (refilling && skipped.add(plugAfter)) nearFluid++;
@@ -1494,14 +1917,20 @@ public final class ClearProcess {
                 BlockPos b = hit.getBlockPos();
                 BlockState s = level.getBlockState(b);
                 equipFor(mc, p, s);
+                if (!mayMine(b) || !WorkBoundary.permits(b, Action.BREAK)) {
+                    if (releaseFalling(level, b)) return;
+                    System.out.println("[Queue] clear_area skip " + b.toShortString() + ": mayMine " + mayMine(b));
+                    skipped.add(b);
+                    BodyController.INSTANCE.stopBreaking(mc);
+                    return;
+                }
                 if (!aim(p, hit.getLocation())) {
                     // still turning: the game's pause between two blocks counts down meanwhile, as it does for a
                     // player who keeps the button held while moving the mouse (nothing is sent while it counts)
-                    if (mayMine(b) && WorkBoundary.permits(b,Action.BREAK) && destroyDelay(mc) > 0) mc.gameMode.continueDestroyBlock(b, hit.getDirection());
+                    if (destroyDelay(mc) > 0) mc.gameMode.continueDestroyBlock(b, hit.getDirection());
                     return;
                 }
                 if (s.getDestroyProgress(p, level, b) >= 1.0f) {   // breaks at once: one per tick
-                    if (!mayMine(b) || !WorkBoundary.permits(b,Action.BREAK)) return;
                     mc.gameMode.startDestroyBlock(b, hit.getDirection());
                     p.swing(InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT, false);
                     if (level.getBlockState(b).isAir()) dev.buildtools.Api.forgetScaffold(b);
@@ -1509,7 +1938,8 @@ public final class ClearProcess {
                 } else {
                     breaking = b;
                     breakTicks = 0;
-                    if (mayMine(b)) BodyController.INSTANCE.breakBlockTick(mc, b);
+                    fallResets = 0;
+                    BodyController.INSTANCE.breakBlockTick(mc, b);
                 }
                 return;
             }
@@ -1647,6 +2077,17 @@ public final class ClearProcess {
                     EngineSelector.current().goTo(travelGoal());
                     engStatus = EngineSelector.current().status();
                 }
+                if (footLeg != null && ((p.blockPosition().equals(footLeg) && p.onGround()) || engStatus == EngineStatus.DONE
+                        || engStatus == EngineStatus.FAILED || stateTicks > TRAVEL_TIMEOUT)) {
+                    // at the foot (or no way there: straight for the top then): now up the pillar
+                    footLeg = null;
+                    EngineSelector.current().cancel();
+                    grantWrites();   // standing under the job's floor now: the strip the pillar climbs is granted
+                    EngineSelector.current().goTo(travelGoal());
+                    stateTicks = 0;
+                    travelBest = Double.MAX_VALUE;
+                    return;
+                }
                 // a pillar-beside stand is only worth it at its height: climb all the way
                 boolean closeWithWork = !exactTarget && p.blockPosition().distSqr(target) <= 4 && workAt(level, p.blockPosition(), reach(p));
                 // a pillar-beside stand counts once standing on it, not at the top of the last jump
@@ -1669,6 +2110,7 @@ public final class ClearProcess {
                         return;
                     }
                     travelFails++;
+                    needWrites();
                     state = State.NEXT;
                     if (boxedIn(p.blockPosition(), stateTicks)) return;   // retry this stop once we can move again
                     stop++;
@@ -1682,7 +2124,9 @@ public final class ClearProcess {
         // NEXT: the next stop that has something to do
         tOther++;
         if (boxedWait > 0) { boxedWait--; return; }
+        if (teardownTop != null && tearDown(mc, p, level)) return;
         exactTarget = false;
+        pillarChosen = false;
         releaseKeys();
         double reach = reach(p);
         int checked = 0;
@@ -1710,6 +2154,18 @@ public final class ClearProcess {
                     gapSkipped += deferred.size();
                     deferred.clear();
                 }
+                if (lastPass && settleWait < 20 * 15 && fallingOverBoxes(level)) {
+                    settleWait++;   // sand or gravel still falling into the area: it is mined once it lands
+                    if (!settling) { settling = true; System.out.println("[Queue] clear_area waits for falling blocks to land"); }
+                    return;
+                }
+                if (settling && settleRescans < 2) {   // landed: look for leftovers once more
+                    settling = false;
+                    settleRescans++;
+                    leftoverCleanupPass = false;
+                    scaffoldCleanupPass = false;
+                    cleanupRound = 0;
+                }
                 if (!nextPass(level)) {
                     if (tunnel != null || !startExit(level, p)) finish(level);   // a tunnel is walked out of, not climbed
                     return;
@@ -1729,14 +2185,21 @@ public final class ClearProcess {
                 if (!topWork(level, s, reach) || !pillarUp(level, s)) { stop++; continue; }
                 target = s;
                 exactTarget = true;
+                pillarChosen = true;
                 break;
             }
             if (tunnel != null && !dev.buildtools.Api.solid(level, s.below()) && pillarUp(level, s) && workAt(level, s, reach)) {
                 target = s;   // a leftover high up in the tunnel: pillar straight up to it
                 exactTarget = true;
+                pillarChosen = true;
                 break;
             }
             if (!workAt(level, s, reach)) { stop++; continue; }
+            if (s.equals(p.blockPosition()) && p.onGround()
+                    && (filter != null || shaft == null && tunnel == null)) {
+                target = s;
+                break;
+            }
             if (!dev.buildtools.Api.solid(level, s.below())) {
                 BlockPos lower = lowerFloorStop(level, s, reach);
                 if (lower == null) lower = groundStop(level, s, reach);
@@ -1749,6 +2212,7 @@ public final class ClearProcess {
                 if (beside != null) {
                     target = beside;
                     exactTarget = true;
+                    pillarChosen = true;
                     break;
                 }
                 stop++;
@@ -1762,11 +2226,12 @@ public final class ClearProcess {
                 // too high to reach from the ground: pillar up beside it rather than standing on it, so the last
                 // block broken under the feet is our own column (a one block drop) instead of a long fall
                 BlockPos beside = pillarStand(level, s, reach);
-                if (beside != null) { target = beside; exactTarget = true; break; }
+                if (beside != null) { target = beside; exactTarget = true; pillarChosen = true; break; }
             }
             target = s;
             break;
         }
+        if (filter != null || (leftoverCleanupPass && wanted(level, target.above(6)))) exactTarget = true;
         if ((shaftStops.contains(stops.get(stop)) || plugStops.contains(stops.get(stop)))
                 && target.equals(stops.get(stop))) exactTarget = true;   // on the step itself
         // no bridging over gaps just to build it and tear it down again: a stop that can only be reached by placing
@@ -1781,8 +2246,12 @@ public final class ClearProcess {
         updateGuard();   // a tunnel: the path engine stays out of what lies beyond this stop's face
         System.out.println("[Queue] clear_area stop " + (stop + 1) + "/" + stops.size() + (tunnel != null ? " face=" + face : " y=" + feetY) + ": "
                 + stops.get(stop).toShortString() + " -> stand " + target.toShortString() + (exactTarget ? " (pillar beside)" : ""));
+        armTeardown(level);
         if (p.blockPosition().equals(target)) { state = State.WORK; return; }
-        if (straight(level, p.blockPosition(), target)) {
+        // a stand on top of a pillar is reached only by building that pillar: no failed route first (trench r10:
+        // one-stop leftover runs began afresh each retry and never got the grant)
+        if (exactTarget) needWrites();
+        if (footLeg == null && straight(level, p.blockPosition(), target)) {
             state = State.WALK;
             lastDist = Double.MAX_VALUE;
             stuck = 0;
@@ -1814,6 +2283,7 @@ public final class ClearProcess {
             boxedWaits = 0;
             return false;
         }
+        needWrites();
         if (++boxedFails < BOXED_FAILS || boxedWaits >= BOXED_MAX_WAITS) return false;
         if (boxedWaits == 0) {
             Util.msg("No way anywhere from " + at.toShortString() + " right now; waiting and trying again instead of giving up on the area.");
@@ -1904,7 +2374,7 @@ public final class ClearProcess {
                     int score = (dx * dx + dz * dz) * 4 + dy;
                     if (score >= bestScore) continue;
                     BlockPos c = s.offset(dx, -dy, dz);
-                    if (!level.hasChunkAt(c)) continue;
+                    if (!level.hasChunkAt(c) || underFloor(c, s)) continue;
                     if (!passable(level, c) || !passable(level, c.above())) continue;
                     if (!dev.buildtools.Api.solid(level, c.below()) || precarious(level, c.below())) continue;
                     if (!workAt(level, c, reach)) continue;
@@ -1917,6 +2387,7 @@ public final class ClearProcess {
     }
 
     private GoalSpec travelGoal() {
+        if (footLeg != null) return GoalSpec.exact(footLeg);
         return exactTarget ? GoalSpec.exact(target) : GoalSpec.near(target, 2);
     }
 
@@ -1926,11 +2397,14 @@ public final class ClearProcess {
      * The lowest such column wins. Null if there is none.
      */
     private BlockPos pillarStand(Level level, BlockPos s, double reach) {
-        int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
+        // straight under the block too (stand 2 below it): an overhang at the top of a sloped wall has only
+        // columns outside the job's boxes beside it, where travel may not place (trench r9: 65 blocks at y 80-81)
+        int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}, {0, 0}};
         BlockPos best = null;
         int bestScore = Integer.MAX_VALUE;
         for (int dy = -2; dy <= 0; dy++) {
             for (int[] d : dirs) {
+                if (d[0] == 0 && d[1] == 0 && dy != -2) continue;
                 BlockPos c = s.offset(d[0], dy, d[1]);
                 if (!level.hasChunkAt(c) || !passable(level, c) || !passable(level, c.above())) continue;
                 int h = 0;
@@ -1939,20 +2413,92 @@ public final class ClearProcess {
                     q = q.below();
                     h++;
                 }
-                if (h == 0 || h >= 20) continue;
+                // the floor here is this section's: a wide cleared floor further down is an earlier section of the
+                // same dig, not a pit (trench r11: every overhang over the cleared trench had "no stand")
+                if (h == 0 || h >= 20 || (underFloor(q.above(), s) && !openFloor(level, q.above()))) continue;
                 if (!dev.buildtools.Api.solid(level, q) || precarious(level, q)) continue;
                 if (!workAt(level, c, reach)) continue;
-                int score = h * 4 + Math.abs(d[0]) + Math.abs(d[1]);
+                int score = h * 4 + Math.abs(d[0]) + Math.abs(d[1]) + (inFootprint(c) ? 0 : 200);   // its pillar needs a write grant
                 if (score < bestScore) { best = c; bestScore = score; }
             }
         }
         return best;
     }
 
+    /** Remembers this stop's pillar for {@link #tearDown} when its foot lies below the job's floor. */
+    private void armTeardown(Level level) {
+        teardownTop = null;
+        footLeg = null;
+        if (!pillarChosen || !exactTarget) return;
+        BlockPos q = target.below();
+        int h = 0;
+        while (h < 24 && level.hasChunkAt(q) && passable(level, q)) { q = q.below(); h++; }
+        int footY = q.getY() + 1;
+        LocalPlayer pl = Minecraft.getInstance().player;
+        if (h >= 3 && dev.buildtools.Api.solid(level, q) && pl != null
+                && !(pl.getBlockX() == target.getX() && pl.getBlockZ() == target.getZ() && pl.getBlockY() >= footY))
+            footLeg = new BlockPos(target.getX(), footY, target.getZ());
+        if (h == 0 || footY >= floorAt(stops.get(stop)) - 1) return;   // inside the job: cleared with the rest
+        teardownTop = target.below().immutable();
+        teardownFootY = footY;
+        teardownBlock = null;
+        teardownTicks = 0;
+    }
+
+    /**
+     * Digs the pillar under the player back down to its foot, one block under the feet at a time. False once there
+     * is nothing (more) to dig: the player is off the column or stands on its foot.
+     */
+    private boolean tearDown(Minecraft mc, LocalPlayer p, Level level) {
+        BlockPos under = p.blockPosition().below();
+        boolean onColumn = p.getBlockX() == teardownTop.getX() && p.getBlockZ() == teardownTop.getZ()
+                && under.getY() >= teardownFootY && under.getY() <= teardownTop.getY();
+        BlockPos next = null;   // highest block of the column still standing
+        int left = 0;
+        for (int y = teardownTop.getY(); y >= teardownFootY; y--) {
+            BlockPos c = new BlockPos(teardownTop.getX(), y, teardownTop.getZ());
+            if (level.hasChunkAt(c) && !passable(level, c)) { left++; if (next == null) next = c; }
+        }
+        BlockPos aimAt = onColumn ? under : next;
+        // off the column (knocked off, or the last blocks under a drop): mined from beside it while in reach
+        boolean reachable = aimAt != null && (onColumn || (faceDistanceSq(p.getEyePosition(), aimAt) <= 4.4 * 4.4
+                && clipAt(p, level, p.getEyePosition(), Vec3.atCenterOf(aimAt), aimAt) != null));
+        if (left == 0 || !reachable || teardownTicks > 20 * 60) {
+            System.out.println("[Queue] clear_area pillar at " + teardownTop.getX() + ", " + teardownTop.getZ()
+                    + (left == 0 ? " taken down" : ": " + left + " blocks left (" + (teardownTicks > 20 * 60 ? "timed out" : "out of reach") + ")"));
+            BodyController.INSTANCE.stopBreaking(mc);
+            teardownTop = null;
+            return false;
+        }
+        teardownTicks++;
+        releaseKeys();
+        if (onColumn && !p.onGround()) return true;   // dropping onto the next block
+        BlockState s = level.getBlockState(aimAt);
+        if (s.isAir() || passable(level, aimAt)) return true;
+        BodyController.INSTANCE.acquire(mc, MOTOR_OWNER);
+        if (!aimAt.equals(teardownBlock)) { teardownBlock = aimAt.immutable(); BodyController.INSTANCE.stopBreaking(mc); }
+        equipFor(mc, p, s);
+        if (aim(p, Vec3.atCenterOf(aimAt))) BodyController.INSTANCE.breakBlockTick(mc, aimAt, true);
+        return true;
+    }
+
+    /** A cleared floor around {@code foot}: most of the 5x5 around it is standable, unlike a pit or a cave. */
+    private static boolean openFloor(Level level, BlockPos foot) {
+        int open = 0;
+        for (int dx = -2; dx <= 2; dx++)
+            for (int dz = -2; dz <= 2; dz++) {
+                BlockPos c = foot.offset(dx, 0, dz);
+                if (level.hasChunkAt(c) && passable(level, c) && passable(level, c.above())
+                        && dev.buildtools.Api.solid(level, c.below())) open++;
+            }
+        return open >= 15;
+    }
+
     /** Looks 1..3 blocks below {@code s} for a solid floor where {@link #workAt} still finds blocks to break. */
     private BlockPos lowerFloorStop(Level level, BlockPos s, double reach) {
         for (int d = 1; d <= 3; d++) {
             BlockPos lowerStop = s.below(d);
+            if (underFloor(lowerStop, s)) break;
             if (!dev.buildtools.Api.solid(level, lowerStop.below())) continue;
             if (precarious(level, lowerStop.below())) continue;
             if (!passable(level, lowerStop)) continue;
@@ -1963,6 +2509,9 @@ public final class ClearProcess {
     }
 
     private ItemEntity nearestDrop(LocalPlayer p, Level level) {
+        // A pitch toward a drop cannot tell whether there is a safe floor.
+        // Leave loose items until the descending column reaches the bottom.
+        if (tunnel == null && p.getBlockY() > yBottom + 1 && inSelection(p.blockPosition().below())) return null;
         ItemEntity best = null;
         double bestD = 36;
         for (ItemEntity e : level.getEntitiesOfClass(ItemEntity.class, p.getBoundingBox().inflate(6, 2, 6))) {
@@ -1993,7 +2542,7 @@ public final class ClearProcess {
             .map(m -> m.getMetadata().getVersion().getFriendlyString()).orElse("?");
 
     private void finish(Level level) {
-        rememberCleared(level);
+        if (filter == null) rememberCleared(level);
         int left = 0, wet = 0, guarded = 0;
         outer:
         for (int[] b : boxes) {
@@ -2005,7 +2554,8 @@ public final class ClearProcess {
                         if (shaft != null && Shaft.inFootprint(shaft, pos) && !Shaft.isCarve(shaft, pos, yBottom)) continue;   // the shaft is meant to stay
                         BlockState s = level.getBlockState(pos);
                         if (s.isAir() || !s.getFluidState().isEmpty() || s.getDestroySpeed(level, pos) < 0) continue;
-                        if (tunnel != null && isTorch(s)) continue;   // the tunnel's own lights
+                        if (filter != null && !filter.matches(s)) continue;
+                        if (filter == null && tunnel != null && isTorch(s)) continue;   // the tunnel's own lights
                         left++;
                         if (protectedOrForbidden(s, pos)) guarded++;
                         else if (nextToFluid(level, pos)) wet++;
@@ -2029,7 +2579,7 @@ public final class ClearProcess {
         int total = Math.max(1, tBreak + tWalk + tTravel + tPick + tOther);
         long secs = (System.currentTimeMillis() - started) / 1000;
         Util.msg("clear_area done: " + broken + " blocks broken in " + Estimate.duration(secs * 20) + ", " + left + " left"
-                + (left == 0 ? "." : ": " + wet + " next to water or lava (left alone so nothing floods" + (wet > 0 ? whyUnsealed() : "") + ")"
+                + (left == 0 ? "." : ": " + wet + " next to water or lava (left alone so nothing floods" + (wet > 0 ? whyUnsealed(placementEnabled()) : "") + ")"
                 + (guarded > 0 ? ", " + guarded + " protected" : "") + ", " + open + " it could not get at."));
         Util.msg("Time: breaking " + pct(tBreak, total) + ", walking " + pct(tWalk, total) + ", Midtown paths " + pct(tTravel, total)
                 + ", picking up " + pct(tPick, total) + ", planning " + pct(tOther, total) + "."
@@ -2130,14 +2680,14 @@ public final class ClearProcess {
     /** The fleet's reason for a chunk whose only leftovers touch water or lava, or null when there are none. */
     public static String wetReason(Level level, List<int[]> boxes) {
         int wet = countWet(level, boxes);
-        return wet == 0 ? null : wet + " left next to water or lava" + whyUnsealed() + " (fill the water, then retry the failed chunks)";
+        return wet == 0 ? null : wet + " left next to water or lava" + whyUnsealed(dev.buildtools.Api.placeAllowed()) + " (fill the water, then retry the failed chunks)";
     }
 
     /** Why the bot could not seal water itself, as ", ..." for a message, or "" when it could have tried. */
-    static String whyUnsealed() {
+    private static String whyUnsealed(boolean enabled) {
         LocalPlayer p = Minecraft.getInstance().player;
         if (p == null) return "";
-        if (!dev.buildtools.Api.placeAllowed()) return ", placing blocks is off so it could not seal the water";
+        if (!enabled) return ", placing blocks is off so it could not seal the water";
         if (dev.buildtools.Api.sealBlock(p) == null) return ", no junk block (cobblestone, dirt, ...) carried to seal the water with";
         return "";
     }
