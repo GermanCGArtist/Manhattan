@@ -2963,6 +2963,12 @@ impl WorkerState {
         self.close_container_if_open(tx_wire).await?;
         let Some(trip) = self.trip.take() else { return Ok(()) };
         let base = self.base.as_ref().map(|b| b.1.clone());
+        // what it carries now of each wanted and kept kind (the clicks include ones another bot beat it to)
+        let have: Vec<(String, u32)> = base
+            .iter()
+            .flat_map(|b| b.want.iter().chain(b.keep.iter()))
+            .map(|(k, _)| (k.clone(), self.inv.count_kind(k)))
+            .collect();
         let mut unmet = Vec::new();
         if let Some(base) = base {
             // the dump chests are full: no dump trip for 10 minutes
@@ -2978,7 +2984,7 @@ impl WorkerState {
         println!(
             "{}",
             json!({"event":"trip_end","worker":self.name,"why":why,"reason":trip.reason,"secs":(self.tick_num - trip.started) / 20,
-                   "took":trip.took,"dumped":trip.dumped,"unmet":unmet,"free":self.inv.free_player_slots()})
+                   "clicks":trip.took,"dumped":trip.dumped,"unmet":unmet,"free":self.inv.free_player_slots(),"have":have})
         );
         self.stepper.clear_path();
         self.path_target = None;
@@ -3128,6 +3134,14 @@ impl WorkerState {
         }
         t.click_cd = now + 3;
         t.carried_at_click = Some((carried, now));
+        if std::env::var_os("MANHATTAN_TRIP_TRACE").is_some() || stage > 0 {
+            let counts: Vec<(String, u32)> = kinds.iter().map(|k| (k.clone(), self.inv.count_kind(k))).collect();
+            println!(
+                "{}",
+                json!({"event":"trip_click","worker":self.name,"stage":stage,"item":name,"slot":slot,"chest":chest,
+                       "counts":counts,"carried":carried,"state":sid})
+            );
+        }
         if stage == 0 {
             t.dumped += 1;
         } else {
