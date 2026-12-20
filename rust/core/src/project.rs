@@ -87,6 +87,9 @@ pub struct Survival {
     pub dump_free_slots_below: u32,
     #[serde(default = "yes")]
     pub batch_base_trips: bool,
+    /// Sleep through the night in a base bed (the project's `sleepEnabled`).
+    #[serde(default = "yes")]
+    pub sleep_enabled: bool,
 }
 
 fn yes() -> bool {
@@ -106,6 +109,7 @@ impl Default for Survival {
             dump_enabled: true,
             dump_free_slots_below: 1,
             batch_base_trips: true,
+            sleep_enabled: true,
         }
     }
 }
