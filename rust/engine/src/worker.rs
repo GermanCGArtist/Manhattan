@@ -1879,6 +1879,10 @@ impl WorkerState {
             }
             return Ok(());
         }
+        // at the base with its tools: the respawn point before the walk to the section
+        if self.step_spawn_bed(tx_wire).await? {
+            return Ok(());
+        }
         self.step_lease_work(tx_wire).await
     }
 
