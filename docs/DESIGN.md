@@ -1,6 +1,6 @@
 # How Manhattan is built
 
-Minecraft 26.1.1, Fabric (Mojang names, unobfuscated), Java 25, Midtown navigation & movement engine (`dev.midtown`). Client-only, with client mixins (`manhattan.mixins.json`) for Dear ImGui rendering and input routing.
+Minecraft 26.3, Fabric (Mojang names, unobfuscated), Java 25, Midtown navigation & movement engine (`dev.midtown`). Client-only, with client mixins (`manhattan.mixins.json`) for Dear ImGui rendering and input routing.
 
 ## Packages
 - `dev.manhattan` – the language, the editor, runner, and native movement integration. Entry point `QueueMod`.
@@ -131,8 +131,7 @@ accepted and ignored.
 - `build.bat` – builds `build/libs/manhattan-<version>.jar` and runs the offline checks
   (`src/test/.../LangTest.java`: the language through the real parser and interpreter; `ParseFile`: every
   `scripts/*.txt` parses).
-- `tests\ingame
-un.bat` – the in-game tests on the "Manhatten Testing" profile, driven through the test-only
+- `tests\ingame\run.bat` – the in-game tests on the "Manhatten Testing" profile, driven through the test-only
   bridge mod in `src/ingame` (see [TESTING.md](TESTING.md)).
 - `install.bat` – into the "Bestes_projekt_1.26.3" Modrinth profile; refuses while that profile runs. Older jars go to
   `mods-disabled`.

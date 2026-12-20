@@ -1,5 +1,9 @@
 # Rewrite verification
 
+> **Status note (2026-12-21).** This page is a snapshot taken while the 3.0 rewrite was still on a branch (client 2.37.4,
+> fleet server 0.10.2). The rewrite has since been merged (3.1.0, 3.1.1). Later verification is recorded in
+> [VALIDATION.md](VALIDATION.md) and [TEST_SUITE.md](TEST_SUITE.md). Open items are tracked in [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
+
 Client baseline a394e4a (2.37.4), Fleet upstream GermanCGArtist/manhattan-fleet-server
 9d04d7f (0.10.2). Client build.bat --offline passed in 5 s with warm caches,
 20 executed tasks and 9 up to date. No live performance baseline recorded.

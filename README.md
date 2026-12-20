@@ -1,6 +1,6 @@
 # Manhattan
 
-> **3.0 development branch** — Start with the [Jobs, Fleet, protection and JavaScript guide](docs/MANHATTAN3.md). See [verification and known gaps](docs/REWRITE.md) before testing. The remaining reference describes the legacy workflow.
+> **Version 3.1.1.** Start with the [Jobs, Fleet, protection and JavaScript guide](docs/MANHATTAN3.md), the [architecture overview](docs/ARCHITECTURE.md) and the [known issues](docs/KNOWN_ISSUES.md). Parts of the reference below still describe the legacy script workflow; each page says so where it matters.
 
 A script language and project automation suite for Minecraft 26.3 (Fabric client mod, mod id `manhattan`), built on [Liskov](https://github.com/GermanCGArtist/Liskov).
 
@@ -47,8 +47,9 @@ Press **J** in game to open the workspace (script editor, live monitor, map), **
 | [Options](docs/OPTIONS.md) | `option()`, `set()`, config files |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | symptoms, causes, fixes |
 | [Changelog](docs/CHANGELOG.md) | changes per version |
+| [Known issues](docs/KNOWN_ISSUES.md) | open bugs, unverified areas, missing features, doc and setup defects |
 
-For developers: [how the code is built](docs/DESIGN.md), [testing](docs/TESTING.md),
+For developers: [architecture overview](docs/ARCHITECTURE.md), [the Rust workspace](docs/RUST.md), [branches](docs/BRANCHES.md), [contributing](CONTRIBUTING.md), [how the code is built](docs/DESIGN.md), [testing](docs/TESTING.md),
 [Heavymatica API](docs/HEAVYMATICA_API.md), [Midtown roadmap](docs/MIDTOWN_ROADMAP.md),
 [Deming benchmarks](docs/DEMING_BENCHMARKS.md).
 
@@ -60,7 +61,7 @@ water bottom-up, then mine two areas).
 - **Minecraft:** `26.3`
 - **Fabric Loader:** `0.20.1+` and **Fabric API**
 - **Java:** `25`
-- **[Liskov](https://github.com/GermanCGArtist/Liskov):** `0.2.3+mc26.3` (shared ImGui UI host, Drives filesystem, Command Palette, and server sync)
+- **[Liskov](https://github.com/GermanCGArtist/Liskov):** `0.2.4+mc26.3` (shared ImGui UI host, Drives filesystem, Command Palette, and server sync)
 - **Optional:** Litematica (for schematics) and [Manhattan Fleet Server](https://github.com/GermanCGArtist/manhattan-fleet-server) (for multi-bot fleets). Baritone is not needed.
 
 ## Related Suite Mods
