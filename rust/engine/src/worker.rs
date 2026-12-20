@@ -2053,7 +2053,7 @@ impl WorkerState {
                     dx.hypot(dz)
                 })
                 .fold(f64::MAX, f64::min);
-            let loaded = loaded && (box_dist <= 20.0 || lease.kind == "FILL_WATER");
+            let far = box_dist > 20.0 && lease.kind != "FILL_WATER";
             let b0 = lease.boxes[0];
             let center = (
                 (b0.x + b0.east).div_euclid(2),
@@ -2147,6 +2147,8 @@ impl WorkerState {
             } else {
                 target
             };
+            // (a section with nothing left is done from afar: 9 in 10 of the trench's sections are)
+            let loaded = loaded && !(far && target.is_some());
             (loaded, center, lease.kind.clone(), target)
         };
 
