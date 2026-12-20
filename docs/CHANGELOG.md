@@ -2,6 +2,11 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## 3.1.0 – Rust Engine on main (2026-12-20)
+The `suite/rust-server` branch is merged: the 3.0 rewrite (Jobs, Fleet, protection, JavaScript) and the headless
+Rust Engine now live on `main`. The Java mod keeps the script language, including `villagers()` / `trade()` and the
+`scripts/trade-iron*.txt` auto traders. The Rust Engine works Fleet jobs only; it does not run scripts.
+
 ## 2.37.4 – leftover blocks say why they were left (2026-12-12)
 From B2 Los2 (job_208): stairs at x 3168 / 3155, y 62 kept being left "it could not get at" with 0 blocks broken, and
 the log could not tell whether the bot ran 2.37.3 or why the stairs were passed over.
