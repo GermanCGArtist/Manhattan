@@ -275,6 +275,8 @@ struct ActiveLease {
     progress_tick: u64,
     /// On the way: the best distance to the section so far and when it got 8 closer.
     travel_best: (f64, u64),
+    /// Travelling to a far section with work: work starts within 12 of a box, travel again past 20.
+    travelling: bool,
 }
 
 struct PendingReport {
@@ -910,6 +912,7 @@ impl WorkerState {
                     held_skip_tick: 0,
                     progress_tick: 0,
                     travel_best: (f64::MAX, self.tick_num),
+                    travelling: false,
                 });
                 self.pending_break = None;
                 self.path_target = None;
@@ -2043,7 +2046,7 @@ impl WorkerState {
 
     async fn step_lease_work(&mut self, tx_wire: &mut WireWriter) -> Result<()> {
         let now_millis = now_ms();
-        let (loaded, center, kind, next_target) = {
+        let (loaded, center, kind, next_target, travelling) = {
             let lease = self.active_lease.as_ref().unwrap();
             if now_millis >= lease.assignment.expires_ms {
                 self.pending_break = None;
@@ -2064,7 +2067,9 @@ impl WorkerState {
                     dx.hypot(dz)
                 })
                 .fold(f64::MAX, f64::min);
-            let far = box_dist > 20.0 && lease.kind != "FILL_WATER";
+            // (a margin: at 19-20 off a bot in a water pit flipped between travel's path west and work's
+            // path east every few ticks and followed neither, 4 bots in a row on one section)
+            let far = box_dist > if lease.travelling { 12.0 } else { 20.0 } && lease.kind != "FILL_WATER";
             let b0 = lease.boxes[0];
             let center = (
                 (b0.x + b0.east).div_euclid(2),
@@ -2160,8 +2165,9 @@ impl WorkerState {
             };
             // (a section with nothing left is done from afar: 9 in 10 of the trench's sections are)
             let loaded = loaded && !(far && target.is_some());
-            (loaded, center, lease.kind.clone(), target)
+            (loaded, center, lease.kind.clone(), target, far && target.is_some())
         };
+        self.active_lease.as_mut().unwrap().travelling = travelling;
 
         if !loaded {
             // no closer for 5 s (no way out of the pit the job dug: the walls are higher than a step):
@@ -2348,7 +2354,8 @@ impl WorkerState {
             // (4-bot trench: a bot stood 190 s in a stone pit with a path, replanning every target)
             let p = self.pose.xyz;
             let m = self.moved_at.0;
-            if (p[0] - m[0]).abs() + (p[1] - m[1]).abs() + (p[2] - m[2]).abs() >= 1.0 {
+            // net movement: shuffling between two cells 2 apart (a path it cannot follow) is no progress
+            if ((p[0] - m[0]).powi(2) + (p[1] - m[1]).powi(2) + (p[2] - m[2]).powi(2)).sqrt() >= 2.5 {
                 self.moved_at = (p, self.tick_num);
             } else if self.pending_break.is_none()
                 && self.tick_num > self.moved_at.1 + 200
