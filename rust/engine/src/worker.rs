@@ -538,6 +538,11 @@ struct WorkerState {
     fight: Option<(i32, u64, f64, u64)>,
     /// a drawn bow: aimed at this mob since this tick
     bow_draw: Option<(i32, u64)>,
+    /// arrows let go at the fought mob since it was last hurt (a bot shot one pillager 128 times into the
+    /// ground at the same aim and was shot dead meanwhile)
+    shots_since_hit: u32,
+    /// low on health under an archer it cannot hit: walking away until this tick
+    flee_until: u64,
     /// chunk batches the server finished (each acknowledged)
     chunk_batches: u64,
     /// failed break attempts per block; kept when the bot switches targets in between (a target that
@@ -638,6 +643,8 @@ impl WorkerState {
             mob_skip: HashMap::new(),
             fight: None,
             bow_draw: None,
+            shots_since_hit: 0,
+            flee_until: 0,
             chunk_batches: 0,
             break_failures: HashMap::new(),
             trace: std::env::var_os("MANHATTAN_TRACE").is_some(),
@@ -1149,6 +1156,9 @@ impl WorkerState {
                 let _kind = num(&mut b)?;
                 let cause = crate::wire::read_varint_i32(&mut b)? - 1;
                 let direct = crate::wire::read_varint_i32(&mut b)? - 1;
+                if self.fight.is_some_and(|f| f.0 == id) {
+                    self.shots_since_hit = 0;
+                }
                 if id == self.entity_id {
                     let by = [cause, direct].into_iter().find_map(|i| self.entities.by_id.get(&i).filter(|e| e.is_hostile));
                     if let Some(m) = by {
@@ -1839,10 +1849,45 @@ impl WorkerState {
                 return Ok(true);
             }
         }
+        // low on health under an archer it cannot hit: walk away from it (out of its range or sight)
+        if self.health < 8.0 && self.active_suite.is_none() {
+            let threat = self
+                .hurt_by
+                .filter(|(_, t)| self.tick_num < t + 100)
+                .and_then(|(id, _)| self.entities.by_id.get(&id).cloned());
+            if let Some(m) = threat {
+                let (dx, dz) = (self.pose.xyz[0] - m.xyz[0], self.pose.xyz[2] - m.xyz[2]);
+                let d = dx.hypot(dz).max(0.1);
+                if d > 3.0 && d < 20.0 {
+                    if self.tick_num >= self.flee_until {
+                        self.flee_until = self.tick_num + 100;
+                        self.fight = None;
+                        self.release_bow(tx_wire).await?;
+                        println!(
+                            "{}",
+                            json!({"event":"flee","worker":self.name,"mob":m.name,"dist":d,"health":self.health})
+                        );
+                    }
+                    let away = (
+                        (self.pose.xyz[0] + dx / d * 12.0).floor() as i32,
+                        self.pose.xyz[1].floor() as i32,
+                        (self.pose.xyz[2] + dz / d * 12.0).floor() as i32,
+                    );
+                    let goal = nearest_standable(&self.world, away);
+                    if !self.walk_toward_exact(goal) && !self.stepper.has_path() {
+                        // nowhere to go that way: stand and fight
+                        self.flee_until = 0;
+                    } else {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
         let hungry = self.food < 14 || (self.health < 16.0 && self.food < 20);
-        if hungry
+        let hurting = self.health < 10.0 && self.food < 20;
+        if (hungry || hurting)
             && self.tick_num >= self.lease_eat_cd
-            && self.entities.nearest_hostile(self.pose.xyz, 8.0).is_none()
+            && self.entities.nearest_hostile(self.pose.xyz, if hurting { 4.0 } else { 8.0 }).is_none()
             && self.start_eating(tx_wire).await?
         {
             return Ok(true);
@@ -2792,6 +2837,7 @@ impl WorkerState {
                 });
                 if self.tick_num >= t0 + 22 && !blocked {
                     self.release_bow(tx_wire).await?;
+                    self.shots_since_hit += 1;
                     println!(
                         "{}",
                         json!({"event":"bow_shot","worker":self.name,"mob":mob.name,"dist":horiz,"dy":ty - ey,"pitch":pitch})
@@ -2838,6 +2884,7 @@ impl WorkerState {
             }
             _ => {
                 self.release_bow(tx_wire).await?;
+                self.shots_since_hit = 0;
                 self.fight = Some((mob.id, now, dist, now));
                 println!(
                     "{}",
@@ -2850,18 +2897,20 @@ impl WorkerState {
         if self.active_suite.is_none() && dist > 3.15 {
             let shot = clear_shot(&self.world, [ex, ey, ez], [tx, mob.xyz[1] + 1.0, tz]);
             let bow = self.inv.count_item_named("bow") > 0 && self.inv.count_item_named("arrow") > 0;
-            // out of reach and no longer getting closer (on the rim above, across water), or far: shoot
-            if bow && shot && mob.name != "creeper" && (dist > 8.0 || now >= closer + 40) {
+            let missing = self.shots_since_hit >= 6;
+            // out of reach and no longer getting closer (on the rim above, across water), or far: shoot,
+            // unless 6 arrows in a row missed it (into an edge the straight line clears)
+            if bow && shot && !missing && mob.name != "creeper" && now < since + 1200 && (dist > 8.0 || now >= closer + 40) {
                 return self.shoot_bow(tx_wire, &mob).await;
             }
             // neither: leave it and go back to work, rather than stand under its arrows
-            if now >= closer + 100 || now >= since + 1200 {
+            if now >= closer + 100 || now >= since + 1200 || (missing && now >= closer + 40) {
                 self.mob_skip.insert(mob.id, now + 600);
                 self.fight = None;
                 self.release_bow(tx_wire).await?;
                 println!(
                     "{}",
-                    json!({"event":"mob_unreachable","worker":self.name,"mob":mob.name,"dist":dist,"shot":shot,"bow":bow,
+                    json!({"event":"mob_unreachable","worker":self.name,"mob":mob.name,"dist":dist,"shot":shot,"bow":bow,"missed":self.shots_since_hit,
                            "secs":(now - since) / 20})
                 );
                 return Ok(());
