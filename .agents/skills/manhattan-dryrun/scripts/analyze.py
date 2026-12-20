@@ -75,11 +75,12 @@ def runs_of_job(job_dir):
         start = int(r.get("solid_start", 0) or 0)
         left = int(r.get("solid_left", start) or 0)
         sec = int(r.get("seconds", s.get("wall_s", 0)) or 0)
-        rows.append({"run": name, "bots": s.get("bots"), "kit": s.get("kit") or pf.get("kit"),
+        nb = int(s.get("bots") or pf.get("bots") or 0)  # the result line's fields come in as text
+        rows.append({"run": name, "bots": nb, "kit": s.get("kit") or pf.get("kit"),
                      "pass": r.get("pass") == "true", "end": r.get("end") or s.get("end_reason"),
                      "seconds": sec, "start": start, "left": left, "deaths": int(r.get("deaths", 0) or 0),
                      "rate_per_min": round((start - left) / (sec / 60.0), 1) if sec > 0 else None,
-                     "per_bot_per_min": round((start - left) / (sec / 60.0) / s["bots"], 2) if sec > 0 and s.get("bots") else None,
+                     "per_bot_per_min": round((start - left) / (sec / 60.0) / nb, 2) if sec > 0 and nb else None,
                      "engine": s.get("engine_mtime"), "git": s.get("git")})
     return rows
 
@@ -92,7 +93,7 @@ def analyze(run_dir):
     audit = load_jsonl(os.path.join(run_dir, "real-audit.jsonl"))
     census_start = pf.get("census") or []
     census_end = load_json(os.path.join(run_dir, "census-end.json"))
-    bots = pf.get("bots") or summary.get("bots") or 0
+    bots = int(pf.get("bots") or summary.get("bots") or 0)
     res = parse_result(summary.get("result"))
     f = {"run_dir": run_dir, "job": pf.get("job"), "job_name": pf.get("job_name"), "bots": bots,
          "kit": pf.get("kit"), "minutes_cap": pf.get("minutes"), "start": pf.get("start"),
