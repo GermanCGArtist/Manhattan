@@ -1574,15 +1574,26 @@ impl WorkerState {
             self.maybe_abort_break(tx_wire, old.pos).await?;
         }
 
+        // the server weighs the break by the player's state when the stop arrives: off the ground or in
+        // water mining is 5x slower each, and a stop sent by the on-ground count failed and restarted 16
+        // ticks later (4-bot trench: 284 dirt retries, 4x the expected time, bots on pillars and in water)
+        let need_now = if self.pending_break.as_ref().is_some_and(|pb| pb.pos == target && pb.expected_ticks > 1)
+            && (!self.stepper.on_ground || self.stepper.in_water)
+        {
+            Some(self.inv.best_tool_for(state, self.stepper.on_ground, self.stepper.in_water).1)
+        } else {
+            None
+        };
         if let Some(pb) = &mut self.pending_break {
             let elapsed = self.tick_num - pb.started_tick;
+            let expected_now = need_now.map_or(pb.expected_ticks, |n| n.max(pb.expected_ticks));
             if pb.expected_ticks <= 1 {
                 if elapsed >= 5 {
                     pb.expected_ticks = 6;
                 }
                 return Ok(DigResult::Breaking);
             }
-            if elapsed >= pb.expected_ticks && !pb.stop_sent {
+            if elapsed >= expected_now && !pb.stop_sent {
                 self.block_seq += 1;
                 tx_wire
                     .send(
@@ -1599,7 +1610,7 @@ impl WorkerState {
                     .await?;
                 tx_wire.send(SB_PUNCH, &[]).await?;
                 pb.stop_sent = true;
-            } else if elapsed >= pb.expected_ticks + 16 {
+            } else if elapsed >= expected_now + 16 {
                 let fails = self.break_failures.entry(target).or_insert(0);
                 *fails = fails.saturating_add(1);
                 let retries = pb.retries.max(*fails);
