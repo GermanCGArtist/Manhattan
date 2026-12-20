@@ -481,6 +481,8 @@ struct WorkerState {
     reach_walk_until: u64,
     /// The reach walk's goal is a pillar spot: (column x, z, the target), climbed at once on arrival.
     reach_pillar: Option<(i32, i32, (i32, i32, i32))>,
+    /// Stepping aside out of a crowd of this Engine's bots until this tick.
+    uncrowd_until: u64,
     /// The block the reach search's spot reaches: the lease's next target while it stands.
     reach_goal: Option<(i32, i32, i32)>,
     /// The climb's highest feet y and the tick it got there.
@@ -593,6 +595,7 @@ impl WorkerState {
             target_since: None,
             reach_on_own_pillar: false,
             reach_pillar: None,
+            uncrowd_until: 0,
             reach_goal: None,
             reach_pillar_rise: (i32::MIN, 0),
             moved_at: ([0.0; 3], 0),
@@ -1984,6 +1987,64 @@ impl WorkerState {
         }
     }
 
+    /// Record this bot's position; with 10 or more of this Engine's bots in its spot, step to a free
+    /// neighbouring cell (the one with the fewest bots). True while stepping aside.
+    fn step_uncrowd(&mut self) -> bool {
+        let me = self.pose.xyz;
+        let (crowd, near): (usize, Vec<[f64; 3]>) = {
+            let Ok(mut m) = bot_positions().lock() else {
+                return false;
+            };
+            m.insert(self.name.clone(), me);
+            if self.tick_num % 5 != 0 || self.tick_num < self.uncrowd_until {
+                return self.tick_num < self.uncrowd_until && self.stepper.has_path();
+            }
+            let near: Vec<[f64; 3]> = m
+                .iter()
+                .filter(|(n, p)| **n != self.name && (p[0] - me[0]).abs() < 3.0 && (p[2] - me[2]).abs() < 3.0 && (p[1] - me[1]).abs() < 2.5)
+                .map(|(_, p)| *p)
+                .collect();
+            let crowd = near
+                .iter()
+                .filter(|p| (p[0] - me[0]).abs() < 0.7 && (p[2] - me[2]).abs() < 0.7 && (p[1] - me[1]).abs() < 1.0)
+                .count();
+            (crowd, near)
+        };
+        if crowd < 9 || self.pending_break.is_some() {
+            return false;
+        }
+        let feet = self.pose.block_pos();
+        let mut best: Option<((i32, i32, i32), usize)> = None;
+        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
+            for dy in [0, 1, -1] {
+                let c = (feet.0 + dx, feet.1 + dy, feet.2 + dz);
+                if !movement::is_standable_dry(&self.world, c.0, c.1, c.2) {
+                    continue;
+                }
+                let n = near
+                    .iter()
+                    .filter(|p| p[0].floor() as i32 == c.0 && p[2].floor() as i32 == c.2)
+                    .count();
+                if best.is_none_or(|b| n < b.1) {
+                    best = Some((c, n));
+                }
+                break;
+            }
+        }
+        let Some((cell, _)) = best else {
+            return false;
+        };
+        println!(
+            "{}",
+            json!({"event":"uncrowd","worker":self.name,"crowd":crowd,"to":[cell.0,cell.1,cell.2],
+                "pos":[me[0],me[1],me[2]]})
+        );
+        self.stepper.set_path(vec![cell]);
+        self.path_target = None;
+        self.uncrowd_until = self.tick_num + 30;
+        true
+    }
+
     /// One tick of plugging the fluid in and beside the lease's boxes. False when nothing is left to plug.
     async fn step_lease_plug(&mut self, tx_wire: &mut WireWriter) -> Result<bool> {
         let (cell, since) = {
@@ -2045,6 +2106,9 @@ impl WorkerState {
     }
 
     async fn step_lease_work(&mut self, tx_wire: &mut WireWriter) -> Result<()> {
+        if self.step_uncrowd() {
+            return Ok(());
+        }
         let now_millis = now_ms();
         let (loaded, center, kind, next_target, travelling) = {
             let lease = self.active_lease.as_ref().unwrap();
@@ -4393,6 +4457,14 @@ fn pillar_target_cell(world: &World, y_hint: i32, x: i32, z: i32) -> (i32, i32, 
         y -= 1;
     }
     (x, y, z)
+}
+
+/// Where this Engine's bots stand, by name: bots do not push each other apart, and 25 in one cell die of
+/// cramming (64-bot trench: 7 died at once on the path from spawn).
+static BOT_POSITIONS: std::sync::OnceLock<std::sync::Mutex<HashMap<String, [f64; 3]>>> = std::sync::OnceLock::new();
+
+fn bot_positions() -> &'static std::sync::Mutex<HashMap<String, [f64; 3]>> {
+    BOT_POSITIONS.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
 }
 
 fn nearest_standable(world: &World, pos: (i32, i32, i32)) -> (i32, i32, i32) {
