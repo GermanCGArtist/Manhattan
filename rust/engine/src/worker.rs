@@ -543,6 +543,10 @@ struct WorkerState {
     shots_since_hit: u32,
     /// low on health under an archer it cannot hit: walking away until this tick
     flee_until: u64,
+    /// water steps tried at one cell without a block placed; none until the tick after (a bot in shallow
+    /// water under a low roof waited 9 minutes for a jump it had no room for)
+    water_step_tries: ((i32, i32, i32), u32),
+    water_step_off_until: u64,
     /// chunk batches the server finished (each acknowledged)
     chunk_batches: u64,
     /// failed break attempts per block; kept when the bot switches targets in between (a target that
@@ -645,6 +649,8 @@ impl WorkerState {
             bow_draw: None,
             shots_since_hit: 0,
             flee_until: 0,
+            water_step_tries: ((0, i32::MIN, 0), 0),
+            water_step_off_until: 0,
             chunk_batches: 0,
             break_failures: HashMap::new(),
             trace: std::env::var_os("MANHATTAN_TRACE").is_some(),
@@ -2527,13 +2533,16 @@ impl WorkerState {
                 }
                 // a pit under the job (water at y62, the boxes from 69): no plug cell; a block in the water
                 // at the feet or beside them, toward the target, to stand on and pillar from
-                if target.1 > feet.1 + 1 && self.tick_num >= self.place_cooldown_until {
+                if target.1 > feet.1 + 1 && self.tick_num >= self.place_cooldown_until && self.tick_num >= self.water_step_off_until {
+                    // its own cell only with room to jump over the block
+                    let can_jump = !self.world.is_solid(feet.0, feet.1 + 2, feet.2);
                     let mut best: Option<(i32, (i32, i32, i32))> = None;
                     for dy in [-1, 0] {
                         for dz in -1..=1 {
                             for dx in -1..=1 {
                                 let c = (feet.0 + dx, feet.1 + dy, feet.2 + dz);
                                 if !self.world.is_fluid(c.0, c.1, c.2)
+                                    || (!can_jump && dy == 0 && dx == 0 && dz == 0)
                                     || self.world.is_solid(c.0, c.1 + 1, c.2)
                                     || self.world.find_place_support(c.0, c.1, c.2).is_none()
                                 {
@@ -2548,6 +2557,15 @@ impl WorkerState {
                     }
                     if let Some((_, c)) = best {
                         let r = self.try_place_block(tx_wire, c, None).await?;
+                        if matches!(r, PlaceOutcome::Placed) || self.water_step_tries.0 != c {
+                            self.water_step_tries = (c, 0);
+                        } else {
+                            self.water_step_tries.1 += 1;
+                            if self.water_step_tries.1 >= 60 {
+                                self.water_step_tries.1 = 0;
+                                self.water_step_off_until = self.tick_num + 200;
+                            }
+                        }
                         if self.tick_num % 20 == 0 || matches!(r, PlaceOutcome::Placed) {
                             println!(
                                 "{}",
