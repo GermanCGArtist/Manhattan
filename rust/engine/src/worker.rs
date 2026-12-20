@@ -1846,17 +1846,29 @@ impl WorkerState {
         if self.survive(tx_wire).await? {
             return Ok(());
         }
-        // no pickaxe, a full inventory, or no food while hungry: hand the section back and go to the base
-        if self.tick_num % 20 == 0 {
+        // no pickaxe, or no food while hungry: go to the base with the section held (the heartbeat keeps
+        // its lease; handed back, each section used a retry, and a 16-bot run failed 429 sections that way
+        // while the first leases taught the bots where the base is)
+        if self.trip.is_none() && self.tick_num % 20 == 0 {
             if let Some(reason) = self.trip_reason(true) {
                 if let Some(pb) = self.pending_break.take() {
                     self.maybe_abort_break(tx_wire, pb.pos).await?;
                 }
-                let lease = self.active_lease.take().unwrap();
-                self.report_lease(tx_wire, lease, "DEFERRED".to_owned(), format!("base trip: {reason}")).await?;
                 self.start_trip(reason);
-                return Ok(());
             }
+        }
+        if self.trip.is_some() {
+            self.step_trip(tx_wire).await?;
+            if self.trip.is_none() {
+                // back to the section: its watchdogs start over
+                let now = self.tick_num;
+                if let Some(l) = &mut self.active_lease {
+                    l.progress_tick = now;
+                    l.started_tick = now;
+                    l.travel_best = (f64::MAX, now);
+                }
+            }
+            return Ok(());
         }
         self.step_lease_work(tx_wire).await
     }
