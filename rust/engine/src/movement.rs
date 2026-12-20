@@ -181,7 +181,10 @@ where
                         break;
                     }
                     if info.is_water() {
-                        if is_standable(world, nx, ny, nz) {
+                        // a drop of 3 or more into water is a way into a pond whose walls are as high: nothing
+                        // in the path climbs back out, and where the Engine may not place or break blocks
+                        // (outside the job's boxes) the bots stay there. Go round.
+                        if drop <= 2 && is_standable(world, nx, ny, nz) {
                             push_neighbor(
                                 cur,
                                 (nx, ny, nz),
