@@ -363,3 +363,30 @@ watchdog on net movement; a bot with 9 others in its cell steps aside (7 bots di
 path from spawn); a swimming bot plugs water in reach, or steps out of a water pit on a block it places;
 travel to a far section with work goes to its next block; 5 minutes of work with no block mined hands the
 section back; no pillar ride-down with the target above.
+
+## Dry runs: a job on a copy of the server's world (`/manhattan-dryrun`)
+
+Before a job runs on the real server, `tests/suite/dryrun.py` runs it locally: the **whole** server world (a zip,
+unpacked once into `F:/workflow/dryruns/_worlds/`, or a folder), a Fabric 26.3 server with the real-job bridge,
+the real server's Fabric mods (Bukkit plugins, client mods and other Minecraft versions are listed and left out),
+the world's own difficulty, keepInventory and block-drops rules, and N Rust Engine bots that **start with
+nothing** (`--kit none`): they take tools, food and blocks from the project's chests as on the real server.
+
+    python tests/suite/dryrun.py --world F:/backups/world.zip --job job.mproj --bots 16 --start "x y z" \
+        [--mods F:/server/mods] [--minutes 120] --detach
+
+Only CLEAR_AREA, CLEAR_TREES and FILL_WATER tasks run (the kinds the Rust Engine works); SCHEM_BUILD, FLOOD,
+DRAIN and MINE are logged as `REAL_SKIP` and counted from the world for the materials sheet. A run ends when
+nothing is left in the boxes or at the `--minutes` cap.
+
+Per run, in `F:/workflow/dryruns/<job id>/<run>/`: `preflight.json` (tasks, mods, rules, census of the work),
+`status.json` (every 15 s), `summary.json`, `real-audit.jsonl` (chest contents at start and end, each bot's item
+stats every minute, `stall` lines: no tool / no food / no blocks / not moving for 3 minutes), `census-end.json`
+(what is left, read from the region files), logs and the world. The skill's `scripts/analyze.py` turns that into
+`facts.json` and `setup.xlsx` (Summary, Chest stock, Chests, Tools & food, Materials, Tasks, Prep work, Problem
+spots, Runs); the skill writes `report.md` with the verdict (go / partial go / no-go) and what to change.
+
+`tests/suite/mca.py` reads 26.3 saves (`dimensions/minecraft/overworld/region`, palettes that mix plain ids,
+`{"": id}` and `{id, properties}` entries; game rules in `data/minecraft/game_rules.dat`), and
+`tests/suite/job_census.py WORLD JOB.mproj` counts a project's work without a server (it matches the bridge's
+REAL_CENSUS: 2483 for the 48 trench job on `world-base-1218`).
