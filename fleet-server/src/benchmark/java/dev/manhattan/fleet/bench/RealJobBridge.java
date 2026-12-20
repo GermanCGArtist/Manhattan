@@ -46,7 +46,8 @@ import java.util.TreeSet;
  *
  * <p>Every bot that joins is moved to {@code manhattan-real-start} and equipped (unbreakable diamond tools and
  * armour, a sword, food, dirt for pillars). When {@code manhattan-real-bots} workers are registered the bridge plans
- * the project's enabled CLEAR_AREA tasks into Fleet sections the way the client's Submit does (16x16 columns, Y bands
+ * the project's enabled CLEAR_AREA, CLEAR_TREES and FILL_WATER tasks (the kinds the Rust Engine works; others log
+ * REAL_SKIP) into Fleet sections the way the client's Submit does (16x16 columns, Y bands
  * of the project's {@code chunkSizeY}) and submits them to every worker. Every minute it logs {@code REAL_PROGRESS}
  * (sections done/failed, solid blocks left in the boxes, deaths) and appends it to {@code real-progress.jsonl}; when
  * the job ends, or {@code manhattan-real-timeout} seconds pass, it logs {@code REAL_RESULT}. FAILED sections are
@@ -62,8 +63,12 @@ public final class RealJobBridge implements ModInitializer {
     private int retriesLeft;
     private String projectJson;
     private JsonObject project;
-    /** The enabled CLEAR_AREA boxes, for counting what is left. */
+    /** Task kinds the Rust Engine works; the rest of a project is skipped and logged as REAL_SKIP. */
+    static final Set<String> SIMULATED = Set.of("CLEAR_AREA", "CLEAR_TREES", "FILL_WATER");
+    /** The enabled boxes of the simulated tasks, for counting what is left: x0 y0 z0 x1 y1 z1 and the kind
+     * ({@link #KIND_CLEAR}, {@link #KIND_TREES}, {@link #KIND_FILL}) at [6]. */
     private final List<int[]> boxes = new ArrayList<>();
+    static final int KIND_CLEAR = 0, KIND_TREES = 1, KIND_FILL = 2;
     private final Set<String> equipped = new HashSet<>();
     private final Map<String, Integer> pending = new LinkedHashMap<>();
     private final Map<String, Integer> deaths = new HashMap<>();
@@ -76,8 +81,13 @@ public final class RealJobBridge implements ModInitializer {
     /** Test of the bots' defence: every this many seconds a skeleton or pillager appears near a working bot
      * (0 = off), see {@link #raid}. */
     private int raidEvery;
-    /** manhattan-real-kit=bare: armour only; the bots fetch tools, food and dirt from the project's chests. */
-    private boolean bareKit;
+    /** manhattan-real-kit=bare: armour only; the bots fetch tools, food and dirt from the project's chests.
+     * manhattan-real-kit=none: the bots start with nothing at all, as on a real server (dry runs). */
+    private boolean bareKit, noKit;
+    /** Dry-run audit (chests, items, stalls) as JSON lines in real-audit.jsonl. */
+    private final Map<String, double[]> lastMove = new HashMap<>();
+    private final Map<String, Set<String>> stalled = new HashMap<>();
+    private final Map<String, Map<String, Integer>> streaks = new HashMap<>();
     private int raidSpawned, raidKilledByBots, raidDiedOther;
     private final java.util.Random rnd = new java.util.Random(7);
 
@@ -92,7 +102,9 @@ public final class RealJobBridge implements ModInitializer {
         timeoutMs = 1000L * Long.parseLong(readProperty("manhattan-real-timeout", "3600").trim());
         retriesLeft = Integer.parseInt(readProperty("manhattan-real-retries", "3").trim());
         raidEvery = Integer.parseInt(readProperty("manhattan-real-raid", "0").trim());
-        bareKit = "bare".equalsIgnoreCase(readProperty("manhattan-real-kit", "full").trim());
+        String kit = readProperty("manhattan-real-kit", "full").trim();
+        noKit = "none".equalsIgnoreCase(kit);
+        bareKit = noKit || "bare".equalsIgnoreCase(kit);
         try {
             projectJson = Files.readString(projectPath, StandardCharsets.UTF_8);
             project = JsonParser.parseString(projectJson).getAsJsonObject();
@@ -161,32 +173,56 @@ public final class RealJobBridge implements ModInitializer {
         JsonObject areas = project.getAsJsonObject("places").getAsJsonObject("areas");
         for (JsonElement te : project.getAsJsonArray("tasks")) {
             JsonObject t = te.getAsJsonObject();
-            if (!enabledClear(t)) continue;
+            if (enabled(t) && !simulated(t)) {
+                String line = String.format(Locale.ROOT, "REAL_SKIP kind=%s task=%s area=%s",
+                        t.has("kind") ? t.get("kind").getAsString() : "-", t.has("id") ? t.get("id").getAsString() : "-",
+                        t.has("areaName") ? t.get("areaName").getAsString() : "-");
+                LOG.info("[Real] {}", line);
+                System.out.println(line);
+                continue;
+            }
+            if (!enabledSimulated(t)) continue;
+            int kind = kindCode(t);
             for (JsonElement be : areas.getAsJsonArray(t.get("areaName").getAsString())) {
                 JsonArray a = be.getAsJsonArray();
                 int[] b = new int[6];
                 for (int k = 0; k < 6; k++) b[k] = a.get(k).getAsInt();
                 boxes.add(new int[]{Math.min(b[0], b[3]), Math.min(b[1], b[4]), Math.min(b[2], b[5]),
-                        Math.max(b[0], b[3]), Math.max(b[1], b[4]), Math.max(b[2], b[5])});
+                        Math.max(b[0], b[3]), Math.max(b[1], b[4]), Math.max(b[2], b[5]), kind});
             }
         }
         // keep the job loaded, so the counts see every box (forceload takes at most 256 chunks per call)
         for (int[] bx : boxes) {
             run(server, String.format(Locale.ROOT, "forceload add %d %d %d %d", bx[0], bx[2], bx[3], bx[5]));
         }
-        LOG.info("[Real] {} boxes in {} enabled CLEAR_AREA tasks", boxes.size(), countEnabled());
+        LOG.info("[Real] {} boxes in {} enabled simulated tasks", boxes.size(), countEnabled());
+        auditChests(server, "start");
     }
 
     private int countEnabled() {
         int n = 0;
-        for (JsonElement te : project.getAsJsonArray("tasks")) if (enabledClear(te.getAsJsonObject())) n++;
+        for (JsonElement te : project.getAsJsonArray("tasks")) if (enabledSimulated(te.getAsJsonObject())) n++;
         return n;
     }
 
-    private static boolean enabledClear(JsonObject t) {
-        return (!t.has("enabled") || t.get("enabled").getAsBoolean())
-                && "CLEAR_AREA".equalsIgnoreCase(t.get("kind").getAsString())
-                && t.has("areaName");
+    private static boolean enabled(JsonObject t) {
+        return !t.has("enabled") || t.get("enabled").getAsBoolean();
+    }
+
+    private static boolean simulated(JsonObject t) {
+        return t.has("kind") && SIMULATED.contains(t.get("kind").getAsString().toUpperCase(Locale.ROOT));
+    }
+
+    private static boolean enabledSimulated(JsonObject t) {
+        return enabled(t) && simulated(t) && t.has("areaName");
+    }
+
+    private static int kindCode(JsonObject t) {
+        return switch (t.get("kind").getAsString().toUpperCase(Locale.ROOT)) {
+            case "CLEAR_TREES" -> KIND_TREES;
+            case "FILL_WATER" -> KIND_FILL;
+            default -> KIND_CLEAR;
+        };
     }
 
     private void equip(MinecraftServer server, String name) {
@@ -200,6 +236,10 @@ public final class RealJobBridge implements ModInitializer {
         }
         if (equipped.add(name)) {
             run(server, "clear " + name);
+            if (noKit) {
+                LOG.info("[Real] equipped {} (no kit)", name);
+                return;
+            }
             String ub = "[unbreakable={}]";
             String prot = "[unbreakable={},enchantments={protection:4}]";
             if (bareKit) {
@@ -374,7 +414,7 @@ public final class RealJobBridge implements ModInitializer {
         List<ChunkSpec> out = new ArrayList<>();
         for (JsonElement te : project.getAsJsonArray("tasks")) {
             JsonObject t = te.getAsJsonObject();
-            if (!enabledClear(t)) continue;
+            if (!enabledSimulated(t)) continue;
             String taskId = t.get("id").getAsString();
             int expand = t.has("expand") ? t.get("expand").getAsInt() : 0;
             List<int[]> tb = new ArrayList<>();
@@ -425,6 +465,16 @@ public final class RealJobBridge implements ModInitializer {
         return !st.isAir() && !st.is(net.minecraft.world.level.block.Blocks.BEDROCK);
     }
 
+    /** What is left for a box's kind: clear counts {@link #counts}, trees count logs and leaves, a water fill
+     * counts fluid cells. */
+    private static boolean counts(ServerLevel level, BlockPos q, BlockState st, int kind) {
+        return switch (kind) {
+            case KIND_TREES -> st.is(net.minecraft.tags.BlockTags.LOGS) || st.is(net.minecraft.tags.BlockTags.LEAVES);
+            case KIND_FILL -> !level.getFluidState(q).isEmpty();
+            default -> counts(st);
+        };
+    }
+
     /** Blocks left in the job's boxes, by {@link #counts}. */
     private int solidLeft(MinecraftServer server) {
         ServerLevel level = server.overworld();
@@ -437,7 +487,7 @@ public final class RealJobBridge implements ModInitializer {
                 if (!seen.add(q.asLong())) continue;
                 if (!level.isLoaded(q)) continue;
                 BlockState st = level.getBlockState(q);
-                if (counts(st)) n++;
+                if (counts(level, q, st, b[6])) n++;
             }
         }
         return n;
@@ -478,6 +528,167 @@ public final class RealJobBridge implements ModInitializer {
             w.write(r + "\n");
         } catch (IOException ignored) {
         }
+        auditBots(server, min);
+    }
+
+    // ---- dry-run audit: real-audit.jsonl ------------------------------------------------------------------
+
+    private static void audit(JsonObject o) {
+        try (Writer w = Files.newBufferedWriter(Path.of("real-audit.jsonl"), StandardCharsets.UTF_8,
+                StandardOpenOption.CREATE, StandardOpenOption.APPEND)) {
+            w.write(o + "\n");
+        } catch (IOException ignored) {
+        }
+    }
+
+    private static String id(net.minecraft.world.item.Item item) {
+        return net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(item).getPath();
+    }
+
+    /** Every container in the project's chest places (the *Chest / *Chests points and the *Areas boxes but the
+     * job's own areas and protected areas), with what it holds: "chests" lines at the start and the end. */
+    private void auditChests(MinecraftServer server, String when) {
+        ServerLevel level = server.overworld();
+        JsonObject places = project.getAsJsonObject("places");
+        JsonArray chests = new JsonArray();
+        Set<Long> seen = new HashSet<>();
+        for (var e : places.entrySet()) {
+            String key = e.getKey();
+            if (key.equals("areas") || key.equals("areaRoles") || key.equals("protectedAreas") || key.startsWith("bed")
+                    || key.equals("extraBeds")) continue;
+            String role = key.replaceAll("^extra", "").replaceAll("(Chests?|Areas)$", "").toLowerCase(Locale.ROOT);
+            List<int[]> spots = new ArrayList<>();
+            JsonElement v = e.getValue();
+            if (!v.isJsonArray()) continue;
+            JsonArray arr = v.getAsJsonArray();
+            if (arr.size() == 3 && arr.get(0).isJsonPrimitive()) {
+                spots.add(new int[]{arr.get(0).getAsInt(), arr.get(1).getAsInt(), arr.get(2).getAsInt(),
+                        arr.get(0).getAsInt(), arr.get(1).getAsInt(), arr.get(2).getAsInt()});
+            } else {
+                for (JsonElement el : arr) {
+                    if (!el.isJsonArray()) continue;
+                    JsonArray a = el.getAsJsonArray();
+                    if (a.size() == 3) spots.add(new int[]{a.get(0).getAsInt(), a.get(1).getAsInt(), a.get(2).getAsInt(),
+                            a.get(0).getAsInt(), a.get(1).getAsInt(), a.get(2).getAsInt()});
+                    else if (a.size() >= 6) spots.add(new int[]{Math.min(a.get(0).getAsInt(), a.get(3).getAsInt()),
+                            Math.min(a.get(1).getAsInt(), a.get(4).getAsInt()), Math.min(a.get(2).getAsInt(), a.get(5).getAsInt()),
+                            Math.max(a.get(0).getAsInt(), a.get(3).getAsInt()), Math.max(a.get(1).getAsInt(), a.get(4).getAsInt()),
+                            Math.max(a.get(2).getAsInt(), a.get(5).getAsInt())});
+                }
+            }
+            for (int[] b : spots) {
+                for (int x = b[0]; x <= b[3]; x++) for (int y = b[1]; y <= b[4]; y++) for (int z = b[2]; z <= b[5]; z++) {
+                    BlockPos q = new BlockPos(x, y, z);
+                    if (!seen.add(q.asLong())) continue;
+                    level.getChunk(q); // loads the chunk if needed
+                    if (!(level.getBlockEntity(q) instanceof net.minecraft.world.Container c)) continue;
+                    JsonObject items = new JsonObject();
+                    for (int i = 0; i < c.getContainerSize(); i++) {
+                        var st = c.getItem(i);
+                        if (st.isEmpty()) continue;
+                        String n = id(st.getItem());
+                        items.addProperty(n, (items.has(n) ? items.get(n).getAsInt() : 0) + st.getCount());
+                    }
+                    JsonObject ch = new JsonObject();
+                    ch.addProperty("pos", x + "," + y + "," + z);
+                    ch.addProperty("role", role);
+                    ch.addProperty("block", net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(level.getBlockState(q).getBlock()).getPath());
+                    ch.addProperty("slots", c.getContainerSize());
+                    ch.add("items", items);
+                    chests.add(ch);
+                }
+            }
+        }
+        JsonObject o = new JsonObject();
+        o.addProperty("type", "chests");
+        o.addProperty("when", when);
+        o.add("chests", chests);
+        audit(o);
+        LOG.info("[Real] REAL_CHESTS when={} containers={}", when, chests.size());
+    }
+
+    /** Per bot, every minute: the item stats (broken, used, picked up, crafted), what it carries, food and
+     * health; and a "stall" line when it has gone without a pickaxe or shovel, without food while hungry, without
+     * blocks, or without moving, for 3 minutes. */
+    private void auditBots(MinecraftServer server, long min) {
+        long now = System.currentTimeMillis();
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            String name = p.getGameProfile().name();
+            if (!equipped.contains(name)) continue;
+            var stats = p.getStats();
+            JsonObject broken = new JsonObject(), used = new JsonObject(), picked = new JsonObject(), crafted = new JsonObject();
+            for (var item : net.minecraft.core.registries.BuiltInRegistries.ITEM) {
+                int b = stats.getValue(net.minecraft.stats.Stats.ITEM_BROKEN.get(item));
+                int u = stats.getValue(net.minecraft.stats.Stats.ITEM_USED.get(item));
+                int k = stats.getValue(net.minecraft.stats.Stats.ITEM_PICKED_UP.get(item));
+                int c = stats.getValue(net.minecraft.stats.Stats.ITEM_CRAFTED.get(item));
+                if (b > 0) broken.addProperty(id(item), b);
+                if (u > 0) used.addProperty(id(item), u);
+                if (k > 0) picked.addProperty(id(item), k);
+                if (c > 0) crafted.addProperty(id(item), c);
+            }
+            JsonObject inv = new JsonObject();
+            boolean tool = false, food = false, blocks = false;
+            var in = p.getInventory();
+            for (int i = 0; i < in.getContainerSize(); i++) {
+                var st = in.getItem(i);
+                if (st.isEmpty()) continue;
+                String n = id(st.getItem());
+                inv.addProperty(n, (inv.has(n) ? inv.get(n).getAsInt() : 0) + st.getCount());
+                if (n.endsWith("_pickaxe") || n.endsWith("_shovel")) tool = true;
+                if (st.has(net.minecraft.core.component.DataComponents.FOOD)) food = true;
+                if (st.getItem() instanceof net.minecraft.world.item.BlockItem) blocks = true;
+            }
+            int foodLevel = p.getFoodData().getFoodLevel();
+            JsonObject o = new JsonObject();
+            o.addProperty("type", "bot");
+            o.addProperty("min", min);
+            o.addProperty("bot", name);
+            o.addProperty("pos", String.format(Locale.ROOT, "%.1f,%.1f,%.1f", p.getX(), p.getY(), p.getZ()));
+            o.addProperty("health", p.getHealth());
+            o.addProperty("food", foodLevel);
+            o.addProperty("deaths", deaths.getOrDefault(name, 0));
+            o.add("broken", broken);
+            o.add("used", used);
+            o.add("picked", picked);
+            o.add("crafted", crafted);
+            o.add("inv", inv);
+            audit(o);
+            // stalls
+            double[] lm = lastMove.get(name);
+            if (lm == null || Math.abs(p.getX() - lm[0]) + Math.abs(p.getY() - lm[1]) + Math.abs(p.getZ() - lm[2]) > 2) {
+                lm = new double[]{p.getX(), p.getY(), p.getZ(), now};
+                lastMove.put(name, lm);
+            }
+            Set<String> now3 = new HashSet<>();
+            if (!tool) now3.add("no_tool");
+            if (!food && foodLevel <= 6) now3.add("no_food");
+            if (!blocks) now3.add("no_blocks");
+            if (now - (long) lm[3] >= 180_000L) now3.add("stuck");
+            Set<String> before = stalled.computeIfAbsent(name, k -> new HashSet<>());
+            Map<String, Integer> streak = streaks.computeIfAbsent(name, k -> new HashMap<>());
+            streak.keySet().retainAll(now3);
+            for (String reason : now3) {
+                // a missing item counts once it was missing at 4 checks in a row (3 minutes): a bot with no kit
+                // first walks to the chests; "stuck" already waited 3 minutes
+                int n = streak.merge(reason, 1, Integer::sum);
+                if (!reason.equals("stuck") && n < 4) continue;
+                if (before.add(reason)) {
+                    JsonObject s = new JsonObject();
+                    s.addProperty("type", "stall");
+                    s.addProperty("min", min);
+                    s.addProperty("bot", name);
+                    s.addProperty("reason", reason);
+                    s.addProperty("pos", String.format(Locale.ROOT, "%d,%d,%d", p.getBlockX(), p.getBlockY(), p.getBlockZ()));
+                    audit(s);
+                    String line = String.format(Locale.ROOT, "REAL_STALL bot=%s reason=%s pos=%d,%d,%d min=%d", name, reason,
+                            p.getBlockX(), p.getBlockY(), p.getBlockZ(), min);
+                    LOG.info("[Real] {}", line);
+                }
+            }
+            // a reason that cleared may come back later as a new stall
+            before.retainAll(now3);
+        }
     }
 
     private void end(MinecraftServer server, FleetJob job, String why) {
@@ -493,6 +704,8 @@ public final class RealJobBridge implements ModInitializer {
         LOG.info("[Real] {}", line);
         System.out.println(line);
         if (left > 0) logLeft(server, "REAL_LEFT");
+        auditBots(server, (System.currentTimeMillis() - jobStartMs) / 60_000L);
+        auditChests(server, "end");
     }
 
     private String raidStats() {
@@ -514,7 +727,7 @@ public final class RealJobBridge implements ModInitializer {
                 q.set(x, y, z);
                 if (!seen.add(q.asLong()) || !level.isLoaded(q)) continue;
                 BlockState st = level.getBlockState(q);
-                if (!counts(st)) continue;
+                if (!counts(level, q, st, b[6])) continue;
                 String name = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(st.getBlock()).getPath();
                 boolean touches = false;
                 for (net.minecraft.core.Direction d : net.minecraft.core.Direction.values()) {
