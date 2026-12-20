@@ -680,6 +680,25 @@ mod tests {
     }
 
     #[test]
+    fn leaves_a_gap_between_two_beds() {
+        // the base: two 2-wide beds either side of a 2-wide gap, the target far to the south-west
+        let mut world = flat_test_world();
+        let bed = crate::registry::find_block_by_name("white_bed").unwrap().start_id;
+        for x in [-2, -1, 2, 3] {
+            world.set_block(x, -60, 0, bed);
+        }
+        let path = find_path(
+            &world,
+            (0, -60, 0),
+            |x, y, z| (x - -300).abs() + z.abs().max(0) <= 0 && y == -60 || (x, y, z) == (-14, -60, 14),
+            |x, y, z| ((-14 - x).abs() + (-60 - y).abs() + (14 - z).abs()) * 10,
+            20000,
+        );
+        let p = path.expect("a path");
+        assert!(!p.is_empty(), "no step out of the gap between the beds");
+    }
+
+    #[test]
     fn goes_round_a_death_spot() {
         let mut world = flat_test_world();
         world.note_death(8, 0);

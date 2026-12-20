@@ -1906,10 +1906,16 @@ impl WorkerState {
             return Ok(());
         }
         // at the base with its tools: the respawn point before the walk to the section
-        if self.step_spawn_bed(tx_wire).await? {
-            return Ok(());
-        }
-        if self.step_sleep(tx_wire).await? {
+        if self.step_spawn_bed(tx_wire).await? || self.step_sleep(tx_wire).await? {
+            // the section's watchdogs start over, as after a base trip: the time in bed or on the way to it
+            // counted as no progress and the section went back as 'stuck 284 blocks away' (4 times in a
+            // 2-bot trench run)
+            let now = self.tick_num;
+            if let Some(l) = &mut self.active_lease {
+                l.progress_tick = now;
+                l.started_tick = now;
+                l.travel_best = (f64::MAX, now);
+            }
             return Ok(());
         }
         self.step_lease_work(tx_wire).await
