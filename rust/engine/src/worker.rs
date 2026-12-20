@@ -12,7 +12,7 @@ use crate::protocol::{
     CB_FORGET_LEVEL_CHUNK, CB_KEEP_ALIVE, CB_LEVEL_CHUNK_WITH_LIGHT, CB_LOGIN, CB_MOVE_ENTITY_POS,
     CB_MOVE_ENTITY_POS_ROT, CB_OPEN_SCREEN, CB_PING, CB_PLAYER_POSITION, CB_REMOVE_ENTITIES,
     CB_REMOVE_MOB_EFFECT, CB_RESPAWN, CB_SECTION_BLOCKS_UPDATE, CB_SET_ENTITY_DATA, CB_SET_HEALTH,
-    CB_SET_HELD_SLOT, CB_SET_PLAYER_INVENTORY, CB_TAKE_ITEM_ENTITY, CB_TELEPORT_ENTITY,
+    CB_SET_HELD_SLOT, CB_SET_PLAYER_INVENTORY, CB_SET_TIME, CB_TAKE_ITEM_ENTITY, CB_TELEPORT_ENTITY,
     CB_UPDATE_MOB_EFFECT, PROTOCOL, SB_ACCEPT_TELEPORTATION, SB_ATTACK, SB_CHUNK_BATCH_RECEIVED,
     SB_CLIENT_COMMAND, SB_CLIENT_TICK_END, SB_CONTAINER_CLICK, SB_CONTAINER_CLOSE,
     SB_CUSTOM_PAYLOAD, SB_KEEP_ALIVE, SB_MOVE_PLAYER_POS, SB_MOVE_PLAYER_POS_ROT, SB_MOVE_PLAYER_ROT, SB_MOVE_PLAYER_STATUS_ONLY, SB_PLAYER_ACTION, SB_PLAYER_INPUT,
@@ -557,6 +557,12 @@ struct WorkerState {
     lease_chest_open_tick: u64,
     /// the bed that was right-clicked for the respawn point: (bed, clicks sent, tick of the last click, since)
     spawn_bed: Option<SpawnBed>,
+    /// the overworld clock's total ticks at the last time packet, and the tick the packet came
+    clock: Option<(i64, u64)>,
+    /// lying in a bed until this tick (a click at night, the server skips the night when it takes)
+    sleep_until: u64,
+    /// beds tried tonight, and the night they belong to (the day number of the clock)
+    sleep_tries: (u32, i64),
     /// chunk batches the server finished (each acknowledged)
     chunk_batches: u64,
     /// failed break attempts per block; kept when the bot switches targets in between (a target that
@@ -666,6 +672,9 @@ impl WorkerState {
             trip_unmet_until: HashMap::new(),
             lease_chest_open_tick: 0,
             spawn_bed: None,
+            clock: None,
+            sleep_until: 0,
+            sleep_tries: (0, -1),
             chunk_batches: 0,
             break_failures: HashMap::new(),
             trace: std::env::var_os("MANHATTAN_TRACE").is_some(),
@@ -1218,6 +1227,23 @@ impl WorkerState {
                     self.fight = None;
                     self.bow_draw = None;
                     tx_wire.send(SB_CLIENT_COMMAND, &var(0)).await?;
+                }
+            }
+            CB_SET_TIME => {
+                // game time (long), then the clocks: a count, and per clock its registry id, total ticks
+                // (VarLong), partial tick and rate (floats); the overworld's is the first
+                if b.len() > 8 {
+                    let mut c = &b[8..];
+                    if let Ok(n) = num(&mut c) {
+                        if n > 0 {
+                            if let (Ok(_id), Ok(t)) = (num(&mut c), crate::wire::read_varlong_u64(&mut c)) {
+                                if self.clock.is_none() {
+                                    println!("{}", json!({"event":"clock","worker":self.name,"total":t as i64,"clocks":n,"len":b.len()}));
+                                }
+                                self.clock = Some((t as i64, self.tick_num));
+                            }
+                        }
+                    }
                 }
             }
             CB_SET_HELD_SLOT => {
@@ -1881,6 +1907,9 @@ impl WorkerState {
         }
         // at the base with its tools: the respawn point before the walk to the section
         if self.step_spawn_bed(tx_wire).await? {
+            return Ok(());
+        }
+        if self.step_sleep(tx_wire).await? {
             return Ok(());
         }
         self.step_lease_work(tx_wire).await
@@ -3030,6 +3059,77 @@ impl WorkerState {
             }
             println!("{}", json!({"event":"spawn_bed","worker":self.name,"click":st.clicks + 1,"bed":bed}));
         }
+        Ok(true)
+    }
+
+    /// The time of day in ticks (0 sunrise, 12000 sunset), None before the first time packet.
+    fn time_of_day(&self) -> Option<i64> {
+        self.clock.map(|(t, at)| (t + self.tick_num.saturating_sub(at) as i64).rem_euclid(24000))
+    }
+
+    /// At night go to a base bed and lie in it: the server skips the night when a player sleeps (the world's
+    /// sleeping percentage here is 0), and the night's skeletons, zombies and creepers killed a bot every two
+    /// minutes of a 2-bot trench run. True while the bot is on its way, clicking or lying.
+    async fn step_sleep(&mut self, tx_wire: &mut WireWriter) -> Result<bool> {
+        let Some(tod) = self.time_of_day() else { return Ok(false) };
+        let night = (12700..23300).contains(&tod);
+        if !night {
+            self.sleep_until = 0;
+            return Ok(false);
+        }
+        let Some((base, sleep_on)) = self.base.as_ref().map(|b| (b.1.clone(), b.1.sleep)) else { return Ok(false) };
+        if !sleep_on || base.beds.is_empty() {
+            return Ok(false);
+        }
+        let night_no = (self.clock.map_or(0, |(t, _)| t)) / 24000;
+        if self.sleep_tries.1 != night_no {
+            self.sleep_tries = (0, night_no);
+        }
+        if self.tick_num < self.sleep_until {
+            self.stepper.clear_path();
+            return Ok(true);
+        }
+        // eight beds tried tonight with no luck (monsters near, all taken): the night is worked through
+        if self.sleep_tries.0 >= 8 {
+            return Ok(false);
+        }
+        let me = self.pose.xyz;
+        let mut beds: Vec<[i32; 3]> = Vec::new();
+        for b in &base.beds {
+            for dy in [0, -1, 1] {
+                if self.world.block_name(b[0], b[1] + dy, b[2]).is_some_and(|n| n.ends_with("_bed")) {
+                    beds.push([b[0], b[1] + dy, b[2]]);
+                    break;
+                }
+            }
+        }
+        if beds.is_empty() {
+            return Ok(false);
+        }
+        let d = |c: &[i32; 3]| (f64::from(c[0]) + 0.5 - me[0]).powi(2) + (f64::from(c[1]) - me[1]).powi(2) + (f64::from(c[2]) + 0.5 - me[2]).powi(2);
+        beds.sort_by(|a, b| d(a).partial_cmp(&d(b)).unwrap_or(std::cmp::Ordering::Equal));
+        // each failed try moves on to the next bed
+        let bed = beds[(self.sleep_tries.0 as usize) % beds.len()];
+        if d(&bed) > 3.5 * 3.5 {
+            if let Some(pb) = self.pending_break.take() {
+                self.maybe_abort_break(tx_wire, pb.pos).await?;
+            }
+            self.walk_toward((bed[0], bed[1], bed[2]));
+            return Ok(true);
+        }
+        self.stepper.clear_path();
+        let (yaw, pitch) = look_at(me[0], me[1] + 1.62, me[2], f64::from(bed[0]) + 0.5, f64::from(bed[1]) + 0.5, f64::from(bed[2]) + 0.5);
+        self.pose.angles = [yaw, pitch];
+        self.block_seq += 1;
+        tx_wire
+            .send(
+                SB_USE_ITEM_ON,
+                &encode_use_item_on(0, bed[0], bed[1], bed[2], Direction::Up, [0.5, 0.5, 0.5], false, false, self.block_seq),
+            )
+            .await?;
+        self.sleep_tries.0 += 1;
+        self.sleep_until = self.tick_num + 60;
+        println!("{}", json!({"event":"sleep","worker":self.name,"bed":bed,"try":self.sleep_tries.0,"tod":tod}));
         Ok(true)
     }
 
@@ -5233,6 +5333,7 @@ struct BasePlan {
     dump_free_below: u32,
     /// the project's beds (bed and bed pool): a bot sets its respawn point at one
     beds: Vec<[i32; 3]>,
+    sleep: bool,
 }
 
 /// Progress of setting the respawn point at a base bed.
@@ -5275,6 +5376,7 @@ impl BasePlan {
             restock: sv.restock_enabled,
             dump_on: sv.dump_enabled,
             dump_free_below: sv.dump_free_slots_below,
+            sleep: sv.sleep_enabled,
             beds: pl.bed.into_iter().chain(pl.bed_pool.iter().copied()).collect(),
         }
     }
