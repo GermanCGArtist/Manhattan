@@ -46,7 +46,13 @@ A task: `{"id": "<step>_<n>", "label": "...", "kind": "<KIND>", "areaName": "<ar
 | `want(item, n)`, `keep(item, n)` | `survival.want` / `survival.keep` | | |
 | `take_upto(chest, item, n)`, `restock()` from a chest | chest → `supplyAreas` (a 1-block box) | | |
 | `dump(chest)` | `dumpChest` (+ `extraDumpChests`) | | |
-| `survival.bed` / `bed(...)` | `bed`, `bedPool` | | |
+| `survival.bed` / `option("survival.bed", p)` | `bed`, `bedPool` | | |
+| `option("survival.supply", chest)` | `supplyAreas` (a 1-block box) | | |
+| `option("survival.returnChest", chest)` | `returnChest` | | |
+| `protect("name", p1, p2)` | `protectedAreas["name"]` | | the bots never break or place there |
+| `set("allowBreak"/"allowPlace", v)` | every task's `overrides` | | |
+| `set("itemSaver", ...)`, `want`, `hotbar` | `survival.itemSaver`, `itemSaverThreshold`, `want`, `hotbar` | | |
+| `on food < n` / `on mobs > 0` handlers | `survival.eatFoodBelow`, `defendEnabled` | | the Rust bots eat and defend on their own |
 
 Not simulated at all (list them under "not simulated" with the script line): `goto`, waits on time or
 redstone, trading, crafting, `say`/chat, branching on world state (`if count_blocks(...)`), loops whose count
