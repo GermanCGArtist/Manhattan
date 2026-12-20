@@ -8,7 +8,7 @@ use crate::protocol::{
     encode_player_action, encode_player_command, encode_player_input, encode_set_carried_item, encode_swap_to_hotbar,
     encode_use_item, encode_use_item_on, Direction, PlayerActionKind, Pose, CB_ADD_ENTITY,
     CB_BLOCK_UPDATE, CB_CHUNK_BATCH_FINISHED, CB_CONTAINER_CLOSE, CB_CONTAINER_SET_CONTENT,
-    CB_CONTAINER_SET_SLOT, CB_CUSTOM_PAYLOAD, CB_DISCONNECT, CB_ENTITY_POSITION_SYNC,
+    CB_CONTAINER_SET_SLOT, CB_CUSTOM_PAYLOAD, CB_DAMAGE_EVENT, CB_DISCONNECT, CB_ENTITY_POSITION_SYNC,
     CB_FORGET_LEVEL_CHUNK, CB_KEEP_ALIVE, CB_LEVEL_CHUNK_WITH_LIGHT, CB_LOGIN, CB_MOVE_ENTITY_POS,
     CB_MOVE_ENTITY_POS_ROT, CB_OPEN_SCREEN, CB_PING, CB_PLAYER_POSITION, CB_REMOVE_ENTITIES,
     CB_REMOVE_MOB_EFFECT, CB_RESPAWN, CB_SECTION_BLOCKS_UPDATE, CB_SET_ENTITY_DATA, CB_SET_HEALTH,
@@ -529,6 +529,15 @@ struct WorkerState {
     ground_y: i32,
     /// attack cooldown outside a suite case (lease work)
     lease_attack_tick: u64,
+    /// the hostile that hurt this bot last and when (damage event): it is fought out to 32 blocks
+    hurt_by: Option<(i32, u64)>,
+    /// mobs the bot could neither reach nor shoot: left alone until this tick (a bot in the trench walked
+    /// under a skeleton on the rim it could not reach and was shot dead there)
+    mob_skip: HashMap<i32, u64>,
+    /// the mob being fought: id, since when, the closest it came, and when
+    fight: Option<(i32, u64, f64, u64)>,
+    /// a drawn bow: aimed at this mob since this tick
+    bow_draw: Option<(i32, u64)>,
     /// chunk batches the server finished (each acknowledged)
     chunk_batches: u64,
     /// failed break attempts per block; kept when the bot switches targets in between (a target that
@@ -625,6 +634,10 @@ impl WorkerState {
             fallback_path_since: None,
             ground_y: i32::MIN,
             lease_attack_tick: 0,
+            hurt_by: None,
+            mob_skip: HashMap::new(),
+            fight: None,
+            bow_draw: None,
             chunk_batches: 0,
             break_failures: HashMap::new(),
             trace: std::env::var_os("MANHATTAN_TRACE").is_some(),
@@ -1131,6 +1144,25 @@ impl WorkerState {
             CB_SET_ENTITY_DATA => {
                 let _ = self.entities.apply_set_entity_data(self.entity_id, b, &mut self.air_supply, &mut self.living_flags);
             }
+            CB_DAMAGE_EVENT => {
+                let id = crate::wire::read_varint_i32(&mut b)?;
+                let _kind = num(&mut b)?;
+                let cause = crate::wire::read_varint_i32(&mut b)? - 1;
+                let direct = crate::wire::read_varint_i32(&mut b)? - 1;
+                if id == self.entity_id {
+                    let by = [cause, direct].into_iter().find_map(|i| self.entities.by_id.get(&i).filter(|e| e.is_hostile));
+                    if let Some(m) = by {
+                        self.hurt_by = Some((m.id, self.tick_num));
+                    }
+                    println!(
+                        "{}",
+                        json!({"event":"hurt","worker":self.name,"by":by.map(|m| m.name),"health":self.health,
+                               "kind":_kind,"cause":cause,"direct":direct,
+                               "pos":self.pose.xyz,"dist":by.map(|m| ((m.xyz[0]-self.pose.xyz[0]).powi(2)
+                               +(m.xyz[1]-self.pose.xyz[1]).powi(2)+(m.xyz[2]-self.pose.xyz[2]).powi(2)).sqrt())})
+                    );
+                }
+            }
             CB_SET_HEALTH => {
                 self.health = read_f32(&mut b)?;
                 self.food = num(&mut b)? as i32;
@@ -1138,6 +1170,11 @@ impl WorkerState {
                     if let Some(s) = &mut self.active_suite {
                         s.deaths += 1;
                     }
+                    let by = self.hurt_by.and_then(|(i, _)| self.entities.by_id.get(&i)).map(|m| m.name);
+                    println!("{}", json!({"event":"death","worker":self.name,"by":by,"pos":self.pose.xyz}));
+                    self.hurt_by = None;
+                    self.fight = None;
+                    self.bow_draw = None;
                     tx_wire.send(SB_CLIENT_COMMAND, &var(0)).await?;
                 }
             }
@@ -1811,22 +1848,69 @@ impl WorkerState {
             return Ok(true);
         }
         // a zombie or pillager at night killed working bots: hit back what comes close. Archers shoot from
-        // afar (7 of 64 trench bots were shot by a pillager patrol): go for those within 14
-        let near = self.entities.nearest_hostile(self.pose.xyz, 4.0).filter(|m| m.name != "creeper");
+        // afar (7 of 64 trench bots were shot by a pillager patrol, more by skeletons on the trench rim): fight
+        // the mob already fought, then the one that hurt the bot, then an archer that can see it
+        let now = self.tick_num;
+        self.mob_skip.retain(|_, until| *until > now);
+        let me = self.pose.xyz;
+        // where every bot of this Engine stands, for who shoots at an archer and for a clear line of fire
+        let others: Vec<[f64; 3]> = match bot_positions().lock() {
+            Ok(mut m) => {
+                m.insert(self.name.clone(), me);
+                m.iter().filter(|(n, _)| **n != self.name).map(|(_, p)| *p).collect()
+            }
+            Err(_) => Vec::new(),
+        };
+        let eye = [me[0], me[1] + 1.62, me[2]];
+        let d3 = |e: &TrackedEntity| {
+            ((e.xyz[0] - me[0]).powi(2) + (e.xyz[1] - me[1]).powi(2) + (e.xyz[2] - me[2]).powi(2)).sqrt()
+        };
+        let skip = &self.mob_skip;
+        let fightable = |e: &&TrackedEntity| e.is_hostile && e.name != "creeper" && !skip.contains_key(&e.id);
+        let near = self.entities.nearest_hostile(me, 4.0).filter(|m| m.name != "creeper" && !skip.contains_key(&m.id));
+        let current = || {
+            self.fight
+                .and_then(|(id, ..)| self.entities.by_id.get(&id))
+                .filter(fightable)
+                .filter(|e| d3(e) <= 32.0)
+                .cloned()
+        };
+        let attacker = || {
+            self.hurt_by
+                .filter(|(_, t)| now < t + 300)
+                .and_then(|(id, _)| self.entities.by_id.get(&id))
+                .filter(fightable)
+                .filter(|e| d3(e) <= 32.0)
+                .cloned()
+        };
         let archer = || {
             self.entities
                 .by_id
                 .values()
-                .filter(|e| e.is_hostile && matches!(e.name, "pillager" | "skeleton" | "stray" | "bogged"))
-                .map(|e| ((e.xyz[0] - self.pose.xyz[0]).hypot(e.xyz[2] - self.pose.xyz[2]), e))
-                .filter(|(d, e)| *d <= 14.0 && (e.xyz[1] - self.pose.xyz[1]).abs() <= 6.0)
+                .filter(fightable)
+                .filter(|e| matches!(e.name, "pillager" | "skeleton" | "stray" | "bogged"))
+                .map(|e| ((e.xyz[0] - me[0]).hypot(e.xyz[2] - me[2]), e))
+                .filter(|(d, e)| {
+                    *d <= 16.0
+                        && (e.xyz[1] - me[1]).abs() <= 8.0
+                        // the two nearest bots take it on: all 16 shooting at one skeleton spent a third
+                        // of their time drawing bows
+                        && others
+                            .iter()
+                            .filter(|p| (p[0] - e.xyz[0]).hypot(p[2] - e.xyz[2]) < *d)
+                            .count()
+                            < 2
+                        && clear_shot(&self.world, [e.xyz[0], e.xyz[1] + 1.5, e.xyz[2]], eye)
+                })
                 .min_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
                 .map(|(_, e)| e.clone())
         };
-        if let Some(mob) = near.or_else(archer) {
+        if let Some(mob) = near.or_else(current).or_else(attacker).or_else(archer) {
             self.step_defend_mob(tx_wire, mob).await?;
             return Ok(true);
         }
+        self.fight = None;
+        self.release_bow(tx_wire).await?;
         Ok(false)
     }
 
@@ -2671,14 +2755,68 @@ impl WorkerState {
         Ok(true)
     }
 
+    /// Lets go of a drawn bow (the arrow flies wherever the bot looks).
+    async fn release_bow(&mut self, tx_wire: &mut WireWriter) -> Result<()> {
+        if self.bow_draw.take().is_some() {
+            self.block_seq += 1;
+            tx_wire
+                .send(
+                    SB_PLAYER_ACTION,
+                    &encode_player_action(PlayerActionKind::ReleaseUseItem, 0, 0, 0, Direction::Down, self.block_seq),
+                )
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Shoots at a mob it cannot reach: draws, aims for the arrow's drop each tick, lets go at full draw.
+    async fn shoot_bow(&mut self, tx_wire: &mut WireWriter, mob: &TrackedEntity) -> Result<()> {
+        self.stepper.clear_path();
+        self.path_target = None;
+        let ex = self.pose.xyz[0];
+        let ey = self.pose.xyz[1] + 1.62;
+        let ez = self.pose.xyz[2];
+        let (tx, ty, tz) = (mob.xyz[0], mob.xyz[1] + 1.0, mob.xyz[2]);
+        let horiz = (tx - ex).hypot(tz - ez);
+        let (yaw, direct) = look_at(ex, ey, ez, tx, ty, tz);
+        let pitch = bow_pitch(horiz, ty - (ey - 0.1)).unwrap_or(direct);
+        self.pose.angles = [yaw, pitch];
+        match self.bow_draw {
+            Some((id, t0)) if id == mob.id => {
+                // hold the shot while another bot stands in the line of fire
+                let target = [tx, ty, tz];
+                let blocked = bot_positions().lock().is_ok_and(|m| {
+                    m.iter().any(|(n, p)| {
+                        *n != self.name && near_segment([ex, ey, ez], target, [p[0], p[1] + 0.9, p[2]], 1.3)
+                    })
+                });
+                if self.tick_num >= t0 + 22 && !blocked {
+                    self.release_bow(tx_wire).await?;
+                    println!(
+                        "{}",
+                        json!({"event":"bow_shot","worker":self.name,"mob":mob.name,"dist":horiz,"dy":ty - ey,"pitch":pitch})
+                    );
+                }
+            }
+            _ => {
+                self.release_bow(tx_wire).await?;
+                let Some(bow) = self.inv.find_item_named("bow") else {
+                    return Ok(());
+                };
+                self.select_slot_choice(tx_wire, bow).await?;
+                self.block_seq += 1;
+                tx_wire.send(SB_USE_ITEM, &encode_use_item(0, self.block_seq, yaw, pitch)).await?;
+                self.bow_draw = Some((mob.id, self.tick_num));
+            }
+        }
+        Ok(())
+    }
+
     async fn step_defend_mob(&mut self, tx_wire: &mut WireWriter, mob: TrackedEntity) -> Result<()> {
         if let Some(pb) = self.pending_break.take() {
             self.maybe_abort_break(tx_wire, pb.pos).await?;
         }
         self.close_container_if_open(tx_wire).await?;
-        if let Some(weapon) = self.inv.best_weapon() {
-            self.select_slot_choice(tx_wire, weapon).await?;
-        }
         let ex = self.pose.xyz[0];
         let ey = self.pose.xyz[1] + 1.62;
         let ez = self.pose.xyz[2];
@@ -2689,6 +2827,50 @@ impl WorkerState {
         let dy = ty - ey;
         let dz = tz - ez;
         let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+        let now = self.tick_num;
+        // which mob, since when, and whether the bot still gets closer to it
+        match &mut self.fight {
+            Some(f) if f.0 == mob.id => {
+                if dist < f.2 - 0.5 || dist <= 3.15 {
+                    f.2 = f.2.min(dist);
+                    f.3 = now;
+                }
+            }
+            _ => {
+                self.release_bow(tx_wire).await?;
+                self.fight = Some((mob.id, now, dist, now));
+                println!(
+                    "{}",
+                    json!({"event":"fight","worker":self.name,"mob":mob.name,"dist":dist,"dy":mob.xyz[1] - self.pose.xyz[1],
+                           "hurt_by":self.hurt_by.is_some_and(|(i, _)| i == mob.id)})
+                );
+            }
+        }
+        let (_, since, _, closer) = self.fight.unwrap_or((mob.id, now, dist, now));
+        if self.active_suite.is_none() && dist > 3.15 {
+            let shot = clear_shot(&self.world, [ex, ey, ez], [tx, mob.xyz[1] + 1.0, tz]);
+            let bow = self.inv.count_item_named("bow") > 0 && self.inv.count_item_named("arrow") > 0;
+            // out of reach and no longer getting closer (on the rim above, across water), or far: shoot
+            if bow && shot && mob.name != "creeper" && (dist > 8.0 || now >= closer + 40) {
+                return self.shoot_bow(tx_wire, &mob).await;
+            }
+            // neither: leave it and go back to work, rather than stand under its arrows
+            if now >= closer + 100 || now >= since + 1200 {
+                self.mob_skip.insert(mob.id, now + 600);
+                self.fight = None;
+                self.release_bow(tx_wire).await?;
+                println!(
+                    "{}",
+                    json!({"event":"mob_unreachable","worker":self.name,"mob":mob.name,"dist":dist,"shot":shot,"bow":bow,
+                           "secs":(now - since) / 20})
+                );
+                return Ok(());
+            }
+        }
+        self.release_bow(tx_wire).await?;
+        if let Some(weapon) = self.inv.best_weapon() {
+            self.select_slot_choice(tx_wire, weapon).await?;
+        }
         let (yaw, pitch) = look_at(ex, ey, ez, tx, ty, tz);
         self.pose.angles = [yaw, pitch];
 
@@ -4549,6 +4731,84 @@ impl WorkerState {
     }
 }
 
+/// `p` lies within `r` of the segment from `a` to `b`, between its ends.
+fn near_segment(a: [f64; 3], b: [f64; 3], p: [f64; 3], r: f64) -> bool {
+    let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    let ap = [p[0] - a[0], p[1] - a[1], p[2] - a[2]];
+    let len2 = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+    if len2 < 1e-9 {
+        return false;
+    }
+    let t = (ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / len2;
+    if !(0.0..=1.0).contains(&t) {
+        return false;
+    }
+    let c = [a[0] + ab[0] * t - p[0], a[1] + ab[1] * t - p[1], a[2] + ab[2] * t - p[2]];
+    c[0] * c[0] + c[1] * c[1] + c[2] * c[2] <= r * r
+}
+
+/// No solid block on the straight line from `a` to `b` (the cells of the two ends aside): an arrow can fly it.
+fn clear_shot(world: &World, a: [f64; 3], b: [f64; 3]) -> bool {
+    let cell = |p: [f64; 3]| (p[0].floor() as i32, p[1].floor() as i32, p[2].floor() as i32);
+    let (ca, cb) = (cell(a), cell(b));
+    let d = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2) + (b[2] - a[2]).powi(2)).sqrt();
+    let n = (d / 0.2).ceil().max(1.0) as i32;
+    (1..n).all(|i| {
+        let t = f64::from(i) / f64::from(n);
+        let c = cell([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]);
+        c == ca || c == cb || !world.is_solid(c.0, c.1, c.2)
+    })
+}
+
+/// The pitch (degrees, negative is up) that drops a full-draw arrow `dy` above the launch point after
+/// `horiz` blocks: speed 3, each tick it moves, slows by 0.99 and falls 0.05. The flat arc; None out of range.
+fn bow_pitch(horiz: f64, dy: f64) -> Option<f32> {
+    let height_at = |pitch: f64| -> Option<f64> {
+        let p = pitch.to_radians();
+        let (mut h, mut y) = (0.0, 0.0);
+        let (mut vh, mut vy) = (3.0 * p.cos(), -3.0 * p.sin());
+        for _ in 0..300 {
+            if h + vh >= horiz {
+                return Some(y + vy * (horiz - h) / vh);
+            }
+            h += vh;
+            y += vy;
+            vh *= 0.99;
+            vy = vy * 0.99 - 0.05;
+            if vh < 1e-3 {
+                break;
+            }
+        }
+        None
+    };
+    // from aiming down to aiming up, the first pitch whose arc passes at or over the target: the flat arc
+    let reaches = |pitch: f64| height_at(pitch).is_some_and(|h| h >= dy);
+    let mut down = 80.0f64;
+    if reaches(down) {
+        return Some(80.0);
+    }
+    let mut up = down;
+    loop {
+        up -= 1.0;
+        if up < -89.0 {
+            return None;
+        }
+        if reaches(up) {
+            break;
+        }
+        down = up;
+    }
+    for _ in 0..30 {
+        let mid = (up + down) / 2.0;
+        if height_at(mid).is_some_and(|h| h >= dy) {
+            up = mid;
+        } else {
+            down = mid;
+        }
+    }
+    Some(up as f32)
+}
+
 fn pillar_target_cell(world: &World, y_hint: i32, x: i32, z: i32) -> (i32, i32, i32) {
     let mut y = y_hint;
     while y > -64 && !world.is_solid(x, y - 1, z) {
@@ -5371,6 +5631,25 @@ fn dig_down_safe(world: &World, feet: (i32, i32, i32)) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn near_segment_sees_a_bot_in_the_line_of_fire() {
+        assert!(super::near_segment([0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [5.0, 1.0, 0.0], 1.3));
+        assert!(!super::near_segment([0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [5.0, 2.0, 0.0], 1.3));
+        assert!(!super::near_segment([0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [-1.0, 0.0, 0.0], 1.3));
+        assert!(!super::near_segment([0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [12.0, 0.0, 0.0], 1.3));
+    }
+
+    #[test]
+    fn bow_pitch_aims_a_little_up_far_away_and_steeply_up_at_the_rim() {
+        let flat = super::bow_pitch(15.0, 0.0).unwrap();
+        assert!(flat < 0.0 && flat > -6.0, "{flat}");
+        let rim = super::bow_pitch(8.0, 8.0).unwrap();
+        assert!(rim < -40.0 && rim > -80.0, "{rim}");
+        let below = super::bow_pitch(6.0, -6.0).unwrap();
+        assert!(below > 30.0, "{below}");
+        assert!(super::bow_pitch(200.0, 30.0).is_none());
+    }
+
     use super::*;
     use crate::world::{ChunkColumn, SectionStorage};
 

@@ -73,6 +73,11 @@ public final class RealJobBridge implements ModInitializer {
     private long lastProgressMs;
     private int startSolid = -1;
     private boolean finished;
+    /** Test of the bots' defence: every this many seconds a skeleton or pillager appears near a working bot
+     * (0 = off), see {@link #raid}. */
+    private int raidEvery;
+    private int raidSpawned, raidKilledByBots, raidDiedOther;
+    private final java.util.Random rnd = new java.util.Random(7);
 
     @Override
     public void onInitialize() {
@@ -84,6 +89,7 @@ public final class RealJobBridge implements ModInitializer {
         start = new double[]{Double.parseDouble(s[0]), Double.parseDouble(s[1]), Double.parseDouble(s[2])};
         timeoutMs = 1000L * Long.parseLong(readProperty("manhattan-real-timeout", "3600").trim());
         retriesLeft = Integer.parseInt(readProperty("manhattan-real-retries", "3").trim());
+        raidEvery = Integer.parseInt(readProperty("manhattan-real-raid", "0").trim());
         try {
             projectJson = Files.readString(projectPath, StandardCharsets.UTF_8);
             project = JsonParser.parseString(projectJson).getAsJsonObject();
@@ -100,7 +106,16 @@ public final class RealJobBridge implements ModInitializer {
             if (entity instanceof ServerPlayer sp) {
                 String name = sp.getGameProfile().name();
                 deaths.merge(name, 1, Integer::sum);
-                LOG.info("[Real] {} died: {}", name, source.getMsgId());
+                String by = source.getEntity() == null ? "-" : source.getEntity().getType().toShortString();
+                LOG.info("[Real] {} died: {} by {}", name, source.getMsgId(), by);
+            } else if (entity.entityTags().contains("raid")) {
+                if (source.getEntity() instanceof ServerPlayer killer) {
+                    raidKilledByBots++;
+                    LOG.info("[Real] raid {} killed by {}", entity.getType().toShortString(), killer.getGameProfile().name());
+                } else {
+                    raidDiedOther++;
+                    LOG.info("[Real] raid {} died: {}", entity.getType().toShortString(), source.getMsgId());
+                }
             }
         });
         ServerTickEvents.END_SERVER_TICK.register(this::onTick);
@@ -191,6 +206,9 @@ public final class RealJobBridge implements ModInitializer {
             run(server, "give " + name + " cooked_beef 64");
             run(server, "give " + name + " dirt 128");
             run(server, "give " + name + " water_bucket 1");
+            // to shoot back at archers it cannot reach (skeletons on the trench rim shot the bots in the pit)
+            run(server, "give " + name + " bow[unbreakable={},enchantments={infinity:1,power:5}] 1");
+            run(server, "give " + name + " arrow 1");
             run(server, "item replace entity " + name + " armor.head with diamond_helmet" + prot);
             run(server, "item replace entity " + name + " armor.chest with diamond_chestplate" + prot);
             run(server, "item replace entity " + name + " armor.legs with diamond_leggings" + prot);
@@ -231,6 +249,7 @@ public final class RealJobBridge implements ModInitializer {
             }
         }
         if (ticks % 20 != 0) return;
+        if (raidEvery > 0 && jobId != null && ticks % (20 * raidEvery) == 0) raid(server);
         FleetServerMod mod = FleetServerMod.instance();
         FleetManager fm = mod != null ? mod.manager() : null;
         if (fm == null) return;
@@ -284,6 +303,55 @@ public final class RealJobBridge implements ModInitializer {
             end(server, job, job.status.name());
         } else if (now - jobStartMs >= timeoutMs) {
             end(server, job, "timeout");
+        }
+    }
+
+    private static boolean free(ServerLevel level, BlockPos q) {
+        return level.getBlockState(q).getCollisionShape(level, q).isEmpty() && level.getFluidState(q).isEmpty();
+    }
+
+    /** A skeleton or pillager (bow or crossbow, fire resistant, persistent, tagged "raid") on free ground 8-14
+     * blocks from a random bot, up to 8 above it, where it can see the bot: the archers that shot the trench bots
+     * stood on the rim above them. At most a quarter of the bots' count (3 or more) are alive at once. */
+    private void raid(MinecraftServer server) {
+        ServerLevel level = server.overworld();
+        int alive = 0;
+        for (var e : level.getAllEntities()) if (e.entityTags().contains("raid") && e.isAlive()) alive++;
+        if (alive >= Math.max(3, bots / 4)) return;
+        List<ServerPlayer> ps = new ArrayList<>();
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            if (p.isAlive() && equipped.contains(p.getGameProfile().name())) ps.add(p);
+        }
+        if (ps.isEmpty()) return;
+        ServerPlayer p = ps.get(rnd.nextInt(ps.size()));
+        for (int tries = 0; tries < 300; tries++) {
+            double ang = rnd.nextDouble() * Math.PI * 2;
+            int r = 8 + rnd.nextInt(7);
+            int x = (int) Math.floor(p.getX() + r * Math.cos(ang));
+            int z = (int) Math.floor(p.getZ() + r * Math.sin(ang));
+            for (int dy = 8; dy >= -3; dy--) {
+                BlockPos feet = new BlockPos(x, (int) Math.floor(p.getY()) + dy, z);
+                if (!level.isLoaded(feet)) break;
+                if (!level.getBlockState(feet.below()).isFaceSturdy(level, feet.below(), net.minecraft.core.Direction.UP)) continue;
+                if (!free(level, feet) || !free(level, feet.above())) continue;
+                var eye = new net.minecraft.world.phys.Vec3(x + 0.5, feet.getY() + 1.6, z + 0.5);
+                var hit = level.clip(new net.minecraft.world.level.ClipContext(eye, p.getEyePosition(),
+                        net.minecraft.world.level.ClipContext.Block.COLLIDER, net.minecraft.world.level.ClipContext.Fluid.NONE, p));
+                if (hit.getType() != net.minecraft.world.phys.HitResult.Type.MISS) continue;
+                String type = rnd.nextBoolean() ? "skeleton" : "pillager";
+                run(server, String.format(Locale.ROOT, "summon minecraft:%s %d.5 %d %d.5", type, x, feet.getY(), z));
+                var box = new net.minecraft.world.phys.AABB(feet).inflate(1.0);
+                for (var m : level.getEntitiesOfClass(net.minecraft.world.entity.Mob.class, box, e -> !e.entityTags().contains("raid"))) {
+                    m.addTag("raid");
+                    m.setPersistenceRequired();
+                    m.addEffect(new net.minecraft.world.effect.MobEffectInstance(net.minecraft.world.effect.MobEffects.FIRE_RESISTANCE,
+                            net.minecraft.world.effect.MobEffectInstance.INFINITE_DURATION));
+                    raidSpawned++;
+                    LOG.info("[Real] raid {} at {} {} {} near {} ({} up, {} away)", type, x, feet.getY(), z,
+                            p.getGameProfile().name(), dy, r);
+                }
+                return;
+            }
         }
     }
 
@@ -369,9 +437,9 @@ public final class RealJobBridge implements ModInitializer {
         int dead = deaths.values().stream().mapToInt(Integer::intValue).sum();
         long min = (now - jobStartMs) / 60_000L;
         String line = String.format(Locale.ROOT,
-                "REAL_PROGRESS min=%d done=%d failed=%d total=%d solid_left=%d cleared=%d deaths=%d status=%s",
+                "REAL_PROGRESS min=%d done=%d failed=%d total=%d solid_left=%d cleared=%d deaths=%d status=%s%s",
                 min, countState(job, ChunkState.DONE), countState(job, ChunkState.FAILED), job.chunks.size(),
-                left, startSolid - left, dead, job.status);
+                left, startSolid - left, dead, job.status, raidStats());
         LOG.info("[Real] {}", line);
         StringBuilder where = new StringBuilder();
         for (var p : server.getPlayerList().getPlayers()) {
@@ -407,13 +475,18 @@ public final class RealJobBridge implements ModInitializer {
         int dead = deaths.values().stream().mapToInt(Integer::intValue).sum();
         long sec = (System.currentTimeMillis() - jobStartMs) / 1000L;
         String line = String.format(Locale.ROOT,
-                "REAL_RESULT pass=%s end=%s seconds=%d bots=%d done=%d failed=%d total=%d solid_start=%d solid_left=%d deaths=%d",
+                "REAL_RESULT pass=%s end=%s seconds=%d bots=%d done=%d failed=%d total=%d solid_start=%d solid_left=%d deaths=%d%s",
                 left == 0, why, sec, bots, job == null ? 0 : countState(job, ChunkState.DONE),
                 job == null ? 0 : countState(job, ChunkState.FAILED), job == null ? 0 : job.chunks.size(),
-                startSolid, left, dead);
+                startSolid, left, dead, raidStats());
         LOG.info("[Real] {}", line);
         System.out.println(line);
         if (left > 0) logLeft(server, "REAL_LEFT");
+    }
+
+    private String raidStats() {
+        return raidEvery <= 0 ? "" : String.format(Locale.ROOT, " raid=%d killed=%d raid_other=%d", raidSpawned,
+                raidKilledByBots, raidDiedOther);
     }
 
     /** What is left in the boxes: counts by block and by whether it touches fluid, and the first positions. */

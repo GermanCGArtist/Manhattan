@@ -16,6 +16,7 @@ pub const CB_CONTAINER_CLOSE: usize = 17;
 pub const CB_CONTAINER_SET_CONTENT: usize = 18;
 pub const CB_CONTAINER_SET_SLOT: usize = 20;
 pub const CB_CUSTOM_PAYLOAD: usize = 24;
+pub const CB_DAMAGE_EVENT: usize = 25;
 pub const CB_DISCONNECT: usize = 32;
 pub const CB_ENTITY_POSITION_SYNC: usize = 35;
 pub const CB_FORGET_LEVEL_CHUNK: usize = 38;
