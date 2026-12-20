@@ -102,6 +102,26 @@ def analyze(run_dir):
          "status": status.get("phase"), "result": res, "end_reason": summary.get("end_reason"),
          "engine": summary.get("engine"), "engine_mtime": summary.get("engine_mtime"), "git": summary.get("git")}
 
+    # ---- where: the job's bounds and the base (chests), for reading the logs ----
+    job = load_json(os.path.join(run_dir, "job.mproj"), {}) or {}
+    areas = (job.get("places") or {}).get("areas") or {}
+    used = {t.get("areaName") for t in job.get("tasks", []) if t.get("enabled", True)}
+    bx = [b for n, bs in areas.items() if n in used for b in bs]
+    if bx:
+        f["job_bounds"] = {"x": [min(min(b[0], b[3]) for b in bx), max(max(b[0], b[3]) for b in bx)],
+                           "y": [min(min(b[1], b[4]) for b in bx), max(max(b[1], b[4]) for b in bx)],
+                           "z": [min(min(b[2], b[5]) for b in bx), max(max(b[2], b[5]) for b in bx)]}
+    pts = []
+    for k, v in (job.get("places") or {}).items():
+        if k in ("areas", "areaRoles", "protectedAreas") or not isinstance(v, list) or not v:
+            continue
+        for e in ([v] if not isinstance(v[0], list) else v):
+            if len(e) >= 3:
+                pts.append(e)
+    if pts:
+        f["base_bounds"] = {"x": [min(p[0] for p in pts), max(p[3] if len(p) >= 6 else p[0] for p in pts)],
+                            "z": [min(p[2] for p in pts), max(p[5] if len(p) >= 6 else p[2] for p in pts)]}
+
     # ---- tasks ----
     end_by_task = {e["task"]: e for e in (census_end or [])}
     tasks = []
@@ -420,7 +440,7 @@ def main():
             write_xlsx(f, os.path.join(a.run_dir, "setup.xlsx"))
         except ImportError:
             sys.exit("openpyxl missing: pip install openpyxl")
-    print(json.dumps({k: f[k] for k in ("verdict", "verdict_reasons", "bots", "cleared", "left", "seconds",
+    print(json.dumps({k: f.get(k) for k in ("job_bounds", "base_bounds", "verdict", "verdict_reasons", "bots", "cleared", "left", "seconds",
                                         "rate_per_min", "projected_minutes_left", "bot_recommendation")}, indent=1))
 
 

@@ -78,9 +78,10 @@ A run picked up later (new session): read `status.json`; if `phase` is `finished
 ## 5. Read the run
 
 1. `python .claude/skills/manhattan-dryrun/scripts/analyze.py <run_dir>` → `facts.json` and `setup.xlsx`
-   (needs `openpyxl`). It prints the verdict and the numbers.
+   (needs `openpyxl`). It prints the job's bounds, the base's bounds, the verdict and the numbers.
 2. Hand the logs to **Haiku** subagents (Agent, model `haiku`), one per log, with these exact questions; ask for
-   coordinates and minute marks and a short answer:
+   coordinates and minute marks and a short answer. Give each agent `job_bounds` and `base_bounds` from
+   `facts.json` (never guess where the job is: the base can be hundreds of blocks from the dig):
    - `<run_dir>/logs/latest.log`: deaths (who, cause, where), `REAL_STALL` lines, `REAL_SKIP` lines,
      `REAL_LEFT` / `REAL_CENSUS` lines, errors or exceptions, mod errors at startup, server lag warnings
      ("Can't keep up").
