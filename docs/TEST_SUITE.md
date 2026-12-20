@@ -294,3 +294,45 @@ parameters for clear_wet, combo_clear and defend_work. The case pool is 2910 cas
 - drown_escape: a 1-wide shaft full of water still drowns the bot now and then.
 
 `tests/suite/baseline/` is still the first run's; the next full run on 2.16.12 should replace it.
+
+## Real job: the autobahn trench (2026-12-19 to 20)
+
+Two real dig jobs on a copy of a real world, Rust Engine bots on one server per run, with
+`tests/suite/real_run.py`. A run passes when no block but bedrock is left in the job's boxes (fluids and
+plants count), checked by the bridge's count and again by reading the region files.
+
+- World: `world-base-1218`, the regions r.5..7 × -1..3 of the server archive, partly dug by earlier runs.
+- `autobahn_trench_a_48_dig`: 432 sections, 2483 blocks at the start, including a lava pool in a 1-thick
+  stone bowl over the dug floor.
+- `autobahn_trench_a_97_dig`: 948 sections, 38283 blocks. Its boxes cover the 48 job's.
+
+Results with engine 9838e55 (v20):
+
+| job | bots | result | seconds |
+|---|---|---|---|
+| 48 | 4 | 0 left | 543 |
+| 48 | 16 | 0 left | 311 |
+| 48 | 64 | 0 left | 345 |
+| 97 | 4 | 0 left | 6035 |
+| 97 | 16 | 0 left | 1856 |
+| 97 | 64 | 0 left | 1377 |
+| 48 on the world after 97 | 64 | 0 at the start, 0 left | 178 |
+| 97 on the world after 48 | 16 | 0 left | 1814 |
+
+What it took, in the order the runs found it:
+
+- Lava: a lease clear plugs fluid in and beside its boxes once no dry block is left, and never breaks a
+  block that touches fluid on a side or the top (the plug, then the dig).
+- The server audits a finished job: every section with blocks left, done or failed, is opened again with
+  fresh retries, up to `auditRounds` (4) times.
+- The reach walk: a target out of reach walks (or pillars, up to 12) to the nearest cell whose eye
+  reaches a block of the section, and that block is the next target; the bot climbs at once there.
+- Watchdogs: no movement for 10 s drops the path; 3 minutes of travel without getting 8 closer hands the
+  section back; a bot more than 20 from every box of a section with work travels; a target held 60 s is
+  skipped (mining the bot's own pillar block is not progress).
+- A bot on its own pillar with nothing in reach rides it down (only blocks its pillar placed); a pillar
+  breaks a plant in its cell first.
+- Path time: no wide search toward a single block in lease clear (12.6 s to 1.3 s a minute, 4 bots).
+- A break's stop is timed by the player's state when it is sent (off the ground or in water is 5x slower).
+
+Bot deaths in these runs were mobs (pillagers, skeletons); the bots respawn and go on.
