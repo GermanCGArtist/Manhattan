@@ -1974,7 +1974,10 @@ impl WorkerState {
                 // nothing in reach of any walkable spot: the chase's fallbacks (dig, pillar) for a while
                 self.reach_search_after = self.tick_num + 100;
                 let feet = self.pose.block_pos();
+                // (not with the target above: a bot climbing out of a water shaft under the trench rode
+                // its pillar back into the water at the top, again and again)
                 self.reach_on_own_pillar = !here_ok
+                    && target.1 <= feet.1 + 1
                     && self.stepper.on_ground
                     && self.pillar_cells.contains(&(feet.0, feet.1 - 1, feet.2))
                     && self.world.is_solid(feet.0, feet.1 - 1, feet.2);
@@ -2255,6 +2258,8 @@ impl WorkerState {
             let gave_up = {
                 let now = self.tick_num;
                 let l = self.active_lease.as_mut().unwrap();
+                // (travel has its own watchdog: the work's 5-minute count starts when work does)
+                l.progress_tick = now;
                 if d < l.travel_best.0 - 8.0 {
                     l.travel_best = (d, now);
                 }
@@ -2462,6 +2467,27 @@ impl WorkerState {
                     }
                 }
                 self.target_since = Some((target, self.tick_num));
+            }
+            // 5 minutes with no block of the section mined: hand it back for another bot (a 64-bot trench bot
+            // held its section the whole run from a water shaft 12 under the floor, skipping a block a minute)
+            let quiet = {
+                let l = self.active_lease.as_ref().unwrap();
+                l.started_tick.max(l.progress_tick)
+            };
+            if self.tick_num > quiet + 6000 {
+                println!(
+                    "{}",
+                    json!({"event":"lease_unreached","worker":self.name,"why":"no progress",
+                        "pos":[self.pose.xyz[0],self.pose.xyz[1],self.pose.xyz[2]]})
+                );
+                if let Some(pb) = self.pending_break.take() {
+                    self.maybe_abort_break(tx_wire, pb.pos).await?;
+                }
+                let lease = self.active_lease.take().unwrap();
+                self.chase = None;
+                self.report_lease(tx_wire, lease, "DEFERRED".to_owned(),
+                    "could not reach the chunk: no block mined in 5 minutes".to_owned()).await?;
+                return Ok(());
             }
             // a minute with no block mined in the section: whatever holds it (a break that never lands, a
             // chase that never stalls out, two targets taking turns, a reach walk back and forth between
