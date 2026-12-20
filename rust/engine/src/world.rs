@@ -77,9 +77,39 @@ impl ChunkColumn {
 #[derive(Default, Debug)]
 pub struct World {
     pub chunks: crate::fasthash::FxHashMap<(i32, i32), ChunkColumn>,
+    /// where this bot died (x, z), newest last: the path search steers round them (a 2-bot trench run lost
+    /// one bot 14 times in the same 130 blocks of shore, walking the same route after every respawn)
+    pub danger: Vec<(i32, i32)>,
 }
 
+/// A death spot's reach in blocks, and what a step inside costs on top of the 10 of a plain one.
+const DANGER_RADIUS: i32 = 24;
+const DANGER_STEP_COST: i32 = 40;
+const DANGER_KEEP: usize = 16;
+
 impl World {
+    /// Remember a death spot; one near an older one replaces it, the oldest drops past the cap.
+    pub fn note_death(&mut self, x: i32, z: i32) {
+        self.danger.retain(|&(dx, dz)| (dx - x).abs().max((dz - z).abs()) > DANGER_RADIUS / 2);
+        self.danger.push((x, z));
+        if self.danger.len() > DANGER_KEEP {
+            self.danger.remove(0);
+        }
+    }
+
+    /// Extra path cost of standing at (x, z): 0 away from every death spot, up to the step cost at one.
+    #[inline]
+    pub fn danger_cost(&self, x: i32, z: i32) -> i32 {
+        let mut best = 0;
+        for &(dx, dz) in &self.danger {
+            let d = (dx - x).abs().max((dz - z).abs());
+            if d < DANGER_RADIUS {
+                best = best.max(DANGER_STEP_COST * (DANGER_RADIUS - d) / DANGER_RADIUS + 1);
+            }
+        }
+        best
+    }
+
     #[allow(dead_code)]
     #[inline]
     pub fn is_air_state(state: u32) -> bool {

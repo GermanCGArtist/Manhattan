@@ -1210,6 +1210,7 @@ impl WorkerState {
                     }
                     let by = self.hurt_by.and_then(|(i, _)| self.entities.by_id.get(&i)).map(|m| m.name);
                     println!("{}", json!({"event":"death","worker":self.name,"by":by,"pos":self.pose.xyz}));
+                    self.world.note_death(self.pose.xyz[0].floor() as i32, self.pose.xyz[2].floor() as i32);
                     self.hurt_by = None;
                     self.fight = None;
                     self.bow_draw = None;
