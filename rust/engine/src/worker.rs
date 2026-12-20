@@ -555,6 +555,8 @@ struct WorkerState {
     trip_unmet_until: HashMap<String, u64>,
     /// when a chest was last asked open outside a suite case
     lease_chest_open_tick: u64,
+    /// the bed that was right-clicked for the respawn point: (bed, clicks sent, tick of the last click, since)
+    spawn_bed: Option<SpawnBed>,
     /// chunk batches the server finished (each acknowledged)
     chunk_batches: u64,
     /// failed break attempts per block; kept when the bot switches targets in between (a target that
@@ -663,6 +665,7 @@ impl WorkerState {
             trip: None,
             trip_unmet_until: HashMap::new(),
             lease_chest_open_tick: 0,
+            spawn_bed: None,
             chunk_batches: 0,
             break_failures: HashMap::new(),
             trace: std::env::var_os("MANHATTAN_TRACE").is_some(),
@@ -1329,6 +1332,11 @@ impl WorkerState {
                         json!({"event":"probe_passed","worker":self.name,"fleet":true,"chunks":self.completed_chunks})
                     );
                     self.done = true;
+                    return Ok(());
+                }
+                // the respawn point first: a bot that dies respawns at the world's spawn, hundreds of blocks
+                // from the job (a 2-bot trench run walked back through the same mobs after every death)
+                if self.positioned && self.trip.is_none() && self.step_spawn_bed(tx_wire).await? {
                     return Ok(());
                 }
                 // a base trip comes before the next section (batchBaseTrips: everything in one go)
@@ -2948,6 +2956,77 @@ impl WorkerState {
             }
         });
         (!kinds.is_empty() && have_src).then(|| format!("restock {}", kinds.join(",")))
+    }
+
+    /// Right-click a base bed once, by day or night, to make it the respawn point (the server sets it before
+    /// it checks the time). True while the bot is on its way or clicking. Gives up after 40 s.
+    async fn step_spawn_bed(&mut self, tx_wire: &mut WireWriter) -> Result<bool> {
+        let now = self.tick_num;
+        let st = *self.spawn_bed.get_or_insert(SpawnBed { clicks: 0, last_click: 0, since: now, done: false });
+        if st.done {
+            return Ok(false);
+        }
+        let Some(base) = self.base.as_ref().map(|b| b.1.clone()) else { return Ok(false) };
+        let finish = |me: &mut Self, why: &str| {
+            if let Some(s) = &mut me.spawn_bed {
+                s.done = true;
+            }
+            println!("{}", json!({"event":"spawn_bed","worker":me.name,"why":why}));
+        };
+        if base.beds.is_empty() || now >= st.since + 800 {
+            finish(self, if base.beds.is_empty() { "no bed in the project" } else { "timeout" });
+            return Ok(false);
+        }
+        // the bed blocks that exist in the world (the pool lists spots, some of them empty)
+        let me = self.pose.xyz;
+        let mut beds: Vec<[i32; 3]> = Vec::new();
+        for b in &base.beds {
+            for dy in [0, -1, 1] {
+                if self.world.block_name(b[0], b[1] + dy, b[2]).is_some_and(|n| n.ends_with("_bed")) {
+                    beds.push([b[0], b[1] + dy, b[2]]);
+                    break;
+                }
+            }
+        }
+        if beds.is_empty() {
+            // not loaded yet (walk to the first spot) or none there
+            let b = base.beds[0];
+            if self.world.chunks.contains_key(&(b[0] >> 4, b[2] >> 4)) {
+                finish(self, "no bed block at the project's bed spots");
+                return Ok(false);
+            }
+            self.walk_toward((b[0], b[1], b[2]));
+            return Ok(true);
+        }
+        let d = |c: &[i32; 3]| (f64::from(c[0]) + 0.5 - me[0]).powi(2) + (f64::from(c[1]) - me[1]).powi(2) + (f64::from(c[2]) + 0.5 - me[2]).powi(2);
+        beds.sort_by(|a, b| d(a).partial_cmp(&d(b)).unwrap_or(std::cmp::Ordering::Equal));
+        let bed = beds[0];
+        if d(&bed) > 3.5 * 3.5 {
+            self.walk_toward((bed[0], bed[1], bed[2]));
+            return Ok(true);
+        }
+        self.stepper.clear_path();
+        if st.clicks >= 3 {
+            finish(self, "clicked");
+            return Ok(false);
+        }
+        if st.last_click == 0 || now >= st.last_click + 20 {
+            let (yaw, pitch) = look_at(me[0], me[1] + 1.62, me[2], f64::from(bed[0]) + 0.5, f64::from(bed[1]) + 0.5, f64::from(bed[2]) + 0.5);
+            self.pose.angles = [yaw, pitch];
+            self.block_seq += 1;
+            tx_wire
+                .send(
+                    SB_USE_ITEM_ON,
+                    &encode_use_item_on(0, bed[0], bed[1], bed[2], Direction::Up, [0.5, 0.5, 0.5], false, false, self.block_seq),
+                )
+                .await?;
+            if let Some(s) = &mut self.spawn_bed {
+                s.clicks += 1;
+                s.last_click = now;
+            }
+            println!("{}", json!({"event":"spawn_bed","worker":self.name,"click":st.clicks + 1,"bed":bed}));
+        }
+        Ok(true)
     }
 
     fn start_trip(&mut self, reason: String) {
@@ -5148,6 +5227,17 @@ struct BasePlan {
     restock: bool,
     dump_on: bool,
     dump_free_below: u32,
+    /// the project's beds (bed and bed pool): a bot sets its respawn point at one
+    beds: Vec<[i32; 3]>,
+}
+
+/// Progress of setting the respawn point at a base bed.
+#[derive(Debug, Clone, Copy)]
+struct SpawnBed {
+    clicks: u8,
+    last_click: u64,
+    since: u64,
+    done: bool,
 }
 
 impl BasePlan {
@@ -5181,6 +5271,7 @@ impl BasePlan {
             restock: sv.restock_enabled,
             dump_on: sv.dump_enabled,
             dump_free_below: sv.dump_free_slots_below,
+            beds: pl.bed.into_iter().chain(pl.bed_pool.iter().copied()).collect(),
         }
     }
 
