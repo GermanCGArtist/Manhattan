@@ -7,7 +7,7 @@ use crate::protocol::{
     encode_attack, encode_container_close, encode_container_quick_move, encode_move_pos, encode_move_pos_rot, encode_move_rot, encode_move_status,
     encode_player_action, encode_player_command, encode_player_input, encode_set_carried_item, encode_swap_to_hotbar,
     encode_use_item, encode_use_item_on, Direction, PlayerActionKind, Pose, CB_ADD_ENTITY,
-    CB_BLOCK_UPDATE, CB_CHUNK_BATCH_FINISHED, CB_CONTAINER_CLOSE, CB_CONTAINER_SET_CONTENT,
+    CB_BLOCK_CHANGED_ACK, CB_BLOCK_UPDATE, CB_CHUNK_BATCH_FINISHED, CB_CONTAINER_CLOSE, CB_CONTAINER_SET_CONTENT,
     CB_CONTAINER_SET_SLOT, CB_CUSTOM_PAYLOAD, CB_DAMAGE_EVENT, CB_DISCONNECT, CB_ENTITY_POSITION_SYNC,
     CB_FORGET_LEVEL_CHUNK, CB_KEEP_ALIVE, CB_LEVEL_CHUNK_WITH_LIGHT, CB_LOGIN, CB_MOVE_ENTITY_POS,
     CB_MOVE_ENTITY_POS_ROT, CB_OPEN_SCREEN, CB_PING, CB_PLAYER_POSITION, CB_REMOVE_ENTITIES,
@@ -595,6 +595,8 @@ struct WorkerState {
     /// the last walk search toward this target fell short: the next gets WIDE_NODES
     walk_short: Option<(i32, i32, i32)>,
     place_cooldown_until: u64,
+    /// placements the server has not acknowledged yet (see settle_placements)
+    pending_places: Vec<PendingPlace>,
     settle_until_tick: u64,
     sneaking: bool,
     claim_serial: u32,
@@ -697,6 +699,7 @@ impl WorkerState {
             walk_short: None,
             repath_cooldown_until: 0,
             place_cooldown_until: 0,
+            pending_places: Vec::new(),
             settle_until_tick: 0,
             sneaking: false,
             claim_serial: 0,
@@ -1037,6 +1040,10 @@ impl WorkerState {
             CB_CHUNK_BATCH_FINISHED => {
                 self.chunk_batches += 1;
                 tx_wire.send(SB_CHUNK_BATCH_RECEIVED, &8f32.to_be_bytes()).await?;
+            }
+            CB_BLOCK_CHANGED_ACK => {
+                let seq = num(&mut b)? as i32;
+                self.settle_placements(seq);
             }
             CB_BLOCK_UPDATE => {
                 let (pos, state) = self.world.apply_block_update(b)?;
@@ -1510,6 +1517,20 @@ impl WorkerState {
         Ok(())
     }
 
+    /// The server handled every click up to `seq`; the block updates of those it accepted came before this. A
+    /// cell still open was refused (out of reach, someone in the way): the server took no item and sends no slot
+    /// update, so the one counted off comes back. Without that a build with exactly enough blocks ended one
+    /// short, and fill_water ran "out of blocks" with one left.
+    fn settle_placements(&mut self, seq: i32) {
+        let (done, open): (Vec<_>, Vec<_>) = self.pending_places.drain(..).partition(|p| p.seq <= seq);
+        self.pending_places = open;
+        for p in done {
+            if !self.world.is_solid(p.target.0, p.target.1, p.target.2) {
+                self.inv.give_back_hotbar(p.hotbar, p.item);
+            }
+        }
+    }
+
     async fn try_place_block(
         &mut self,
         tx_wire: &mut WireWriter,
@@ -1532,6 +1553,11 @@ impl WorkerState {
         if self.world.is_solid(target.0, target.1, target.2) {
             return Ok(PlaceOutcome::Placed);
         }
+        self.pending_places.retain(|p| self.tick_num < p.sent_tick + PLACE_ACK_TICKS);
+        if self.pending_places.iter().any(|p| p.target == target) {
+            // a second click on a cell whose first one is still on its way is refused by the server
+            return Ok(PlaceOutcome::Cooldown);
+        }
         let Some((sup, face)) = self.world.find_place_support(target.0, target.1, target.2) else {
             return Ok(PlaceOutcome::NoSupport);
         };
@@ -1541,7 +1567,8 @@ impl WorkerState {
             self.inv.find_placeable_block(preferred)
         };
         let Some(choice) = choice_opt else {
-            return Ok(PlaceOutcome::NoBlocks);
+            // the last block may come back: the server has not answered its placement yet
+            return Ok(if self.pending_places.is_empty() { PlaceOutcome::NoBlocks } else { PlaceOutcome::Cooldown });
         };
 
         let ex = self.pose.xyz[0];
@@ -1623,7 +1650,15 @@ impl WorkerState {
             )
             .await?;
         tx_wire.send(SB_PUNCH, &[]).await?;
-        self.inv.consume_one_hotbar(hb);
+        if let Some(item) = self.inv.consume_one_hotbar(hb) {
+            self.pending_places.push(PendingPlace {
+                seq: self.block_seq,
+                target,
+                hotbar: hb,
+                item,
+                sent_tick: self.tick_num,
+            });
+        }
         self.place_cooldown_until = self.tick_num + 3;
         self.pillar_jump_until = 0;
         if self.active_suite.is_none() {
@@ -4015,7 +4050,7 @@ impl WorkerState {
                             if let DigResult::OutOfReach = self.drive_break(tx_wire, scaf).await? {
                                 self.walk_toward(scaf);
                             }
-                        } else if self.tick_num >= self.settle_until_tick {
+                        } else if self.tick_num >= self.settle_until_tick && self.pending_places.is_empty() {
                             advance = true;
                         }
                     }
@@ -6214,6 +6249,19 @@ fn pick_schem_scaffold_cell(
         }
     }
     None
+}
+
+/// How long a placement waits for the server's acknowledgement (it always comes, unless the bot died or changed
+/// worlds meanwhile).
+const PLACE_ACK_TICKS: u64 = 100;
+
+/// A block placement the server has not acknowledged yet.
+struct PendingPlace {
+    seq: i32,
+    target: (i32, i32, i32),
+    hotbar: u8,
+    item: crate::inventory::SlotItem,
+    sent_tick: u64,
 }
 
 struct WireWriter {

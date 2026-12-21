@@ -643,14 +643,26 @@ impl Inventory {
             .sum()
     }
 
-    pub fn consume_one_hotbar(&mut self, hotbar_slot: u8) {
+    /// Counts one item off a hotbar slot; what was taken (count 1), for give_back_hotbar.
+    pub fn consume_one_hotbar(&mut self, hotbar_slot: u8) -> Option<SlotItem> {
         let idx = 36 + usize::from(hotbar_slot.min(8));
-        if let Some(st) = &mut self.slots[idx] {
-            if st.count <= 1 {
-                self.slots[idx] = None;
-            } else {
-                st.count -= 1;
-            }
+        let st = self.slots[idx].as_mut()?;
+        let taken = SlotItem { count: 1, ..*st };
+        if st.count <= 1 {
+            self.slots[idx] = None;
+        } else {
+            st.count -= 1;
+        }
+        Some(taken)
+    }
+
+    /// Undoes consume_one_hotbar for a click the server refused. A slot that holds something else by now was
+    /// written by the server, which is right anyway.
+    pub fn give_back_hotbar(&mut self, hotbar_slot: u8, taken: SlotItem) {
+        match &mut self.slots[36 + usize::from(hotbar_slot.min(8))] {
+            slot @ None => *slot = Some(taken),
+            Some(st) if st.item_id == taken.item_id && st.count < 64 => st.count += 1,
+            Some(_) => {}
         }
     }
 
@@ -919,6 +931,18 @@ mod tests {
         assert!(tool_tier("diamond_sword") > tool_tier("copper_sword"));
         assert_eq!(tool_category("diamond_pickaxe"), Some("pickaxe"));
         assert_eq!(tool_category("golden_axe"), Some("axe"));
+    }
+
+    #[test]
+    fn a_refused_placement_gives_its_block_back() {
+        let mut inv = Inventory::default();
+        let dirt = find_item_by_name("dirt").unwrap().id;
+        inv.slots[37] = Some(SlotItem { item_id: dirt, count: 1, efficiency: 0 });
+        let taken = inv.consume_one_hotbar(1).unwrap();
+        assert!(!inv.has_placeable_block(None));
+        inv.give_back_hotbar(1, taken);
+        assert_eq!(inv.count_item_named("dirt"), 1);
+        assert!(inv.consume_one_hotbar(5).is_none());
     }
 
     #[test]
