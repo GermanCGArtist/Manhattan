@@ -2,6 +2,7 @@
 
     python tests/suite/server_run.py --servers 1 --slots 4 --total 8          # smoke: 8 cases, 4 at once
     python tests/suite/server_run.py --servers 8 --slots 32                   # every Engine-runnable case
+    python tests/suite/server_run.py --replay tmp/suite/server-runs/<run>     # its failed cases, same slots
     python tests/suite/server_run.py --report tmp/suite/server-runs/<run>     # report again
 
 Each server is a Fabric dedicated server (fabric-api, manhattan-fleet-server, the bench bridge jar with
@@ -149,6 +150,24 @@ def plan(cases, servers, slots):
     return out
 
 
+def replay_plan(run_dir, ids):
+    """Batches with only the cases `ids`, each in the slot an earlier run gave it: a terrain case's ground is its
+    slot's, so in another slot it is another case."""
+    out = []
+    for f in sorted(glob.glob(os.path.join(run_dir, "servers", "*", "batch.json"))):
+        b = json.load(open(f, encoding="utf-8"))
+        b["slots"] = [dict(s, cases=[c for c in s["cases"] if c["id"] in ids]) for s in b["slots"]]
+        b["slots"] = [s for s in b["slots"] if s["cases"]]
+        if b["slots"]:
+            out.append(b)
+    return out
+
+
+def failed_ids(run_dir):
+    return {r["id"] for r in (json.loads(l) for l in open(os.path.join(run_dir, "results.jsonl"), encoding="utf-8"))
+            if not r["pass"]}
+
+
 def run(a):
     cases = []
     for p in sorted(glob.glob(os.path.join(a.cases, "*.json"))):
@@ -158,13 +177,17 @@ def run(a):
     if a.family:
         cases = [c for c in cases if c["family"] in a.family.split(",")]
     if a.only:
-        cases = [c for c in cases if a.only in c["id"]]
+        cases = [c for c in cases if any(o in c["id"] for o in a.only.split(","))]
     unsupported = {c["id"]: server_cases.classify(c) for c in cases if server_cases.classify(c) is not None}
     runnable = [c for c in cases if c["id"] not in unsupported]
     if a.rerun_infra:
         # the cases an earlier run could not judge (bot offline, server never reached them)
         prev = [json.loads(l) for l in open(os.path.join(a.rerun_infra, "results.jsonl"), encoding="utf-8")]
         again = {r["id"] for r in prev if report.is_infra(r) or "never reached" in r["reason"]}
+        runnable = [c for c in runnable if c["id"] in again]
+        unsupported = {}
+    if a.replay:
+        again = {c["id"] for c in runnable} if a.only or a.family else failed_ids(a.replay)
         runnable = [c for c in runnable if c["id"] in again]
         unsupported = {}
     if a.total:
@@ -180,7 +203,7 @@ def run(a):
     os.makedirs(run_dir, exist_ok=True)
     by_id = {c["id"]: c for c in runnable}
     all_by_id = dict(by_id, **{c["id"]: c for c in cases if c["id"] in unsupported})
-    batches = plan(runnable, a.servers, a.slots)
+    batches = replay_plan(a.replay, set(by_id)) if a.replay else plan(runnable, a.servers, a.slots)
     java, template, engine = find_java(a.java), find_template(), engine_binary(a.engine)
     # run a copy: a running Engine locks its exe, which would stop the next cargo build
     os.makedirs(run_dir, exist_ok=True)
@@ -331,8 +354,10 @@ def main():
     ap.add_argument("--server-ram-mb", type=int, help="heap per server (default 2048, 3072 for terrain worlds)")
     ap.add_argument("--total", type=int, help="only this many cases, spread over the families")
     ap.add_argument("--family", help="only these families (comma separated)")
-    ap.add_argument("--only", help="only cases whose id contains this")
+    ap.add_argument("--only", help="only cases whose id contains one of these (comma separated)")
     ap.add_argument("--rerun-infra", metavar="RUN_DIR", help="only the cases that run could not judge")
+    ap.add_argument("--replay", metavar="RUN_DIR",
+                    help="rerun that run's failed cases (or the --only / --family ones) in the slots it gave them")
     ap.add_argument("--timeout-min", type=int, default=240)
     ap.add_argument("--poll-s", type=int, default=15)
     ap.add_argument("--java")
