@@ -584,42 +584,54 @@ impl Inventory {
         })
     }
 
+    /// The player's item in main-inventory order (0..27 main, 27..36 hotbar): the open container's view of it,
+    /// else the inventory's.
+    fn player_item(&self, pk: usize) -> Option<&SlotItem> {
+        self.open_container
+            .as_ref()
+            .and_then(|oc| oc.slots.get(oc.slot_count + pk))
+            .and_then(|s| s.as_ref())
+            .or_else(|| self.slots.get(9 + pk).and_then(|s| s.as_ref()))
+    }
+
+    /// What dump() puts away, by player_item index. Like the client (ChestProcess.keepPlan) the first stack of
+    /// sealing blocks stays, hotbar first: without one a later clear_area cannot plug the fluid beside its blocks.
+    fn dumpable_player_items(&self) -> impl Iterator<Item = (usize, &SlotItem)> {
+        let mut reserve = SEAL_RESERVE;
+        let mut keep = [false; 36];
+        for pk in (27..36).chain(0..27) {
+            if reserve == 0 {
+                break;
+            }
+            if let Some(st) = self.player_item(pk).filter(|st| is_seal_item(st)) {
+                keep[pk] = true;
+                reserve = reserve.saturating_sub(st.count);
+            }
+        }
+        (0..36usize)
+            .filter(move |pk| !keep[*pk])
+            .filter_map(|pk| self.player_item(pk).map(|st| (pk, st)))
+            .filter(|(_, st)| is_dumpable_item(st))
+    }
+
     pub fn has_dumpable_player_items(&self) -> bool {
-        (9usize..=44)
-            .filter_map(|idx| self.slots.get(idx).and_then(|s| s.as_ref()))
-            .any(|st| is_dumpable_item(st))
+        self.dumpable_player_items().next().is_some()
     }
 
     pub fn find_dumpable_player_slot_in_container(&self) -> Option<(usize, i32, i16)> {
         let oc = self.open_container.as_ref()?;
-        for pk in 0..36usize {
-            let oc_idx = oc.slot_count + pk;
-            let st_opt = oc
-                .slots
-                .get(oc_idx)
-                .and_then(|s| s.as_ref())
-                .or_else(|| self.slots.get(9 + pk).and_then(|s| s.as_ref()));
-            if let Some(st) = st_opt {
-                if is_dumpable_item(st) && self.container_has_space_for(st.item_id) {
-                    return Some((oc.id, oc.state_id, oc_idx as i16));
-                }
-            }
-        }
-        None
+        self.dumpable_player_items()
+            .find(|(_, st)| self.container_has_space_for(st.item_id))
+            .map(|(pk, _)| (oc.id, oc.state_id, (oc.slot_count + pk) as i16))
+    }
+
+    /// Items dump() would put away (everything but tools, armour, food, buckets and the sealing reserve).
+    pub fn count_dumpable(&self) -> u32 {
+        self.dumpable_player_items().map(|(_, st)| st.count).sum()
     }
 
     pub fn has_placeable_block(&self, preferred: Option<&str>) -> bool {
         self.find_placeable_block(preferred).is_some()
-    }
-
-    #[allow(dead_code)]
-    /// Items dump() would put away (everything but tools, armour, food, buckets).
-    pub fn count_dumpable(&self) -> u32 {
-        (9usize..=44)
-            .filter_map(|idx| self.slots.get(idx).and_then(|s| s.as_ref()))
-            .filter(|st| is_dumpable_item(st))
-            .map(|st| st.count)
-            .sum()
     }
 
     pub fn count_item_named(&self, name: &str) -> u32 {
@@ -693,6 +705,19 @@ impl Inventory {
         }
         8
     }
+}
+
+/// Sealing blocks a dump leaves in the inventory (the client's JUNK_KEEP).
+const SEAL_RESERVE: u32 = 64;
+
+/// The client's list (dev.buildtools.Api.SealBlocks).
+const SEAL_ITEMS: [&str; 10] = [
+    "cobblestone", "dirt", "cobbled_deepslate", "netherrack", "andesite", "diorite", "granite", "tuff", "stone",
+    "deepslate",
+];
+
+fn is_seal_item(st: &SlotItem) -> bool {
+    item_info(st.item_id).is_some_and(|i| SEAL_ITEMS.contains(&i.name))
 }
 
 fn is_dumpable_item(st: &SlotItem) -> bool {
@@ -911,6 +936,9 @@ mod tests {
         inv.slots[11] = Some(SlotItem { item_id: gapple, count: 2, efficiency: 0 });
         inv.slots[37] = Some(SlotItem { item_id: bread, count: 12, efficiency: 0 });
         inv.slots[12] = Some(SlotItem { item_id: tuff, count: 64, efficiency: 0 });
+        // the first stack of sealing blocks (hotbar first) is not dumped
+        assert!(!inv.has_dumpable_player_items());
+        inv.slots[38] = Some(SlotItem { item_id: tuff, count: 64, efficiency: 0 });
 
         assert!(matches!(inv.best_weapon(), Some(SlotChoice::SwapFromInv { inv_slot: 10, .. })));
         assert_eq!(inv.find_food(20.0), Some((SlotChoice::Hotbar(1), false)));
