@@ -9,7 +9,10 @@ use std::collections::{BinaryHeap, VecDeque};
 /// Half the player box width (0.6), less a hair so a box exactly touching a block face does not collide. A
 /// narrower box lets the bot step where the server finds it inside a block and snaps it back.
 const PLAYER_HALF_W: f64 = 0.3 - 1e-6;
-const PLAYER_H: f64 = 1.78;
+/// The vanilla 1.8, less a hair so that a head just touching a ceiling is clear of it. At 1.78 a bot floating
+/// under a lid sent positions with its head in the block; the server set it back every tick, which restarted its
+/// dig each time (drown_escape under two layers of glass).
+const PLAYER_H: f64 = 1.8 - 1.0e-5;
 const WALK_SPEED: f64 = 0.21;
 /// Sprinting on the ground: vanilla's 1.3 times walking (0.2806 blocks a tick).
 const SPRINT_SPEED: f64 = 0.27;
