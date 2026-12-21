@@ -577,10 +577,14 @@ struct WorkerState {
     break_failures: HashMap<(i32, i32, i32), u8>,
     /// MANHATTAN_TRACE set: the 100-tick debug events (unstick, goto_work) every tick
     trace: bool,
+    /// MANHATTAN_TRACE_CLICKS (or MANHATTAN_TRACE) set: every placement, its answer and every dig started
+    trace_clicks: bool,
     /// A pillar jump is under way until this tick: no new break starts, so the block goes under the feet.
     pillar_jump_until: u64,
     /// The last pillar block was just placed: the chase it is for places the next one at once until then.
     pillar_next_until: u64,
+    /// The bridge block just placed, and until when the chase it is for keeps its target and steps onto it.
+    bridge_step: Option<((i32, i32, i32), u64)>,
     /// blocks this bot placed (pillars, steps): taken down before a lease is reported, so a pillar built from
     /// a finished section below does not stay in the cut (the trench ended DONE with dirt columns standing)
     own_placed: HashSet<(i32, i32, i32)>,
@@ -695,8 +699,10 @@ impl WorkerState {
             chunk_batches: 0,
             break_failures: HashMap::new(),
             trace: std::env::var_os("MANHATTAN_TRACE").is_some(),
+            trace_clicks: std::env::var_os("MANHATTAN_TRACE").or_else(|| std::env::var_os("MANHATTAN_TRACE_CLICKS")).is_some(),
             pillar_jump_until: 0,
             pillar_next_until: 0,
+            bridge_step: None,
             own_placed: HashSet::new(),
             pillar_cells: HashSet::new(),
             teleports: 0,
@@ -1546,7 +1552,7 @@ impl WorkerState {
         self.pending_places = open;
         for p in done {
             let accepted = self.world.is_solid(p.target.0, p.target.1, p.target.2);
-            if self.trace {
+            if self.trace_clicks {
                 println!("{}", json!({"event":"place_settled","worker":self.name,"seq":p.seq,"target":p.target,"accepted":accepted}));
             }
             if !accepted {
@@ -1674,7 +1680,7 @@ impl WorkerState {
             )
             .await?;
         tx_wire.send(SB_PUNCH, &[]).await?;
-        if self.trace {
+        if self.trace_clicks {
             println!("{}", json!({"event":"place_click","worker":self.name,"seq":self.block_seq,"target":target,"support":sup,
                 "pos":self.pose.xyz,"hotbar":hb,"held":self.inv.slots[36 + usize::from(hb)].as_ref().map(|i| i.count)}));
         }
@@ -1898,6 +1904,10 @@ impl WorkerState {
             let switched = swapped || self.held_slot != held_before;
             let expected = if expected <= 1 && switched { 2 } else { expected };
             self.block_seq += 1;
+            if self.trace_clicks {
+                println!("{}", json!({"event":"dig_start","worker":self.name,"seq":self.block_seq,"target":target,
+                    "expected":expected,"tick":self.tick_num}));
+            }
             tx_wire
                 .send(
                     SB_PLAYER_ACTION,
@@ -4267,7 +4277,10 @@ impl WorkerState {
                         .chase
                         .map(|c| c.0)
                         .filter(|t| {
-                            self.tick_num < (self.pillar_jump_until + 20).max(self.pillar_next_until) && !skipped.contains(t)
+                            let until = (self.pillar_jump_until + 20)
+                                .max(self.pillar_next_until)
+                                .max(self.bridge_step.map_or(0, |b| b.1));
+                            self.tick_num < until && !skipped.contains(t)
                         })
                         .filter(|t| self.world.is_solid(t.0, t.1, t.2));
                     let next_dry = pillar_for.or_else(|| {
@@ -5175,6 +5188,7 @@ impl WorkerState {
                     branch = format!("bridge {c:?} {r:?}");
                     if matches!(r, PlaceOutcome::Placed) {
                         placed = true;
+                        self.bridge_step = Some((c, self.tick_num + 60));
                         break;
                     }
                 }
@@ -5407,7 +5421,23 @@ impl WorkerState {
         // stall again, and a pillar 9 high took 45 s)
         let more = self.tick_num < self.pillar_next_until && target.1 >= self.grounded_block_pos().1 + 2;
         let pillar_on = (pillaring || more) && self.chase.is_some_and(|c| c.0 == target);
-        if stalled > 100 || pillar_on {
+        // A bridge block in the area to clear is itself the nearest block to mine: the bot mined it before
+        // stepping on, and placed it again, until the give-up (clear_tall, five times 22 s). So on it goes first.
+        let bridging = self.bridge_step.filter(|b| self.tick_num < b.1 && self.chase.is_some_and(|c| c.0 == target));
+        if let Some((c, _)) = bridging {
+            let on = (c.0, c.1 + 1, c.2);
+            if self.stepper.has_path() {
+                return Ok(false);
+            }
+            if self.grounded_block_pos() != on {
+                if self.world.is_solid(c.0, c.1, c.2) {
+                    self.stepper.set_path(vec![on]);
+                    self.path_target = None;
+                }
+                return Ok(false);
+            }
+        }
+        if stalled > 100 || pillar_on || bridging.is_some() {
             // a path the fallbacks set (path_target None) is walked out; a walk path that got no closer is dropped
             if self.stepper.has_path() && self.path_target.is_none() {
                 return Ok(false);
