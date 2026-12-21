@@ -1937,7 +1937,9 @@ impl WorkerState {
         // eating: lease work never ate, so health stopped coming back once food fell under 18 and night
         // mobs wore the bots down (23 deaths in the 64-bot trench, zombies, pillagers, spiders)
         if self.lease_eat_until > 0 {
-            let not_started = self.tick_num + 30 >= self.lease_eat_until
+            // (the server's word that the bite began may take seconds: at 5 server ticks a second bots let go
+            // after 8 of their own ticks, over and over, and starved with bread in hand)
+            let not_started = self.tick_num + LEASE_EAT_TICKS - 60 >= self.lease_eat_until
                 && self.living_flags & 1 == 0
                 && self.food <= self.lease_eat_start;
             if self.food > self.lease_eat_start || self.tick_num >= self.lease_eat_until || not_started {
@@ -2631,12 +2633,13 @@ impl WorkerState {
         let swimming = self.stepper.in_water
             || (!self.stepper.on_ground
                 && (self.world.is_fluid(feet.0, feet.1, feet.2) || self.world.is_fluid(feet.0, feet.1 - 1, feet.2)));
-        if kind == "CLEAR_AREA" && swimming && self.pending_break.is_none() {
+        if (kind == "CLEAR_AREA" || kind == "CLEAR_TREES") && swimming && self.pending_break.is_none() {
             let eye = (self.pose.xyz[0], self.pose.xyz[1] + 1.62, self.pose.xyz[2]);
             if dist_to_block(eye.0, eye.1, eye.2, target.0, target.1, target.2) > 4.5
                 && self.inv.has_placeable_block(None)
             {
-                if self.step_lease_plug(tx_wire, true).await? {
+                // (a tree job leaves the ponds in its boxes alone but for the block it stands on)
+                if kind == "CLEAR_AREA" && self.step_lease_plug(tx_wire, true).await? {
                     return Ok(());
                 }
                 // a pit under the job (water at y62, the boxes from 69): no plug cell; a block in the water
@@ -2708,7 +2711,8 @@ impl WorkerState {
             return Ok(());
         }
 
-        if kind == "CLEAR_AREA" {
+        // (trees too: three tree sections of 11,200 were held for good by bots floating under a log 6 up)
+        if kind == "CLEAR_AREA" || kind == "CLEAR_TREES" {
             if !matches!(self.target_since, Some((t, _)) if t == target) {
                 // the last target is gone: a block of the section was mined (not one the bot placed: a
                 // bot in a pocket pillared, mined its pillar block and pillared again, and each of those
@@ -2792,6 +2796,8 @@ impl WorkerState {
                 self.unstick_toward(tx_wire, [target.0, target.1 - 1, target.2], true, false).await?;
                 return Ok(());
             }
+        }
+        if kind == "CLEAR_AREA" {
             if self.step_reach_walk(target) {
                 return Ok(());
             }
@@ -2916,7 +2922,7 @@ impl WorkerState {
             s.eating_until_tick = self.tick_num + 38;
         } else {
             self.lease_eat_start = self.food;
-            self.lease_eat_until = self.tick_num + 38;
+            self.lease_eat_until = self.tick_num + LEASE_EAT_TICKS;
         }
         println!(
             "{}",
@@ -6056,6 +6062,10 @@ fn pick_mine_target(
     }
     None
 }
+
+/// The longest a bite is waited for: 32 server ticks, which a loaded server stretches (it ends as soon as the food
+/// level rises).
+const LEASE_EAT_TICKS: u64 = 240;
 
 fn pick_tree_log_target(
     world: &World,
