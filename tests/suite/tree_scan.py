@@ -10,7 +10,9 @@ things that only grow on or as part of a tree (EXTRA, reported apart). "Left" is
            a tree cut by the box's edge is seen whole). A cluster with a log is a tree or a stump; one of leaves only
            is a floating canopy.
   why      per leaf: "persistent" (placed by a player or built, never decays), "decaying" (no log within 6, goes on
-           its own by random ticks) or "held" (a log within 6 still holds it); per cluster: whether its logs are
+           its own by random ticks), "held" (a log within 6 still holds it) or "stale" (its stored distance says held,
+           but no log is within 6 any more: the game missed the update at a chunk border, so it stays until a block
+           next to it changes or it is cut); per cluster: whether its logs are
            inside, or above / below / beside the boxes, where the job may not cut them.
 
 Exit code 0 when no log or leaf is left in the boxes, else 1.
@@ -111,6 +113,22 @@ def clusters(cells):
         yield comp
 
 
+def held_cells(tree):
+    """The leaves within 6 steps (face to face through leaves) of a log: what the game's distance should say."""
+    dist = {c: 0 for c, n in tree.items() if is_log(mca.base(n))}
+    queue = collections.deque(dist)
+    while queue:
+        c = queue.popleft()
+        if dist[c] == 6:
+            continue
+        for dx, dy, dz in ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)):
+            n = (c[0] + dx, c[1] + dy, c[2] + dz)
+            if n in tree and n not in dist:
+                dist[n] = dist[c] + 1
+                queue.append(n)
+    return dist
+
+
 def scan(world, project, margin=12):
     w = mca.World(world)
     boxes = [b for _, _, b in mca.boxes(project, kinds=("CLEAR_TREES",))]
@@ -132,6 +150,7 @@ def scan(world, project, margin=12):
     r = {"hull": hull, "missing_chunks": missing, "logs": 0, "leaves": 0, "by_block": collections.Counter(),
          "by_y": collections.Counter(), "leaf_state": collections.Counter(), "extra": collections.Counter(),
          "outside": collections.Counter()}
+    held, stale = held_cells(tree), []
     for c, n in cells.items():
         b = mca.base(n)
         if not inside(c):
@@ -148,7 +167,11 @@ def scan(world, project, margin=12):
             r["logs"] += 1
         else:
             r["leaves"] += 1
-            r["leaf_state"]["persistent" if "persistent=true" in n else "decaying" if "distance=7" in n else "held"] += 1
+            state = "persistent" if "persistent=true" in n else "decaying" if "distance=7" in n else \
+                "held" if c in held else "stale"
+            r["leaf_state"][state] += 1
+            if state == "stale":
+                stale.append(c)
     kinds = collections.Counter()
     rest = []
     for comp in clusters(tree):
@@ -165,6 +188,7 @@ def scan(world, project, margin=12):
         rest.append({"kind": kind, "at": lo, "logs": len(logs_in), "leaves": leaves, "logs_outside": len(logs_out),
                      "top": max(c[1] for c in comp)})
     r["clusters"] = kinds
+    r["stale_leaves"] = sorted(stale)
     r["blocks_left"] = r["logs"] + r["leaves"]
     rest.sort(key=lambda e: (-e["logs"], -e["leaves"]))
     r["largest"] = rest[:200]
