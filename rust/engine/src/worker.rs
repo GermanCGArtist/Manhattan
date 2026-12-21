@@ -297,6 +297,8 @@ struct PendingBreak {
     expected_ticks: u64,
     last_swing_tick: u64,
     stop_sent: bool,
+    /// sequence of the last action sent for this break
+    seq: i32,
     retries: u8,
     had_falling_above: bool,
 }
@@ -595,6 +597,9 @@ struct WorkerState {
     /// the last walk search toward this target fell short: the next gets WIDE_NODES
     walk_short: Option<(i32, i32, i32)>,
     place_cooldown_until: u64,
+    /// the last block action the server acknowledged, and when
+    acked_seq: i32,
+    acked_tick: u64,
     /// placements the server has not acknowledged yet (see settle_placements)
     pending_places: Vec<PendingPlace>,
     settle_until_tick: u64,
@@ -699,6 +704,8 @@ impl WorkerState {
             walk_short: None,
             repath_cooldown_until: 0,
             place_cooldown_until: 0,
+            acked_seq: 0,
+            acked_tick: 0,
             pending_places: Vec::new(),
             settle_until_tick: 0,
             sneaking: false,
@@ -1043,6 +1050,8 @@ impl WorkerState {
             }
             CB_BLOCK_CHANGED_ACK => {
                 let seq = num(&mut b)? as i32;
+                self.acked_seq = self.acked_seq.max(seq);
+                self.acked_tick = self.tick_num;
                 self.settle_placements(seq);
             }
             CB_BLOCK_UPDATE => {
@@ -1169,6 +1178,7 @@ impl WorkerState {
                 self.last_pos = Some(self.pose.xyz);
             }
             CB_RESPAWN => {
+                self.pending_places.clear();
                 self.sent_pos = None;
                 self.stepper.reset();
                 self.entities.clear();
@@ -1553,7 +1563,7 @@ impl WorkerState {
         if self.world.is_solid(target.0, target.1, target.2) {
             return Ok(PlaceOutcome::Placed);
         }
-        self.pending_places.retain(|p| self.tick_num < p.sent_tick + PLACE_ACK_TICKS);
+        self.pending_places.retain(|p| self.tick_num < p.sent_tick + ACTION_ACK_TICKS);
         if self.pending_places.iter().any(|p| p.target == target) {
             // a second click on a cell whose first one is still on its way is refused by the server
             return Ok(PlaceOutcome::Cooldown);
@@ -1775,6 +1785,13 @@ impl WorkerState {
                     .await?;
                 tx_wire.send(SB_PUNCH, &[]).await?;
                 pb.stop_sent = true;
+                pb.seq = self.block_seq;
+            } else if elapsed >= expected_now + 16
+                && elapsed < expected_now + ACTION_ACK_TICKS
+                && (self.acked_seq < pb.seq || self.tick_num < self.acked_tick + 16)
+            {
+                // The server has not got to this dig yet (or only just): a server that stalls for seconds is
+                // no reason to give the block up. Four such 'failures' in a stall marked it unbreakable.
             } else if elapsed >= expected_now + 16 {
                 let fails = self.break_failures.entry(target).or_insert(0);
                 *fails = fails.saturating_add(1);
@@ -1833,6 +1850,7 @@ impl WorkerState {
                     expected_ticks: expected.max(1) + u64::from(retries) * 4,
                     last_swing_tick: self.tick_num,
                     stop_sent: false,
+                    seq: self.block_seq,
                     retries,
                     had_falling_above: self.world.has_falling_above(bx, by, bz)
                         || registry::block_info(state).is_falling(),
@@ -1879,6 +1897,7 @@ impl WorkerState {
                 expected_ticks: expected,
                 last_swing_tick: self.tick_num,
                 stop_sent: expected <= 1,
+                seq: self.block_seq,
                 retries: 0,
                 had_falling_above: self.world.has_falling_above(bx, by, bz),
             });
@@ -6251,9 +6270,9 @@ fn pick_schem_scaffold_cell(
     None
 }
 
-/// How long a placement waits for the server's acknowledgement (it always comes, unless the bot died or changed
-/// worlds meanwhile).
-const PLACE_ACK_TICKS: u64 = 100;
+/// How long a dig or placement waits for the server's acknowledgement. It always comes, late when the server
+/// stalls; a minute without it means the action got lost.
+const ACTION_ACK_TICKS: u64 = 1200;
 
 /// A block placement the server has not acknowledged yet.
 struct PendingPlace {
