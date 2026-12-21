@@ -579,6 +579,8 @@ struct WorkerState {
     trace: bool,
     /// A pillar jump is under way until this tick: no new break starts, so the block goes under the feet.
     pillar_jump_until: u64,
+    /// The last pillar block was just placed: the chase it is for places the next one at once until then.
+    pillar_next_until: u64,
     /// blocks this bot placed (pillars, steps): taken down before a lease is reported, so a pillar built from
     /// a finished section below does not stay in the cut (the trench ended DONE with dirt columns standing)
     own_placed: HashSet<(i32, i32, i32)>,
@@ -694,6 +696,7 @@ impl WorkerState {
             break_failures: HashMap::new(),
             trace: std::env::var_os("MANHATTAN_TRACE").is_some(),
             pillar_jump_until: 0,
+            pillar_next_until: 0,
             own_placed: HashSet::new(),
             pillar_cells: HashSet::new(),
             teleports: 0,
@@ -807,10 +810,10 @@ impl WorkerState {
                     pickup_wait_until: 0,
                     pickup_target_started: 0,
                     ignored_items: HashSet::new(),
+                    pickup_item: None,
                     tried_water: false,
                     goto_best: f64::MAX,
                     goto_best_tick: 0,
-                    pickup_item: None,
                     water_wait_until: 0,
                     eating_until_tick: 0,
                     eating_start_food: 20,
@@ -1685,6 +1688,9 @@ impl WorkerState {
             });
         }
         self.place_cooldown_until = self.tick_num + 3;
+        if self.pillar_jump_until > self.tick_num {
+            self.pillar_next_until = self.tick_num + 20;
+        }
         self.pillar_jump_until = 0;
         if self.active_suite.is_none() {
             self.own_placed.insert(target);
@@ -4260,7 +4266,9 @@ impl WorkerState {
                     let pillar_for = self
                         .chase
                         .map(|c| c.0)
-                        .filter(|t| self.tick_num < self.pillar_jump_until + 20 && !skipped.contains(t))
+                        .filter(|t| {
+                            self.tick_num < (self.pillar_jump_until + 20).max(self.pillar_next_until) && !skipped.contains(t)
+                        })
                         .filter(|t| self.world.is_solid(t.0, t.1, t.2));
                     let next_dry = pillar_for.or_else(|| {
                         pick_clear_target(
@@ -4544,6 +4552,10 @@ impl WorkerState {
                 }
                 let nearest = {
                     let ignored = &self.active_suite.as_ref().unwrap().ignored_items;
+                    // the drop it is on its way to stays the target, unless another lies right beside the way:
+                    // two about as far off took turns with every step, and the bot stood between them until
+                    // both despawned (mine_ores)
+                    let going_to = self.active_suite.as_ref().unwrap().pickup_item;
                     let p = self.pose.xyz;
                     self.entities
                         .by_id
@@ -4555,15 +4567,12 @@ impl WorkerState {
                             let rank = |(d2, e): &(f64, &crate::entities::TrackedEntity)| (*d2 > 2.5 * 2.5 && going_to != Some(e.id), *d2);
                             rank(a).partial_cmp(&rank(b)).unwrap_or(std::cmp::Ordering::Equal)
                         })
-                    // the drop it is on its way to stays the target, unless another lies right beside the way:
-                    // two about as far off took turns with every step, and the bot stood between them until
-                    // both despawned (mine_ores)
-                    let going_to = self.active_suite.as_ref().unwrap().pickup_item;
                         .map(|(d2, e)| (d2.sqrt(), e.id, e.xyz))
                 };
                 if let Some((dist, item_id, item_xyz)) = nearest {
                     let s = self.active_suite.as_mut().unwrap();
                     s.pickup_wait_until = 0;
+                    s.pickup_item = Some(item_id);
                     let goal = nearest_standable(
                         &self.world,
                         (item_xyz[0].floor() as i32, item_xyz[1].floor() as i32, item_xyz[2].floor() as i32),
@@ -4572,7 +4581,6 @@ impl WorkerState {
                     // turn restarted the count, so neither the carve nor the give-up came (mine_ores timeouts)
                     let icell = (item_xyz[0].floor() as i32, item_xyz[1].floor() as i32, item_xyz[2].floor() as i32);
                     let stalled = self.stall_ticks((icell.0, icell.1 - 4096, icell.2), dist);
-                    s.pickup_item = Some(item_id);
                     let horiz = ((item_xyz[0] - self.pose.xyz[0]).powi(2) + (item_xyz[2] - self.pose.xyz[2]).powi(2)).sqrt();
                     let above = item_xyz[1] - self.pose.xyz[1];
                     if horiz < 1.6 && above > 1.8 && above < 3.3 && self.stepper.on_ground {
@@ -5395,7 +5403,10 @@ impl WorkerState {
             return Ok(true);
         }
         // a pillar under way goes on at once (after each block the stall count starts again)
-        let pillar_on = pillaring && self.chase.is_some_and(|c| c.0 == target);
+        // (the placement ends the jump's hold: without pillar_next_until every block waited 100 ticks for the
+        // stall again, and a pillar 9 high took 45 s)
+        let more = self.tick_num < self.pillar_next_until && target.1 >= self.grounded_block_pos().1 + 2;
+        let pillar_on = (pillaring || more) && self.chase.is_some_and(|c| c.0 == target);
         if stalled > 100 || pillar_on {
             // a path the fallbacks set (path_target None) is walked out; a walk path that got no closer is dropped
             if self.stepper.has_path() && self.path_target.is_none() {
