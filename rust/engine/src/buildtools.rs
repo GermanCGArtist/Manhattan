@@ -1,18 +1,10 @@
-//! BuildTools module: `DRAIN`, `FLOOD`, `Escape`, and `Zones` / `Avoid` helpers.
+//! BuildTools module: `Escape` and `Zones` / `Avoid` helpers.
 //!
-//! Ported from Java `dev.buildtools.*` (`DrainProcess`, `FillProcess`, `EscapeProcess`, `Zones`, `Avoid`).
+//! Ported from Java `dev.buildtools.*` (`EscapeProcess`, `Zones`, `Avoid`).
 
 use crate::protocol::Pose;
 use crate::world::World;
 use manhattan_core::work::Box3;
-use std::collections::HashSet;
-
-fn dist_sq_block(pose: &Pose, x: i32, y: i32, z: i32) -> f64 {
-    let dx = (x as f64 + 0.5) - pose.xyz[0];
-    let dy = (y as f64 + 0.5) - (pose.xyz[1] + 1.62);
-    let dz = (z as f64 + 0.5) - pose.xyz[2];
-    dx * dx + dy * dy + dz * dz
-}
 
 fn in_any_box(boxes: &[Box3], x: i32, y: i32, z: i32) -> bool {
     boxes.iter().any(|b| {
@@ -42,124 +34,6 @@ impl ZoneSet {
     pub fn add_safe(&mut self, b: Box3) {
         self.safe.push(b);
     }
-}
-
-/// Next action for draining fluids (`DRAIN`, ported from `dev.buildtools.DrainProcess`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DrainAction {
-    /// Place a solid filler block into a fluid cell (source preferred, top-down).
-    PlaceFiller((i32, i32, i32)),
-    /// Break a temporary filler block we previously placed once fluids around it are gone.
-    BreakFiller((i32, i32, i32)),
-}
-
-/// Pick the next `DRAIN` action inside `boxes`.
-///
-/// Strategy:
-/// 1. Fill fluid source blocks first (top-down, closest to player) so flowing fluid disappears.
-/// 2. Then fill any remaining flowing fluid blocks inside `boxes`.
-/// 3. Once no fluids remain in `boxes`, dig out any temporary filler blocks recorded in `placed_fillers`.
-pub fn pick_drain_action(
-    world: &World,
-    boxes: &[Box3],
-    pose: &Pose,
-    placed_fillers: &[(i32, i32, i32)],
-    skipped: &HashSet<(i32, i32, i32)>,
-) -> Option<DrainAction> {
-    let mut best_source: Option<(i32, f64, (i32, i32, i32))> = None;
-    let mut best_flow: Option<(i32, f64, (i32, i32, i32))> = None;
-    for b in boxes {
-        for y in (b.y..=b.top).rev() {
-            for z in b.z..=b.south {
-                for x in b.x..=b.east {
-                    if skipped.contains(&(x, y, z)) {
-                        continue;
-                    }
-                    if !world.is_fluid(x, y, z) {
-                        continue;
-                    }
-                    let d2 = dist_sq_block(pose, x, y, z);
-                    let entry = (y, d2, (x, y, z));
-                    if world.is_fluid_source(x, y, z) {
-                        if best_source
-                            .is_none_or(|(by, bd, _)| y > by || (y == by && d2 < bd))
-                        {
-                            best_source = Some(entry);
-                        }
-                    } else if best_flow
-                        .is_none_or(|(by, bd, _)| y > by || (y == by && d2 < bd))
-                    {
-                        best_flow = Some(entry);
-                    }
-                }
-            }
-        }
-    }
-    if let Some((_, _, p)) = best_source.or(best_flow) {
-        return Some(DrainAction::PlaceFiller(p));
-    }
-    // No fluid left inside boxes: break any temporary fillers still standing.
-    let mut best_break: Option<(i32, f64, (i32, i32, i32))> = None;
-    for &(x, y, z) in placed_fillers {
-        if skipped.contains(&(x, y, z)) || !in_any_box(boxes, x, y, z) {
-            continue;
-        }
-        if world.is_air(x, y, z) || world.is_fluid(x, y, z) {
-            continue;
-        }
-        let d2 = dist_sq_block(pose, x, y, z);
-        if best_break.is_none_or(|(by, bd, _)| y > by || (y == by && d2 < bd)) {
-            best_break = Some((y, d2, (x, y, z)));
-        }
-    }
-    best_break.map(|(_, _, p)| DrainAction::BreakFiller(p))
-}
-
-/// Pick the next water/fluid source cell to place for a `FLOOD` task.
-///
-/// Places bottom-up, prioritizing cells that already have a solid support below or adjacent,
-/// and prefers checkerboard source coordinates `(x + z) % 2 == 0` so infinite water sources form
-/// naturally across the plane.
-pub fn pick_flood_cell(
-    world: &World,
-    boxes: &[Box3],
-    pose: &Pose,
-    skipped: &HashSet<(i32, i32, i32)>,
-) -> Option<(i32, i32, i32)> {
-    let mut best: Option<(i32, u8, f64, (i32, i32, i32))> = None;
-    for b in boxes {
-        for y in b.y..=b.top {
-            for z in b.z..=b.south {
-                for x in b.x..=b.east {
-                    if skipped.contains(&(x, y, z)) {
-                        continue;
-                    }
-                    if world.is_fluid_source(x, y, z) {
-                        continue;
-                    }
-                    // Only flood air or flowing water cells (never break solid walls).
-                    if !(world.is_air(x, y, z) || (world.is_water(x, y, z) && !world.is_fluid_source(x, y, z))) {
-                        continue;
-                    }
-                    let has_support = world.find_place_support(x, y, z).is_some();
-                    let checkerboard = (x + z).rem_euclid(2) == 0;
-                    let prio = match (has_support, checkerboard) {
-                        (true, true) => 0,
-                        (true, false) => 1,
-                        (false, true) => 2,
-                        (false, false) => 3,
-                    };
-                    let d2 = dist_sq_block(pose, x, y, z);
-                    if best.is_none_or(|(by, bp, bd, _)| {
-                        y < by || (y == by && (prio < bp || (prio == bp && d2 < bd)))
-                    }) {
-                        best = Some((y, prio, d2, (x, y, z)));
-                    }
-                }
-            }
-        }
-    }
-    best.map(|(_, _, _, p)| p)
 }
 
 /// Escape plan for `dev.buildtools.EscapeProcess` when stuck in lava, drowning, or a 1x1 pit.
@@ -242,43 +116,6 @@ mod tests {
             }
         }
         world
-    }
-
-    #[test]
-    fn drain_fills_sources_before_breaking_fillers() {
-        let mut world = make_world();
-        let water_state = registry::find_block_by_name("water").unwrap().start_id;
-        let stone_state = registry::find_block_by_name("stone").unwrap().start_id;
-        world.set_block(0, 64, 0, water_state);
-        world.set_block(1, 64, 0, stone_state);
-
-        let b = Box3::new(0, 64, 0, 2, 64, 0).unwrap();
-        let pose = Pose { xyz: [0.5, 64.0, 0.5], ..Default::default() };
-        let skipped = HashSet::new();
-
-        // Water still present -> place filler first.
-        let act = pick_drain_action(&world, &[b], &pose, &[(1, 64, 0)], &skipped);
-        assert_eq!(act, Some(DrainAction::PlaceFiller((0, 64, 0))));
-
-        // Once water is replaced -> break filler.
-        world.set_block(0, 64, 0, stone_state);
-        let act2 = pick_drain_action(&world, &[b], &pose, &[(1, 64, 0)], &skipped);
-        assert_eq!(act2, Some(DrainAction::BreakFiller((1, 64, 0))));
-    }
-
-    #[test]
-    fn flood_picks_bottom_supported_checkerboard_first() {
-        let mut world = make_world();
-        let stone = registry::find_block_by_name("stone").unwrap().start_id;
-        for x in 0..=2 {
-            world.set_block(x, 63, 0, stone);
-        }
-        let b = Box3::new(0, 64, 0, 2, 65, 0).unwrap();
-        let pose = Pose { xyz: [0.5, 64.0, 0.5], ..Default::default() };
-        let skipped = HashSet::new();
-
-        let cell = pick_flood_cell(&world, &[b], &pose, &skipped);
-        assert_eq!(cell, Some((0, 64, 0)));
     }
 
     #[test]

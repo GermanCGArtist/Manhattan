@@ -9,6 +9,7 @@ mod movement;
 mod prof;
 mod protocol;
 mod registry;
+mod schem;
 mod script;
 mod westside;
 mod wire;

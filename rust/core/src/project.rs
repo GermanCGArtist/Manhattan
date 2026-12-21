@@ -38,6 +38,9 @@ pub struct Places {
     /// Boxes whose chests hold the bots' tools and food.
     #[serde(default)]
     pub supply_areas: Vec<[i32; 6]>,
+    /// The main tool and food chest (the extra ones are its overflow).
+    #[serde(default)]
+    pub tool_chest: Option<[i32; 3]>,
     #[serde(default)]
     pub extra_tool_chests: Vec<[i32; 3]>,
     /// Where worn tools go back.
@@ -56,6 +59,8 @@ pub struct Places {
     pub dump_areas: Vec<[i32; 6]>,
     /// Blocks for pillars and plugs.
     #[serde(default)]
+    pub scaffold_chest: Option<[i32; 3]>,
+    #[serde(default)]
     pub extra_scaffold_chests: Vec<[i32; 3]>,
     #[serde(default)]
     pub scaffold_areas: Vec<[i32; 6]>,
@@ -65,6 +70,8 @@ pub struct Places {
     pub material_areas: Vec<[i32; 6]>,
     #[serde(default)]
     pub bed: Option<[i32; 3]>,
+    #[serde(default)]
+    pub extra_beds: Vec<[i32; 3]>,
     #[serde(default)]
     pub bed_pool: Vec<[i32; 3]>,
 }
@@ -206,6 +213,51 @@ fn default_enabled() -> bool {
     true
 }
 
+fn none_transform() -> String {
+    "NONE".into()
+}
+
+/// One sub-region's own place and turn inside an embedded schematic.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EmbeddedSubRegion {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub pos: [i32; 3],
+    #[serde(default = "none_transform")]
+    pub rotation: String,
+    #[serde(default = "none_transform")]
+    pub mirror: String,
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+}
+
+/// A Litematica placement sent along with a Fleet job (`Project.EmbeddedSchematic` in the client).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EmbeddedSchematic {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub file_name: Option<String>,
+    /// Key into `Project::embedded_schematic_files`.
+    #[serde(default)]
+    pub file_hash: Option<String>,
+    #[serde(default)]
+    pub origin: [i32; 3],
+    #[serde(default = "none_transform")]
+    pub rotation: String,
+    #[serde(default = "none_transform")]
+    pub mirror: String,
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub subs: Vec<EmbeddedSubRegion>,
+    #[serde(default)]
+    pub data_base64: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Project {
@@ -227,17 +279,24 @@ pub struct Project {
     pub tasks: Vec<TaskSpec>,
     #[serde(default)]
     pub survival: Survival,
+    #[serde(default)]
+    pub embedded_schematics: Vec<EmbeddedSchematic>,
+    /// Base64 `.litematic` files by content hash, each sent once.
+    #[serde(default)]
+    pub embedded_schematic_files: HashMap<String, String>,
 }
 
 fn default_version() -> i32 {
     1
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct SectionWork {
     pub task_id: String,
     pub kind: String,
     pub boxes: Vec<Box3>,
+    /// The task's whole area, not cut to the section: what lies beside the section but still in the job.
+    pub area_boxes: Vec<Box3>,
     pub preserve: Vec<String>,
     pub block: Option<String>,
     pub layers: i32,
@@ -317,7 +376,12 @@ pub fn resolve_section_work(project: &Project, chunk_key: &str) -> Result<Sectio
         .with_context(|| format!("unknown task '{task_id}' in project '{}'", project.id))?;
     let kind_upper = task.kind.to_ascii_uppercase();
     let needs_area = !matches!(kind_upper.as_str(), "DUMP" | "RESTOCK" | "SCRIPT");
-    let boxes = if !needs_area && task.area_name.as_deref().is_none_or(|s| s.is_empty()) {
+    let mut area_boxes: Vec<Box3> = Vec::new();
+    let boxes = if kind_upper == "SCHEM_BUILD" {
+        // a schematic's bounds come from its placement, not from an area: the section's whole column
+        let size = if project.chunk_size > 0 { project.chunk_size } else { 16 };
+        vec![Box3::new(ax, i32::MIN, az, ax.saturating_add(size - 1), i32::MAX, az.saturating_add(size - 1))?]
+    } else if !needs_area && task.area_name.as_deref().is_none_or(|s| s.is_empty()) {
         Vec::new()
     } else {
         let area_name = task
@@ -364,6 +428,7 @@ pub fn resolve_section_work(project: &Project, chunk_key: &str) -> Result<Sectio
                     b.south + task.expand,
                 ]);
             }
+            area_boxes.push(b);
             if let Some(clipped) = b.intersect(&col) {
                 out.push(clipped);
             }
@@ -378,6 +443,7 @@ pub fn resolve_section_work(project: &Project, chunk_key: &str) -> Result<Sectio
         task_id: task.id.clone(),
         kind: task.kind.clone(),
         boxes,
+        area_boxes,
         preserve: task.preserve.clone(),
         block: task.block.clone(),
         layers: task.layers,
@@ -411,6 +477,20 @@ mod tests {
         assert_eq!(p.survival.keep["dirt"], 128);
         assert_eq!(p.survival.dump_free_slots_below, 2);
         assert!(p.survival.restock_enabled && p.survival.batch_base_trips);
+    }
+
+    #[test]
+    fn reads_the_main_chests_and_a_schematic_section() {
+        let p: super::Project = serde_json::from_str(r#"{"chunkSize":32,"places":{"toolChest":[1,2,3],"scaffoldChest":[4,5,6],
+            "extraBeds":[[7,8,9]]},"tasks":[{"id":"b","kind":"SCHEM_BUILD","placement":"hut"}],
+            "embeddedSchematics":[{"name":"hut","fileHash":"h","origin":[10,64,-10],"rotation":"CLOCKWISE_90"}],
+            "embeddedSchematicFiles":{"h":"AAAA"}}"#).unwrap();
+        assert_eq!((p.places.tool_chest, p.places.scaffold_chest), (Some([1, 2, 3]), Some([4, 5, 6])));
+        assert_eq!(p.places.extra_beds, vec![[7, 8, 9]]);
+        let w = super::resolve_section_work(&p, "b/0,-32").unwrap();
+        assert_eq!((w.boxes[0].x, w.boxes[0].east, w.boxes[0].z, w.boxes[0].south), (0, 31, -32, -1));
+        let s = &p.embedded_schematics[0];
+        assert_eq!((s.rotation.as_str(), s.mirror.as_str(), s.enabled), ("CLOCKWISE_90", "NONE", true));
     }
 
     use super::*;

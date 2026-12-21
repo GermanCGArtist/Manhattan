@@ -80,6 +80,12 @@ pub struct World {
     /// where this bot died (x, z), newest last: the path search steers round them (a 2-bot trench run lost
     /// one bot 14 times in the same 130 blocks of shore, walking the same route after every respawn)
     pub danger: Vec<(i32, i32)>,
+    /// Boxes nothing may be dug or placed in (locks and protected areas of the current job).
+    pub kept_boxes: Vec<Box3>,
+    /// Block names the current task preserves, without the `minecraft:` prefix.
+    pub kept_names: Vec<String>,
+    /// The schematic being built: its blocks that stand as they should are not dug.
+    pub built: Option<std::sync::Arc<crate::schem::Plan>>,
 }
 
 /// A death spot's reach in blocks, and what a step inside costs on top of the 10 of a plain one.
@@ -174,10 +180,21 @@ impl World {
         self.info(x, y, z).is_some_and(BlockInfo::is_falling)
     }
 
+    /// A block the work must leave alone: on locked land, in one of the project's protected areas, or of a kind
+    /// the task preserves. Every dig asks (drive_break), so travel, pillars and carving keep off it too.
+    pub fn is_kept(&self, x: i32, y: i32, z: i32) -> bool {
+        self.kept_boxes.iter().any(|b| b.covers(x, y, z))
+            || (!self.kept_names.is_empty()
+                && self.block_name(x, y, z).is_some_and(|n| self.kept_names.iter().any(|k| k == n)))
+            || self.built.as_ref().and_then(|p| p.cells.get(&(x, y, z))).is_some_and(|&want| {
+                !registry::block_info(want).is_air() && self.get_block(x, y, z).is_some_and(|s| crate::schem::same(s, want))
+            })
+    }
+
     pub fn is_unbreakable(&self, x: i32, y: i32, z: i32) -> bool {
         // beds count as unbreakable: the base beds hold the bots' respawn points (a bot carving its way out
         // of the base broke the bed it had just set its spawn at)
-        self.info(x, y, z).is_some_and(|b| b.is_unbreakable() || b.name.ends_with("_bed"))
+        self.info(x, y, z).is_some_and(|b| b.is_unbreakable() || b.name.ends_with("_bed")) || self.is_kept(x, y, z)
     }
 
     pub fn block_name(&self, x: i32, y: i32, z: i32) -> Option<&'static str> {
