@@ -397,10 +397,15 @@ public final class SlotSuiteBridge implements ModInitializer {
         } catch (ReflectiveOperationException e) {
             awaiting = "?";
         }
+        StringBuilder items = new StringBuilder();
+        for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
+            var st = p.getInventory().getItem(i);
+            if (!st.isEmpty()) items.append(i).append(':').append(st).append(' ');
+        }
         return "bot=" + p.getGameProfile().name() + " pos=" + p.position() + " onGround=" + p.onGround()
                 + " clientLoaded=" + p.connection.hasClientLoaded() + " awaitingTeleport=" + awaiting
                 + " vehicle=" + p.getVehicle() + " sleeping=" + p.isSleeping() + " mode=" + p.gameMode()
-                + " removed=" + p.isRemoved() + " alive=" + p.isAlive() + " hand=" + p.getMainHandItem();
+                + " removed=" + p.isRemoved() + " alive=" + p.isAlive() + " slot=" + p.getInventory().getSelectedSlot() + " inventory=" + items;
     }
 
     private void result(Slot s, String reason, boolean scriptPass) {
