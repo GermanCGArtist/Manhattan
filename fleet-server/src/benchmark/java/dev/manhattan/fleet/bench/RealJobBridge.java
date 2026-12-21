@@ -84,6 +84,22 @@ public final class RealJobBridge implements ModInitializer {
     /** manhattan-real-kit=bare: armour only; the bots fetch tools, food and dirt from the project's chests.
      * manhattan-real-kit=none: the bots start with nothing at all, as on a real server (dry runs). */
     private boolean bareKit, noKit;
+    /** manhattan-real-kit=want: the project's want-list in ordinary breakable tools (efficiency 2, unbreaking 2),
+     * its food as bread and its keep blocks, no armour: for bot counts the base's chests cannot equip. */
+    private boolean wantKit;
+    /** Jobs still to run after this one, on the same world with the same bots (manhattan-real-project lists the
+     * project files separated by ';'). Between two jobs the bridge saves the world, logs REAL_HOLD and waits for a
+     * file named continue-N, so the harness can read the region files. */
+    private final java.util.ArrayDeque<Path> queue = new java.util.ArrayDeque<>();
+    private int jobNo = 1;
+    private int holdStage, holdTicks, holdLast = -1, holdSame;
+    private int deathsBefore;
+    /** manhattan-real-supply=true: every chest in the project's supply areas gets the whole want-list and is refilled
+     * every second, scaffold chests are kept full of dirt, dump chests are emptied when nearly full. What went in and
+     * out is counted (REAL_SUPPLY lines): the stock the job needs. */
+    private boolean supply;
+    private final java.util.TreeMap<String, Long> supplied = new java.util.TreeMap<>(), dumped = new java.util.TreeMap<>();
+    private final Set<BlockPos> supplyCleared = new HashSet<>();
     /** Dry-run audit (chests, items, stalls) as JSON lines in real-audit.jsonl. */
     private final Map<String, double[]> lastMove = new HashMap<>();
     private final Map<String, Set<String>> stalled = new HashMap<>();
@@ -95,7 +111,8 @@ public final class RealJobBridge implements ModInitializer {
     public void onInitialize() {
         String p = readProperty("manhattan-real-project");
         if (p == null || p.isBlank()) return;
-        projectPath = Path.of(p.trim());
+        for (String part : p.trim().split(";")) if (!part.isBlank()) queue.add(Path.of(part.trim()));
+        projectPath = queue.poll();
         bots = Integer.parseInt(readProperty("manhattan-real-bots", "4").trim());
         String[] s = readProperty("manhattan-real-start", "0 80 0").trim().split("\\s+");
         start = new double[]{Double.parseDouble(s[0]), Double.parseDouble(s[1]), Double.parseDouble(s[2])};
@@ -104,6 +121,8 @@ public final class RealJobBridge implements ModInitializer {
         raidEvery = Integer.parseInt(readProperty("manhattan-real-raid", "0").trim());
         String kit = readProperty("manhattan-real-kit", "full").trim();
         noKit = "none".equalsIgnoreCase(kit);
+        supply = Boolean.parseBoolean(readProperty("manhattan-real-supply", "false").trim());
+        wantKit = "want".equalsIgnoreCase(kit);
         bareKit = noKit || "bare".equalsIgnoreCase(kit);
         try {
             projectJson = Files.readString(projectPath, StandardCharsets.UTF_8);
@@ -169,7 +188,12 @@ public final class RealJobBridge implements ModInitializer {
         // keep the inventory, as a server running a bot fleet would
         boolean keep = Boolean.parseBoolean(readProperty("manhattan-real-keep-inventory", "true").trim());
         gr.set(GameRules.KEEP_INVENTORY, keep, server);
-        // the job's boxes, for counting the solid blocks left
+        loadBoxes(server);
+    }
+
+    /** The current project's boxes, for counting what is left, kept loaded. */
+    private void loadBoxes(MinecraftServer server) {
+        boxes.clear();
         JsonObject areas = project.getAsJsonObject("places").getAsJsonObject("areas");
         for (JsonElement te : project.getAsJsonArray("tasks")) {
             JsonObject t = te.getAsJsonObject();
@@ -240,6 +264,11 @@ public final class RealJobBridge implements ModInitializer {
                 LOG.info("[Real] equipped {} (no kit)", name);
                 return;
             }
+            if (wantKit) {
+                giveWant(server, name);
+                LOG.info("[Real] equipped {} (want-list)", name);
+                return;
+            }
             String ub = "[unbreakable={}]";
             String prot = "[unbreakable={},enchantments={protection:4}]";
             if (bareKit) {
@@ -267,6 +296,124 @@ public final class RealJobBridge implements ModInitializer {
             run(server, "item replace entity " + name + " weapon.offhand with shield" + ub);
         }
         LOG.info("[Real] equipped {}", name);
+    }
+
+    private List<BlockPos> containers(ServerLevel level, String... keys) {
+        List<BlockPos> out = new ArrayList<>();
+        JsonObject places = project.getAsJsonObject("places");
+        for (String key : keys) {
+            if (!places.has(key)) continue;
+            for (JsonElement el : places.getAsJsonArray(key)) {
+                JsonArray a = el.getAsJsonArray();
+                int o = a.size() >= 6 ? 3 : 0;
+                for (BlockPos q : BlockPos.betweenClosed(a.get(0).getAsInt(), a.get(1).getAsInt(), a.get(2).getAsInt(),
+                        a.get(o).getAsInt(), a.get(o + 1).getAsInt(), a.get(o + 2).getAsInt())) {
+                    if (level.getBlockEntity(q) instanceof net.minecraft.world.Container) out.add(q.immutable());
+                }
+            }
+        }
+        return out;
+    }
+
+    private void fill(MinecraftServer server, BlockPos q, net.minecraft.world.Container c, int slot, String item, String spec, int count) {
+        var st = c.getItem(slot);
+        int have = st.isEmpty() ? 0 : st.getCount();
+        if (have * 2 > count) return;
+        run(server, String.format(Locale.ROOT, "item replace block %d %d %d container.%d with %s %d", q.getX(), q.getY(), q.getZ(), slot, spec, count));
+        supplied.merge(item, (long) (count - have), Long::sum);
+    }
+
+    private void supplyTick(MinecraftServer server) {
+        ServerLevel level = server.overworld();
+        List<String> slots = new ArrayList<>();
+        for (var e : project.getAsJsonObject("survival").getAsJsonObject("want").entrySet()) {
+            for (int i = 0; i < 4; i++) slots.add(e.getKey().equals("food") ? "bread" : e.getKey());
+        }
+        for (BlockPos q : containers(level, "supplyAreas")) {
+            var c = (net.minecraft.world.Container) level.getBlockEntity(q);
+            if (supplyCleared.add(q)) c.clearContent();
+            for (int i = 0; i < Math.min(slots.size(), c.getContainerSize()); i++) {
+                String item = slots.get(i);
+                boolean digs = item.endsWith("_pickaxe") || item.endsWith("_shovel") || item.endsWith("_axe");
+                fill(server, q, c, i, item, "minecraft:" + item + (digs ? "[enchantments={efficiency:2,unbreaking:2}]" : ""),
+                        item.equals("bread") ? 64 : 1);
+            }
+        }
+        for (BlockPos q : containers(level, "scaffoldAreas")) {
+            var c = (net.minecraft.world.Container) level.getBlockEntity(q);
+            for (int i = 0; i < Math.min(12, c.getContainerSize()); i++) fill(server, q, c, i, "dirt", "minecraft:dirt", 64);
+        }
+        for (BlockPos q : containers(level, "dumpAreas")) {
+            var c = (net.minecraft.world.Container) level.getBlockEntity(q);
+            int used = 0;
+            for (int i = 0; i < c.getContainerSize(); i++) if (!c.getItem(i).isEmpty()) used++;
+            if (used < c.getContainerSize() * 2 / 3) continue;
+            for (int i = 0; i < c.getContainerSize(); i++) {
+                var st = c.getItem(i);
+                if (!st.isEmpty()) dumped.merge(id(st.getItem()), (long) st.getCount(), Long::sum);
+            }
+            c.clearContent();
+        }
+    }
+
+    private void giveWant(MinecraftServer server, String name) {
+        if (!project.has("survival")) return;
+        JsonObject sv = project.getAsJsonObject("survival");
+        for (String list : new String[]{"want", "keep"}) {
+            if (!sv.has(list)) continue;
+            for (var e : sv.getAsJsonObject(list).entrySet()) {
+                String item = e.getKey().equals("food") ? "bread" : e.getKey();
+                boolean digs = item.endsWith("_pickaxe") || item.endsWith("_shovel") || item.endsWith("_axe");
+                run(server, "give " + name + " " + item + (digs ? "[enchantments={efficiency:2,unbreaking:2}]" : "")
+                        + " " + e.getValue().getAsInt());
+            }
+        }
+    }
+
+    /** After a job with another queued: wait until the count stands still for 3 minutes (leaves decay; at most 20),
+     * save the world, log REAL_HOLD and wait for the harness's continue-N file. */
+    private void hold(MinecraftServer server) {
+        holdTicks++;
+        if (holdStage == 1) {
+            if (holdTicks % 1200 != 0) return;
+            int left = solidLeft(server);
+            LOG.info("[Real] REAL_SETTLE job={} min={} left={} {}", jobNo, holdTicks / 1200, left, treeSplit(server));
+            holdSame = left == holdLast ? holdSame + 1 : 0;
+            holdLast = left;
+            if (left > 0 && holdSame < 3 && holdTicks < 24_000) return;
+            run(server, "save-all flush");
+            LOG.info("[Real] REAL_HOLD job={} left={}", jobNo, left);
+            holdStage = 2;
+            return;
+        }
+        if (holdTicks % 20 != 0 || !Files.exists(Path.of("continue-" + jobNo))) return;
+        projectPath = queue.poll();
+        try {
+            projectJson = Files.readString(projectPath, StandardCharsets.UTF_8);
+            project = JsonParser.parseString(projectJson).getAsJsonObject();
+        } catch (Exception e) {
+            LOG.error("[Real] cannot read project {}: {}", projectPath, e.toString());
+            projectPath = null;
+            return;
+        }
+        jobNo++;
+        jobId = null;
+        startSolid = -1;
+        holdStage = 0;
+        deathsBefore = deaths.values().stream().mapToInt(Integer::intValue).sum();
+        retriesLeft = Integer.parseInt(readProperty("manhattan-real-retries", "3").trim());
+        stalled.clear();
+        streaks.clear();
+        LOG.info("[Real] next project {}", projectPath);
+        loadBoxes(server);
+    }
+
+    /** "logs=N leaves=N" left in the boxes of a tree job, else "". */
+    private String treeSplit(MinecraftServer server) {
+        if (boxes.isEmpty() || boxes.get(0)[6] != KIND_TREES) return "";
+        int[] n = new int[2];
+        scan(server, (x, y, z, st, kind) -> n[st.is(net.minecraft.tags.BlockTags.LOGS) ? 0 : 1]++);
+        return "logs=" + n[0] + " leaves=" + n[1];
     }
 
     /** block drops gamerule; off, the bots get no blocks from digging and are topped up instead */
@@ -299,6 +446,11 @@ public final class RealJobBridge implements ModInitializer {
                 it.remove();
             }
         }
+        if (supply && ticks % 20 == 0) supplyTick(server);
+        if (holdStage > 0) {
+            hold(server);
+            return;
+        }
         if (ticks % 20 != 0) return;
         if (raidEvery > 0 && jobId != null && ticks % (20 * raidEvery) == 0) raid(server);
         FleetServerMod mod = FleetServerMod.instance();
@@ -318,6 +470,7 @@ public final class RealJobBridge implements ModInitializer {
             var policy = new AssignmentPolicy();
             policy.maxBots = bots;
             String id = project.get("id").getAsString();
+            System.out.println("REAL_JOB " + jobNo + " " + id);
             String name = project.has("name") ? project.get("name").getAsString() : id;
             jobId = fm.submitJob(id, name, projectJson, "minecraft:overworld", policy, sections, List.of(), "RealJob").jobId;
             jobStartMs = now;
@@ -354,6 +507,7 @@ public final class RealJobBridge implements ModInitializer {
             end(server, job, job.status.name());
         } else if (now - jobStartMs >= timeoutMs) {
             end(server, job, "timeout");
+            if (holdStage > 0) fm.cancelJob(jobId);
         }
     }
 
@@ -475,32 +629,75 @@ public final class RealJobBridge implements ModInitializer {
         };
     }
 
-    /** Blocks left in the job's boxes, by {@link #counts}. */
-    private int solidLeft(MinecraftServer server) {
+    private interface Cell {
+        void at(int x, int y, int z, BlockState st, int kind);
+    }
+
+    /** Every cell of the job's boxes that still {@link #counts}, once, read section by section: sections whose
+     * palette holds nothing that counts are skipped, so 100 boxes of 64x64x64 take a fraction of a second (cell by
+     * cell with a set of seen positions it was 29 million lookups on the server thread every minute). */
+    private void scan(MinecraftServer server, Cell cell) {
         ServerLevel level = server.overworld();
-        Set<Long> seen = new HashSet<>();
-        int n = 0;
         BlockPos.MutableBlockPos q = new BlockPos.MutableBlockPos();
-        for (int[] b : boxes) {
-            for (int x = b[0]; x <= b[3]; x++) for (int y = b[1]; y <= b[4]; y++) for (int z = b[2]; z <= b[5]; z++) {
-                q.set(x, y, z);
-                if (!seen.add(q.asLong())) continue;
-                if (!level.isLoaded(q)) continue;
-                BlockState st = level.getBlockState(q);
-                if (counts(level, q, st, b[6])) n++;
+        for (int i = 0; i < boxes.size(); i++) {
+            int[] b = boxes.get(i);
+            List<int[]> earlier = new ArrayList<>();
+            for (int j = 0; j < i; j++) {
+                int[] o = boxes.get(j);
+                if (o[0] <= b[3] && b[0] <= o[3] && o[1] <= b[4] && b[1] <= o[4] && o[2] <= b[5] && b[2] <= o[5]) earlier.add(o);
+            }
+            for (int cx = b[0] >> 4; cx <= b[3] >> 4; cx++) for (int cz = b[2] >> 4; cz <= b[5] >> 4; cz++) {
+                var chunk = level.getChunkSource().getChunkNow(cx, cz);
+                if (chunk == null) continue;
+                for (int sy = b[1] >> 4; sy <= b[4] >> 4; sy++) {
+                    int si = level.getSectionIndexFromSectionY(sy);
+                    if (si < 0 || si >= chunk.getSectionsCount()) continue;
+                    var sec = chunk.getSection(si);
+                    if (sec.hasOnlyAir() || !sec.maybeHas(st -> mayCount(st, b[6]))) continue;
+                    int x0 = Math.max(b[0], cx << 4), x1 = Math.min(b[3], (cx << 4) + 15);
+                    int y0 = Math.max(b[1], sy << 4), y1 = Math.min(b[4], (sy << 4) + 15);
+                    int z0 = Math.max(b[2], cz << 4), z1 = Math.min(b[5], (cz << 4) + 15);
+                    for (int y = y0; y <= y1; y++) for (int z = z0; z <= z1; z++) for (int x = x0; x <= x1; x++) {
+                        BlockState st = sec.getBlockState(x & 15, y & 15, z & 15);
+                        if (!mayCount(st, b[6]) || !counts(level, q.set(x, y, z), st, b[6])) continue;
+                        boolean dup = false;
+                        for (int[] o : earlier) {
+                            dup |= o[0] <= x && x <= o[3] && o[1] <= y && y <= o[4] && o[2] <= z && z <= o[5];
+                        }
+                        if (!dup) cell.at(x, y, z, st, b[6]);
+                    }
+                }
             }
         }
-        return n;
+    }
+
+    private static boolean mayCount(BlockState st, int kind) {
+        return switch (kind) {
+            case KIND_TREES -> st.is(net.minecraft.tags.BlockTags.LOGS) || st.is(net.minecraft.tags.BlockTags.LEAVES);
+            case KIND_FILL -> !st.getFluidState().isEmpty();
+            default -> counts(st);
+        };
+    }
+
+    /** Blocks left in the job's boxes, by {@link #counts}. */
+    private int solidLeft(MinecraftServer server) {
+        int[] n = new int[1];
+        scan(server, (x, y, z, st, kind) -> n[0]++);
+        return n[0];
     }
 
     private void progress(MinecraftServer server, FleetJob job, long now) {
+        long c0 = System.nanoTime();
         int left = solidLeft(server);
-        int dead = deaths.values().stream().mapToInt(Integer::intValue).sum();
+        long countMs = (System.nanoTime() - c0) / 1_000_000L;
+        int dead = deaths.values().stream().mapToInt(Integer::intValue).sum() - deathsBefore;
         long min = (now - jobStartMs) / 60_000L;
         String line = String.format(Locale.ROOT,
-                "REAL_PROGRESS min=%d done=%d failed=%d total=%d solid_left=%d cleared=%d deaths=%d status=%s%s",
+                "REAL_PROGRESS min=%d done=%d failed=%d total=%d solid_left=%d cleared=%d deaths=%d status=%s%s%s mspt=%.1f count_ms=%d players=%d",
                 min, countState(job, ChunkState.DONE), countState(job, ChunkState.FAILED), job.chunks.size(),
-                left, startSolid - left, dead, job.status, raidStats());
+                left, startSolid - left, dead, job.status, raidStats(),
+                boxes.isEmpty() || boxes.get(0)[6] != KIND_TREES ? "" : " " + treeSplit(server),
+                server.getAverageTickTimeNanos() / 1e6, countMs, server.getPlayerList().getPlayerCount());
         LOG.info("[Real] {}", line);
         StringBuilder where = new StringBuilder();
         for (var p : server.getPlayerList().getPlayers()) {
@@ -514,6 +711,7 @@ public final class RealJobBridge implements ModInitializer {
             if (e instanceof net.minecraft.world.entity.item.ItemEntity) items++;
             else if (!(e instanceof ServerPlayer)) others++;
         }
+        if (supply) LOG.info("[Real] REAL_SUPPLY job={} in={} out={}", jobNo, supplied, dumped);
         LOG.info("[Real] REAL_ENTITIES items={} others={}", items, others);
         LOG.info("[Real] REAL_BOTS{}", where);
         JsonObject r = new JsonObject();
@@ -692,15 +890,21 @@ public final class RealJobBridge implements ModInitializer {
     }
 
     private void end(MinecraftServer server, FleetJob job, String why) {
-        finished = true;
+        if (queue.isEmpty()) finished = true;
+        else {
+            holdStage = 1;
+            holdTicks = 0;
+            holdLast = -1;
+            holdSame = 0;
+        }
         int left = solidLeft(server);
-        int dead = deaths.values().stream().mapToInt(Integer::intValue).sum();
+        int dead = deaths.values().stream().mapToInt(Integer::intValue).sum() - deathsBefore;
         long sec = (System.currentTimeMillis() - jobStartMs) / 1000L;
         String line = String.format(Locale.ROOT,
                 "REAL_RESULT pass=%s end=%s seconds=%d bots=%d done=%d failed=%d total=%d solid_start=%d solid_left=%d deaths=%d%s",
                 left == 0, why, sec, bots, job == null ? 0 : countState(job, ChunkState.DONE),
                 job == null ? 0 : countState(job, ChunkState.FAILED), job == null ? 0 : job.chunks.size(),
-                startSolid, left, dead, raidStats());
+                startSolid, left, dead, raidStats() + " " + treeSplit(server) + " job=" + jobNo);
         LOG.info("[Real] {}", line);
         System.out.println(line);
         if (left > 0) logLeft(server, "REAL_LEFT");
@@ -717,30 +921,21 @@ public final class RealJobBridge implements ModInitializer {
     private void logLeft(MinecraftServer server, String tag) {
         ServerLevel level = server.overworld();
         java.util.Map<String, Integer> byBlock = new java.util.TreeMap<>();
-        int wet = 0;
+        int[] n = new int[2];
         StringBuilder first = new StringBuilder();
-        int shown = 0;
-        Set<Long> seen = new HashSet<>();
         BlockPos.MutableBlockPos q = new BlockPos.MutableBlockPos();
-        for (int[] b : boxes) {
-            for (int x = b[0]; x <= b[3]; x++) for (int y = b[1]; y <= b[4]; y++) for (int z = b[2]; z <= b[5]; z++) {
-                q.set(x, y, z);
-                if (!seen.add(q.asLong()) || !level.isLoaded(q)) continue;
-                BlockState st = level.getBlockState(q);
-                if (!counts(level, q, st, b[6])) continue;
-                String name = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(st.getBlock()).getPath();
-                boolean touches = false;
-                for (net.minecraft.core.Direction d : net.minecraft.core.Direction.values()) {
-                    if (!level.getFluidState(q.relative(d)).isEmpty()) touches = true;
-                }
-                if (touches) wet++;
-                byBlock.merge(name + (touches ? "(wet)" : ""), 1, Integer::sum);
-                if (shown < 40) {
-                    first.append(String.format(Locale.ROOT, " %d,%d,%d:%s%s", x, y, z, name, touches ? "(wet)" : ""));
-                    shown++;
-                }
+        scan(server, (x, y, z, st, kind) -> {
+            String name = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(st.getBlock()).getPath();
+            boolean touches = false;
+            for (net.minecraft.core.Direction d : net.minecraft.core.Direction.values()) {
+                q.set(x + d.getStepX(), y + d.getStepY(), z + d.getStepZ());
+                if (!level.getFluidState(q).isEmpty()) touches = true;
             }
-        }
+            if (touches) n[0]++;
+            byBlock.merge(name + (touches ? "(wet)" : ""), 1, Integer::sum);
+            if (n[1]++ < 40) first.append(String.format(Locale.ROOT, " %d,%d,%d:%s%s", x, y, z, name, touches ? "(wet)" : ""));
+        });
+        int wet = n[0];
         String msg = tag + " wet=" + wet + " by_block=" + byBlock + " first=" + first;
         LOG.info("[Real] {}", msg);
         System.out.println(msg);
