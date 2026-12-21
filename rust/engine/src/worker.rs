@@ -2537,6 +2537,7 @@ impl WorkerState {
                         &lease.boxes,
                         &lease.skipped,
                         &self.pose,
+                        self.chase.map(|c| c.0),
                     ),
                     // a break under way goes on: two blocks at the edge of reach with near-equal scores
                     // swapped every tick, each swap restarted the break, and a 64-bot trench bot stood
@@ -4009,6 +4010,7 @@ impl WorkerState {
                     &boxes,
                     &self.active_suite.as_ref().unwrap().skipped,
                     &self.pose,
+                    self.chase.map(|c| c.0),
                 ) {
                     match self.drive_break(tx_wire, target).await? {
                         DigResult::Breaking | DigResult::Done => self.last_dig_tick = self.tick_num,
@@ -4034,6 +4036,8 @@ impl WorkerState {
                             }
                         }
                     }
+                } else if self.retry_skipped_once() {
+                    // the logs given up on are tried once more, from where the bot is now
                 } else {
                     // Tear down placed scaffolding top-down.
                     let next_scaf = {
@@ -6273,6 +6277,7 @@ fn pick_tree_log_target(
     boxes: &[Box3],
     skipped: &HashSet<(i32, i32, i32)>,
     pose: &Pose,
+    stick: Option<(i32, i32, i32)>,
 ) -> Option<(i32, i32, i32)> {
     let px = pose.xyz[0];
     let py = pose.xyz[1] + 1.62;
@@ -6295,7 +6300,15 @@ fn pick_tree_log_target(
                     let d2 = (f64::from(x) + 0.5 - px).powi(2)
                         + (f64::from(y) + 0.5 - py).powi(2)
                         + (f64::from(z) + 0.5 - pz).powi(2);
-                    let reach_bonus = if d2 <= 4.1 * 4.1 { -100.0 } else { 0.0 };
+                    // the log the bot is on its way to stays the target until one is in reach: two trees about
+                    // as far off took turns with every step, and the bot walked between them for 14 minutes
+                    let reach_bonus = if d2 <= 4.1 * 4.1 {
+                        -2000.0
+                    } else if stick == Some((x, y, z)) {
+                        -1000.0
+                    } else {
+                        0.0
+                    };
                     let score = d2 + reach_bonus + f64::from(y - b.y) * 3.0;
                     if score < best_score {
                         best_score = score;
@@ -6629,6 +6642,20 @@ mod tests {
             pick_seal_plug_cell(&world, &boxes, &[], &HashSet::new(), &pose),
             Some((7, -60, 4))
         );
+    }
+
+    #[test]
+    fn a_log_on_the_way_stays_the_target_until_one_is_in_reach() {
+        let mut world = world_with_floor();
+        let log = registry::find_block_by_name("spruce_log").unwrap().start_id;
+        world.set_block(0, -60, 5, log);
+        world.set_block(12, -60, 5, log);
+        let boxes = vec![Box3 { x: 0, y: -60, z: 0, east: 15, top: -55, south: 10 }];
+        let at = |x: f64| Pose { xyz: [x, -60.0, 5.5], angles: [0.0, 0.0] };
+        let pick = |x: f64, stick| pick_tree_log_target(&world, &boxes, &HashSet::new(), &at(x), stick);
+        assert_eq!(pick(6.0, None), Some((0, -60, 5)));
+        assert_eq!(pick(6.0, Some((12, -60, 5))), Some((12, -60, 5)));
+        assert_eq!(pick(2.0, Some((12, -60, 5))), Some((0, -60, 5)));
     }
 
     #[test]
