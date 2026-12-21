@@ -199,6 +199,22 @@ public final class FleetModels {
         public List<RecordingSlot> activeRecorders = new ArrayList<>();
         /** Audits of the finished job's boxes so far (see FleetConfig.auditRounds). */
         public int auditRound;
+        /** {@link #chunks} by task id, in their order; chunks are only ever added, so the size tells a stale index. */
+        private transient Map<String, List<ChunkEntry>> byTask;
+        private transient int byTaskSize;
+
+        Map<String, List<ChunkEntry>> chunksByTask() {
+            if (byTask == null || byTaskSize != chunks.size()) {
+                Map<String, List<ChunkEntry>> m = new LinkedHashMap<>();
+                for (ChunkEntry ce : chunks.values()) {
+                    int slash = ce.chunkKey == null ? -1 : ce.chunkKey.indexOf('/');
+                    m.computeIfAbsent(slash >= 0 ? ce.chunkKey.substring(0, slash) : "", k -> new ArrayList<>()).add(ce);
+                }
+                byTask = m;
+                byTaskSize = chunks.size();
+            }
+            return byTask;
+        }
 
         public void ensureInitialized() {
             if (dimension == null || dimension.isBlank()) dimension = "minecraft:overworld";
