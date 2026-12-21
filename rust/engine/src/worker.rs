@@ -1539,7 +1539,11 @@ impl WorkerState {
         let (done, open): (Vec<_>, Vec<_>) = self.pending_places.drain(..).partition(|p| p.seq <= seq);
         self.pending_places = open;
         for p in done {
-            if !self.world.is_solid(p.target.0, p.target.1, p.target.2) {
+            let accepted = self.world.is_solid(p.target.0, p.target.1, p.target.2);
+            if self.trace {
+                println!("{}", json!({"event":"place_settled","worker":self.name,"seq":p.seq,"target":p.target,"accepted":accepted}));
+            }
+            if !accepted {
                 self.inv.give_back_hotbar(p.hotbar, p.item);
             }
         }
@@ -1664,6 +1668,10 @@ impl WorkerState {
             )
             .await?;
         tx_wire.send(SB_PUNCH, &[]).await?;
+        if self.trace {
+            println!("{}", json!({"event":"place_click","worker":self.name,"seq":self.block_seq,"target":target,"support":sup,
+                "pos":self.pose.xyz,"hotbar":hb,"held":self.inv.slots[36 + usize::from(hb)].as_ref().map(|i| i.count)}));
+        }
         if let Some(item) = self.inv.consume_one_hotbar(hb) {
             self.pending_places.push(PendingPlace {
                 seq: self.block_seq,
@@ -6358,7 +6366,7 @@ struct PendingPlace {
     seq: i32,
     target: (i32, i32, i32),
     hotbar: u8,
-    item: crate::inventory::SlotItem,
+    item: (crate::inventory::SlotItem, u32),
     sent_tick: u64,
 }
 

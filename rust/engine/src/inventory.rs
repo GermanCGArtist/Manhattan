@@ -40,6 +40,8 @@ pub struct OpenContainer {
 pub struct Inventory {
     /// Player container slots `0..=45` (`36..=44` are hotbar `0..=8`, `9..=35` main, `45` offhand).
     pub slots: [Option<SlotItem>; 46],
+    /// How often the server wrote each slot: a count it sent replaces what was counted off locally.
+    pub server_writes: [u32; 46],
     pub state_id: i32,
     pub held_hotbar: u8,
     pub haste_amp: Option<u8>,
@@ -52,6 +54,7 @@ impl Default for Inventory {
     fn default() -> Self {
         Self {
             slots: [None; 46],
+            server_writes: [0; 46],
             state_id: 0,
             held_hotbar: 0,
             haste_amp: None,
@@ -63,6 +66,11 @@ impl Default for Inventory {
 }
 
 impl Inventory {
+    fn server_wrote(&mut self, slot: usize, stack: Option<SlotItem>) {
+        self.slots[slot] = stack;
+        self.server_writes[slot] = self.server_writes[slot].wrapping_add(1);
+    }
+
     pub fn hotbar_item(&self, hotbar: u8) -> Option<&SlotItem> {
         let idx = 36 + usize::from(hotbar.min(8));
         self.slots.get(idx).and_then(|s| s.as_ref())
@@ -136,6 +144,7 @@ impl Inventory {
                         let pk = i - oc.slot_count;
                         if pk < 36 {
                             self.slots[9 + pk] = stack;
+                            self.server_writes[9 + pk] = self.server_writes[9 + pk].wrapping_add(1);
                         }
                     }
                     if !patch_ok {
@@ -150,7 +159,7 @@ impl Inventory {
         for i in 0..len {
             let (stack, patch_ok) = decode_item_stack(&mut data, self.efficiency_ench_id)?;
             if i < self.slots.len() {
-                self.slots[i] = stack;
+                self.server_wrote(i, stack);
             }
             if !patch_ok {
                 parsed_all = false;
@@ -180,6 +189,7 @@ impl Inventory {
                             let pk = u - oc.slot_count;
                             if pk < 36 {
                                 self.slots[9 + pk] = stack;
+                                self.server_writes[9 + pk] = self.server_writes[9 + pk].wrapping_add(1);
                             }
                         }
                     }
@@ -190,7 +200,7 @@ impl Inventory {
         self.state_id = sid;
         if slot >= 0 && (slot as usize) < self.slots.len() {
             let (stack, _patch_ok) = decode_item_stack(&mut data, self.efficiency_ench_id)?;
-            self.slots[slot as usize] = stack;
+            self.server_wrote(slot as usize, stack);
         }
         Ok(())
     }
@@ -205,7 +215,7 @@ impl Inventory {
             _ => None,
         };
         if let Some(idx) = container_slot {
-            self.slots[idx] = stack;
+            self.server_wrote(idx, stack);
         }
         Ok(())
     }
@@ -643,8 +653,9 @@ impl Inventory {
             .sum()
     }
 
-    /// Counts one item off a hotbar slot; what was taken (count 1), for give_back_hotbar.
-    pub fn consume_one_hotbar(&mut self, hotbar_slot: u8) -> Option<SlotItem> {
+    /// Counts one item off a hotbar slot; what was taken (count 1) and the slot's server writes so far, for
+    /// give_back_hotbar.
+    pub fn consume_one_hotbar(&mut self, hotbar_slot: u8) -> Option<(SlotItem, u32)> {
         let idx = 36 + usize::from(hotbar_slot.min(8));
         let st = self.slots[idx].as_mut()?;
         let taken = SlotItem { count: 1, ..*st };
@@ -653,13 +664,18 @@ impl Inventory {
         } else {
             st.count -= 1;
         }
-        Some(taken)
+        Some((taken, self.server_writes[idx]))
     }
 
-    /// Undoes consume_one_hotbar for a click the server refused. A slot that holds something else by now was
-    /// written by the server, which is right anyway.
-    pub fn give_back_hotbar(&mut self, hotbar_slot: u8, taken: SlotItem) {
-        match &mut self.slots[36 + usize::from(hotbar_slot.min(8))] {
+    /// Undoes consume_one_hotbar for a click the server refused, unless the server wrote the slot since: its
+    /// count never had this item taken off, and one more on top was a block that does not exist. Every click
+    /// with it was refused and given back again, and a build stood still with the next stack untouched.
+    pub fn give_back_hotbar(&mut self, hotbar_slot: u8, (taken, writes): (SlotItem, u32)) {
+        let idx = 36 + usize::from(hotbar_slot.min(8));
+        if self.server_writes[idx] != writes {
+            return;
+        }
+        match &mut self.slots[idx] {
             slot @ None => *slot = Some(taken),
             Some(st) if st.item_id == taken.item_id && st.count < 64 => st.count += 1,
             Some(_) => {}
@@ -943,6 +959,11 @@ mod tests {
         inv.give_back_hotbar(1, taken);
         assert_eq!(inv.count_item_named("dirt"), 1);
         assert!(inv.consume_one_hotbar(5).is_none());
+        // two clicks, the first accepted: the server's count (0 left) arrives before the second is refused
+        let taken = inv.consume_one_hotbar(1).unwrap();
+        inv.server_wrote(37, None);
+        inv.give_back_hotbar(1, taken);
+        assert_eq!(inv.count_item_named("dirt"), 0);
     }
 
     #[test]
