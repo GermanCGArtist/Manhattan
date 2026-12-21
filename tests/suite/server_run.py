@@ -278,7 +278,7 @@ def run(a):
                 p["restarts"] += 1
                 print("server %s: Engine exited (code %s), restart %d" % (os.path.basename(p["dir"]), p["engine"].returncode, p["restarts"]), flush=True)
                 p["engine"] = None
-            if p["engine"] is None and "Done (" in text:
+            if p["engine"] is None and "[Suite] world set up" in text:
                 env = dict(os.environ, MANHATTAN_WORKER_TIMEOUT_SECS=str(a.timeout_min * 60 + 600))
                 elog = open(os.path.join(p["dir"], "engine.log"), "a")
                 p["engine"] = subprocess.Popen([engine, "worker", str(p["port"])] + p["bots"], cwd=p["dir"], env=env,

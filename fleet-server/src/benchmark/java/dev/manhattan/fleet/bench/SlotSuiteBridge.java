@@ -186,7 +186,23 @@ public final class SlotSuiteBridge implements ModInitializer {
                 }
             }
         }
-        LOG.info("[Suite] world set up, {} slot areas force-loaded", areas.size());
+        // Find every terrain case's ground now, before the bots join: the search generates chunks on the server
+        // thread, and done between running cases it froze them for up to 7 minutes.
+        int found = 0;
+        for (Slot s : slots) {
+            for (JsonObject c : s.queue) {
+                for (JsonElement e : c.getAsJsonArray("setup")) {
+                    if (!e.getAsString().startsWith("suite:surface ")) continue;
+                    try {
+                        SuiteServerBridge.findSurface(server, e.getAsString().substring(14).trim().split("\\s+"));
+                        found++;
+                    } catch (IllegalStateException x) {
+                        LOG.warn("[Suite] {}: {}", c.get("id").getAsString(), x.getMessage());   // the case reports it
+                    }
+                }
+            }
+        }
+        LOG.info("[Suite] world set up, {} slot areas force-loaded, {} terrain spots found", areas.size(), found);
     }
 
     private void onSuiteMessage(String bot, String raw) {
