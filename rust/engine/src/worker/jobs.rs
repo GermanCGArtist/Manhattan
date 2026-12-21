@@ -44,6 +44,8 @@ pub(super) struct JobState {
     placed: HashSet<Pos>,
     /// The section's cells of the schematic, bottom up.
     cells: Option<Arc<Vec<(Pos, u32)>>>,
+    /// Where the bot was last tick, about to use a bucket, and since when it waits to stand still.
+    steady: Option<([f64; 3], u64)>,
     /// The column job_walk last saw the bot in, and since when.
     walk_at: Option<(i32, i32, u64)>,
     /// Pillaring to see this cell since the tick.
@@ -204,11 +206,25 @@ fn flood_layer(world: &World, boxes: &[Box3]) -> Vec<Pos> {
 /// Only air and fluid between the eye and `to` (a bucket's click stops at anything else, grass too).
 fn sees(world: &World, eye: [f64; 3], to: [f64; 3]) -> bool {
     let d = [to[0] - eye[0], to[1] - eye[1], to[2] - eye[2]];
-    let n = ((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() / 0.05).ceil().max(1.0) as i32;
-    (0..n).all(|i| {
-        let t = f64::from(i) / f64::from(n);
-        let c = [eye[0] + d[0] * t, eye[1] + d[1] * t, eye[2] + d[2] * t].map(|v| v.floor() as i32);
-        world.info(c[0], c[1], c[2]).is_some_and(|b| b.is_air() || b.is_fluid())
+    let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    let n = (len / 0.04).ceil().max(1.0) as i32;
+    let clear = |q: [f64; 3]| {
+        let at = q.map(|v| v.floor() as i32);
+        world.info(at[0], at[1], at[2]).is_some_and(|b| b.is_air() || b.is_fluid())
+    };
+    (1..n).all(|i| {
+        let q = [0, 1, 2].map(|k| eye[k] + d[k] * f64::from(i) / f64::from(n));
+        // past an edge with room to spare: a ray that grazed the wall's top poured the water onto the wall
+        let near_end = len * f64::from(n - i) / f64::from(n) < 0.25;
+        clear(q)
+            && (near_end
+                || (0..3).all(|k| {
+                    [-0.08, 0.08].into_iter().all(|o| {
+                        let mut r = q;
+                        r[k] += o;
+                        clear(r)
+                    })
+                }))
     })
 }
 
@@ -811,7 +827,9 @@ impl WorkerState {
             let eye = [me[0], me[1] + 1.62, me[2]];
             if let Some(aim) = pour_aim(&self.world, eye, cell) {
                 self.stepper.clear_path();
-                self.use_bucket(tx, full, eye, aim).await?;
+                if !self.use_bucket(tx, full, eye, aim).await? {
+                    return Ok(());
+                }
                 let tries = self.job().tries.entry(cell).or_default();
                 *tries += 1;
                 if *tries > MAX_TRIES {
@@ -840,7 +858,9 @@ impl WorkerState {
                 let eye = [me[0], me[1] + 1.62, me[2]];
                 if let Some(aim) = scoop_aim(&self.world, eye, well) {
                     self.stepper.clear_path();
-                    self.use_bucket(tx, empty, eye, aim).await?;
+                    if !self.use_bucket(tx, empty, eye, aim).await? {
+                        return Ok(());
+                    }
                     let tries = self.job().tries.entry(well).or_default();
                     *tries += 1;
                     if *tries > 200 {
@@ -876,7 +896,18 @@ impl WorkerState {
         }
     }
 
-    async fn use_bucket(&mut self, tx: &mut WireWriter, slot: SlotChoice, eye: [f64; 3], aim: [f64; 3]) -> Result<()> {
+    async fn use_bucket(&mut self, tx: &mut WireWriter, slot: SlotChoice, eye: [f64; 3], aim: [f64; 3]) -> Result<bool> {
+        // the server aims from where the last tick's packet put the bot: still falling or walking, the ray went
+        // somewhere else and the water landed in the wrong cell
+        let (at, now) = (self.pose.xyz, self.tick_num);
+        let (was, since) = self.job().steady.unwrap_or(([f64::NAN; 3], now));
+        let still = (0..3).all(|i| (at[i] - was[i]).abs() < 0.02);
+        // (a current keeps pushing: click after a second anyway)
+        if !still && now < since + 20 {
+            self.job().steady = Some((at, since));
+            return Ok(false);
+        }
+        self.job().steady = None;
         self.select_slot_choice(tx, slot).await?;
         let (yaw, pitch) = look_at(eye[0], eye[1], eye[2], aim[0], aim[1], aim[2]);
         self.pose.angles = [yaw, pitch];
@@ -887,7 +918,7 @@ impl WorkerState {
         tx.send(SB_USE_ITEM, &encode_use_item(0, self.block_seq, yaw, pitch)).await?;
         // the answer (the water and the changed bucket) comes within a few ticks
         self.job().wait_until = self.tick_num + 8;
-        Ok(())
+        Ok(true)
     }
 
     async fn step_seal(&mut self, tx: &mut WireWriter, holes: Vec<Pos>) -> Result<()> {
