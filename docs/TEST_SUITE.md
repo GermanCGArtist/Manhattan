@@ -301,6 +301,30 @@ parameters for clear_wet, combo_clear and defend_work. The case pool is 2910 cas
 
 `tests/suite/baseline/` is still the first run's; the next full run on 2.16.12 should replace it.
 
+## Rust Engine on servers: every case passes (2026-12-21)
+
+All 3076 cases pass in one run on Engine commit d8422c7, with no reruns (28 minutes, 8 servers of 32 slots at a
+time, up to 256 bots). The first run that day had 116 failures. 17 servers with 496 bots at once also work when
+nothing else needs the CPU.
+
+    python tests/suite/server_run.py --cases <cases> --engine <exe> --servers 8 --slots 32 --parallel 8
+    python tests/suite/server_run.py ... --replay RUN_DIR        # its failed cases, in the slots they had
+    python tests/suite/server_run.py ... --rerun-infra RUN_DIR   # only cases it could not judge
+
+- A terrain case depends on its slot: only `--replay` repeats it.
+- The servers run below normal priority. When something else fills the CPU they stop for up to a minute and the
+  bots time out ("went offline mid-case"). That is not an Engine failure: use `--rerun-infra`.
+- `MANHATTAN_TRACE_CLICKS=1` logs every placement, the server's answer and every dig, cheap enough for a full run.
+
+Faults that came up more than once in the Engine:
+
+- **A target chosen again every tick.** Two about as far off took turns, the bot stood between them, and each turn
+  restarted the give-up count (drops, logs). The one it is going to has to stay the target.
+- **Work undone by its own step.** A bridge block in the area to clear was the nearest block to mine.
+- **Counting ahead of the server.** A refused placement gave its block back although the server's own count had
+  already replaced the local one; the bot then built with a block it did not have.
+- **Tick counts against a slow server.** Wait for the acknowledgement, not for 15 ticks.
+
 ## Real job: the autobahn trench (2026-12-19 to 20)
 
 Two real dig jobs on a copy of a real world, Rust Engine bots on one server per run, with
