@@ -426,6 +426,8 @@ struct ActiveSuiteRun {
     pickup_target_started: u64,
     /// Item entities pickup could not get to.
     ignored_items: HashSet<i32>,
+    /// The drop the pickup step is walking to.
+    pickup_item: Option<i32>,
     tried_water: bool,
     water_wait_until: u64,
     /// goto's closest distance so far and the tick it was reached: no progress for 10 s forces a fallback
@@ -808,6 +810,7 @@ impl WorkerState {
                     tried_water: false,
                     goto_best: f64::MAX,
                     goto_best_tick: 0,
+                    pickup_item: None,
                     water_wait_until: 0,
                     eating_until_tick: 0,
                     eating_start_food: 20,
@@ -4548,7 +4551,14 @@ impl WorkerState {
                         .filter(|e| e.is_item && !ignored.contains(&e.id))
                         .map(|e| ((e.xyz[0] - p[0]).powi(2) + (e.xyz[1] - p[1]).powi(2) + (e.xyz[2] - p[2]).powi(2), e))
                         .filter(|(d2, _)| *d2 <= 28.0 * 28.0)
-                        .min_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
+                        .min_by(|a, b| {
+                            let rank = |(d2, e): &(f64, &crate::entities::TrackedEntity)| (*d2 > 2.5 * 2.5 && going_to != Some(e.id), *d2);
+                            rank(a).partial_cmp(&rank(b)).unwrap_or(std::cmp::Ordering::Equal)
+                        })
+                    // the drop it is on its way to stays the target, unless another lies right beside the way:
+                    // two about as far off took turns with every step, and the bot stood between them until
+                    // both despawned (mine_ores)
+                    let going_to = self.active_suite.as_ref().unwrap().pickup_item;
                         .map(|(d2, e)| (d2.sqrt(), e.id, e.xyz))
                 };
                 if let Some((dist, item_id, item_xyz)) = nearest {
@@ -4562,6 +4572,7 @@ impl WorkerState {
                     // turn restarted the count, so neither the carve nor the give-up came (mine_ores timeouts)
                     let icell = (item_xyz[0].floor() as i32, item_xyz[1].floor() as i32, item_xyz[2].floor() as i32);
                     let stalled = self.stall_ticks((icell.0, icell.1 - 4096, icell.2), dist);
+                    s.pickup_item = Some(item_id);
                     let horiz = ((item_xyz[0] - self.pose.xyz[0]).powi(2) + (item_xyz[2] - self.pose.xyz[2]).powi(2)).sqrt();
                     let above = item_xyz[1] - self.pose.xyz[1];
                     if horiz < 1.6 && above > 1.8 && above < 3.3 && self.stepper.on_ground {
