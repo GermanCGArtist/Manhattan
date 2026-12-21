@@ -583,6 +583,8 @@ struct WorkerState {
     pillar_jump_until: u64,
     /// The last pillar block was just placed: the chase it is for places the next one at once until then.
     pillar_next_until: u64,
+    /// Short of air on a dive: up until it is back.
+    surfacing: bool,
     /// The bridge block just placed, and until when the chase it is for keeps its target and steps onto it.
     bridge_step: Option<((i32, i32, i32), u64)>,
     /// blocks this bot placed (pillars, steps): taken down before a lease is reported, so a pillar built from
@@ -702,6 +704,7 @@ impl WorkerState {
             trace_clicks: std::env::var_os("MANHATTAN_TRACE").or_else(|| std::env::var_os("MANHATTAN_TRACE_CLICKS")).is_some(),
             pillar_jump_until: 0,
             pillar_next_until: 0,
+            surfacing: false,
             bridge_step: None,
             own_placed: HashSet::new(),
             pillar_cells: HashSet::new(),
@@ -1978,7 +1981,17 @@ impl WorkerState {
             return Ok(true);
         }
         let feet = self.pose.block_pos();
+        // A route that dives (under an ice sheet there is no other) is swum while the air lasts. Swimming up
+        // at once, the bot bobbed over the first waypoint under water until the time ran out (terrain_nav).
+        if self.air_supply < 140 {
+            self.surfacing = true;
+        } else if self.air_supply >= 240 {
+            self.surfacing = false;
+        }
+        let diving = !self.surfacing
+            && self.stepper.waypoints.front().is_some_and(|w| self.world.is_water(w.0, w.1 + 1, w.2));
         if self.stepper.in_water
+            && !diving
             && (self.air_supply < 240 || self.world.is_water(feet.0, feet.1 + 1, feet.2))
         {
             self.stepper.swim_up = true;
