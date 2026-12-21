@@ -84,8 +84,12 @@ pub struct World {
     pub kept_boxes: Vec<Box3>,
     /// Block names the current task preserves, without the `minecraft:` prefix.
     pub kept_names: Vec<String>,
+    /// Boxes being flooded: their walls and floor are not dug.
+    pub basins: Vec<Box3>,
     /// The schematic being built: its blocks that stand as they should are not dug.
     pub built: Option<std::sync::Arc<crate::schem::Plan>>,
+    /// The build closed round the bot: it may dig its way out (the blocks are put back).
+    pub let_out: bool,
 }
 
 /// A death spot's reach in blocks, and what a step inside costs on top of the 10 of a plain one.
@@ -184,9 +188,11 @@ impl World {
     /// the task preserves. Every dig asks (drive_break), so travel, pillars and carving keep off it too.
     pub fn is_kept(&self, x: i32, y: i32, z: i32) -> bool {
         self.kept_boxes.iter().any(|b| b.covers(x, y, z))
+            || (self.basins.iter().any(|b| x >= b.x - 1 && x <= b.east + 1 && y >= b.y - 1 && y <= b.top && z >= b.z - 1 && z <= b.south + 1)
+                && !self.basins.iter().any(|b| b.covers(x, y, z)))
             || (!self.kept_names.is_empty()
                 && self.block_name(x, y, z).is_some_and(|n| self.kept_names.iter().any(|k| k == n)))
-            || self.built.as_ref().and_then(|p| p.cells.get(&(x, y, z))).is_some_and(|&want| {
+            || self.built.as_ref().filter(|_| !self.let_out).and_then(|p| p.cells.get(&(x, y, z))).is_some_and(|&want| {
                 !registry::block_info(want).is_air() && self.get_block(x, y, z).is_some_and(|s| crate::schem::same(s, want))
             })
     }

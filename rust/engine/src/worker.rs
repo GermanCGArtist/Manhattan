@@ -622,6 +622,8 @@ struct WorkerState {
     lava_exit: Option<((i32, i32, i32), u64)>,
     /// the last block action the server acknowledged, and when
     acked_seq: i32,
+    /// the tick of the last packet from the server
+    heard_tick: u64,
     acked_tick: u64,
     /// placements the server has not acknowledged yet (see settle_placements)
     pending_places: Vec<PendingPlace>,
@@ -734,6 +736,7 @@ impl WorkerState {
             place_cooldown_until: 0,
             lava_exit: None,
             acked_seq: 0,
+            heard_tick: 0,
             acked_tick: 0,
             pending_places: Vec::new(),
             settle_until_tick: 0,
@@ -815,6 +818,7 @@ impl WorkerState {
                 self.active_lease = None;
                 self.world.kept_boxes.clear();
                 self.world.kept_names.clear();
+                self.world.basins.clear();
                 self.world.built = None;
                 self.pending_break = None;
                 self.path_target = None;
@@ -986,7 +990,8 @@ impl WorkerState {
                     .project_cache
                     .get(&project_hash)
                     .with_context(|| format!("missing cached project for hash {project_hash}"))?;
-                if self.base.as_ref().is_none_or(|(h, _)| *h != project_hash) {
+                let new_project = self.base.as_ref().is_none_or(|(h, _)| *h != project_hash);
+                if new_project {
                     let plan = BasePlan::from_project(proj);
                     println!(
                         "{}",
@@ -1011,6 +1016,7 @@ impl WorkerState {
                 {
                     refuse = Some(format!("Engine workers do not know the task kind {}", work.kind));
                 }
+                self.world.basins = if kind_upper == "FLOOD" { work.area_boxes.clone() } else { Vec::new() };
                 let assignment = Assignment {
                     world: self.work_world.clone(),
                     id: chunk_key.clone(),
@@ -1046,7 +1052,10 @@ impl WorkerState {
                 });
                 self.world.kept_names =
                     work.preserve.iter().map(|n| n.trim().trim_start_matches("minecraft:").to_owned()).filter(|n| !n.is_empty()).collect();
-                self.world.built = None;
+                if new_project {
+                    self.world.built = None;
+                }
+                self.world.let_out = false;
                 self.job_need.clear();
                 self.set_kept_boxes();
                 self.pending_break = None;
@@ -1100,6 +1109,7 @@ impl WorkerState {
     }
 
     async fn handle_server_packet(&mut self, tx_wire: &mut WireWriter, packet: Vec<u8>) -> Result<()> {
+        self.heard_tick = self.tick_num;
         let _t = crate::prof::PACKET.time();
         let mut b = packet.as_slice();
         match num(&mut b)? {
@@ -1779,7 +1789,9 @@ impl WorkerState {
             && ![(1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 1, 0)]
                 .iter()
                 .any(|d| self.world.info(bx + d.0, by + d.1, bz + d.2).is_some_and(|b| b.is_lava()));
-        if self.active_lease.is_some() && !pond_log && self.world.touches_fluid_side_or_top(bx, by, bz) {
+        // (nor its own pillar out of the basin it floods)
+        let own_in_basin = self.own_placed.contains(&target) && self.active_lease.as_ref().is_some_and(|l| l.kind == "FLOOD");
+        if self.active_lease.is_some() && !pond_log && !own_in_basin && self.world.touches_fluid_side_or_top(bx, by, bz) {
             if let Some(old) = self.pending_break.take() {
                 self.maybe_abort_break(tx_wire, old.pos).await?;
             }
@@ -3517,9 +3529,20 @@ impl WorkerState {
             return Ok(());
         }
         if !self.ensure_chest_open(tx_wire, chest).await? {
+            let far = (f64::from(chest[0]) + 0.5 - self.pose.xyz[0]).hypot(f64::from(chest[2]) + 0.5 - self.pose.xyz[2]) > 3.0;
+            if now > since + 100 && far && !self.stepper.has_path() {
+                // no way there on foot (down in the pit it was digging or filling, or the build closed round it)
+                self.world.let_out = now > since + 160;
+                self.unstick_toward(tx_wire, chest, true, false).await?;
+            }
             return Ok(());
         }
         if now < self.trip.as_ref().unwrap().click_cd {
+            return Ok(());
+        }
+        if self.server_quiet() {
+            // (a click without an answer counts toward 'no room in this chest')
+            self.trip.as_mut().unwrap().chest_since += 1;
             return Ok(());
         }
         let carried = self.inv.count_player_items();
@@ -3742,6 +3765,11 @@ impl WorkerState {
             let _ = self.walk_toward_exact(goal);
         }
         Ok(())
+    }
+
+    /// The server stands still: no packet of any kind for 2 s (the time alone comes every second).
+    fn server_quiet(&self) -> bool {
+        self.tick_num > self.heard_tick + 40
     }
 
     async fn ensure_chest_open(&mut self, tx_wire: &mut WireWriter, cpos: [i32; 3]) -> Result<bool> {
@@ -3980,6 +4008,12 @@ impl WorkerState {
                             advance = true;
                         } else {
                             fail_reason = Some("all dump chests are full".into());
+                        }
+                    } else if self.server_quiet() {
+                        // no answer can come: not the chest's fault (a 4 s stall ended a dump as 'full')
+                        let now = self.tick_num;
+                        if let Some((_, since)) = &mut self.active_suite.as_mut().unwrap().last_dump_slot {
+                            *since = now;
                         }
                     } else if self.ensure_chest_open(tx_wire, chests[cidx]).await? {
                         let cd = self.active_suite.as_ref().unwrap().chest_click_cooldown_until;
@@ -5143,6 +5177,26 @@ impl WorkerState {
                     .filter(|&&(x, z)| (x, z) != (here.0, here.2))
                     .all(|&(x, z)| !self.world.is_solid(x, here.1 - 1, z))
         };
+        // a wall it may not dig (locked land, a build): over it, on a pillar beside it
+        if self.active_lease.is_some() {
+            let (dx, dz) = (target[0] - here.0, target[2] - here.2);
+            let (sx, sz) = if dx.abs() >= dz.abs() { (dx.signum(), 0) } else { (0, dz.signum()) };
+            let ahead = (here.0 + sx, here.1, here.2 + sz);
+            let kept = |dy: i32| self.world.is_solid(ahead.0, ahead.1 + dy, ahead.2) && self.world.is_kept(ahead.0, ahead.1 + dy, ahead.2);
+            let open = |dy: i32| !self.world.is_solid(ahead.0, ahead.1 + dy, ahead.2);
+            if (sx, sz) != (0, 0) && kept(-1) && open(0) && open(1) && self.pillar_cells.contains(&(here.0, here.1 - 1, here.2)) {
+                self.stepper.set_path(vec![ahead]);
+                self.path_target = None;
+                return Ok(());
+            }
+            if (sx, sz) != (0, 0) && (kept(0) || kept(1)) && !self.world.is_solid(here.0, here.1 + 2, here.2) && self.inv.has_placeable_block(None) {
+                let cell = self.pillar_target_cell(here.0, here.2);
+                if matches!(self.try_place_block(tx_wire, cell, None).await?, PlaceOutcome::Placed) {
+                    self.pillar_cells.insert(cell);
+                }
+                return Ok(());
+            }
+        }
         let tried_water = self.active_suite.as_ref().is_some_and(|s| s.tried_water);
         let bucket = self.inv.find_item_named("water_bucket");
         if self.active_suite.is_some()
