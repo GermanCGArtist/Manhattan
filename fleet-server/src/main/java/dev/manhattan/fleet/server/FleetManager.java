@@ -2118,14 +2118,24 @@ public final class FleetManager {
     private ChunkEntry pickChunkForBot(BotRecord bot, FleetJob job, long nowMs, boolean anyDistance) {
         ProjectMeta meta = projectMetaFor(job);
         List<EligibleTask> eligible = eligibleTasks(job, meta);
-        Set<String> complete = new HashSet<>(), incomplete = new HashSet<>();
-        for (var c : job.chunks.values()) {
-            String id = taskIdOf(c.chunkKey);
-            if (c.state == ChunkState.DONE) complete.add(id);
-            else incomplete.add(id);
+        Set<String> complete = new HashSet<>();
+        for (var e : job.chunksByTask().entrySet()) {
+            boolean all = true;
+            for (ChunkEntry c : e.getValue()) if (c.state != ChunkState.DONE) { all = false; break; }
+            if (all) complete.add(e.getKey());
         }
-        complete.removeAll(incomplete);
         for (EligibleTask task : eligible) {
+            // nothing free in it (all done, failed or in work): no need to rank its bands. With 112 tasks of 100
+            // chunks and 256 bots the ranking of every task on every claim took 60% of the server thread
+            boolean free = false;
+            for (ChunkEntry c : job.chunksByTask().getOrDefault(task.taskId(), List.of())) {
+                if (c.state == ChunkState.PENDING || c.state == ChunkState.DISCONNECTED_GRACE
+                        || (c.state == ChunkState.DEFERRED && c.tries < config.maxChunkRetries && nowMs >= c.nextRetryAtMs)) {
+                    free = true;
+                    break;
+                }
+            }
+            if (!free) continue;
             var def = meta.tasks().get(task.taskId());
             if (def != null && (!complete.containsAll(def.requiresDone()) || locked(job,def))) continue;
             ChunkEntry picked = pickChunkInTask(bot, job, task, meta.chunkSize(), nowMs, anyDistance);
@@ -2147,11 +2157,13 @@ public final class FleetManager {
      */
     private List<EligibleTask> eligibleTasks(FleetJob job, ProjectMeta meta) {
         List<String> unfinished = new ArrayList<>();
-        Set<String> seen = new HashSet<>();
-        for (ChunkEntry ce : job.chunks.values()) {
-            if (ce.state != ChunkState.DONE && ce.state != ChunkState.FAILED) {
-                String tid = taskIdOf(ce.chunkKey);
-                if (seen.add(tid)) unfinished.add(tid);
+        // (in the order of each task's first unfinished chunk; tasks' chunks are submitted one task after another)
+        for (var e : job.chunksByTask().entrySet()) {
+            for (ChunkEntry ce : e.getValue()) {
+                if (ce.state != ChunkState.DONE && ce.state != ChunkState.FAILED) {
+                    unfinished.add(e.getKey());
+                    break;
+                }
             }
         }
         if (unfinished.isEmpty()) return List.of();
@@ -2245,7 +2257,7 @@ public final class FleetManager {
 
     private ChunkEntry pickChunkInTask(BotRecord bot, FleetJob job, EligibleTask task, int chunkSize,
                                        long nowMs, boolean anyDistance) {
-        String activeTaskId = task.taskId();
+        List<ChunkEntry> own = job.chunksByTask().getOrDefault(task.taskId(), List.of());
         int maxDist = !anyDistance && job.assignment.mode == AssignmentMode.AUTO_POOL ? job.assignment.maxDistance : 0;
         double maxDistSq = maxDist > 0 ? (double) maxDist * maxDist : Double.MAX_VALUE;
 
@@ -2253,19 +2265,18 @@ public final class FleetManager {
         List<ChunkEntry> blockingChunks = List.of();
         int spatialMargin = (int) Math.ceil(chunkSize * 1.5);
         if (task.spatiallyGated() && !task.precedingTaskIds().isEmpty()) {
-            Set<String> prevSet = new HashSet<>(task.precedingTaskIds());
             List<ChunkEntry> blockers = new ArrayList<>();
-            for (ChunkEntry ce : job.chunks.values()) {
-                if (ce.state == ChunkState.DONE || ce.state == ChunkState.FAILED) continue;
-                if (prevSet.contains(taskIdOf(ce.chunkKey))) blockers.add(ce);
+            for (String prev : new LinkedHashSet<>(task.precedingTaskIds())) {
+                for (ChunkEntry ce : job.chunksByTask().getOrDefault(prev, List.of())) {
+                    if (ce.state != ChunkState.DONE && ce.state != ChunkState.FAILED) blockers.add(ce);
+                }
             }
             blockingChunks = blockers;
         }
 
         // Collect all distinct Y-bands of this task (including DONE/FAILED) so band ranks stay geometrically stable.
         TreeSet<Integer> allBandsDesc = new TreeSet<>(Comparator.reverseOrder());
-        for (ChunkEntry ce : job.chunks.values()) {
-            if (!activeTaskId.equals(taskIdOf(ce.chunkKey))) continue;
+        for (ChunkEntry ce : own) {
             Integer y = parseBandY(ce.chunkKey);
             if (y != null) allBandsDesc.add(y);
         }
@@ -2285,9 +2296,8 @@ public final class FleetManager {
         Integer topBandRank = null;
         Map<String, Integer> topUnfinishedRankByCol = new HashMap<>();
         Map<String, int[]> colCenters = new HashMap<>();
-        for (ChunkEntry ce : job.chunks.values()) {
+        for (ChunkEntry ce : own) {
             if (ce.state == ChunkState.DONE || ce.state == ChunkState.FAILED) continue;
-            if (!activeTaskId.equals(taskIdOf(ce.chunkKey))) continue;
             Integer y = parseBandY(ce.chunkKey);
             if (y != null) {
                 int r = bandRank.get(y);
@@ -2308,8 +2318,7 @@ public final class FleetManager {
         Map<Integer, List<ChunkEntry>> lookaheadDeferredByRank = new TreeMap<>();
         Map<Integer, List<ChunkEntry>> lookaheadGraceByRank = new TreeMap<>();
 
-        for (ChunkEntry ce : job.chunks.values()) {
-            if (!activeTaskId.equals(taskIdOf(ce.chunkKey))) continue;
+        for (ChunkEntry ce : own) {
             if (ce.state == ChunkState.CLAIMED && !bot.uuid.equals(ce.ownerUuid)) {
                 activeOthers.add(ce);
                 continue;
