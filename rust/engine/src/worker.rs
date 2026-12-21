@@ -5417,7 +5417,12 @@ impl WorkerState {
             // in the area that the clear mines again, and the bot pillars and mines in a loop
             // no bridging in lease work: the gap is the pit the job dug, and every bridge block lands in
             // the area to clear again (the 64-bot trench placed hundreds and its solid count rose)
-            let bridge = self.active_lease.is_none();
+            // Nor over a drop of a few blocks: stepping down leads to the target's foot. The bridge block in a
+            // half-dug pit was mined again as part of the area before the bot stood on it, and placed again,
+            // until the give-up left the target standing (stairs_pit, one stone high on the wall)
+            let (ax, az) = (here.0 + (target.0 - here.0).signum(), here.2 + (target.2 - here.2).signum());
+            let short_drop = (2..=4).any(|d| self.world.is_solid(ax, here.1 - d, az));
+            let bridge = self.active_lease.is_none() && !short_drop;
             self.unstick_toward(tx_wire, [target.0, target.1 - 1, target.2], climb, bridge).await?;
             return Ok(false);
         }
