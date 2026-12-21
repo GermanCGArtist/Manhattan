@@ -597,6 +597,8 @@ struct WorkerState {
     /// the last walk search toward this target fell short: the next gets WIDE_NODES
     walk_short: Option<(i32, i32, i32)>,
     place_cooldown_until: u64,
+    /// where the bot last looked for a way out of lava, and when it looks again
+    lava_exit: Option<((i32, i32, i32), u64)>,
     /// the last block action the server acknowledged, and when
     acked_seq: i32,
     acked_tick: u64,
@@ -704,6 +706,7 @@ impl WorkerState {
             walk_short: None,
             repath_cooldown_until: 0,
             place_cooldown_until: 0,
+            lava_exit: None,
             acked_seq: 0,
             acked_tick: 0,
             pending_places: Vec::new(),
@@ -1905,8 +1908,47 @@ impl WorkerState {
         Ok(DigResult::Breaking)
     }
 
+    /// Lava has run onto the bot: drop everything and step to the nearest cell clear of it. True while it burns.
+    async fn leave_lava(&mut self, tx_wire: &mut WireWriter) -> Result<bool> {
+        let [x, y, z] = self.pose.xyz;
+        if !movement::in_lava(&self.world, x, y, z) {
+            return Ok(false);
+        }
+        if let Some(old) = self.pending_break.take() {
+            self.maybe_abort_break(tx_wire, old.pos).await?;
+        }
+        if self.lava_exit.is_none_or(|(_, t)| self.tick_num >= t) || !self.stepper.has_path() {
+            let here = self.pose.block_pos();
+            let world = &self.world;
+            let near_lava = |c: (i32, i32, i32)| {
+                (-1..=1).any(|dx| (-1..=1).any(|dz| (0..=1).any(|dy| world.is_lava(c.0 + dx, c.1 + dy, c.2 + dz))))
+            };
+            let path = movement::find_path(
+                world,
+                here,
+                |x, y, z| (x, y, z) != here && !near_lava((x, y, z)),
+                |_, _, _| 0,
+                2000,
+            );
+            println!(
+                "{}",
+                json!({"event":"leave_lava","worker":self.name,"pos":self.pose.xyz,"health":self.health,
+                    "to":path.as_ref().and_then(|p| p.last()).map(|c| [c.0,c.1,c.2])})
+            );
+            if let Some(p) = path {
+                self.stepper.set_path(p);
+                self.path_target = None;
+            }
+            self.lava_exit = Some((here, self.tick_num + 20));
+        }
+        Ok(true)
+    }
+
     /// Under water: swim up, and short of air mine the block over the head. True when it used the tick.
     async fn drown_guard(&mut self, tx_wire: &mut WireWriter) -> Result<bool> {
+        if self.leave_lava(tx_wire).await? {
+            return Ok(true);
+        }
         let feet = self.pose.block_pos();
         if self.stepper.in_water
             && (self.air_supply < 240 || self.world.is_water(feet.0, feet.1 + 1, feet.2))
@@ -4144,7 +4186,9 @@ impl WorkerState {
                             s.goto_best = dist.min(s.goto_best);
                             s.goto_best_tick = tick;
                         }
-                        tick.saturating_sub(s.goto_best_tick) > 200
+                        // 10 s without getting closer: the fallbacks for 20 s, then a path from wherever they
+                        // got to (once stalled it never planned again)
+                        tick.saturating_sub(s.goto_best_tick) % 600 > 200
                     };
                     self.expire_fallback_path();
                     if stalled && self.stepper.has_path() && self.path_target.is_some() {
@@ -4153,7 +4197,7 @@ impl WorkerState {
                         // fallbacks set (path_target None: a step up, into a carved cell) is walked out.
                         self.stepper.clear_path();
                     }
-                    let reached = if stalled { false } else { self.walk_toward_exact(goal) };
+                    let reached = if stalled { false } else { self.walk_to(goal, ignore_y) };
                     if self.tick_num % 50 == 0 || self.trace {
                         let f = self.pose.block_pos();
                         let mut around = Vec::new();
@@ -4178,7 +4222,8 @@ impl WorkerState {
                         );
                     }
                     if !reached && !self.stepper.has_path() && self.tick_num >= water_wait {
-                        self.unstick_toward(tx_wire, target, allow_pillar, allow_bridge).await?;
+                        let toward = if ignore_y { self.level_target(target) } else { target };
+                        self.unstick_toward(tx_wire, toward, allow_pillar, allow_bridge).await?;
                     } else {
                         self.set_sneak(tx_wire, false).await?;
                     }
@@ -5073,7 +5118,14 @@ impl WorkerState {
             self.stepper.set_path(vec![land]);
             self.path_target = None;
             branch = format!("drop {land:?}");
-        } else if allow_bridge && gap_ahead && target[1] >= here.1 - 1 && self.inv.has_placeable_block(None) {
+        } else if allow_bridge
+            && gap_ahead
+            && target[1] >= here.1 - 1
+            && self.inv.has_placeable_block(None)
+            // swimming in open water: swim on (out there no block has anything to hold on to)
+            && !(self.stepper.in_water
+                && self.world.is_fluid(here.0 + (target[0] - here.0).signum(), here.1 - 1, here.2 + (target[2] - here.2).signum()))
+        {
             let step_x = (target[0] - here.0).signum();
             let step_z = (target[2] - here.2).signum();
             let candidates = if step_x != 0 && step_z != 0 {
@@ -5194,6 +5246,11 @@ impl WorkerState {
                     branch = format!("step_in {step:?}");
                     self.stepper.set_path(vec![step]);
                     self.path_target = None;
+                } else if dig_down_safe(&self.world, here) {
+                    // on top of its own pillar with nothing left to bridge with: ride it down (that gives the
+                    // blocks back), the way goes on from the ground
+                    let r = self.drive_break(tx_wire, (here.0, here.1 - 1, here.2)).await?;
+                    branch = format!("ledge_down {r:?}");
                 } else {
                     branch = format!("step_in ledge {step:?}");
                 }
@@ -5362,7 +5419,22 @@ impl WorkerState {
         Ok(false)
     }
 
+    /// A target at any height: ahead at the bot's own level, or a step up where the way ahead is one. Aimed at the
+    /// start's height, a bot in a valley pillared up to it and stood on the pillar, out of blocks, for good.
+    fn level_target(&self, target: [i32; 3]) -> [i32; 3] {
+        let here = self.grounded_block_pos();
+        let ahead = (here.0 + (target[0] - here.0).signum(), here.2 + (target[2] - here.2).signum());
+        let solid = |y: i32| self.world.is_solid(ahead.0, y, ahead.1);
+        let step = solid(here.1) && !solid(here.1 + 1) && !solid(here.1 + 2);
+        [target[0], here.1 + i32::from(step), target[2]]
+    }
+
     fn walk_toward_exact(&mut self, goal: (i32, i32, i32)) -> bool {
+        self.walk_to(goal, false)
+    }
+
+    /// Path to the goal cell, or with `any_y` to its column at any height.
+    fn walk_to(&mut self, goal: (i32, i32, i32), any_y: bool) -> bool {
         let _t = crate::prof::EXACT.time();
         if self.stepper.has_path() && self.path_target == Some(goal) {
             return true;
@@ -5375,11 +5447,14 @@ impl WorkerState {
         if let Some(p) = movement::find_path(
             &self.world,
             start,
-            |x, y, z| (x, y, z) == goal,
-            |x, y, z| ((x - goal.0).abs() + (y - goal.1).abs() + (z - goal.2).abs()) * 10,
+            |x, y, z| (x, z) == (goal.0, goal.2) && (any_y || y == goal.1),
+            |x, y, z| {
+                let up = (y - goal.1).abs();
+                ((x - goal.0).abs() + (z - goal.2).abs()) * 10 + if any_y { up } else { up * 10 }
+            },
             path_budget(start, goal, 35_000),
         ) {
-            let reached = p.last().copied() == Some(goal);
+            let reached = p.last().is_some_and(|c| (c.0, c.2) == (goal.0, goal.2) && (any_y || c.1 == goal.1));
             if !p.is_empty() {
                 self.stepper.set_path(p);
             }

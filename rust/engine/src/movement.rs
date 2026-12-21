@@ -37,23 +37,24 @@ pub fn is_standable_dry(world: &World, x: i32, y: i32, z: i32) -> bool {
     world.is_solid(x, y - 1, z) && world.is_passable(x, y, z) && world.is_passable(x, y + 1, z)
 }
 
+/// Whether the player's box at this position is free of blocks and lava.
 pub fn aabb_clear(world: &World, x: f64, y: f64, z: f64) -> bool {
+    !aabb_any(world, x, y, z, |bx, by, bz| !is_open_for_body(world, bx, by, bz))
+}
+
+/// Whether lava reaches into the player's box.
+pub fn in_lava(world: &World, x: f64, y: f64, z: f64) -> bool {
+    aabb_any(world, x, y, z, |bx, by, bz| world.is_lava(bx, by, bz))
+}
+
+fn aabb_any(world: &World, x: f64, y: f64, z: f64, hit: impl Fn(i32, i32, i32) -> bool) -> bool {
     let min_x = (x - PLAYER_HALF_W).floor() as i32;
     let max_x = (x + PLAYER_HALF_W).floor() as i32;
     let min_y = (y + 0.0005).floor() as i32;
     let max_y = (y + PLAYER_H).floor() as i32;
     let min_z = (z - PLAYER_HALF_W).floor() as i32;
     let max_z = (z + PLAYER_HALF_W).floor() as i32;
-    for by in min_y..=max_y {
-        for bz in min_z..=max_z {
-            for bx in min_x..=max_x {
-                if !is_open_for_body(world, bx, by, bz) {
-                    return false;
-                }
-            }
-        }
-    }
-    true
+    (min_y..=max_y).any(|by| (min_z..=max_z).any(|bz| (min_x..=max_x).any(|bx| hit(bx, by, bz))))
 }
 
 pub fn look_at(eye_x: f64, eye_y: f64, eye_z: f64, tx: f64, ty: f64, tz: f64) -> (f32, f32) {
@@ -88,6 +89,9 @@ impl PartialOrd for Node {
         Some(self.cmp(other))
     }
 }
+
+/// Extra path cost of a step with the head under water.
+const SUBMERGED_COST: i32 = 40;
 
 pub fn find_path<G, H>(
     world: &World,
@@ -145,7 +149,11 @@ where
             let nz = z + dz;
             // swimming is about half walking speed (0.11 vs 0.21 blocks a tick): a water step costs twice a dry
             // one, not more, or a long search spends its whole budget on land before it tries a river
-            let step_water_cost = if world.is_water(nx, y, nz) || world.is_water(nx, y - 1, nz) {
+            // Under water it costs much more: the bot swims up for air whenever its head is under, and never got to
+            // waypoints on a lake's floor (terrain_nav: it bobbed over them until the time ran out).
+            let step_water_cost = if world.is_water(nx, y + 1, nz) {
+                SUBMERGED_COST
+            } else if world.is_water(nx, y, nz) || world.is_water(nx, y - 1, nz) {
                 10
             } else {
                 0
@@ -233,7 +241,7 @@ where
                 push_neighbor(
                     cur,
                     (x, y - 1, z),
-                    g + 22,
+                    g + 22 + SUBMERGED_COST,
                     &heuristic,
                     &mut nodes,
                     &mut open,
@@ -251,7 +259,9 @@ where
                 && is_open_for_body(world, x, y, z + dz)
                 && is_open_for_body(world, x, y + 1, z + dz)
             {
-                let d_water = if world.is_water(nx, y, nz) || world.is_water(nx, y - 1, nz) {
+                let d_water = if world.is_water(nx, y + 1, nz) {
+                    SUBMERGED_COST
+                } else if world.is_water(nx, y, nz) || world.is_water(nx, y - 1, nz) {
                     14
                 } else {
                     0
@@ -389,6 +399,17 @@ impl Stepper {
             self.on_ground = false;
         }
 
+        // Lava is a wall to keep out of, but no wall to a bot it has already run onto: with every move 'blocked'
+        // the bot stood in it until it died (clear_seal).
+        let burning = in_lava(world, pose.xyz[0], pose.xyz[1], pose.xyz[2]);
+        let clear = |x: f64, y: f64, z: f64| {
+            if burning {
+                !aabb_any(world, x, y, z, |bx, by, bz| world.is_solid(bx, by, bz))
+            } else {
+                aabb_clear(world, x, y, z)
+            }
+        };
+
         let mut h_coll = false;
         let prev_xz = (pose.xyz[0], pose.xyz[2]);
 
@@ -441,12 +462,12 @@ impl Stepper {
                 let (mut cx, mut cz) = (pose.xyz[0], pose.xyz[2]);
                 for axis_x in if x_first { [true, false] } else { [false, true] } {
                     if axis_x {
-                        if aabb_clear(world, nx, y, cz) {
+                        if clear(nx, y, cz) {
                             cx = nx;
                         } else {
                             h_coll = true;
                         }
-                    } else if aabb_clear(world, cx, y, nz) {
+                    } else if clear(cx, y, nz) {
                         cz = nz;
                     } else {
                         h_coll = true;
@@ -484,7 +505,7 @@ impl Stepper {
                 self.vy = (self.vy - 0.02).max(-0.12);
             }
             let next_y = pose.xyz[1] + self.vy;
-            if aabb_clear(world, pose.xyz[0], next_y, pose.xyz[2]) {
+            if clear(pose.xyz[0], next_y, pose.xyz[2]) {
                 pose.xyz[1] = next_y;
             } else if self.vy < 0.0
                 // land on the top of the block the box would enter: next_y.ceil(). floor() put a bot sinking
@@ -514,7 +535,7 @@ impl Stepper {
                     pose.xyz[1] = next_y;
                     self.vy = (self.vy - 0.08) * 0.98;
                 }
-            } else if aabb_clear(world, pose.xyz[0], next_y, pose.xyz[2]) {
+            } else if clear(pose.xyz[0], next_y, pose.xyz[2]) {
                 pose.xyz[1] = next_y;
                 self.vy = (self.vy - 0.08) * 0.98;
             } else {
@@ -699,6 +720,45 @@ mod tests {
         );
         let p = path.expect("a path");
         assert!(!p.is_empty(), "no step out of the gap between the beds");
+    }
+
+    #[test]
+    fn walks_out_of_lava_that_ran_onto_it() {
+        let mut world = flat_test_world();
+        let lava = crate::registry::find_block_by_name("lava").unwrap().start_id;
+        world.set_block(1, -60, 0, lava);
+        let mut pose = Pose { xyz: [0.9, -60.0, 0.5], angles: [0.0, 0.0] };
+        assert!(in_lava(&world, 0.9, -60.0, 0.5));
+        let mut st = Stepper::default();
+        st.on_ground = true;
+        st.set_path(vec![(-1, -60, 0)]);
+        for _ in 0..20 {
+            st.tick(&mut pose, &world);
+        }
+        assert!(pose.xyz[0] < 0.0, "still at {:?}", pose.xyz);
+    }
+
+    #[test]
+    fn swims_across_deep_water_at_the_surface() {
+        let mut world = flat_test_world();
+        let water = crate::registry::find_block_by_name("water").unwrap().start_id;
+        for x in 2..=12 {
+            for z in -6..=6 {
+                for y in -64..=-61 {
+                    world.set_block(x, y, z, water);
+                }
+            }
+        }
+        let p = find_path(
+            &world,
+            (0, -60, 0),
+            |x, y, z| (x, y, z) == (14, -60, 0),
+            |x, y, z| ((14 - x).abs() + (-60 - y).abs() + z.abs()) * 10,
+            20000,
+        )
+        .unwrap();
+        assert_eq!(p.last(), Some(&(14, -60, 0)));
+        assert!(p.iter().all(|c| !world.is_water(c.0, c.1 + 1, c.2)), "{p:?}");
     }
 
     #[test]
