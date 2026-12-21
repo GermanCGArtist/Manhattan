@@ -1226,6 +1226,9 @@ impl WorkerState {
                     let by = self.hurt_by.and_then(|(i, _)| self.entities.by_id.get(&i)).map(|m| m.name);
                     println!("{}", json!({"event":"death","worker":self.name,"by":by,"pos":self.pose.xyz}));
                     self.world.note_death(self.pose.xyz[0].floor() as i32, self.pose.xyz[2].floor() as i32);
+                    // the respawn point is clicked again: in a 4-bot run 27 of 32 deaths ended at the world
+                    // spawn, 120 blocks from the base, so the first click had not held for most of them
+                    self.spawn_bed = None;
                     self.hurt_by = None;
                     self.fight = None;
                     self.bow_draw = None;
@@ -3015,7 +3018,7 @@ impl WorkerState {
             }
             println!("{}", json!({"event":"spawn_bed","worker":me.name,"why":why}));
         };
-        if base.beds.is_empty() || now >= st.since + 800 {
+        if base.beds.is_empty() || now >= st.since + 1600 {
             finish(self, if base.beds.is_empty() { "no bed in the project" } else { "timeout" });
             return Ok(false);
         }
