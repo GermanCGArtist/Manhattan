@@ -39,15 +39,15 @@ pub fn is_standable_dry(world: &World, x: i32, y: i32, z: i32) -> bool {
 
 /// Whether the player's box at this position is free of blocks and lava.
 pub fn aabb_clear(world: &World, x: f64, y: f64, z: f64) -> bool {
-    !aabb_any(world, x, y, z, |bx, by, bz| !is_open_for_body(world, bx, by, bz))
+    !aabb_any(x, y, z, |bx, by, bz| !is_open_for_body(world, bx, by, bz))
 }
 
 /// Whether lava reaches into the player's box.
 pub fn in_lava(world: &World, x: f64, y: f64, z: f64) -> bool {
-    aabb_any(world, x, y, z, |bx, by, bz| world.is_lava(bx, by, bz))
+    aabb_any(x, y, z, |bx, by, bz| world.is_lava(bx, by, bz))
 }
 
-fn aabb_any(world: &World, x: f64, y: f64, z: f64, hit: impl Fn(i32, i32, i32) -> bool) -> bool {
+fn aabb_any(x: f64, y: f64, z: f64, hit: impl Fn(i32, i32, i32) -> bool) -> bool {
     let min_x = (x - PLAYER_HALF_W).floor() as i32;
     let max_x = (x + PLAYER_HALF_W).floor() as i32;
     let min_y = (y + 0.0005).floor() as i32;
@@ -404,7 +404,7 @@ impl Stepper {
         let burning = in_lava(world, pose.xyz[0], pose.xyz[1], pose.xyz[2]);
         let clear = |x: f64, y: f64, z: f64| {
             if burning {
-                !aabb_any(world, x, y, z, |bx, by, bz| world.is_solid(bx, by, bz))
+                !aabb_any(x, y, z, |bx, by, bz| world.is_solid(bx, by, bz))
             } else {
                 aabb_clear(world, x, y, z)
             }
