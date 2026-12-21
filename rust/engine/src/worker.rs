@@ -440,7 +440,8 @@ struct ActiveSuiteRun {
     chest_idx: usize,
     chest_open_sent_tick: u64,
     chest_click_cooldown_until: u64,
-    last_dump_slot: Option<(i16, u8)>,
+    /// the slot a dump clicks, and since when
+    last_dump_slot: Option<(i16, u64)>,
     take_start_count: Option<u32>,
     /// dumpable items when the dump step started: a dump that put nothing away fails, one that filled the chest does not
     dump_start_count: Option<u32>,
@@ -3873,13 +3874,16 @@ impl WorkerState {
                             if let Some((cid, sid, slot)) = self.inv.find_dumpable_player_slot_in_container() {
                                 let stuck_same = {
                                     let s = self.active_suite.as_mut().unwrap();
-                                    let count = match s.last_dump_slot {
-                                        Some((prev_s, c)) if prev_s == slot => c + 1,
-                                        _ => 1,
+                                    let since = match s.last_dump_slot {
+                                        Some((prev_s, t)) if prev_s == slot => t,
+                                        _ => self.tick_num,
                                     };
-                                    s.last_dump_slot = Some((slot, count));
-                                    s.chest_click_cooldown_until = self.tick_num + 3;
-                                    count >= 5
+                                    s.last_dump_slot = Some((slot, since));
+                                    // a click the server has not answered yet is no full chest: 15 ticks of lag
+                                    // ended dumps with items left (dump_chest). Click again now and then.
+                                    let first = since == self.tick_num;
+                                    s.chest_click_cooldown_until = self.tick_num + if first { 3 } else { 10 };
+                                    self.tick_num >= since + 100
                                 };
                                 if stuck_same {
                                     self.close_container_if_open(tx_wire).await?;
