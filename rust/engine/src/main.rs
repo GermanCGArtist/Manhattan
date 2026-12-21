@@ -1,12 +1,16 @@
 //! Private Deming connection probe & autonomous Fleet v5 worker.
 
+mod buildtools;
 mod entities;
 mod fasthash;
+mod harlem;
 mod inventory;
 mod movement;
 mod prof;
 mod protocol;
 mod registry;
+mod script;
+mod westside;
 mod wire;
 mod worker;
 mod world;

@@ -277,6 +277,14 @@ struct ActiveLease {
     travel_best: (f64, u64),
     /// Travelling to a far section with work: work starts within 12 of a box, travel again past 20.
     travelling: bool,
+    /// Temporary filler blocks placed by a `DRAIN` lease so they can be dug out once dry.
+    placed_fillers: Vec<(i32, i32, i32)>,
+    /// Optional target block name from `TaskSpec.block`.
+    block: Option<String>,
+    /// Optional target block list from `TaskSpec.mine_blocks`.
+    mine_blocks: Vec<String>,
+    /// Optional inline Midtown script for `SCRIPT` leases.
+    inline_script: Option<String>,
 }
 
 struct PendingReport {
@@ -945,7 +953,16 @@ impl WorkerState {
                 ensure!(
                     matches!(
                         kind_upper.as_str(),
-                        "CLEAR_AREA" | "CLEAR_TREES" | "FILL_WATER" | "MINE"
+                        "CLEAR_AREA"
+                            | "CLEAR_TREES"
+                            | "FILL_WATER"
+                            | "MINE"
+                            | "FLOOD"
+                            | "DRAIN"
+                            | "SCHEM_BUILD"
+                            | "DUMP"
+                            | "RESTOCK"
+                            | "SCRIPT"
                     ),
                     "unsupported task kind {} for worker",
                     work.kind
@@ -979,6 +996,10 @@ impl WorkerState {
                     progress_tick: 0,
                     travel_best: (f64::MAX, self.tick_num),
                     travelling: false,
+                    placed_fillers: Vec::new(),
+                    block: work.block,
+                    mine_blocks: work.mine_blocks,
+                    inline_script: work.inline_script,
                 });
                 self.pending_break = None;
                 self.path_target = None;
@@ -2361,6 +2382,158 @@ impl WorkerState {
         if self.step_uncrowd() {
             return Ok(());
         }
+        // Standalone logistics / script tasks that operate without voxel boxes.
+        let quick_kind = self.active_lease.as_ref().map(|l| l.kind.clone()).unwrap_or_default();
+        if quick_kind == "DUMP" || quick_kind == "RESTOCK" {
+            if self.trip.is_none() {
+                if let Some((_, ref base)) = self.base {
+                    let has_dest = if quick_kind == "DUMP" {
+                        !(base.dump.0.is_empty() && base.dump.1.is_empty())
+                    } else {
+                        base.has_tools() || base.has_scaffold()
+                    };
+                    if has_dest {
+                        self.start_trip(quick_kind.to_ascii_lowercase());
+                        return Ok(());
+                    }
+                }
+            }
+            let lease = self.active_lease.take().unwrap();
+            self.report_lease(
+                tx_wire,
+                lease,
+                "DONE".to_owned(),
+                format!("{quick_kind} complete"),
+            )
+            .await?;
+            return Ok(());
+        }
+        if quick_kind == "SCRIPT" {
+            let src = self
+                .active_lease
+                .as_ref()
+                .and_then(|l| l.inline_script.clone())
+                .unwrap_or_default();
+            match crate::script::run_script(&src) {
+                Ok(actions) => {
+                    println!(
+                        "{}",
+                        json!({"event":"script_done","worker":self.name,"actions":actions.len()})
+                    );
+                    let lease = self.active_lease.take().unwrap();
+                    self.report_lease(
+                        tx_wire,
+                        lease,
+                        "DONE".to_owned(),
+                        format!("script executed ({} actions)", actions.len()),
+                    )
+                    .await?;
+                }
+                Err(err) => {
+                    let lease = self.active_lease.take().unwrap();
+                    self.report_lease(
+                        tx_wire,
+                        lease,
+                        "FAILED".to_owned(),
+                        format!("script error: {err}"),
+                    )
+                    .await?;
+                }
+            }
+            return Ok(());
+        }
+        if quick_kind == "DRAIN" {
+            let (boxes, fillers, skipped, filler_block) = {
+                let l = self.active_lease.as_ref().unwrap();
+                (l.boxes.clone(), l.placed_fillers.clone(), l.skipped.clone(), l.block.clone())
+            };
+            let loaded = boxes.iter().all(|b| self.world.is_box_loaded(b));
+            if !loaded {
+                let b0 = boxes[0];
+                self.walk_toward(((b0.x + b0.east).div_euclid(2), b0.top + 1, (b0.z + b0.south).div_euclid(2)));
+                return Ok(());
+            }
+            match crate::buildtools::pick_drain_action(&self.world, &boxes, &self.pose, &fillers, &skipped) {
+                Some(crate::buildtools::DrainAction::PlaceFiller(cell)) => {
+                    match self.try_place_block(tx_wire, cell, filler_block.as_deref()).await? {
+                        PlaceOutcome::Placed => {
+                            if let Some(l) = &mut self.active_lease {
+                                l.placed_fillers.push(cell);
+                                l.progress_tick = self.tick_num;
+                            }
+                            self.settle_until_tick = self.tick_num + 2;
+                        }
+                        PlaceOutcome::TooFar => {
+                            self.walk_toward(cell);
+                        }
+                        PlaceOutcome::NoSupport => {
+                            if let Some(l) = &mut self.active_lease {
+                                l.skipped.insert(cell);
+                            }
+                        }
+                        _ => {}
+                    }
+                    return Ok(());
+                }
+                Some(crate::buildtools::DrainAction::BreakFiller(cell)) => {
+                    let r = self.drive_break(tx_wire, cell).await?;
+                    if r == DigResult::OutOfReach {
+                        self.walk_toward(cell);
+                    } else if r == DigResult::Done {
+                        if let Some(l) = &mut self.active_lease {
+                            l.placed_fillers.retain(|p| *p != cell);
+                            l.progress_tick = self.tick_num;
+                        }
+                    }
+                    return Ok(());
+                }
+                None => {
+                    let lease = self.active_lease.take().unwrap();
+                    self.report_lease(tx_wire, lease, "DONE".to_owned(), "drain complete".to_owned()).await?;
+                    return Ok(());
+                }
+            }
+        }
+        if quick_kind == "FLOOD" {
+            let (boxes, skipped) = {
+                let l = self.active_lease.as_ref().unwrap();
+                (l.boxes.clone(), l.skipped.clone())
+            };
+            let loaded = boxes.iter().all(|b| self.world.is_box_loaded(b));
+            if !loaded {
+                let b0 = boxes[0];
+                self.walk_toward(((b0.x + b0.east).div_euclid(2), b0.top + 1, (b0.z + b0.south).div_euclid(2)));
+                return Ok(());
+            }
+            match crate::buildtools::pick_flood_cell(&self.world, &boxes, &self.pose, &skipped) {
+                Some(cell) => {
+                    match self.try_place_block(tx_wire, cell, Some("water_bucket")).await? {
+                        PlaceOutcome::Placed => {
+                            if let Some(l) = &mut self.active_lease {
+                                l.progress_tick = self.tick_num;
+                            }
+                            self.settle_until_tick = self.tick_num + 2;
+                        }
+                        PlaceOutcome::TooFar => {
+                            self.walk_toward(cell);
+                        }
+                        PlaceOutcome::NoBlocks | PlaceOutcome::NoSupport => {
+                            if let Some(l) = &mut self.active_lease {
+                                l.skipped.insert(cell);
+                            }
+                        }
+                        _ => {}
+                    }
+                    return Ok(());
+                }
+                None => {
+                    let lease = self.active_lease.take().unwrap();
+                    self.report_lease(tx_wire, lease, "DONE".to_owned(), "flood complete".to_owned()).await?;
+                    return Ok(());
+                }
+            }
+        }
+
         let now_millis = now_ms();
         let (loaded, center, kind, next_target, travelling) = {
             let lease = self.active_lease.as_ref().unwrap();
@@ -2398,6 +2571,13 @@ impl WorkerState {
                     "CLEAR_TREES" => pick_tree_log_target(
                         &self.world,
                         &lease.boxes,
+                        &lease.skipped,
+                        &self.pose,
+                    ),
+                    "MINE" if !lease.mine_blocks.is_empty() => pick_mine_target(
+                        &self.world,
+                        &lease.boxes,
+                        &lease.mine_blocks,
                         &lease.skipped,
                         &self.pose,
                     ),

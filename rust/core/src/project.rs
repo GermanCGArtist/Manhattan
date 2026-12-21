@@ -90,6 +90,28 @@ pub struct Survival {
     /// Sleep through the night in a base bed (the project's `sleepEnabled`).
     #[serde(default = "yes")]
     pub sleep_enabled: bool,
+    /// Return worn tools to return chests.
+    #[serde(default = "yes")]
+    pub return_tools: bool,
+    /// Automatically equip best armor from inventory.
+    #[serde(default = "yes")]
+    pub auto_armor: bool,
+    /// Walk over dropped items after breaking/mining blocks.
+    #[serde(default = "yes")]
+    pub pickup_drops: bool,
+    /// Escape 1x1 pits, lava, and drowning shafts automatically.
+    #[serde(default = "yes")]
+    pub escape_enabled: bool,
+    /// Route long trips along Harlem named roads when available.
+    #[serde(default = "yes")]
+    pub use_harlem_roads: bool,
+    /// Minimum remaining tool durability before swapping/returning.
+    #[serde(default = "default_min_durability")]
+    pub min_tool_durability: u32,
+}
+
+fn default_min_durability() -> u32 {
+    12
 }
 
 fn yes() -> bool {
@@ -110,6 +132,12 @@ impl Default for Survival {
             dump_free_slots_below: 1,
             batch_base_trips: true,
             sleep_enabled: true,
+            return_tools: true,
+            auto_armor: true,
+            pickup_drops: true,
+            escape_enabled: true,
+            use_harlem_roads: true,
+            min_tool_durability: default_min_durability(),
         }
     }
 }
@@ -129,7 +157,45 @@ pub struct TaskSpec {
     #[serde(default)]
     pub expand: i32,
     #[serde(default)]
+    pub block: Option<String>,
+    #[serde(default = "default_layers")]
+    pub layers: i32,
+    #[serde(default)]
+    pub placement: Option<String>,
+    #[serde(default = "default_schem_mode")]
+    pub schem_mode: String,
+    #[serde(default = "default_schem_missing")]
+    pub schem_missing: String,
+    #[serde(default)]
     pub preserve: Vec<String>,
+    #[serde(default)]
+    pub mine_blocks: Vec<String>,
+    #[serde(default)]
+    pub collect_scaffold_after: bool,
+    #[serde(default)]
+    pub pickup_after: bool,
+    #[serde(default)]
+    pub dump_after: bool,
+    #[serde(default)]
+    pub tree_zone_diameter: Option<i32>,
+    #[serde(default)]
+    pub script_path: Option<String>,
+    #[serde(default)]
+    pub inline_script: Option<String>,
+    #[serde(default)]
+    pub params: HashMap<String, Value>,
+}
+
+fn default_layers() -> i32 {
+    3
+}
+
+fn default_schem_mode() -> String {
+    "add".into()
+}
+
+fn default_schem_missing() -> String {
+    "skip".into()
 }
 
 fn default_kind() -> String {
@@ -167,12 +233,25 @@ fn default_version() -> i32 {
     1
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SectionWork {
     pub task_id: String,
     pub kind: String,
     pub boxes: Vec<Box3>,
     pub preserve: Vec<String>,
+    pub block: Option<String>,
+    pub layers: i32,
+    pub placement: Option<String>,
+    pub schem_mode: String,
+    pub schem_missing: String,
+    pub mine_blocks: Vec<String>,
+    pub collect_scaffold_after: bool,
+    pub pickup_after: bool,
+    pub dump_after: bool,
+    pub tree_zone_diameter: Option<i32>,
+    pub script_path: Option<String>,
+    pub inline_script: Option<String>,
+    pub params: HashMap<String, Value>,
 }
 
 /// Splits one inclusive box into horizontal XZ sections matching `ChunkGrid.split`.
@@ -236,63 +315,83 @@ pub fn resolve_section_work(project: &Project, chunk_key: &str) -> Result<Sectio
         .iter()
         .find(|t| t.id == task_id)
         .with_context(|| format!("unknown task '{task_id}' in project '{}'", project.id))?;
-    let area_name = task
-        .area_name
-        .as_deref()
-        .filter(|s| !s.is_empty())
-        .with_context(|| format!("task '{task_id}' has no areaName"))?;
-    let raw_boxes = project
-        .places
-        .areas
-        .get(area_name)
-        .with_context(|| format!("missing area '{area_name}' for task '{task_id}'"))?;
-
-    let size = if task_id.starts_with("phase_") {
-        16
-    } else if project.chunk_size > 0 {
-        project.chunk_size
+    let kind_upper = task.kind.to_ascii_uppercase();
+    let needs_area = !matches!(kind_upper.as_str(), "DUMP" | "RESTOCK" | "SCRIPT");
+    let boxes = if !needs_area && task.area_name.as_deref().is_none_or(|s| s.is_empty()) {
+        Vec::new()
     } else {
-        16
-    };
-    let (y0, y1) = match (ay, project.chunk_size_y > 0) {
-        (Some(y), true) => (y, y.saturating_add(project.chunk_size_y - 1)),
-        _ => (i32::MIN, i32::MAX),
-    };
-    let col = Box3::new(
-        ax,
-        y0,
-        az,
-        ax.saturating_add(size - 1),
-        y1,
-        az.saturating_add(size - 1),
-    )?;
+        let area_name = task
+            .area_name
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .with_context(|| format!("task '{task_id}' has no areaName"))?;
+        let raw_boxes = project
+            .places
+            .areas
+            .get(area_name)
+            .with_context(|| format!("missing area '{area_name}' for task '{task_id}'"))?;
 
-    let mut boxes = Vec::new();
-    for raw in raw_boxes {
-        let mut b = Box3::from_bounds(*raw);
-        if task.expand != 0 {
-            b = Box3::from_bounds([
-                b.x - task.expand,
-                b.y,
-                b.z - task.expand,
-                b.east + task.expand,
-                b.top,
-                b.south + task.expand,
-            ]);
+        let size = if task_id.starts_with("phase_") {
+            16
+        } else if project.chunk_size > 0 {
+            project.chunk_size
+        } else {
+            16
+        };
+        let (y0, y1) = match (ay, project.chunk_size_y > 0) {
+            (Some(y), true) => (y, y.saturating_add(project.chunk_size_y - 1)),
+            _ => (i32::MIN, i32::MAX),
+        };
+        let col = Box3::new(
+            ax,
+            y0,
+            az,
+            ax.saturating_add(size - 1),
+            y1,
+            az.saturating_add(size - 1),
+        )?;
+
+        let mut out = Vec::new();
+        for raw in raw_boxes {
+            let mut b = Box3::from_bounds(*raw);
+            if task.expand != 0 {
+                b = Box3::from_bounds([
+                    b.x - task.expand,
+                    b.y,
+                    b.z - task.expand,
+                    b.east + task.expand,
+                    b.top,
+                    b.south + task.expand,
+                ]);
+            }
+            if let Some(clipped) = b.intersect(&col) {
+                out.push(clipped);
+            }
         }
-        if let Some(clipped) = b.intersect(&col) {
-            boxes.push(clipped);
-        }
-    }
-    ensure!(
-        !boxes.is_empty(),
-        "chunkKey '{chunk_key}' does not overlap area '{area_name}'"
-    );
+        ensure!(
+            !out.is_empty(),
+            "chunkKey '{chunk_key}' does not overlap area '{area_name}'"
+        );
+        out
+    };
     Ok(SectionWork {
         task_id: task.id.clone(),
         kind: task.kind.clone(),
         boxes,
         preserve: task.preserve.clone(),
+        block: task.block.clone(),
+        layers: task.layers,
+        placement: task.placement.clone(),
+        schem_mode: task.schem_mode.clone(),
+        schem_missing: task.schem_missing.clone(),
+        mine_blocks: task.mine_blocks.clone(),
+        collect_scaffold_after: task.collect_scaffold_after,
+        pickup_after: task.pickup_after,
+        dump_after: task.dump_after,
+        tree_zone_diameter: task.tree_zone_diameter,
+        script_path: task.script_path.clone(),
+        inline_script: task.inline_script.clone(),
+        params: task.params.clone(),
     })
 }
 
