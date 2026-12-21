@@ -6,20 +6,49 @@ use manhattan_core::{
 };
 use serde_json::{json, Value};
 
+const TASK_KINDS: &[&str] = &[
+    "CLEAR_AREA",
+    "CLEAR_TREES",
+    "FILL_WATER",
+    "MINE",
+    "FLOOD",
+    "DRAIN",
+    "SCHEM_BUILD",
+    "DUMP",
+    "RESTOCK",
+    "SCRIPT",
+];
+
 struct Studio {
     name: String,
+    kind: String,
+    block: String,
+    inline_script: String,
     corners: [[i32; 3]; 2],
     size: i32,
     workers: u32,
+    sleep_enabled: bool,
+    return_tools: bool,
+    auto_armor: bool,
+    pickup_drops: bool,
+    use_harlem_roads: bool,
     status: String,
 }
 impl Default for Studio {
     fn default() -> Self {
         Self {
             name: "Deming excavation".into(),
+            kind: "CLEAR_AREA".into(),
+            block: "dirt".into(),
+            inline_script: String::new(),
             corners: [[0, 64, 0], [47, 66, 47]],
             size: 16,
             workers: 4,
+            sleep_enabled: true,
+            return_tools: true,
+            auto_armor: true,
+            pickup_drops: true,
+            use_harlem_roads: true,
             status: String::new(),
         }
     }
@@ -40,6 +69,19 @@ impl Studio {
         split_box_sections("clear", box3, self.size, Some(4096)).map_err(|e| e.to_string())
     }
     fn project(&self) -> Value {
+        let mut task = json!({
+            "id": "clear",
+            "kind": self.kind,
+            "enabled": true,
+            "label": format!("{} job", self.kind),
+            "areaName": "excavation"
+        });
+        if !self.block.trim().is_empty() && matches!(self.kind.as_str(), "FILL_WATER" | "FLOOD" | "DRAIN") {
+            task["block"] = json!(self.block.trim());
+        }
+        if !self.inline_script.trim().is_empty() && self.kind == "SCRIPT" {
+            task["inlineScript"] = json!(self.inline_script);
+        }
         json!({
             "version": 1,
             "id": uuid::Uuid::new_v4().to_string(),
@@ -48,7 +90,14 @@ impl Studio {
             "chunkSize": self.size,
             "chunkSizeY": 0,
             "places": {"areas": {"excavation": [self.bounds()]}},
-            "tasks": [{"id": "clear", "kind": "CLEAR_AREA", "enabled": true, "label": "Excavation", "areaName": "excavation"}]
+            "tasks": [task],
+            "survival": {
+                "sleepEnabled": self.sleep_enabled,
+                "returnTools": self.return_tools,
+                "autoArmor": self.auto_armor,
+                "pickupDrops": self.pickup_drops,
+                "useHarlemRoads": self.use_harlem_roads
+            }
         })
     }
     fn export(&mut self, sections: &[SectionSpec], fleet: bool) {
@@ -84,6 +133,35 @@ impl eframe::App for Studio {
             ui.heading("New excavation");
             ui.label("Project name");
             ui.text_edit_singleline(&mut self.name);
+            ui.horizontal(|ui| {
+                ui.label("Task kind");
+                egui::ComboBox::from_id_salt("task_kind")
+                    .selected_text(&self.kind)
+                    .show_ui(ui, |ui| {
+                        for k in TASK_KINDS {
+                            ui.selectable_value(&mut self.kind, (*k).to_string(), *k);
+                        }
+                    });
+                if matches!(self.kind.as_str(), "FILL_WATER" | "FLOOD" | "DRAIN") {
+                    ui.label("Block");
+                    ui.add(egui::TextEdit::singleline(&mut self.block).desired_width(120.));
+                }
+            });
+            if self.kind == "SCRIPT" {
+                ui.label("Inline Midtown script");
+                ui.add(
+                    egui::TextEdit::multiline(&mut self.inline_script)
+                        .desired_rows(3)
+                        .code_editor(),
+                );
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(&mut self.sleep_enabled, "Sleep at night");
+                ui.checkbox(&mut self.return_tools, "Return worn tools");
+                ui.checkbox(&mut self.auto_armor, "Auto armor");
+                ui.checkbox(&mut self.pickup_drops, "Pick up drops");
+                ui.checkbox(&mut self.use_harlem_roads, "Use Harlem roads");
+            });
             egui::Grid::new("coordinates").show(ui, |ui| {
                 for h in ["Inclusive corners", "X", "Y", "Z"] {
                     ui.strong(h);
