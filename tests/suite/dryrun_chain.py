@@ -188,6 +188,8 @@ def main():
                 continue
             elif m.group(1) == "REAL_RESULT":
                 r = dict(re.findall(r"(\w+)=(\S+)", m.group(2)))
+                if any(x.get("job") == r.get("job") for x in chain["jobs"]):
+                    continue  # the bridge writes each result twice: its own log line and stdout
                 chain["jobs"].append(r)
                 if len(chain["jobs"]) == len(projects):
                     end = "all jobs ended"
