@@ -10,7 +10,8 @@
     "main": [
       "dev.manhattan.fleet.bench.FleetBenchBridge",
       "dev.manhattan.fleet.bench.SlotSuiteBridge",
-      "dev.manhattan.fleet.bench.RealJobBridge"
+      "dev.manhattan.fleet.bench.RealJobBridge",
+      "dev.manhattan.fleet.bench.JobCheckBridge"
     ]
   },
   "depends": {
