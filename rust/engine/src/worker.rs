@@ -1654,7 +1654,14 @@ impl WorkerState {
         // Fleet work never opens a fluid: a block with fluid beside or over it holds that fluid back.
         // Travel, unstick and pillar digs broke the floor of a lava pool over the dug trench and the lava
         // ran over the trench floor (and killed bots). The fluid is plugged first; then the block is dry.
-        if self.active_lease.is_some() && self.world.touches_fluid_side_or_top(bx, by, bz) {
+        // (a tree job's log in a pond is cut: the water fills the gap and nothing under it is dug. Refused, the bot
+        // floated beside the log for good; logs beside lava stay)
+        let pond_log = self.active_lease.as_ref().is_some_and(|l| l.kind == "CLEAR_TREES" && in_any_box(&l.boxes, bx, by, bz))
+            && self.world.block_name(bx, by, bz).is_some_and(|n| n.ends_with("_log") || n.ends_with("_wood"))
+            && ![(1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 1, 0)]
+                .iter()
+                .any(|d| self.world.info(bx + d.0, by + d.1, bz + d.2).is_some_and(|b| b.is_lava()));
+        if self.active_lease.is_some() && !pond_log && self.world.touches_fluid_side_or_top(bx, by, bz) {
             if let Some(old) = self.pending_break.take() {
                 self.maybe_abort_break(tx_wire, old.pos).await?;
             }
