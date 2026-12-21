@@ -563,6 +563,8 @@ struct WorkerState {
     sleep_until: u64,
     /// beds tried tonight, and the night they belong to (the day number of the clock)
     sleep_tries: (u32, i64),
+    /// the night's number and the tick this bot began to go to bed that night
+    sleep_since: (i64, u64),
     /// chunk batches the server finished (each acknowledged)
     chunk_batches: u64,
     /// failed break attempts per block; kept when the bot switches targets in between (a target that
@@ -675,6 +677,7 @@ impl WorkerState {
             clock: None,
             sleep_until: 0,
             sleep_tries: (0, -1),
+            sleep_since: (-1, 0),
             chunk_batches: 0,
             break_failures: HashMap::new(),
             trace: std::env::var_os("MANHATTAN_TRACE").is_some(),
@@ -3037,10 +3040,11 @@ impl WorkerState {
             self.walk_toward((b[0], b[1], b[2]));
             return Ok(true);
         }
-        let d = |c: &[i32; 3]| (f64::from(c[0]) + 0.5 - me[0]).powi(2) + (f64::from(c[1]) - me[1]).powi(2) + (f64::from(c[2]) + 0.5 - me[2]).powi(2);
+        // from the eye to the bed's centre, as the walk's goal and the server's reach measure it
+        let d = |c: &[i32; 3]| (f64::from(c[0]) + 0.5 - me[0]).powi(2) + (f64::from(c[1]) + 0.3 - (me[1] + 1.62)).powi(2) + (f64::from(c[2]) + 0.5 - me[2]).powi(2);
         beds.sort_by(|a, b| d(a).partial_cmp(&d(b)).unwrap_or(std::cmp::Ordering::Equal));
         let bed = beds[0];
-        if d(&bed) > 3.5 * 3.5 {
+        if d(&bed) > 3.9 * 3.9 {
             self.walk_toward((bed[0], bed[1], bed[2]));
             return Ok(true);
         }
@@ -3095,6 +3099,14 @@ impl WorkerState {
             self.stepper.clear_path();
             return Ok(true);
         }
+        // three minutes of walking and trying a night is enough: the bot works on (all four bots of a
+        // 4-bot run stood at the base for nine minutes, 3.6 blocks from the beds)
+        if self.sleep_since.0 != night_no {
+            self.sleep_since = (night_no, self.tick_num);
+        }
+        if self.tick_num >= self.sleep_since.1 + 3600 {
+            return Ok(false);
+        }
         // eight beds tried tonight with no luck (monsters near, all taken): the night is worked through
         if self.sleep_tries.0 >= 8 {
             return Ok(false);
@@ -3112,11 +3124,12 @@ impl WorkerState {
         if beds.is_empty() {
             return Ok(false);
         }
-        let d = |c: &[i32; 3]| (f64::from(c[0]) + 0.5 - me[0]).powi(2) + (f64::from(c[1]) - me[1]).powi(2) + (f64::from(c[2]) + 0.5 - me[2]).powi(2);
+        // from the eye to the bed's centre, as the walk's goal and the server's reach measure it
+        let d = |c: &[i32; 3]| (f64::from(c[0]) + 0.5 - me[0]).powi(2) + (f64::from(c[1]) + 0.3 - (me[1] + 1.62)).powi(2) + (f64::from(c[2]) + 0.5 - me[2]).powi(2);
         beds.sort_by(|a, b| d(a).partial_cmp(&d(b)).unwrap_or(std::cmp::Ordering::Equal));
         // each failed try moves on to the next bed
         let bed = beds[(self.sleep_tries.0 as usize) % beds.len()];
-        if d(&bed) > 3.5 * 3.5 {
+        if d(&bed) > 3.9 * 3.9 {
             if let Some(pb) = self.pending_break.take() {
                 self.maybe_abort_break(tx_wire, pb.pos).await?;
             }
