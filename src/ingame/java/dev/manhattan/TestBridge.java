@@ -412,6 +412,8 @@ public class TestBridge implements ClientModInitializer {
                 case "open" -> ImGuiManager.openShell(a.length > 1 ? Shell.Page.valueOf(a[1].toUpperCase()) : Shell.lastPage());
                 case "close" -> ImGuiManager.closeShell();
                 case "places" -> PlacesPage.openTab(PlacesPage.Tab.valueOf(a[1].toUpperCase()));
+                case "jobview" -> JobsPage.show(JobsPage.View.valueOf(a[1].toUpperCase()));
+                case "quicknew" -> QuickTasks.get().createAndSelectPreset(JobPreset.Template.valueOf(a[1].toUpperCase()));
                 case "palette" -> {
                     if (a.length > 1) CommandPalette.runFirst(String.join(" ", java.util.Arrays.copyOfRange(a, 1, a.length)));
                     else CommandPalette.toggle();

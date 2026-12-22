@@ -81,7 +81,7 @@ final class StepEditor {
         choice("Any time", Boolean.FALSE.equals(t.waitForPrevious), () -> t.waitForPrevious = false, "Free bots may start it early.", false);
         Ui.field("If part of it is left", col);
         for (ProjectTask.PartialPolicy v : ProjectTask.PartialPolicy.values()) {
-            choice(words(v.name()), t.partialPolicy == v, () -> t.partialPolicy = v, null, v.ordinal() == 0);
+            choice(v == ProjectTask.PartialPolicy.WARN_CONTINUE ? "Continue and warn" : words(v.name()), t.partialPolicy == v, () -> t.partialPolicy = v, null, v.ordinal() == 0);
         }
         Ui.field("If it fails", col);
         for (ProjectTask.ErrorPolicy v : ProjectTask.ErrorPolicy.values()) {
@@ -100,7 +100,7 @@ final class StepEditor {
         if (boxes == null && t.areaName != null) boxes = Config.cfg.areas.get(t.areaName);
         Ui.field("Area", col);
         if (boxes == null || boxes.isEmpty()) UiTheme.textColored(UiTheme.WARN, t.areaName == null || t.areaName.isBlank() ? "Not set" : t.areaName + " (not found here)");
-        else UiTheme.textColored(UiTheme.FG, Widgets.fit(t.areaName + ", " + Areas.describe(boxes), ImGui.getContentRegionAvailX()));
+        else UiTheme.textColored(UiTheme.FG, Widgets.fit((t.areaName.startsWith("phase_") ? "" : t.areaName + ", ") + Areas.describe(boxes), ImGui.getContentRegionAvailX()));
         ImGui.setCursorPosX(ImGui.getCursorPosX() + col);
         if (Ui.button("Pick two corners##stArea", Ui.NORMAL)) {
             PresetWorldBridge.startAimArea("the area of " + t.displayLabel(), ref -> {

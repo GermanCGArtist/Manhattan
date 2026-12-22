@@ -125,7 +125,7 @@ final class PhaseEditor {
     }
 
     private static void body(GameProjectRuntime rt) {
-        float s=Ui.s(),gap=14*s,aw=ImGui.getContentRegionAvailX(),foot=ImGui.getFrameHeightWithSpacing()+8*s;
+        float s=Ui.s(),gap=14*s,aw=ImGui.getContentRegionAvailX(),foot=ImGui.getFrameHeightWithSpacing()+22*s;
         float ah=ImGui.getContentRegionAvailY()-foot-(message.isBlank()?0:ImGui.getTextLineHeightWithSpacing()*2);
         if (picked!=null) {
             var boxes=picked; picked=null; guard(()->load(boxes,false));
@@ -291,7 +291,7 @@ final class PhaseEditor {
         Ui.sameLine(); ImGui.setNextItemWidth(100*s); ImGui.inputInt("chunks##njD",depth);
         sync();
         if (!draft.parts.isEmpty()) {
-            Ui.sameLine();
+            Ui.flow("Divide again");
             if (Ui.button("Divide again",Ui.NORMAL)) generate(draft.boxes(),List.of());
             Ui.tooltip("Makes new sections of this size. Names and splits you made are lost; Undo brings them back.");
         }

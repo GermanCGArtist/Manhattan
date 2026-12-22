@@ -2,14 +2,22 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
-## Unreleased – old script features removed
+## Unreleased – new workspace, old features removed
+- New: the workspace has pages instead of two layouts and drawers: **Jobs**, **Fleet**, **Monitor**, **Quick tasks**
+  (G), **Places** (K), **Scripts** and **Settings**. J opens the page used last. See [WORKSPACE.md](WORKSPACE.md).
+- New: **New job** asks what, where, and shows a review. It can build schematics and create the job in one go.
+- New: the Jobs page shows a job's sections, steps, base and bots in one place, and imports from Vitruvius (F6).
+- Changed: the Job Presets window is now the **Quick tasks** page, with pinned and recent tasks and the containers in
+  plain sight. Saved presets keep working.
+- Removed: the Job Studio and Job Library windows. What they did is on the Jobs page.
 - Removed: `#` command lines (`#goto`, `#sel ca`, `#set` ...). They are errors now, and the message names the function
   to use. `goto()`, `mine()`, `clear_area()` and `midtown("...")` work as before. The shipped scripts are ported.
-- Removed: the Presets drawer, **Save preset**, the palette's "Insert preset" and preset sharing. The Job Presets
-  window (G) stays.
+- Removed: the Presets drawer, **Save preset**, the palette's "Insert preset" and preset sharing.
 - Removed: the converter for scripts from before 2.0.
 - On the first start the settings are copied to `manhattan-before-3.2.json`, with your saved snippets in it.
-- Not tested in game yet.
+- Fixed: stopping a script twice within a minute showed no message the second time.
+- Seen working in the test game: every page opens, J/G/K, the palette, sections on the map, the editor, finding items,
+  the capture sheet, Monitor and Stop. Not tried yet: a real fleet server, a Vitruvius import, and a full job run.
 
 ## 3.1.1 – stability and performance fixes (2026-12-20)
 Merges `codex/manhattan-stability-performance`: `clear_area` stands, pillars and falling blocks, travel that breaks and

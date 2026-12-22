@@ -91,7 +91,7 @@ The want-list and work items are set with `want()` and `work_item()` (or `/survi
 | `queue.baseLoadMaxChunks` | 64 | never force more chunks than this |
 | `queue.logoffOnDone` | false | disconnect cleanly when the script finishes normally |
 | `queue.logoffOnError` | false | disconnect cleanly on a fatal script error (and do not reconnect) |
-| `ui.layout` | `"edit"` | the layout J opens: `"edit"` or `"monitor"` |
+| `ui.layout` | `"edit"` | the page J opens: `"monitor"`, or `"edit"` for the script editor; reads `"edit"` for every other page |
 
 ## roads
 

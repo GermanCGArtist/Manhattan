@@ -31,7 +31,8 @@ job "dig"
 end
 ```
 
-Press **J** in game to open the workspace (script editor, live monitor, map), **K** for Capture.
+Press **J** in game to open the workspace (jobs, fleet, live monitor, scripts), **G** for quick
+tasks, **K** for places.
 
 ## Documentation
 

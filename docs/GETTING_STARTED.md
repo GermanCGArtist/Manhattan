@@ -33,7 +33,7 @@ Put `manhattan-<version>.jar` into the `mods` folder of your Fabric profile. To 
 
 Let the bot dig out an area while it keeps itself alive.
 
-1. Stand near the area and press **K** (Capture). Choose the role **mine area**, press **Aim in world**, look at one
+1. Stand near the area and press **K** (Places) and open **Capture sheet**. Choose the role **mine area**, press **Aim in world**, look at one
    corner and press J, then look at the opposite corner and press J. Do the same with the role **dump** for a chest
    and **bed** for your bed. Press **Copy**.
 2. Press **J**, paste the sheet into the editor and add the work below it:

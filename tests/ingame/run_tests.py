@@ -226,7 +226,8 @@ def test_workspace(t):
 
     # the Stop button on the Monitor page
     t.b("imgui open monitor")
-    st = t.b.wait(lambda: (lambda s: s if s["stopW"] > 0 else None)(t.b("imgui")), 5, step=0.2, what="Stop button rect")
+    st = t.b.wait(lambda: (lambda s: s if s["page"] == "monitor" and s["stopW"] > 0 and s["stopY"] < 100 else None)(t.b("imgui")), 5,
+                  step=0.2, what="the Stop button in the Monitor page's header")
     sx, sy = st["stopX"] + st["stopW"] / 2.0, st["stopY"] + st["stopH"] / 2.0
     t.b("imgui move %.1f %.1f" % (sx, sy))
     time.sleep(0.15)
@@ -255,8 +256,8 @@ def test_viewport(t):
                   10, step=0.2, what="the workspace to render")
     dw, dh = st["displayW"], st["displayH"]
 
-    # 1. Scripts page: the game sits at the right, under the header; the fitted image keeps the window's aspect ratio
-    if not (st["vpX"] > dw * 0.45 and st["vpY"] > 0 and st["vpX"] + st["vpW"] <= dw + 0.5):
+    # 1. Scripts page: the game sits at the top right; the fitted image keeps the window's aspect ratio
+    if not (st["vpX"] > dw * 0.45 and st["vpY"] == 0.0 and st["vpX"] + st["vpW"] <= dw + 0.5):
         raise Fail("unexpected game area on the Scripts page: %s" % st)
     if abs(st["fitW"] / st["fitH"] - dw / float(dh)) > 0.02:
         raise Fail("the game image is stretched: fit %sx%s for a %sx%s window" % (st["fitW"], st["fitH"], dw, dh))
@@ -560,9 +561,13 @@ def test_ui_screens(t):
                        ("monitor-chunks", ["imgui maplayer on"]),
                        ("log", ["imgui maplayer off", "imgui open log"]),
                        ("jobs", ["imgui open jobs"]),
-                       ("new-job", ["imgui open new_job"]),
+                       ("job-step", ["imgui jobview step"]),
+                       ("job-base", ["imgui jobview base"]),
+                       ("job-fleet", ["imgui jobview fleet"]),
+                       ("new-job", ["imgui jobview overview", "imgui open new_job"]),
                        ("fleet", ["imgui open fleet"]),
                        ("quick-tasks", ["imgui open quick"]),
+                       ("quick-trade", ["imgui quicknew villager_trade"]),
                        ("places", ["imgui places ALL"]),
                        ("places-find", ["imgui places FIND"]),
                        ("roads", ["imgui places ROADS"]),

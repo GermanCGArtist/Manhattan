@@ -184,8 +184,8 @@ You don't have to type coordinates. The editor can fill them in:
   `x y z`.
 * **Pick block**: the workspace closes, you aim at any block and press **J**. On an empty line it writes
   `let chest = pos(…)   // chest` (or `bed`, `barrel` …). Anywhere else it puts `pos(…)` at the cursor.
-* **Capture (K)**: collects many chests, beds and areas at once into a sheet you can paste
-  ([WORKSPACE.md](WORKSPACE.md#capture-k)).
+* **The capture sheet (K, Places)**: collects many chests, beds and areas at once into a sheet you can paste
+  ([WORKSPACE.md](WORKSPACE.md#the-capture-sheet)).
 
 ## The old # lines
 

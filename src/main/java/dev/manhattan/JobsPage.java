@@ -46,8 +46,12 @@ final class JobsPage {
     private static final Set<String> checked = new LinkedHashSet<>();
     private static final ImString search = new ImString(128), nameBuf = new ImString(128), noteBuf = new ImString(1024), folderBuf = new ImString(96);
 
-    static View view() { return view; }
-    static String selected() { return selected; }
+    /** Shows one part of the chosen job; for STEP its first step. */
+    static void show(View v) {
+        Project p = GameProjectRuntime.instance().activeProject();
+        if (v == View.STEP && p != null && !p.tasks.isEmpty()) stepId = p.tasks.getFirst().id;
+        view = v;
+    }
 
     /** Called when the page opens: job files may have changed on disk. */
     static void shown() {

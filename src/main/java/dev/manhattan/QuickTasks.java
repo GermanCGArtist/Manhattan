@@ -177,7 +177,7 @@ public final class QuickTasks {
             float s = Ui.s(), gap = 14f * s;
             float aw = ImGui.getContentRegionAvailX(), ah = ImGui.getContentRegionAvailY();
             float listW = Math.min(330f * s, Math.max(220f * s, aw * 0.24f));
-            boolean wide = aw > 1000f * s;
+            boolean wide = aw > 1000f * s && workingCopy != null;
             float sideW = wide ? Math.min(420f * s, Math.max(340f * s, aw * 0.29f)) : 0f;
             Ui.tile("##quickList", null, listW, ah, () -> drawLeftRail(s));
             ImGui.sameLine(0f, gap);
@@ -1475,7 +1475,7 @@ public final class QuickTasks {
                 anyFood = !anyFood;
             }
             if (anyFood) {
-                UiTheme.textColored(UiTheme.DIM, "Takes whatever good food the chest has (not rotten flesh, spider eyes ...).");
+                Ui.note("Takes whatever good food the chest has (not rotten flesh, spider eyes ...).");
             } else {
                 drawItemInputRow("Food Item", "##sf_food_item", foodItemBuf, val -> sf.foodItem = val, s);
                 UiTheme.textColored(UiTheme.DIM, "When it runs out, any other good food in the chest is taken.");
@@ -1689,7 +1689,7 @@ public final class QuickTasks {
         }
     }
 
-    private void createAndSelectPreset(JobPreset.Template template) {
+    void createAndSelectPreset(JobPreset.Template template) {
         String baseName = templateDisplayName(template);
         JobPreset created = JobPreset.newDefault(template, baseName);
         JobPreset saved = JobPresetStore.saveLocal(created);

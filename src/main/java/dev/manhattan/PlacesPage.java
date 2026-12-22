@@ -196,7 +196,7 @@ final class PlacesPage {
         ImGui.popFont();
         String where = r.pos == null ? "" : r.pos[0] + " " + r.pos[1] + " " + r.pos[2];
         String sub = r.use + (where.isEmpty() ? "" : ", " + where) + (r.info.isEmpty() ? "" : ", " + r.info);
-        if (check != null && check.isProblem()) sub = check.detail() + ", " + where;
+        if (check != null && check.isProblem()) sub = (check.status() == WorldOverlay.Status.BLOCKED ? "Blocked (" : "Not there any more (") + check.detail() + "), " + where;
         UiTheme.push(UiTheme.small);
         c.dl().addText(tx, c.y() + 26f * s, UiTheme.u32(check != null && check.isProblem() ? UiTheme.ERR : UiTheme.DIM), Widgets.fit(sub, tw));
         ImGui.popFont();
@@ -215,7 +215,7 @@ final class PlacesPage {
             Row r = rows.get(i);
             List<int[]> boxes = r.boxes != null ? r.boxes
                     : r.pos == null ? null : List.of(new int[]{r.pos[0], r.pos[1], r.pos[2], r.pos[0], r.pos[1], r.pos[2]});
-            if (boxes == null || boxes.isEmpty()) continue;
+            if (boxes == null || boxes.isEmpty() || r.area != null && r.area.isLast() && !r.key.equals(selected)) continue;
             if (r.key.equals(selected)) chosen = i;
             cells.add(new PhaseMap.Cell(i, r.name, r.boxes != null ? "Draft" : "Running", boxes));
         }

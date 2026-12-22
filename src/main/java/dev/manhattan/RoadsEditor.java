@@ -179,7 +179,7 @@ public final class RoadsEditor {
     // ------------------------------------------------------------------ the list
 
     private void drawList(float s) {
-        UiTheme.textColored(UiTheme.DIM, "NEW ROAD");
+        UiTheme.textColored(UiTheme.DIM, "New road");
         for (RoadClass c : RoadClass.values()) {
             if (Ui.button("+ " + c.prefix + "##harlem_new_" + c.prefix, Ui.PRIMARY)) {
                 Road r = RoadDb.newRoad(Harlem.db().nextName(c), c);
@@ -206,7 +206,7 @@ public final class RoadsEditor {
             }
         }
         ImGui.separator();
-        UiTheme.textColored(UiTheme.DIM, "RECORDING");
+        UiTheme.textColored(UiTheme.DIM, "Recording");
         if (recorder.active()) {
             Road rr = Harlem.db().road(recordRoad);
             UiTheme.textColored(UiTheme.WARN, "Recording " + (rr == null ? "?" : rr.name) + " direction " + (recordCw + 1)
@@ -224,7 +224,7 @@ public final class RoadsEditor {
                 say("Recording cancelled.", false);
             }
         } else {
-            UiTheme.textColored(UiTheme.GUTTER, "Pick a road, then 'Record' on its direction.");
+            Ui.note("Choose a road, then press Record on its direction.");
         }
     }
 
@@ -530,10 +530,10 @@ public final class RoadsEditor {
     // ------------------------------------------------------------------ map, reports, route test
 
     private void drawRight(float s) {
-        UiTheme.textColored(UiTheme.DIM, "MAP");
+        UiTheme.textColored(UiTheme.DIM, "Map");
         drawMap(s, Math.max(180f * s, ImGui.getContentRegionAvailY() * 0.5f));
         ImGui.separator();
-        UiTheme.textColored(UiTheme.DIM, "TEST A ROUTE FROM HERE TO  x y z");
+        UiTheme.textColored(UiTheme.DIM, "Test a route from here to");
         ImGui.setNextItemWidth(150f * s);
         ImGui.inputTextWithHint("##harlem_route", "x y z", routeTo);
         ImGui.sameLine(0f, 4f * s);
@@ -554,7 +554,7 @@ public final class RoadsEditor {
         }
         ImGui.separator();
         List<RoadDb.Report> reports = Harlem.db().reports;
-        UiTheme.textColored(UiTheme.DIM, "REPORTS (" + reports.size() + ")");
+        UiTheme.textColored(UiTheme.DIM, "Reports (" + reports.size() + ")");
         if (ImGui.beginChild("##harlem_reports", 0f, 0f, false)) {
             for (int i = reports.size() - 1; i >= 0; i--) {
                 RoadDb.Report rep = reports.get(i);

@@ -48,22 +48,22 @@ immutable `PeerField` (path costs, break and place protection) and `MidtownCoord
 - Built-in functions: `Builtins` (general), `GameBuiltins` (world, getters, actions, chests, areas, helpers).
   Getters such as `health` work without `()`. `Modules` reads and writes every helper setting by reflection for
   `option("group.field", v)`.
-- Workspace (key J; Dear ImGui is the only UI since 2.12.0): `Shell` has two fixed layouts around the live game,
-  switched from its activity bar, Ctrl+P or `/queue ui edit|monitor|close`; J opens the last one (`uiLastMode`,
-  script option `ui.layout`). **Edit**: activity bar, the script editor (about 60% of the width), and on the right
-  the game at 16:9 above a Now running card and Vitals/Tools/Alerts tiles. **Monitor**: a top strip (step, segmented
-  bar, big percent, step estimate, Skip/Stop), Steps/Vitals/Handlers on the left, the game in the middle, Alerts and
-  Log under it, Map and Inventory on the right, and a status bar. Chests, Areas, Capture (K) and Log open as
-  a drawer over the left side. No DockSpace and no ini file: windows are placed every frame (`NoSavedSettings`).
+- Workspace (key J; Dear ImGui is the only UI since 2.12.0): `Shell` draws the menu, one `Shell.Page` and the status
+  bar. J opens the last page (`uiLastPage`). Pages: `JobsPage`, `PhaseEditor` (New job), `FleetPanel`, Monitor and Log
+  (in `Shell`), `QuickTasks`, `PlacesPage` (with `RoadsEditor`), Scripts (`DockedPanels`), `SettingsPage`. `Ui` has the
+  shared pieces: page header, tile, button, chip, badge, card. Only Monitor and Scripts show the live game. No
+  DockSpace and no ini file: windows are placed every frame (`NoSavedSettings`).
+- Selecting a job on the Jobs page calls `selectProject` only while nothing runs, because that call stops the running
+  queue. `StepEditor` edits one step, `VitruviusImport` adds scene nodes as steps (`VitruviusJobImporter`).
 - Look: `UiTheme` (colour tokens, the ImGui style, fonts Inter / JetBrains Mono / Barlow Condensed bundled under
-  `assets/baritonequeue/fonts`, SIL OFL; rasterised at the UI scale and rebuilt when it changes), `Icons` (activity
-  bar icons drawn with the draw list).
+  `assets/baritonequeue/fonts`, SIL OFL; rasterised at the UI scale and rebuilt when it changes), `Icons` (menu
+  icons drawn with the draw list).
 - Map layers: `MapLayers.register(id, supplier)` / `unregister(id)` give `MapView` regions (block x/z, state
   PENDING / ACTIVE / DONE / FAILED / SKIPPED, label, hover detail) to draw over the map; while any are there the map
   fits itself to them and its header counts them. A spatial job registers its chunks in its `start()` and removes
   them when it finishes or fails. `ItemIcons` draws item pictures from the items atlas (block items from the blocks
   atlas) with the draw list.
-- Tiles: `Widgets` (Now running, top strip, step list, vitals, tools with item icons, inventory,
+- Tiles: `Widgets` (Now running, step list, vitals, tools with item icons, inventory,
   alerts, handlers, compact log), `MapView` (top-down: saved areas, the selection, chests and captured spots, positions
   written in the script as `let name = pos(...)`, the player and heading), `PlayerView` (inventory and tool
   durability), `Alerts` (latest error, stalled step, worn tools, low health/food, full inventory), `Runner.handlerInfos()`
@@ -76,7 +76,7 @@ immutable `PeerField` (path costs, break and place protection) and `MidtownCoord
   and the message. Edits made while typing (completion, comment, pick) go through the input callback
   (`pendingText`), which works in UTF-8 byte offsets (`byteToChar` / `charToByte`). The script is written to the
   config at most once a second while typing.
-- `CommandPalette` (Ctrl+P): run, test, skip, stop, layouts, drawers, UI scale, Pick block, open a
+- `CommandPalette` (Ctrl+P): run, test, skip, stop, pages, UI scale, Pick block, open a
   script tab, go to a chest or spot.
 - Rendering (`ImGuiManager`): `imgui-java` 1.90.0 at `RenderSystem.flipFrame`, before the buffer swap. With the
   workspace open the window is cleared to the background colour, the game image (`mainRenderTarget`) is blitted into
@@ -89,7 +89,7 @@ immutable `PeerField` (path costs, break and place protection) and `MidtownCoord
 - Closed workspace (`Overlay`): drawn on the foreground draw list, never takes input (`capturesInput()` is false, the
   mixins leave grab and mouse look alone): a glass status pill while the script runs, the aiming hints for Pick block
   and Capture, and error toasts (8 s, also shown inside the game area when the workspace is open).
-- Capture: the Capture drawer in `DockedPanels` (role, name, Litematica placement, Fetch looked-at, Aim in world,
+- Capture: the capture sheet tab of Places, in `DockedPanels` (role, name, Litematica placement, Fetch looked-at, Aim in world,
   Rapid, Use #sel, the sheet, Import saved, Copy sheet, Copy full context, Show in world, stale check), `Capture` (roles,
   sheet files per world and set, rapid aiming, particle outlines, full context), `CaptureSheet` (the sheet's text
   without the game; tested in `LangTest`).

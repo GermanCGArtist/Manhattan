@@ -346,22 +346,22 @@ final class ProjectPanel {
         campBar(rt, active, s);
         Ui.heading("Beds and chests");
         renderPlaceRow(rt, "Bed", "bed", places.bed, p -> places.bed = p, WorldOverlay.Category.BED, s);
-        renderPosListEditor(rt, "Backup Beds", "extraBeds", places.extraBeds, WorldOverlay.Category.BED, s);
+        renderPosListEditor(rt, "Backup beds", "extraBeds", places.extraBeds, WorldOverlay.Category.BED, s);
         renderBedPoolEditor(rt, places, s);
         renderPlaceRow(rt, "Tool chest", "toolChest", places.toolChest, p -> places.toolChest = p, WorldOverlay.Category.CHEST, s);
         renderPlaceRow(rt, "Return chest", "returnChest", places.returnChest, p -> places.returnChest = p, WorldOverlay.Category.CHEST, s);
-        renderPosListEditor(rt, "Extra Return Chests", "extraReturnChests", places.extraReturnChests, WorldOverlay.Category.CHEST, s);
+        renderPosListEditor(rt, "More return chests", "extraReturnChests", places.extraReturnChests, WorldOverlay.Category.CHEST, s);
         renderPlaceRow(rt, "Dump chest", "dumpChest", places.dumpChest, p -> places.dumpChest = p, WorldOverlay.Category.CHEST, s);
-        renderPosListEditor(rt, "Extra Dump Chests", "extraDumpChests", places.extraDumpChests, WorldOverlay.Category.CHEST, s);
+        renderPosListEditor(rt, "More dump chests", "extraDumpChests", places.extraDumpChests, WorldOverlay.Category.CHEST, s);
         renderPlaceRow(rt, "Scaffold chest", "scaffoldChest", places.scaffoldChest, p -> places.scaffoldChest = p, WorldOverlay.Category.CHEST, s);
 
         ImGui.spacing();
-        Widgets.label("Storage areas: every chest and barrel inside is used");
-        renderStorageAreaEditor(rt, "Supply Chest Areas", "supplyAreas", places.supplyAreas, s);
-        renderStorageAreaEditor(rt, "Return Chest Areas", "returnAreas", places.returnAreas, s);
-        renderStorageAreaEditor(rt, "Dump Chest Areas", "dumpAreas", places.dumpAreas, s);
-        renderStorageAreaEditor(rt, "Build Supply Areas", "materialAreas", places.materialAreas, s);
-        renderStorageAreaEditor(rt, "Scaffolding Chest Areas", "scaffoldAreas", places.scaffoldAreas, s);
+        Ui.heading("Storage areas: every chest and barrel inside is used");
+        renderStorageAreaEditor(rt, "Supply chest areas", "supplyAreas", places.supplyAreas, s);
+        renderStorageAreaEditor(rt, "Return chest areas", "returnAreas", places.returnAreas, s);
+        renderStorageAreaEditor(rt, "Dump chest areas", "dumpAreas", places.dumpAreas, s);
+        renderStorageAreaEditor(rt, "Building material areas", "materialAreas", places.materialAreas, s);
+        renderStorageAreaEditor(rt, "Scaffolding chest areas", "scaffoldAreas", places.scaffoldAreas, s);
 
         UiTheme.textColored(DIM, "Material chests: " + places.materialChests.size()
                 + "   |   Protected areas: " + places.protectedAreas.size());
@@ -371,7 +371,7 @@ final class ProjectPanel {
             setNotice("Saved base places.", false);
         }
         ImGui.sameLine(0f, 8f * s);
-        if (Widgets.button("Check All##ProjCheckPlaces", 0)) {
+        if (Widgets.button("Check all##ProjCheckPlaces", 0)) {
             WorldOverlay.checkReport().forEach(Util::msg);
             setNotice("Checked base places (see chat).", false);
         }
@@ -391,36 +391,36 @@ final class ProjectPanel {
         }
 
         ImGui.separator();
-        Widgets.label("Survival");
+        Ui.heading("Survival");
 
         ImBoolean b = new ImBoolean();
-        if (checkbox("Defend enabled", "defendEnabled", surv.defendEnabled, b)) surv.defendEnabled = b.get();
+        if (checkbox("Fight mobs", "defendEnabled", surv.defendEnabled, b)) surv.defendEnabled = b.get();
         ImGui.sameLine(190f * s);
-        if (checkbox("Eat enabled", "eatEnabled", surv.eatEnabled, b)) surv.eatEnabled = b.get();
+        if (checkbox("Eat when hungry", "eatEnabled", surv.eatEnabled, b)) surv.eatEnabled = b.get();
 
-        if (checkbox("Sleep enabled", "sleepEnabled", surv.sleepEnabled, b)) surv.sleepEnabled = b.get();
+        if (checkbox("Sleep at night", "sleepEnabled", surv.sleepEnabled, b)) surv.sleepEnabled = b.get();
         ImGui.sameLine(190f * s);
-        if (checkbox("Pre-dusk gate", "preDuskGate", surv.preDuskGate, b)) surv.preDuskGate = b.get();
+        if (checkbox("Stop starting work before dusk", "preDuskGate", surv.preDuskGate, b)) surv.preDuskGate = b.get();
 
-        if (checkbox("Restock enabled", "restockEnabled", surv.restockEnabled, b)) surv.restockEnabled = b.get();
+        if (checkbox("Restock at the base", "restockEnabled", surv.restockEnabled, b)) surv.restockEnabled = b.get();
         ImGui.sameLine(190f * s);
-        if (checkbox("Dump enabled", "dumpEnabled", surv.dumpEnabled, b)) surv.dumpEnabled = b.get();
+        if (checkbox("Unload when full", "dumpEnabled", surv.dumpEnabled, b)) surv.dumpEnabled = b.get();
 
-        if (checkbox("Batch base trips", "batchBaseTrips", surv.batchBaseTrips, b)) surv.batchBaseTrips = b.get();
+        if (checkbox("Combine trips to the base", "batchBaseTrips", surv.batchBaseTrips, b)) surv.batchBaseTrips = b.get();
         ImGui.sameLine(190f * s);
-        if (checkbox("Item saver", "itemSaver", surv.itemSaver, b)) surv.itemSaver = b.get();
+        if (checkbox("Save tools before they break", "itemSaver", surv.itemSaver, b)) surv.itemSaver = b.get();
 
         if (checkbox("Respawn", "respawn", surv.respawn, b)) surv.respawn = b.get();
         ImGui.sameLine(190f * s);
-        if (checkbox("Resume after death", "resumeAfterDeath", surv.resumeAfterDeath, b)) surv.resumeAfterDeath = b.get();
+        if (checkbox("Carry on after a death", "resumeAfterDeath", surv.resumeAfterDeath, b)) surv.resumeAfterDeath = b.get();
 
         if (checkbox("Reconnect", "reconnect", surv.reconnect, b)) surv.reconnect = b.get();
         ImGui.sameLine(190f * s);
-        if (checkbox("Logoff on done", "logoffOnDone", surv.logoffOnDone, b)) surv.logoffOnDone = b.get();
+        if (checkbox("Log off when done", "logoffOnDone", surv.logoffOnDone, b)) surv.logoffOnDone = b.get();
 
-        if (checkbox("Logoff on error", "logoffOnError", surv.logoffOnError, b)) surv.logoffOnError = b.get();
+        if (checkbox("Log off on an error", "logoffOnError", surv.logoffOnError, b)) surv.logoffOnError = b.get();
         ImGui.sameLine(190f * s);
-        if (checkbox("Show Tree Zones", "showTreeZones", surv.showTreeZones, b)) surv.showTreeZones = b.get();
+        if (checkbox("Show tree zones", "showTreeZones", surv.showTreeZones, b)) surv.showTreeZones = b.get();
 
         if (checkbox("Log off when the bed is missing", "logoffNoBed", surv.logoffOnMissingBed, b)) surv.logoffOnMissingBed = b.get();
         ImGui.setNextItemWidth(90f * s);
@@ -433,7 +433,7 @@ final class ProjectPanel {
         ImGui.spacing();
         ImGui.setNextItemWidth(90f * s);
         numIntBuf.set(surv.itemSaverThreshold);
-        if (ImGui.inputInt("Item saver threshold##itemSaverThresh", numIntBuf)) {
+        if (ImGui.inputInt("Uses left when a tool is saved##itemSaverThresh", numIntBuf)) {
             surv.itemSaverThreshold = Math.max(0, numIntBuf.get());
         }
         ImGui.setNextItemWidth(90f * s);
@@ -453,7 +453,7 @@ final class ProjectPanel {
         }
         ImGui.setNextItemWidth(90f * s);
         numIntBuf.set(surv.preDuskMarginTicks);
-        if (ImGui.inputInt("Pre-dusk margin (ticks)##preDuskTicks", numIntBuf)) {
+        if (ImGui.inputInt("Ticks before dusk to stop starting work##preDuskTicks", numIntBuf)) {
             surv.preDuskMarginTicks = Math.max(0, numIntBuf.get());
         }
         ImGui.setNextItemWidth(90f * s);
@@ -620,7 +620,7 @@ final class ProjectPanel {
     /** Shared collapsible list of individual areas, beds, and chests with per-element show/hide checkboxes. */
     static void renderOverlayElementsSection(String idPrefix, float s) {
         int hidden = WorldOverlay.hiddenCount();
-        String title = "Individual Overlay Elements" + (hidden > 0 ? " (" + hidden + " hidden)" : "") + "###ovElems_" + idPrefix;
+        String title = "Show or hide single places" + (hidden > 0 ? " (" + hidden + " hidden)" : "") + "###ovElems_" + idPrefix;
         if (!ImGui.collapsingHeader(title)) return;
 
         ImGui.indent(6f * s);
@@ -698,7 +698,7 @@ final class ProjectPanel {
 
     private static void renderItemCountMap(GameProjectRuntime rt, String idPrefix, String title,
                                            Map<String, Integer> map, ImString itemBuf, ImInt countBuf, float s) {
-        Widgets.label(title);
+        Ui.heading(title);
         if (map.isEmpty()) {
             UiTheme.textColored(DIM, "No entries.");
         } else {
@@ -742,7 +742,7 @@ final class ProjectPanel {
         ImGui.pushID("poslist_" + id);
         UiTheme.textColored(DIM, label + " (" + list.size() + "):");
         ImGui.sameLine(0f, 6f * s);
-        if (Widgets.button("+ Aimed##addAim", 0)) {
+        if (Widgets.button("Add the one in front##addAim", 0)) {
             Places.Target t = Places.target();
             if (t == null) {
                 setNotice("Look at a block first.", true);
@@ -795,7 +795,7 @@ final class ProjectPanel {
         UiTheme.textColored(DIM, label + " (" + areas.size() + " box" + (areas.size() == 1 ? "" : "es")
                 + (areas.isEmpty() ? "" : ", " + detectedChests + " chest" + (detectedChests == 1 ? "" : "s")) + "):");
         ImGui.sameLine(0f, 6f * s);
-        if (Widgets.button("+ Selection##addSel", 0)) {
+        if (Widgets.button("Add selection##addSel", 0)) {
             List<int[]> sel = Areas.read();
             if (sel == null || sel.isEmpty()) {
                 setNotice("No current area selection. Select a box with Litematica or /queue area first.", true);
@@ -823,7 +823,7 @@ final class ProjectPanel {
         }
         ImGui.sameLine(0f, 4f * s);
         ImGui.setNextItemWidth(115f * s);
-        if (ImGui.beginCombo("##pickArea", "+ Saved Area...")) {
+        if (ImGui.beginCombo("##pickArea", "Add saved area")) {
             List<String> names = (Config.cfg != null && Config.cfg.areas != null)
                     ? new ArrayList<>(Config.cfg.areas.keySet())
                     : List.of();
@@ -878,9 +878,9 @@ final class ProjectPanel {
 
     private static void renderBedPoolEditor(GameProjectRuntime rt, Project.BasePlaces places, float s) {
         if (places.bedPool == null) places.bedPool = new ArrayList<>();
-        UiTheme.textColored(DIM, "Bed Pool (" + places.bedPool.size() + " camp beds for multi-bot fleet):");
+        UiTheme.textColored(DIM, "Beds for several bots (" + places.bedPool.size() + "):");
         ImGui.sameLine();
-        if (Widgets.button("+ Add Here##bedPoolAdd", 0)) {
+        if (Widgets.button("Add here##bedPoolAdd", 0)) {
             net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
             if (mc != null && mc.player != null) {
                 net.minecraft.core.BlockPos pos = mc.player.blockPosition();
@@ -923,7 +923,7 @@ final class ProjectPanel {
             return;
         }
 
-        Widgets.label("Which bots");
+        Ui.heading("Which bots");
         if (ImGui.radioButton("Any free bot##fleetModeAuto",
                 fleetAssignMode == dev.manhattan.fleet.FleetProtocol.AssignmentMode.AUTO_POOL)) {
             fleetAssignMode = dev.manhattan.fleet.FleetProtocol.AssignmentMode.AUTO_POOL;

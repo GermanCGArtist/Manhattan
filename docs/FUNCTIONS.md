@@ -127,7 +127,7 @@ hides it, `set("headless", false)` brings the vanilla screens back). See the [tr
 | `craft_storage(chests)` | the chests `craft()` fetches missing ingredients from (positions or saved names, `[]` = none). Chests never seen are looked into once when a craft starts; in a fleet, what other bots reserved is left alone and what this bot fetches is reserved for it |
 | `craft_output(chest \| chests \| null)` | where `craft()` puts what it made, after each batch: a chest or a list of them, nearest with room first (full ones are skipped); leftovers (spare ingots, sticks) go back to the `craft_storage` chests. `null` = keep it in the inventory |
 | `craft_output_full()` | true when the last `craft()` could not put everything it made into the `craft_output` chests (they are full); `craft()` stops early then |
-| `craft_chain(["item", ...] \| null)` | limits `craft()` to a drawn crafting chain (the Crafting preset in the G window writes it): items of the list made from other list items are crafted, the rest only fetched; recipes that leave the chain are not used (with iron blocks in the chain, iron ingots are never made from nuggets). The direction comes from what `craft()` makes: iron blocks above iron ingots in a piston chain are broken up, never made. `null` = no limit. Ends with the script |
+| `craft_chain(["item", ...] \| null)` | limits `craft()` to a drawn crafting chain (the Crafting quick task (key G) writes it): items of the list made from other list items are crafted, the rest only fetched; recipes that leave the chain are not used (with iron blocks in the chain, iron ingots are never made from nuggets). The direction comes from what `craft()` makes: iron blocks above iron ingots in a piston chain are broken up, never made. `null` = no limit. Ends with the script |
 | `stored(chests, "item")` | how many of the item the chests hold as far as the chest index knows; never walks anywhere |
 | `owned(["item"])` | how many of the item `craft()` may use, or a map of all of them. Usable are items the script crafted, took from a chest, got in a trade or (see `own_pickups`) picked up; never what was in the inventory before the script, nor anything enchanted, named or damaged |
 | `own_pickups([on])` | whether what the running script picks up (mining, chopping, drops) counts as owned. Default on; returns the setting |
@@ -164,7 +164,7 @@ give you full control; `enable(...)` is the short way. Respawn, resume after dea
 | function | |
 |---|---|
 | `area("name")` | selects a saved area |
-| `area_box("name", corner1, corner2)` | an area written in the script (the Capture drawer writes these). The first `area_box` of a name in a run replaces what was saved under it; more of the same name add boxes. It does not select it: `area("name")` does |
+| `area_box("name", corner1, corner2)` | an area written in the script (the capture sheet writes these). The first `area_box` of a name in a run replaces what was saved under it; more of the same name add boxes. It does not select it: `area("name")` does |
 | `select(corner1, corner2)` | makes the selection this box (replaces it) |
 | `add_box(corner1, corner2)` | adds a box to the selection |
 | `clear_selection()` | no selection any more |

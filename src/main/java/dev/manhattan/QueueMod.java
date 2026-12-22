@@ -457,12 +457,17 @@ public class QueueMod implements ClientModInitializer {
                                 })))
                         .then(ClientCommands.literal("ui")
                                 .executes(ctx -> {
-                                    Util.msg("The workspace (key J) opens on '" + Shell.lastPage().title + "'. /queue ui <edit|monitor|close> switches it.");
+                                    Util.msg("The workspace (key J) opens on '" + Shell.lastPage().title + "'. /queue ui <jobs|edit|monitor|close> switches it.");
                                     return 1;
                                 })
                                 .then(ClientCommands.literal("edit").executes(ctx -> {
                                     Minecraft mc = Minecraft.getInstance();
                                     mc.execute(() -> ImGuiManager.openShell(Shell.Page.SCRIPTS));
+                                    return 1;
+                                }))
+                                .then(ClientCommands.literal("jobs").executes(ctx -> {
+                                    Minecraft mc = Minecraft.getInstance();
+                                    mc.execute(() -> ImGuiManager.openShell(Shell.Page.JOBS));
                                     return 1;
                                 }))
                                 .then(ClientCommands.literal("monitor").executes(ctx -> {

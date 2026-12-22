@@ -643,7 +643,7 @@ final class FleetPanel {
             if (m != FleetMode.BOTH) ImGui.sameLine();
         }
         UiTheme.textColored(DIM, switch (current) {
-            case LOCAL -> "Solo: runs local scripts and projects only.";
+            case LOCAL -> "Works alone: scripts and jobs run on this computer only.";
             case EDITOR -> "Editor: submits and steers jobs; the bots keep working after you log off.";
             case WORKER -> "Worker: takes chunks from the fleet queue by itself.";
             case BOTH -> "Editor + Worker: steers jobs and takes chunks.";

@@ -2,9 +2,9 @@
 
 ## Where to look
 
-- **Alerts** (in both workspace layouts) shows the latest error, a stalled step, worn tools, low health or food, and
+- **Alerts** (on the Monitor page) shows the latest error, a stalled step, worn tools, low health or food, and
   a full inventory.
-- The **Log** drawer and tile show what the script and the helpers said.
+- The **Log** on the Monitor page shows what the script and the helpers said.
 - The game log `logs/latest.log` in the profile folder has everything, including `log(...)` lines from the script.
   Search it for `[Queue]`, `ScriptError`, `Exception`, or the process names (`TerminatorProcess`, `ClearProcess`,
   `SchemProcess`, `ChestProcess`).

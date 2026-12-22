@@ -156,7 +156,7 @@ final class Widgets {
     static void statusPill(ProgressModel.Snapshot snap, boolean failing) {
         SemanticColor tone = !snap.running() ? SemanticColor.INK_MUTED
                 : failing ? SemanticColor.DANGER : SemanticColor.MR;
-        String t = !snap.running() ? "IDLE" : failing ? "ERROR" : "RUNNING";
+        String t = !snap.running() ? "Idle" : failing ? "Error" : "Running";
         MubWidgets.termBadge(t, tone);
     }
 

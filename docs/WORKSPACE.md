@@ -1,36 +1,52 @@
 # The workspace
 
-Press **J** in game to open the workspace, and **J** again to close it. It opens in the layout you used last.
+Press **J** in game to open the workspace, and **J** again to close it. It opens on the page you used last.
 On macOS, use Cmd wherever this page says Ctrl.
 
 When it is closed, the game is full size with normal mouse look. While a script runs, a small pill at the top of the
 screen shows the step and the progress, and errors pop up as toasts for 8 seconds.
 
-## The two layouts
+## The pages
 
-**Edit** is for writing scripts: the activity bar on the left, the script editor (about 60% of the width), and on the
-right the live game above a **Now running** card (percent, step, estimate, step bar, Skip/Stop) and the Vitals,
-Tools and Alerts tiles.
+The menu on the left switches pages; so do **Ctrl+Shift+P** and `/queue ui jobs|monitor|edit|close`.
 
-**Monitor** is for watching a long run:
+| page | what it is for |
+|---|---|
+| **Jobs** | your jobs in folders; the chosen job's sections, steps, base and bots |
+| **Fleet** | the server's queue, the bots, and what this client does in the fleet |
+| **Monitor** | watching a run: the game, steps, health and tools, map, problems, the log, Pause and Stop |
+| **Quick tasks** (G) | ready-made tasks such as villager trading or crafting, with the chests they use |
+| **Places** (K) | chests, beds, areas, schematics and roads; finding an item; the capture sheet |
+| **Scripts** | the script editor with the live game beside it |
+| **Settings** | size, colours, bot messages and what is drawn in the world |
 
-- the top strip: the current step, the step bar, the percent, an estimate, Skip and Stop
-- left: Steps, Vitals and Handlers (each `on` block with how often it fired and when it last finished)
-- middle: the game, with Alerts and the Log under it
-- right: a top-down **Map** (saved areas, the selection, chests and captured spots, positions written in the script
-  as `let name = pos(...)`, the player, and the chunks of a chunked run) and the **Inventory**
+**Files** opens Liskov's file window (F8).
 
-**Alerts** shows the latest error, a stalled step, a tool close to the item-saver limit, low health or food, and a
-full inventory.
+### Jobs
 
-Switch layouts with the activity bar, **Ctrl+P** (Liskov unified Command Palette), **Ctrl+Shift+P** (Manhattan script & workspace palette), or `/queue ui edit|monitor|close`. The activity bar also opens **Projects**, **Fleet**, **Chests**, **Areas**, **Capture** and **Log** as a drawer over the left side.
+- **Folders**: drag jobs onto a folder to move them, right-click a folder to rename, colour or archive it. **Run
+  order** is a list of jobs this computer runs one after another.
+- **New job**: choose what to do (dig, mine, fill water, clear trees, build, drain or flood), choose where, check it.
+  Large areas are cut into sections, so several bots can work at once and a failed part can be repeated alone.
+- **Steps**: click one to change it. **More** moves, skips or retries it. **Add step** adds one, also from the
+  Vitruvius scene (F6); you can drag schematics from there onto the steps.
+- **Base and survival**: beds, chests, protected areas, eating, sleeping and fighting. Save them as a **base camp** to
+  use them in other jobs.
+- While a job runs on this computer, other jobs can be looked at but not changed. Opening one stops the running job.
 
-Clicking into the docked game viewport gives the game keyboard and mouse focus so you can move, open chat (`T` or `/`), or interact with chests and inventories directly inside the workspace:
+### Quick tasks
 
-- While a Minecraft screen (Chat, Inventory, Chest, Pause) is open in the docked viewport, all typing, `Enter`, `Esc`, and clicks inside the game area go directly to Minecraft—never stolen by Manhattan panels.
-- Pressing **Esc** in the live game viewport (with no Minecraft screen open) returns keyboard focus to Manhattan's panels.
-- Pressing **Esc** in Manhattan's panels steps back cleanly: closes autocomplete → closes Command Palette → unfocuses active text input → closes active drawer → closes the workspace and re-grabs the mouse for full-screen gameplay.
-- Pressing **J** (when not typing in a text field or Minecraft screen) toggles directly back to full-screen gameplay.
+Choose a task, set its containers under **Containers and places** and press Start. Pin the ones you use often.
+
+### The keyboard and the live game
+
+Click the game on Monitor or Scripts to give it the keyboard and mouse: you can move, chat, and use chests and
+inventories inside it.
+
+- While a Minecraft screen (chat, inventory, chest) is open there, typing, `Enter`, `Esc` and clicks go to Minecraft.
+- **Esc** in the game gives the keyboard back to the panels.
+- **Esc** in the panels goes one step back: completion list, palette, text field, page, then it closes the workspace.
+- **J** closes the workspace, unless you are typing.
 
 ## The editor
 
@@ -46,7 +62,7 @@ Clicking into the docked game viewport gives the game keyboard and mouse focus s
 | `Ctrl+Space` | lists every completion |
 | `Ctrl+/` | comments or uncomments the selected lines |
 | `Ctrl+P` | Liskov unified command palette (all installed suite mods, themes, explorer, Manhattan quick actions) |
-| `Ctrl+Shift+P` | Manhattan workspace palette: run, test, skip, stop, layouts, drawers, UI scale (100/125/150%), Pick block, open a script tab, go to a chest or spot |
+| `Ctrl+Shift+P` | Manhattan workspace palette: run, test, skip, stop, pages, UI scale (100/125/150%), Pick block, open a script tab, go to a chest or spot |
 | `F8` | open / toggle Liskov File Explorer |
 
 **Tabs**: `main` is the script saved in the mod's config; every `<game folder>/scripts/*.txt` is a tab too. The job
@@ -54,7 +70,9 @@ memory ([jobs](SCRIPTING.md#jobs-resumable-phases)) is kept per tab.
 
 Problems are marked 400 ms after you stop typing: a squiggle under the line, with the message.
 
-## Capture (K)
+## The capture sheet
+
+On the **Places** page (K), tab **Capture sheet**.
 
 Capture collects chests, beds and areas into a **sheet**: plain script you can paste into a script, or hand to an LLM
 to write the script around it.
@@ -64,7 +82,7 @@ to write the script around it.
   other area use it as their name; an area with a name you used before gets one more box).
 * **Fetch looked-at** takes the block you looked at when you opened the workspace.
 * **Aim in world (J)** closes the workspace: look at a block and press J. With **Rapid: on** every press adds a line and
-  you stay in the world (chest after chest). K brings the drawer back, and so does J while looking at the sky.
+  you stay in the world (chest after chest). K brings the page back, and so does J while looking at the sky.
 * Areas take two corners (Fetch or J, twice). The box being made is outlined while you aim. **Use selection** takes
   the current selection instead.
 * **Schematic**: pick a Litematica placement, then Fetch. It adds `let canal = "canal"`, so the script can say
@@ -78,8 +96,8 @@ to write the script around it.
 
 The sheet is a file per world and set: `<game folder>/manhattan-context/<world>_<set>.txt`, with the full context next
 to it as `<world>_<set>.context.txt`, so an LLM with file access can read it directly. `/queue capture dir <folder>`
-puts them somewhere else (`/queue capture dir default` switches back). Edits in the drawer are saved to the file, and
-when the file changes outside, the drawer shows the new text.
+puts them somewhere else (`/queue capture dir default` switches back). Edits on the page are saved to the file, and
+when the file changes outside, the page shows the new text.
 
 A sheet looks like this. `//` in front of a line switches it off:
 
