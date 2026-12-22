@@ -59,7 +59,7 @@ class Ground(job_check.At):
         sv = {"want": {"diamond_pickaxe": 1}, "sleepEnabled": False}
         sv.update(survival or {})
         spawn = self.p(*start)
-        before = ["tick rate 20", "?difficulty " + difficulty, "gamerule keep_inventory true", "gamerule spawn_mobs false", "gamerule advance_time false",
+        before = ["tick rate 20", "difficulty " + difficulty, "gamerule keep_inventory true", "gamerule block_drops true", "gamerule spawn_mobs false", "gamerule advance_time false",
                   "gamerule random_tick_speed 0", "time set " + ("midnight" if night else "noon"), "weather clear", "?kill @e[type=!player]",
                   "?forceload remove all", "forceload add %d -48 %d %d" % (self.x - 32, self.x + size[0] + 16, size[1] + 16), "?clear @a",
                   "?effect clear @a", "effect give @a instant_health 1 5", "tp @a %d.5 %d %d.5" % (self.x + start[0], G + start[1], start[2]),
@@ -84,6 +84,10 @@ class Ground(job_check.At):
         hand = {"skeleton": "bow", "pillager": "crossbow"}.get(mob)
         nbt = 'Tags:["exp"],PersistenceRequired:1b' + (',equipment:{mainhand:{id:"minecraft:%s",count:1}}' % hand if hand else "")
         return "summon %s %d.5 %d %d.5 {%s}" % (mob, self.x + x, G + y, z, nbt)
+
+    def near(self, mob, x=0, z=10):
+        """The same beside the bot, wherever it is (one too far away never sees it), over the layer it digs."""
+        return "execute at @a[limit=1] run " + re.sub(r"^(summon \w+) \S+ \S+ \S+", r"\1 ~%d ~1 ~%d" % (x, z), self.summon(mob, 0, 0, 0))
 
 
 # ---- speed: how fast is each kind of work ----------------------------------------------------------------------------
@@ -111,10 +115,10 @@ def _(g):
 @exp("speed", "restock", bots=2, seconds=300)
 def _(g):
     """No pickaxe at the start, the chest 40 blocks from the dig."""
-    g.dig(16, 1, 16, setup=g.chest(3, 0, -40, *[PICK] * 4), tools=False, places={"toolChest": g.xyz(3, 0, -40)})
+    g.dig(32, 1, 16, setup=g.chest(3, 0, -40, *[PICK] * 4), tools=False, places={"toolChest": g.xyz(3, 0, -40)})
 
 
-@exp("speed", "fill_water", bots=2, seconds=300)
+@exp("speed", "fill_water", bots=1, seconds=300)
 def _(g):
     pool = ((1, -2, 1), (12, -1, 12))
     g.job({"kind": "FILL_WATER"}, [g.fill(*pool, "water")] + ["give @a dirt 64"] * 6, [pool])
@@ -122,7 +126,7 @@ def _(g):
     g.case["checks"] = ["execute unless block %s water" % g.p(x, y, z) for x in range(1, 13, 3) for y in (-2, -1) for z in range(1, 13, 3)]
 
 
-@exp("speed", "build_hut", bots=2, seconds=300)
+@exp("speed", "build_hut", bots=1, seconds=300)
 def _(g):
     org = (4, 0, 4)
     tmp = os.path.join(ROOT, "tmp")
@@ -137,21 +141,29 @@ def _(g):
 
 # ---- crowding and server load: the same dig, and one chest, with more bots ---------------------------------------------
 
-@exp("crowding", "scale_4", bots=4, seconds=900)
+@exp("crowding", "scale_4", bots=4, seconds=1800)
 @exp("crowding", "scale_16", bots=16, seconds=600)
 @exp("crowding", "scale_64", bots=64, seconds=600)
 def _(g):
-    g.dig(48, 3, 48)
+    """64 sections: work for every bot from the start."""
+    g.dig(128, 1, 128)
+
+
+@exp("crowding", "scale_64_no_drops", bots=64, seconds=600)
+def _(g):
+    """Whether the items lying about are what slows the server."""
+    g.dig(128, 1, 128, setup=["gamerule block_drops false"])
 
 
 @exp("crowding", "one_chest_4", bots=4, seconds=300)
 @exp("crowding", "one_chest_16", bots=16, seconds=300)
 @exp("crowding", "one_chest_64", bots=64, seconds=600)
 def _(g):
-    """Every bot needs its pickaxe from the same place first."""
+    """Every bot needs its pickaxe from the same place first, then has a section of its own."""
+    side = int(16 * g.bots ** 0.5)
     n = -(-g.bots // 27)
     chests = [c for i in range(n) for c in g.chest(3 + 3 * i, 0, -12, *[PICK] * 27)]
-    g.dig(32, 1, 32, setup=chests, tools=False,
+    g.dig(side, 1, side, setup=chests, tools=False, start=(3, 0, -16),
           places={"toolChest": g.xyz(3, 0, -12), "extraToolChests": [g.xyz(3 + 3 * i, 0, -12) for i in range(1, n)]})
 
 
@@ -167,19 +179,19 @@ def gear(armor="iron", bow=True, sword="diamond_sword"):
 
 
 def fight(g, mobs, w=16, d=16, h=1, setup=(), kit=None, after=6, **more):
-    """A dig with mobs ((name, x, y, z), ...) that appear after some seconds; it ends when the work and the mobs are gone."""
+    """A dig with mobs ((name, x, y, z) or, beside the bot, (name, dx, dz), ...) that appear after some seconds; it ends when the work and the mobs are gone."""
     g.dig(w, h, d, setup=setup, night=True, difficulty="normal", gear=kit or gear(), mobs=True,
-          actions=[{"after": after, "run": [g.summon(*m) for m in mobs]}], **more)
+          actions=[{"after": after, "run": [g.near(*m) if len(m) < 4 else g.summon(*m) for m in mobs]}], **more)
 
 
 for _mob in ("zombie", "husk", "skeleton", "spider", "creeper", "pillager", "enderman"):
-    exp("combat", "duel_" + _mob, bots=1, seconds=180, mob=_mob)(lambda g, mob: fight(g, [(mob, 8, 1, 24)]))
+    exp("combat", "duel_" + _mob, bots=1, seconds=180, mob=_mob)(lambda g, mob: fight(g, [(mob,)]))
 for _n in (3, 5, 8):
-    exp("combat", "zombies_%d" % _n, bots=1, seconds=180, n=_n)(lambda g, n: fight(g, [("zombie", 4 + i, 0, 26) for i in range(n)]))
+    exp("combat", "zombies_%d" % _n, bots=1, seconds=180, n=_n)(lambda g, n: fight(g, [("zombie", i - n // 2, 10) for i in range(n)]))
 for _a in ("none", "diamond"):
     exp("combat", "zombies_3_" + _a, bots=1, seconds=180, a=_a)(
-        lambda g, a: fight(g, [("zombie", 4 + i, 0, 26) for i in range(3)], kit=gear(a)))
-exp("combat", "skeleton_no_bow", bots=1, seconds=180)(lambda g: fight(g, [("skeleton", 8, 1, 24)], kit=gear(bow=False)))
+        lambda g, a: fight(g, [("zombie", i - 1, 10) for i in range(3)], kit=gear(a)))
+exp("combat", "skeleton_no_bow", bots=1, seconds=180)(lambda g: fight(g, [("skeleton",)], kit=gear(bow=False)))
 
 
 @exp("combat", "skeleton_on_rim", bots=1, seconds=180)
@@ -213,7 +225,7 @@ def _(g):
 @exp("combat", "creeper_at_chest", bots=1, seconds=180)
 def _(g):
     """The chest beside the dig must outlive the creeper (see 'outside changed')."""
-    fight(g, [("creeper", 8, 0, 26)], setup=g.chest(8, 0, 18, "diamond 3"), checks=["execute if block %s chest" % g.p(8, 0, 18)])
+    fight(g, [("creeper", 8, 0, 22)], setup=g.chest(8, 0, 18, "diamond 3"), checks=["execute if block %s chest" % g.p(8, 0, 18)])
 
 
 WAVE = [(m, x, 0, z) for m, x, z in (("zombie", -8, 10), ("zombie", -8, 20), ("skeleton", 40, 10), ("zombie", 40, 20), ("spider", 16, 40), ("skeleton", 16, 42))]
@@ -245,18 +257,18 @@ exp("recovery", "all_kicked", bots=4, seconds=600)(lambda g: broken(g, kick=True
 @exp("damage", "beside_house", bots=2, seconds=300)
 def _(g):
     """A dirt mound against the walls of a house with windows, a door, a torch and a chest."""
-    g.dig(16, 3, 16, "dirt", setup=[g.fill((16, 0, 0), (24, 4, 15), "oak_planks"), g.fill((17, 0, 1), (23, 3, 14), "air"),
+    g.dig(16, 3, 32, "dirt", setup=[g.fill((16, 0, 0), (24, 4, 15), "oak_planks"), g.fill((17, 0, 1), (23, 3, 14), "air"),
                                     g.fill((16, 1, 4), (16, 2, 6), "glass"), g.fill((18, 0, 3), (18, 0, 3), "chest"),
                                     g.fill((17, 2, 8), (17, 2, 8), "wall_torch[facing=east]"), g.fill((-1, 0, 0), (-1, 3, 15), "cobblestone_wall")])
 
 
-@exp("damage", "tower", bots=2, seconds=400)
+@exp("damage", "tower", bots=1, seconds=400)
 def _(g):
     """Twelve high: the bots must climb, and take their pillars down again."""
     g.dig(8, 12, 8)
 
 
-@exp("damage", "gravel_on_farm", bots=2, seconds=300)
+@exp("damage", "gravel_on_farm", bots=1, seconds=300)
 def _(g):
     g.dig(12, 4, 12, "gravel", setup=[g.fill((12, -1, 0), (18, -1, 11), "farmland[moisture=7]"), g.fill((12, 0, 0), (18, 0, 11), "wheat[age=7]")])
 
@@ -266,25 +278,25 @@ def _(g):
 @exp("supplies", "chest_filled_late", bots=2, seconds=400)
 def _(g):
     """Empty for the first 40 s: the bots must come back to it."""
-    g.dig(16, 1, 16, setup=g.chest(3, 0, -9), tools=False, places={"toolChest": g.xyz(3, 0, -9)},
+    g.dig(32, 1, 16, setup=g.chest(3, 0, -9), tools=False, places={"toolChest": g.xyz(3, 0, -9)},
           actions=[{"after": 40, "run": ["item replace block %s container.%d with %s" % (g.p(3, 0, -9), i, PICK) for i in range(4)]}])
 
 
 @exp("supplies", "pickaxe_breaks", bots=2, seconds=400)
 def _(g):
     """Twenty uses left on each pickaxe, new ones in the chest."""
-    g.dig(16, 2, 16, setup=g.chest(3, 0, -9, *[PICK] * 6) + ["give @a diamond_pickaxe[damage=1541]", "give @a cooked_beef 16"], tools=False,
+    g.dig(32, 1, 16, setup=g.chest(3, 0, -9, *[PICK] * 6) + ["give @a diamond_pickaxe[damage=1541]", "give @a cooked_beef 16"], tools=False,
           places={"toolChest": g.xyz(3, 0, -9)})
 
 
 @exp("supplies", "bed_missing", bots=2, seconds=300)
 def _(g):
-    g.dig(16, 1, 16, places={"bed": g.xyz(-6, 0, -9)}, night=True, survival={"sleepEnabled": True})
+    g.dig(32, 1, 16, places={"bed": g.xyz(-6, 0, -9)}, night=True, survival={"sleepEnabled": True})
 
 
 @exp("supplies", "dump_chest_full", bots=2, seconds=300)
 def _(g):
-    g.dig(16, 2, 16, setup=g.chest(3, 0, -9, *["dirt 64"] * 27) + ["give @a cobblestone 64"] * 30, places={"dumpChest": g.xyz(3, 0, -9)},
+    g.dig(32, 1, 16, setup=g.chest(3, 0, -9, *["dirt 64"] * 27) + ["give @a cobblestone 64"] * 30, places={"dumpChest": g.xyz(3, 0, -9)},
           survival={"dumpEnabled": True, "dumpFreeSlotsBelow": 4})
 
 
@@ -296,7 +308,7 @@ exp("conditions", "ping_300", bots=4, seconds=1200, delay=300)(lambda g: g.dig(3
 
 # ---- endurance: the same job again and again on one server with one Engine -----------------------------------------------------
 
-exp("endurance", "same_job_again", bots=8, seconds=300)(lambda g: g.dig(32, 2, 32))
+exp("endurance", "same_job_again", bots=8, seconds=300)(lambda g: g.dig(64, 1, 32))
 
 
 # ==== runner ==========================================================================================================
@@ -446,7 +458,7 @@ class Session:
                         self.results.append(dict(json.loads(text.split("EXP_RESULT ", 1)[1]), arm=self.arm, session=os.path.basename(self.dir)))
                         r = self.results[-1]
                         print("%s %-20s #%-2d %-7s %4d s  left %d  deaths %d" % (
-                            self.arm, r["case"], r["rep"], r["ended"], r["ticks"] / 20, r["left"], len(r["deaths"])), flush=True)
+                            self.arm, r["case"], r["rep"], r["ended"], (r["end_ms"] - r["start_ms"]) / 1000, r["left"], len(r["deaths"])), flush=True)
                     elif "EXP_DO engine" in text:
                         self.worker.kill()
                         self.worker.wait()
@@ -503,7 +515,7 @@ class Session:
                     share = max(0, min(end, b) - max(end - span, a)) / span
                     for k, n in e["ticks"].items():
                         ticks[k] += n * share
-                elif e["event"] == "fight" and a <= e["ts_ms"] <= b:
+                elif e["event"] == "fight" and a <= e["ts_ms"] <= b + 3000:  # (a mob falls for a second)
                     fights.append({k: e[k] for k in ("worker", "mob", "outcome", "health_lost", "ticks")})
             r["ledger"] = {k: round(v) for k, v in ticks.items() if round(v)}
             r["fights"] = fights
@@ -528,7 +540,7 @@ def sessions(names, reps, arms):
     groups = collections.OrderedDict()
     for n in names:
         c = CASES[n]
-        key = (c["bots"], c["delay"], n if c["category"] in ("endurance", "recovery") else "")
+        key = (c["bots"], c["delay"], n if c["category"] in ("endurance", "recovery", "supplies") else "")
         groups.setdefault(key, []).append(n)
     out = []
     if len(arms) == 2:
@@ -540,7 +552,8 @@ def sessions(names, reps, arms):
         return out
     for g in groups.values():
         todo = [(n, i) for i in range(max(reps(n) for n in g)) for n in g if i < reps(n)]
-        size = len(todo) if CASES[g[0]]["category"] == "endurance" else 24
+        # an Engine that found a chest empty avoids it for ten minutes, into the next case: a fresh one each time
+        size = {"endurance": len(todo), "supplies": 1}.get(CASES[g[0]]["category"], 24)
         out += [(arms[0], todo[i:i + size]) for i in range(0, len(todo), size)]
     return out
 
@@ -630,8 +643,13 @@ def rate_interval(k, n, z=1.96):
 
 
 def seconds(r):
-    """How long the case took, None where it did not end."""
-    return r["ticks"] / 20 if r["ended"] == "done" else None
+    """How long the job took (a fight may go on after it), None where the case did not end."""
+    return r["job_ms"] / 1000 if r["ended"] == "done" else None
+
+
+def tick_rate(r):
+    """The ticks a second the server managed: under 20 it was overloaded (or told to be slow)."""
+    return r["ticks"] / ((r["end_ms"] - r["start_ms"]) / 1000)
 
 
 def good(r):
@@ -663,28 +681,28 @@ def report(name):
     for arm in sorted({r["arm"] for r in d["results"]}):
         cases = by_case([r for r in d["results"] if r["arm"] == arm])
         L += ["", "## Engine %s" % arm, "", "| case | done | seconds (95 %) | to 90 % / 99 % | blocks per bot-minute | deaths per run | health lost | "
-              "outside changed | breaks per block | extra leases | mspt |", "|---|---|---|---|---|---|---|---|---|---|---|"]
-        med = lambda rs, k: (lambda v: "%.0f" % (statistics.median(v) / 20) if v else "-")([r[k] for r in rs if r.get(k) is not None])
+              "outside changed | breaks per block | extra leases | mspt | ticks a second |", "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+        med = lambda rs, k: (lambda v: "%.0f" % (statistics.median(v) / 1000) if v else "-")([r[k] for r in rs if r.get(k) is not None])
         for n, rs in cases.items():
             t = [seconds(r) for r in rs if good(r)]
-            pace = [r["work"] / r["bots"] / (r["ticks"] / 1200) for r in rs if good(r) and r["work"]]
+            pace = [r["work"] / r["bots"] / (seconds(r) / 60) for r in rs if good(r) and r["work"]]
             out = [r["outside_changed"] for r in rs if r["outside_changed"] is not None]
             again = [(r["broken_inside"]) / r["work"] for r in rs if r["work"] and r["broken_inside"]]
-            L.append("| %s | %d/%d | %s | %s / %s | %s | %.2f | %.1f | %s | %s | %.1f | %.1f |" % (
-                n, sum(map(good, rs)), len(rs), "%.0f%s" % (statistics.median(t), span(interval(t))) if t else "-", med(rs, "t90"), med(rs, "t99"),
+            L.append("| %s | %d/%d | %s | %s / %s | %s | %.2f | %.1f | %s | %s | %.1f | %.1f | %.1f |" % (
+                n, sum(map(good, rs)), len(rs), "%.0f%s" % (statistics.median(t), span(interval(t))) if t else "-", med(rs, "t90_ms"), med(rs, "t99_ms"),
                 "%.0f" % statistics.median(pace) if pace else "-", statistics.mean(len(r["deaths"]) for r in rs),
                 statistics.mean(sum(r["health_lost"].values()) for r in rs), "%.0f" % statistics.median(out) if out else "-",
                 "%.2f" % statistics.median(again) if again else "-", statistics.mean(r["leases"] - r["sections"] for r in rs),
-                statistics.mean(r["mspt_mean"] for r in rs)))
+                statistics.mean(r["mspt_mean"] for r in rs), statistics.mean(map(tick_rate, rs))))
         L += ["", "### Where the bots' time went (% of bot time)", ""]
         for n, rs in cases.items():
             c = collections.Counter()
             for r in rs:
                 c.update(r["ledger"])
             tot = sum(c.values())
-            want = sum(r["ticks"] * r["bots"] for r in rs)
+            want = sum((r["end_ms"] - r["start_ms"]) / 50 * r["bots"] for r in rs)
             if tot:
-                L.append("- **%s**: %s (the ledger covers %.0f %% of the server's ticks)" % (
+                L.append("- **%s**: %s (the ledger covers %.0f %% of the time)" % (
                     n, ", ".join("%s %.0f" % (k, 100 * v / tot) for k, v in c.most_common() if v >= tot / 200), 100 * tot / want))
         fights = {n: rs for n, rs in cases.items() if CASES.get(n, {}).get("category") == "combat"}
         if fights:
@@ -727,17 +745,18 @@ def pairs(cases):
     for n in ("engine_restart", "server_restart", "all_kicked"):
         more("dig_open", n, "Cost of the break")
     for n in ("server_8_tps", "ping_100", "ping_300"):
-        more("dig_open", n, "Cost of the condition (ticks, not wall time)")
+        more("dig_open", n, "Cost of the condition")
     for n in (16, 64):
         if t.get("scale_4") and t.get("scale_%d" % n):
             up = statistics.median(t["scale_4"]) / statistics.median(t["scale_%d" % n])
             L.append("- Speed-up from 4 to %d bots: %.1f of %d (%.0f %%)" % (n, up, n // 4, 100 * up / (n / 4)))
+    more("scale_64_no_drops", "scale_64", "Cost of the dropped items")
     rs = sorted(cases.get("same_job_again", []), key=lambda r: r["start_ms"])
     if len(rs) >= 6:
         k = len(rs) // 3
         mean = lambda xs: statistics.mean([x for x in xs if x is not None] or [0])
         L.append("- Endurance, first %d jobs against the last %d: %.0f s and %.0f s, Engine memory %.0f MB and %.0f MB" % (
-            k, k, mean(r["ticks"] / 20 for r in rs[:k]), mean(r["ticks"] / 20 for r in rs[-k:]), mean(r["engine_mb"] for r in rs[:k]), mean(r["engine_mb"] for r in rs[-k:])))
+            k, k, mean(map(seconds, rs[:k])), mean(map(seconds, rs[-k:])), mean(r["engine_mb"] for r in rs[:k]), mean(r["engine_mb"] for r in rs[-k:])))
     return ["", "### Comparisons", ""] + L if L else []
 
 
