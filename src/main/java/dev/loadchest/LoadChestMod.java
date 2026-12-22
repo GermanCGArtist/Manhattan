@@ -230,7 +230,7 @@ public class LoadChestMod implements ClientModInitializer {
                                 .then(ClientCommands.literal("on").executes(ctx -> {
                                     cfg.auto = true;
                                     saveConfig();
-                                    msg("Auto-empty on: when the inventory is full during any Midtown task (#mine, #farm, #build, #sel ...), it deposits into the chest and the task continues.");
+                                    msg("Auto-empty on: when the inventory is full during any Midtown task (mining, building, clearing ...), it deposits into the chest and the task continues.");
                                     return 1;
                                 }))
                                 .then(ClientCommands.literal("off").executes(ctx -> {

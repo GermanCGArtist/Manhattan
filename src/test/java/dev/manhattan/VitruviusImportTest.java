@@ -13,11 +13,11 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * Offline unit tests for Job Studio's core logic:
+ * Offline unit tests for adding work from Vitruvius:
  * {@link VitruviusJobImporter} (role mapping, canonical pipeline ordering, lazy schematic references,
  * out-of-sync detection & non-destructive refresh) and {@link CampProfileStore}.
  */
-public final class JobStudioTest {
+public final class VitruviusImportTest {
     private static int passed = 0;
 
     public static void main(String[] args) throws Exception {
@@ -28,7 +28,7 @@ public final class JobStudioTest {
         testRenameRoleChangeAndRemoval();
         testJobsSavedBeforeRegionLinks();
         testCampProfileStoreAndApplyPreservesTaskAreas();
-        System.out.println("JobStudioTest: " + passed + " checks passed.");
+        System.out.println("VitruviusImportTest: " + passed + " checks passed.");
     }
 
     private static void testHeavymaticAndSchematicPipelineAutoOrder() {

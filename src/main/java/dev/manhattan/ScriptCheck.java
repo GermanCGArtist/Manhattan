@@ -1,8 +1,5 @@
 package dev.manhattan;
 
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.Identifier;
-
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -10,8 +7,8 @@ import java.util.Set;
 
 /**
  * Test: reads the script without running anything. Finds what is certainly wrong (it does not parse, a name that is
- * never defined, a built-in function with the wrong number of values, an item or block name that does not exist, a #
- * line Midtown does not know) and what is probably a mistake. Whether the world lets it succeed only running shows.
+ * never defined, a built-in function with the wrong number of values, an item or block name that does not exist)
+ * and what is probably a mistake. Whether the world lets it succeed only running shows.
  */
 final class ScriptCheck {
     private ScriptCheck() {}
@@ -20,10 +17,6 @@ final class ScriptCheck {
 
     record Entry(Level level, int line, String text) {}
 
-    private static final Set<String> ENDLESS = Set.of("farm", "follow", "explore", "explorefilter");
-    private static final Set<String> SEL = Set.of("sel", "selection", "s");
-    private static final Set<String> SEL_BLOCKS = Set.of("set", "fill", "s", "f", "walls", "w", "shell", "sphere", "hsphere",
-            "cylinder", "hcylinder", "replace", "r");
     private static final Set<String> ITEM_ARG1 = Set.of("take", "take_upto", "put");
     private static final Set<String> ITEM_ARG0 = Set.of("fill_water");
 
@@ -65,10 +58,8 @@ final class ScriptCheck {
         if (line < 1 || line > script.size()) return "";
         String l = Util.stripComment(script.get(line - 1)).trim().toLowerCase();
         String first = l.split("\\s+")[0];
-        if (first.equals("sel") || first.equals("mine") || first.equals("goto") || Util.settingName(first) != null
-                || first.equals("set") || first.equals("farm") || first.equals("tunnel") || first.equals("explore")) {
-            return " (Midtown commands start with #, for example: #" + l + ")";
-        }
+        String now = l.isEmpty() ? null : HashLine.replacement(l);
+        if (now != null) return " (now: " + now + ")";
         if (first.equals("chest")) return " (now: take(chest, \"dirt\", 64), take_upto(chest, \"dirt\", 512), put(chest, \"dirt\"), dump(chest))";
         if (first.equals("def_chest")) return " (now: let dirt = pos(x, y, z))";
         if (first.equals("area")) return " (now: area(\"name\"))";
@@ -123,11 +114,11 @@ final class ScriptCheck {
     private void block(List<Ast.Stmt> stmts) {
         for (int i = 0; i < stmts.size(); i++) {
             Ast.Stmt s = stmts.get(i);
-            stmt(s, i == stmts.size() - 1);
+            stmt(s);
         }
     }
 
-    private void stmt(Ast.Stmt s, boolean last) {
+    private void stmt(Ast.Stmt s) {
         if (s instanceof Ast.Let l) { if (l.value != null) expr(l.value); }
         else if (s instanceof Ast.Assign a) { expr(a.target); expr(a.value); }
         else if (s instanceof Ast.ExprStmt e) {
@@ -145,8 +136,7 @@ final class ScriptCheck {
         else if (s instanceof Ast.Return r) { if (r.value != null) expr(r.value); }
         else if (s instanceof Ast.FuncDef f) block(f.body);
         else if (s instanceof Ast.Raw r) {
-            if (r.chat) add(Level.WARN, s.line, "'/" + rawText(r) + "' is a chat command: it is run, but not checked.");
-            else midtown(rawText(r), s.line, last);
+            add(Level.WARN, s.line, "'/" + rawText(r) + "' is a chat command: it is run, but not checked.");
         }
     }
 
@@ -210,49 +200,5 @@ final class ScriptCheck {
         if (a instanceof Ast.Lit l && l.value instanceof String s && !Syntax.isBlock(s)) {
             add(Level.ERROR, a.line, "'" + s + "' is not a block name.");
         }
-    }
-
-    // ------------------------------------------------------------------ # lines
-
-    private static final Set<String> SHIM_COMMANDS = Set.of(
-            "goto", "mine", "m", "stop", "cancel", "p", "pause", "r", "resume", "unpause",
-            "set", "sel", "selection", "follow", "tunnel", "build", "farm", "explore");
-
-    private void midtown(String c, int n, boolean last) {
-        String[] w = c.trim().split("\\s+");
-        if (w.length == 0 || w[0].isEmpty()) return;
-        String label = w[0].toLowerCase();
-        boolean isCommand = SHIM_COMMANDS.contains(label);
-        if (!isCommand && Util.settingName(label) != null) {
-            if (w.length < 2) add(Level.ERROR, n, "'" + w[0] + "' is a setting and needs a value, for example: #" + w[0] + " true");
-            return;
-        }
-        if (!isCommand) {
-            add(Level.WARN, n, "Legacy command '#" + w[0] + "' is not in the Midtown shim (prefer goto(), mine(), ...).");
-            return;
-        }
-        if (SEL.contains(label) && w.length > 1 && SEL_BLOCKS.contains(w[1].toLowerCase())) {
-            for (int k = 2; k < w.length; k++) badBlock(w[k], n);
-        } else if (label.equals("mine") || label.equals("m")) {
-            boolean finite = false;
-            for (int k = 1; k < w.length; k++) {
-                if (w[k].matches("\\d+")) { finite = true; continue; }
-                badBlock(w[k], n);
-            }
-            if (w.length == 1) add(Level.ERROR, n, "'#mine' needs a block, for example: #mine diamond_ore");
-            else if (!finite && !last) add(Level.WARN, n, "'#mine' without a number never finishes, so what comes after it never starts (Skip moves on). Example: #mine 64 iron_ore");
-        } else if (ENDLESS.contains(label) && !last) {
-            add(Level.WARN, n, "'#" + label + "' never finishes by itself, so what comes after it never starts (Skip moves on).");
-        }
-    }
-
-    private void badBlock(String word, int n) {
-        String w = word.toLowerCase();
-        int bracket = w.indexOf('[');
-        if (bracket >= 0) w = w.substring(0, bracket);
-        if (w.isEmpty() || w.matches("-?\\d+") || w.startsWith("{")) return;
-        if (Set.of("all", "up", "down", "north", "south", "east", "west", "a", "d").contains(w)) return;
-        Identifier id = Identifier.tryParse(w.contains(":") ? w : "minecraft:" + w);
-        if (id == null || !BuiltInRegistries.BLOCK.containsKey(id)) add(Level.ERROR, n, "'" + word + "' is not a block name.");
     }
 }

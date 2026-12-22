@@ -280,7 +280,7 @@ final class GameBuiltins {
             double s = toNum(a.get(0), "wait()", l);
             return in.await(() -> new Actions.Wait(s), "wait " + Values.num(s) + " s", l);
         });
-        def(g, "midtown", 1, -1, "midtown(\"command\")", "run a Midtown command and wait for it (same as a # line)", (in, a, l) -> {
+        def(g, "midtown", 1, -1, "midtown(\"command\")", "run a Midtown command and wait for it (pause, resume, goto 1 2 3 ...)", (in, a, l) -> {
             List<String> parts = new ArrayList<>();
             for (Object o : a) parts.add(str(o));
             String c = String.join(" ", parts).trim();
@@ -347,7 +347,7 @@ final class GameBuiltins {
             String cmd = "goto " + dest.getX() + " " + dest.getY() + " " + dest.getZ();
             return in.await(() -> new Actions.MidtownCommand(cmd), "tunnel " + dist, l);
         });
-        def(g, "cancel", 0, 0, "cancel()", "stop whatever the path engine is doing (like #stop, but the script goes on)", (in, a, l) -> {
+        def(g, "cancel", 0, 0, "cancel()", "stop whatever the path engine is doing (the script goes on)", (in, a, l) -> {
             dev.midtown.api.EngineSelector.current().cancel();
             return null;
         });

@@ -325,16 +325,14 @@ final class Ast {
         void exec(Interp in, Env env) { env.define(name, new UserFunc(name, params, body, env, line)); }
     }
 
-    /** "#sel ca" or "/say hi": the text, with {expr} parts filled in. */
+    /** "/say hi": the text, with {expr} parts filled in. */
     static final class Raw extends Stmt {
-        final boolean chat;
         final Expr text;
-        Raw(int line, boolean chat, Expr text) { super(line); this.chat = chat; this.text = text; }
+        Raw(int line, Expr text) { super(line); this.text = text; }
 
         void exec(Interp in, Env env) {
             String t = Values.str(text.eval(in, env)).trim();
-            if (chat) in.await(() -> new Actions.ChatCommand(t), "/" + t, line);
-            else in.await(() -> Actions.MidtownCommand.legacy(t), t, line);
+            in.await(() -> new Actions.ChatCommand(t), "/" + t, line);
         }
     }
 

@@ -88,7 +88,7 @@ recorder is in use.
 
 ## Jobs and scripts
 
-- In the job presets (Safety tab, **ROADS (HARLEM)**): *Use roads* auto / always / never, and which classes may
+- In the quick tasks (key G, under roads): *Use roads* auto / always / never, and which classes may
   be used.
 - In scripts: `option("roads.mode", "never")` and so on (see [OPTIONS.md](OPTIONS.md#roads)).
 - Roads are used only for travel. A bot working inside its job's walk boundary (`confine`) never takes a road.

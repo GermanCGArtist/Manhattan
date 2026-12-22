@@ -39,8 +39,8 @@ import java.util.function.Supplier;
 import static dev.manhattan.Config.cfg;
 
 /**
- * Manhattan scripts: a small programming language whose lines can be Midtown commands (#sel ca), and whose functions
- * reach the helpers that used to be separate addons (fill_water, take, dump, sleep, restock, unload ...).
+ * Manhattan scripts: a small programming language whose functions drive Midtown (goto, mine, clear_area)
+ * and reach the helpers that used to be separate addons (fill_water, take, dump, sleep, restock, unload ...).
  * Edit it on screen (key J, changeable in the controls); start it with Run or /queue run.
  */
 public class QueueMod implements ClientModInitializer {
@@ -81,18 +81,15 @@ public class QueueMod implements ClientModInitializer {
         dev.midtown.exec.MidtownEngine.configureDeathStorage(deathDir, QueueMod::projectWorld);
         ImGuiManager.registerLayers();
         JobPresetStore.init();
-        JobPresetsWindow.register();
-        JobLibraryWindow.register();
-        JobStudioWindow.register();
-        HarlemWindow.register();
+        PresetWorldBridge.setWindowHooks(Shell::resume, Shell::suspendForAiming);
         registerLiskovIntegrations();
         LevelRenderEvents.BEFORE_GIZMOS.register(ctx -> {
             Areas.renderWireframe();
             WorldOverlay.render();
             PathRender.render();
             HarlemRender.render();
-            PresetWorldBridge.renderPreview(JobPresetsWindow.selectedPreset(), JobPresetsWindow.showPreview());
-            PresetWorldBridge.renderProjectPreview(JobStudioWindow.selectedProject(), JobStudioWindow.showPreview());
+            PresetWorldBridge.renderPreview(QuickTasks.selectedPreset(), QuickTasks.showPreview());
+
         });
         KeyMapping.Category category = KeyMapping.Category.register(Identifier.fromNamespaceAndPath("baritonequeue", "main"));
         open = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.baritonequeue.open", com.mojang.blaze3d.platform.InputConstants.KEY_J, category));
@@ -104,11 +101,11 @@ public class QueueMod implements ClientModInitializer {
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) ->
                 dispatcher.register(ClientCommands.literal("roads")
                         .executes(ctx -> {
-                            Minecraft.getInstance().execute(HarlemWindow::open);
+                            Minecraft.getInstance().execute(RoadsEditor::open);
                             return 1;
                         })
                         .then(ClientCommands.literal("stop").executes(ctx -> {
-                            Minecraft.getInstance().execute(() -> Util.msg(HarlemWindow.get().stopRecording()));
+                            Minecraft.getInstance().execute(() -> Util.msg(RoadsEditor.get().stopRecording()));
                             return 1;
                         }))
                         .then(ClientCommands.literal("mark")
@@ -118,7 +115,7 @@ public class QueueMod implements ClientModInitializer {
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) ->
                 dispatcher.register(ClientCommands.literal("presets").executes(ctx -> {
                     Minecraft mc = Minecraft.getInstance();
-                    mc.execute(() -> JobPresetsWindow.get().setOpen(true));
+                    mc.execute(() -> ImGuiManager.openShell(Shell.Page.QUICK));
                     return 1;
                 })));
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) ->
@@ -126,10 +123,7 @@ public class QueueMod implements ClientModInitializer {
                         .executes(ctx -> list())
                         .then(ClientCommands.literal("open").executes(ctx -> {
                             Minecraft mc = Minecraft.getInstance();
-                            mc.execute(() -> {   // after the chat screen has closed
-                                ImGuiManager.openShell(Shell.Mode.EDIT);
-                                Shell.drawer = Shell.Drawer.NONE;
-                            });
+                            mc.execute(() -> ImGuiManager.openShell(Shell.Page.SCRIPTS));   // after the chat screen has closed
                             return 1;
                         }))
                         .then(ClientCommands.literal("add")
@@ -145,10 +139,7 @@ public class QueueMod implements ClientModInitializer {
                         .then(ClientCommands.literal("capture")
                                 .executes(ctx -> {
                                     Minecraft mc = Minecraft.getInstance();
-                                    mc.execute(() -> {
-                                        ImGuiManager.openShell(Shell.lastMode());
-                                        Shell.drawer = Shell.Drawer.CAPTURE;
-                                    });
+                                    mc.execute(PlacesPage::openSheet);
                                     return 1;
                                 })
                                 .then(ClientCommands.literal("dir")
@@ -466,17 +457,22 @@ public class QueueMod implements ClientModInitializer {
                                 })))
                         .then(ClientCommands.literal("ui")
                                 .executes(ctx -> {
-                                    Util.msg("The workspace (key J) opens in '" + cfg.uiLastMode + "'. /queue ui <edit|monitor|close> switches it.");
+                                    Util.msg("The workspace (key J) opens on '" + Shell.lastPage().title + "'. /queue ui <jobs|edit|monitor|close> switches it.");
                                     return 1;
                                 })
                                 .then(ClientCommands.literal("edit").executes(ctx -> {
                                     Minecraft mc = Minecraft.getInstance();
-                                    mc.execute(() -> ImGuiManager.openShell(Shell.Mode.EDIT));
+                                    mc.execute(() -> ImGuiManager.openShell(Shell.Page.SCRIPTS));
+                                    return 1;
+                                }))
+                                .then(ClientCommands.literal("jobs").executes(ctx -> {
+                                    Minecraft mc = Minecraft.getInstance();
+                                    mc.execute(() -> ImGuiManager.openShell(Shell.Page.JOBS));
                                     return 1;
                                 }))
                                 .then(ClientCommands.literal("monitor").executes(ctx -> {
                                     Minecraft mc = Minecraft.getInstance();
-                                    mc.execute(() -> ImGuiManager.openShell(Shell.Mode.MONITOR));
+                                    mc.execute(() -> ImGuiManager.openShell(Shell.Page.MONITOR));
                                     return 1;
                                 }))
                                 .then(ClientCommands.literal("close").executes(ctx -> {
@@ -510,9 +506,8 @@ public class QueueMod implements ClientModInitializer {
     }
 
     /** After aiming in the world (Pick block, Capture): reopen the workspace if aiming closed it. */
-    private static void backFromAiming(Shell.Drawer drawer) {
-        if (Shell.suspended()) Shell.resume(drawer);
-        else if (Shell.isOpen() && drawer != null) Shell.drawer = drawer;
+    private static void backFromAiming() {
+        if (Shell.suspended()) Shell.resume();
     }
 
     /** /queue reset [job] and /queue retry <job>: never while a script runs (it reads and writes the same ledger). */
@@ -540,7 +535,7 @@ public class QueueMod implements ClientModInitializer {
     }
 
     private static int areaList() {
-        if (cfg.areas.isEmpty()) Util.msg("No saved areas. Select the area (#sel pos1 / pos2), then /queue area save <name>. In a script: area(\"name\").");
+        if (cfg.areas.isEmpty()) Util.msg("No saved areas. Select the area (/queue area pos1 and pos2), then /queue area save <name>. In a script: area(\"name\").");
         cfg.areas.forEach((k, v) -> {
             var meta = Areas.meta(k);
             String info = (meta != null ? " [" + meta.owner + ", " + meta.role + "]" : "");
@@ -595,14 +590,14 @@ public class QueueMod implements ClientModInitializer {
     }
 
     private static int markRoad(dev.harlem.model.RoadDb.AccessKind kind) {
-        Minecraft.getInstance().execute(() -> Util.msg(HarlemWindow.get().mark(kind)));
+        Minecraft.getInstance().execute(() -> Util.msg(RoadsEditor.get().mark(kind)));
         return 1;
     }
 
     private void tick(Minecraft mc) {
         PhaseLocks.tick(mc);
         Util.flush();
-        HarlemWindow.get().tick(mc);
+        RoadsEditor.get().tick(mc);
         dev.manhattan.headless.HeadlessContainers.tick(mc);
         dev.manhattan.headless.ContainerPreviewHud.tick();
         dev.manhattan.headless.FreeLook.tick(mc);
@@ -639,7 +634,7 @@ public class QueueMod implements ClientModInitializer {
                 if (t == null) {   // the sky: back to the workspace
                     Capture.aiming = false;
                     Capture.corner1 = null;
-                    backFromAiming(Shell.Drawer.CAPTURE);
+                    backFromAiming();
                     continue;
                 }
                 String r = Capture.capture(t);
@@ -647,12 +642,12 @@ public class QueueMod implements ClientModInitializer {
                 boolean waiting = Capture.corner1 != null || r.startsWith("Pick");
                 if (!cfg.captureRapid && !waiting) {
                     Capture.aiming = false;
-                    backFromAiming(Shell.Drawer.CAPTURE);
+                    backFromAiming();
                 }
             } else if (picking) {
                 picking = false;
                 DockedPanels.handleImGuiPick(Places.target());
-                backFromAiming(null);
+                backFromAiming();
             } else if (mc.gui.screen() == null || ImGuiManager.isDockedViewportActive()) {
                 ImGuiManager.toggleShell();
             }
@@ -662,20 +657,20 @@ public class QueueMod implements ClientModInitializer {
                 PresetWorldBridge.cancelAim();
             } else if (Capture.aiming) {
                 Capture.aiming = false;
-                backFromAiming(Shell.Drawer.CAPTURE);
+                backFromAiming();
             } else if (mc.gui.screen() == null || ImGuiManager.isDockedViewportActive()) {
-                if (!Shell.isOpen()) ImGuiManager.openShell(Shell.lastMode());
-                Shell.drawer = Shell.Drawer.CAPTURE;
+                ImGuiManager.togglePage(Shell.Page.PLACES);
             }
         }
         while (presetsKey.consumeClick()) {
             if (PresetWorldBridge.isAiming()) {
                 PresetWorldBridge.handleAimCapture();
             } else if (mc.gui.screen() == null || ImGuiManager.isDockedViewportActive()) {
-                JobPresetsWindow.toggle();
+                ImGuiManager.togglePage(Shell.Page.QUICK);
             }
         }
         Capture.tick(mc);
+        QuickTasks.tick(mc);
         ChestIndexView.tickHighlight();
         dev.westside.Westside.tick(mc, runner.running(), chest.working() || craft.working() || trade.working());
         chest.tick();
@@ -1073,17 +1068,20 @@ public class QueueMod implements ClientModInitializer {
                 "manhattan.shell.toggle", "Manhattan: Toggle Workspace (J)", "Mp",
                 dev.liskov.core.SemanticColor.MR, ImGuiManager::toggleShell));
         dev.liskov.ui.theme.MubWidgets.CommandPalette.register(new dev.liskov.ui.theme.MubWidgets.CommandPalette.Entry(
-                "manhattan.presets.open", "Manhattan: Open Job Presets (G)", "Jp",
-                dev.liskov.core.SemanticColor.MR, JobPresetsWindow::toggle));
+                "manhattan.presets.open", "Manhattan: Quick Tasks (G)", "Jp",
+                dev.liskov.core.SemanticColor.MR, () -> ImGuiManager.togglePage(Shell.Page.QUICK)));
         dev.liskov.ui.theme.MubWidgets.CommandPalette.register(new dev.liskov.ui.theme.MubWidgets.CommandPalette.Entry(
-                "manhattan.library.open", "Manhattan: Open Job Library", "Jl",
-                dev.liskov.core.SemanticColor.MR, JobLibraryWindow::toggle));
+                "manhattan.library.open", "Manhattan: Jobs", "Jl",
+                dev.liskov.core.SemanticColor.MR, () -> ImGuiManager.togglePage(Shell.Page.JOBS)));
         dev.liskov.ui.theme.MubWidgets.CommandPalette.register(new dev.liskov.ui.theme.MubWidgets.CommandPalette.Entry(
-                "manhattan.studio.open", "Manhattan: Open Job Studio (Fleet Builder)", "Js",
-                dev.liskov.core.SemanticColor.CTA, JobStudioWindow::toggle));
+                "manhattan.job.new", "Manhattan: New Job", "Nj",
+                dev.liskov.core.SemanticColor.CTA, () -> ImGuiManager.openShell(Shell.Page.NEW_JOB)));
         dev.liskov.ui.theme.MubWidgets.CommandPalette.register(new dev.liskov.ui.theme.MubWidgets.CommandPalette.Entry(
-                "manhattan.roads.open", "Manhattan: Open Roads (Harlem)", "Rd",
-                dev.liskov.core.SemanticColor.MR, HarlemWindow::toggle));
+                "manhattan.fleet.open", "Manhattan: Fleet", "Fl",
+                dev.liskov.core.SemanticColor.MR, () -> ImGuiManager.togglePage(Shell.Page.FLEET)));
+        dev.liskov.ui.theme.MubWidgets.CommandPalette.register(new dev.liskov.ui.theme.MubWidgets.CommandPalette.Entry(
+                "manhattan.roads.open", "Manhattan: Roads", "Rd",
+                dev.liskov.core.SemanticColor.MR, RoadsEditor::open));
         dev.liskov.ui.theme.MubWidgets.CommandPalette.register(new dev.liskov.ui.theme.MubWidgets.CommandPalette.Entry(
                 "manhattan.script.run", "Manhattan: Run Active Script", "Mp",
                 dev.liskov.core.SemanticColor.CTA, DockedPanels::runCurrent));
@@ -1118,25 +1116,22 @@ public class QueueMod implements ClientModInitializer {
                     String fn = path.getFileName().toString();
                     if (fn.endsWith(".mproj") || fn.endsWith(".json")) {
                         String id = fn.endsWith(".mproj") ? fn.substring(0, fn.length() - 6) : fn.substring(0, fn.length() - 5);
-                        GameProjectRuntime.instance().selectProject(id);
-                        ImGuiManager.openShell(Shell.Mode.EDIT);
-                        Shell.drawer = Shell.Drawer.PROJECTS;
+                        JobsPage.openJob(id);
                     } else {
                         DockedPanels.openScriptFile(path);
-                        ImGuiManager.openShell(Shell.Mode.EDIT);
-                        Shell.drawer = Shell.Drawer.NONE;
+                        ImGuiManager.openShell(Shell.Page.SCRIPTS);
                     }
                     dev.liskov.ui.explorer.LiskovExplorer.get().setOpen(false);
                 }));
 
         dev.liskov.ui.explorer.FileActionRegistry.registerAction(new dev.liskov.ui.explorer.FileActionRegistry.Action(
                 "manhattan.open_in_job_presets",
-                "OPEN IN JOB PRESETS",
+                "OPEN IN QUICK TASKS",
                 dev.liskov.core.SemanticColor.MR,
                 ft -> ft != null && JobPresetStore.FILE_TYPE_ID.equals(ft.id()),
                 path -> {
                     if (path == null) return;
-                    JobPresetsWindow.openFromPath(path);
+                    QuickTasks.openFromPath(path);
                     dev.liskov.ui.explorer.LiskovExplorer.get().setOpen(false);
                 }));
 
@@ -1219,11 +1214,11 @@ public class QueueMod implements ClientModInitializer {
                             220f * ImGuiManager.getUiScale(),
                             8f * ImGuiManager.getUiScale());
                     if (dev.liskov.ui.theme.MubWidgets.termButton("WORKSPACE (J)##mn_ov_ws", dev.liskov.core.SemanticColor.MR)) {
-                        ImGuiManager.openShell(Shell.lastMode());
+                        ImGuiManager.openShell(Shell.lastPage());
                     }
                     imgui.ImGui.sameLine();
-                    if (dev.liskov.ui.theme.MubWidgets.termButton("JOB PRESETS##mn_ov_jp", dev.liskov.core.SemanticColor.PLAYER)) {
-                        JobPresetsWindow.get().setOpen(true);
+                    if (dev.liskov.ui.theme.MubWidgets.termButton("QUICK TASKS##mn_ov_jp", dev.liskov.core.SemanticColor.PLAYER)) {
+                        ImGuiManager.openShell(Shell.Page.QUICK);
                     }
                     imgui.ImGui.sameLine();
                     if (dev.liskov.ui.theme.MubWidgets.termButton("LISKOV (F8)##mn_ov_lk2", dev.liskov.core.SemanticColor.FOCUS)) {

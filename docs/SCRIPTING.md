@@ -21,12 +21,12 @@ print("done, {left} cells left")
 
 ```
 // a comment              /* a longer comment */
-#goto 100 64 -20          a legacy engine command (see below)
-#goto {home}              {…} puts a value in:  #goto 100 64 -20
+goto(100, 64, -20)        a function: the script waits until it is done
 /time query daytime       a chat command (server or client): the script waits for it
+/tp {home}                {…} puts a value in:  /tp 100 64 -20
 ```
 
-A `#` or `/` line runs to the end of the line, and `{expression}` inside it is filled in. Everything else is the
+A `/` line runs to the end of the line, and `{expression}` inside it is filled in. Everything else is the
 language. Separate several statements on one line with `;`.
 
 ## Values
@@ -180,33 +180,30 @@ end
 You don't have to type coordinates. The editor can fill them in:
 
 * **Tab, like /setblock**: after `(`, `,` or `=` the completion list offers `pos(x, y, z)` of the block you looked at
-  when you opened the editor (up to 96 blocks away). Inside `pos(` it offers just the numbers, and in a `#` line
+  when you opened the editor (up to 96 blocks away). Inside `pos(` it offers just the numbers, and in a `/` line
   `x y z`.
 * **Pick block**: the workspace closes, you aim at any block and press **J**. On an empty line it writes
   `let chest = pos(…)   // chest` (or `bed`, `barrel` …). Anywhere else it puts `pos(…)` at the cursor.
-* **Capture (K)**: collects many chests, beds and areas at once into a sheet you can paste
-  ([WORKSPACE.md](WORKSPACE.md#capture-k)).
+* **The capture sheet (K, Places)**: collects many chests, beds and areas at once into a sheet you can paste
+  ([WORKSPACE.md](WORKSPACE.md#the-capture-sheet)).
 
-## Legacy # lines
+## The old # lines
 
-Before 2.12, Manhattan drove Baritone, and `#` lines were Baritone commands. Baritone is no longer needed: movement
-now goes through Manhattan's own engine, **Midtown**. Old `#` lines still work for the common commands, which are
-translated to Midtown. The editor marks them as legacy.
+Before 2.12, Manhattan drove Baritone, and `#` lines were Baritone commands. They were removed in 3.2: a `#` line is
+now an error, and the message says what to write instead.
 
-| line | does |
+| old line | write |
 |---|---|
-| `#goto x y z` / `#goto x z` | `goto(...)` |
-| `#mine [n] block ...` | `mine(...)` |
+| `#goto x y z` / `#goto x z` | `goto(x, y, z)` / `goto(x, z)` |
+| `#mine 64 iron_ore` | `mine(64, "iron_ore")` |
 | `#stop`, `#cancel` | `cancel()` |
-| `#pause`, `#p` / `#resume`, `#r` | pauses / resumes the engine |
-| `#sel pos1 [x y z]`, `#sel pos2 [x y z]`, `#sel set x1 y1 z1 x2 y2 z2`, `#sel clear` | the selection |
-| `#sel ca` | `clear_area()` on the selection |
-| `#sel replace <blocks> air` | mines those blocks in the selection |
-| `#set <setting> <value>` / `#<setting> <value>` | `set(...)` for the [engine settings](OPTIONS.md#path-engine-settings-set) |
-
-Baritone-only settings such as `#buildInLayers` or `#acceptableThrowawayItems` are accepted and ignored. Commands
-that never finish by themselves (`#mine` without a number, `#follow`, `#farm`, `#explore`) block the rest of the
-script, and the editor warns about them. New scripts should use the functions (`goto()`, `mine()`, `clear_area()`).
+| `#pause` / `#resume` | `midtown("pause")` / `midtown("resume")` |
+| `#sel pos1 …` and `#sel pos2 …` | `select(corner1, corner2)` |
+| `#sel clear` | `clear_selection()` |
+| `#sel ca` | `clear_area()` |
+| `#sel replace <blocks> air` | `mine("block", ...)` (it stays inside the selection) |
+| `#set <setting> <value>` / `#<setting> <value>` | `set("setting", value)` for the [engine settings](OPTIONS.md#path-engine-settings-set) |
+| `#acceptableThrowawayItems`, `#allowInventory`, `#buildInLayers`, `#layerOrder` | nothing: they had no effect |
 
 ## Checking a script
 
@@ -227,16 +224,5 @@ variables used before `let`, wrong item or block names, `=` in a condition, `on`
 
 ## Scripts from before 2.0
 
-The first start of 2.0.0 converted the saved script and your own presets automatically. The old text stays in
-`config/manhattan.json` under `scriptBeforeV2`.
-
-| old | new |
-|---|---|
-| `sel ca` | `#sel ca` or `clear_area()` |
-| `def_chest dirt 1 2 3` | `let dirt = pos(1, 2, 3)` |
-| `area 1` | `area("1")` |
-| `chest dirt get dirt to 512` | `take_upto(dirt, "dirt", 512)` |
-| `chest dump put rest` | `dump(dump_chest)` |
-| `/buildtools terminator dirt` | `fill_water("dirt")` |
-| `if has dirt 64` / `if health below 5` | `if has("dirt", 64)` / `if health < 5` |
-| `addons off escape` | `disable("escape")` |
+3.2 no longer converts them. The old text of a script that 2.0 converted (`scriptBeforeV2`) and your saved snippets
+are kept in `manhattan-before-3.2.json`, next to `manhattan.json`.

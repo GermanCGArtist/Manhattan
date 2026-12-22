@@ -5,7 +5,7 @@ There are three kinds of settings:
 * **Helper options**: `option("group.name", value)` in a script (or the matching chat command). These are saved in
   the helpers' config files and stay set after the script ends. `options()` prints all of them, `options("survival")`
   one group.
-* **Path engine settings**: `set("name", value)` / `setting("name")` (also `#set name value`). These apply until
+* **Path engine settings**: `set("name", value)` / `setting("name")`. These apply until
   the game is restarted.
 * **Limits**: `timeout(seconds)` and `stall(minutes)`. See [FUNCTIONS.md](FUNCTIONS.md#settings-and-limits).
 
@@ -91,7 +91,7 @@ The want-list and work items are set with `want()` and `work_item()` (or `/survi
 | `queue.baseLoadMaxChunks` | 64 | never force more chunks than this |
 | `queue.logoffOnDone` | false | disconnect cleanly when the script finishes normally |
 | `queue.logoffOnError` | false | disconnect cleanly on a fatal script error (and do not reconnect) |
-| `ui.layout` | `"edit"` | the layout J opens: `"edit"` or `"monitor"` |
+| `ui.layout` | `"edit"` | the page J opens: `"monitor"`, or `"edit"` for the script editor; reads `"edit"` for every other page |
 
 ## roads
 

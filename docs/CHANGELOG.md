@@ -2,11 +2,29 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
-## Unreleased – Vitruvius and Manhattan work from the same scene
+## 3.2.0 – new workspace, and Vitruvius and Manhattan work from the same scene
+### New workspace, old features removed
+- New: the workspace has pages instead of two layouts and drawers: **Jobs**, **Fleet**, **Monitor**, **Quick tasks**
+  (G), **Places** (K), **Scripts** and **Settings**. J opens the page used last. See [WORKSPACE.md](WORKSPACE.md).
+- New: **New job** asks what, where, and shows a review. It can build schematics and create the job in one go.
+- New: the Jobs page shows a job's sections, steps, base and bots in one place, and imports from Vitruvius (F6).
+- Changed: the Job Presets window is now the **Quick tasks** page, with pinned and recent tasks and the containers in
+  plain sight. Saved presets keep working.
+- Removed: the Job Studio and Job Library windows. What they did is on the Jobs page.
+- Removed: `#` command lines (`#goto`, `#sel ca`, `#set` ...). They are errors now, and the message names the function
+  to use. `goto()`, `mine()`, `clear_area()` and `midtown("...")` work as before. The shipped scripts are ported.
+- Removed: the Presets drawer, **Save preset**, the palette's "Insert preset" and preset sharing.
+- Removed: the converter for scripts from before 2.0.
+- On the first start the settings are copied to `manhattan-before-3.2.json`, with your saved snippets in it.
+- Fixed: stopping a script twice within a minute showed no message the second time.
+- Seen working in the test game: every page opens, J/G/K, the palette, sections on the map, the editor, finding items,
+  the capture sheet, Monitor and Stop. Not tried yet: a real fleet server, a Vitruvius import, and a full job run.
+
+### Vitruvius
 Needs Vitruvius with API 5 for live placements and correct origins; older versions and older jobs still work.
 - New: `schem_build("name")`, `/schem`, Capture and the task pickers see what is placed in the live Vitruvius scene,
   without Litematica. "All placements" takes the Vitruvius scene only when there is nothing else to build.
-- New: Job Studio has **Refresh changed**, and warns when a queued job holds an older state than the Vitruvius scene.
+- New: a job's steps have **Update changed**, and queueing a job warns when it holds an older state than the scene.
 - Fixed: array copies ("Pier #1,0,0") could not be selected by name, nor names with spaces in `/schem`.
 - Fixed: a name also took other placements that come from a file of that name. Only the best match counts now, and
   a Fleet job's own placements win over local ones of the same name.

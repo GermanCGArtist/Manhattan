@@ -273,13 +273,13 @@ public final class ChestIndexView {
         return lastCopiedPos;
     }
 
-    /** Detail action 3: paths to the chest with the active engine (#goto x y z / GoalNear). */
+    /** Detail action 3: paths to the chest with the active engine (within 2 blocks). */
     public static void goThere(int x, int y, int z) {
-        Util.msg("#goto " + x + " " + y + " " + z);
+        Util.msg("Going to " + x + " " + y + " " + z);
         try {
             dev.midtown.api.EngineSelector.current().goTo(dev.midtown.api.GoalSpec.near(new BlockPos(x, y, z), 2));
         } catch (Throwable t) {
-            Util.warn("chest-goto", "Could not start #goto: " + t.getMessage());
+            Util.warn("chest-goto", "Could not start going there: " + t.getMessage());
         }
     }
 }

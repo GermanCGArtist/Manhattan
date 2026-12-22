@@ -370,7 +370,7 @@ public final class Runner {
             RuntimeBus.emit(RuntimeEvent.Type.RUN_END, RuntimeEvent.Category.SYSTEM, "Runner", why == null ? "Halted" : why);
             RuntimeBus.stopRunTelemetry();
         }
-        Util.warn("queue", why);
+        Util.msg("PROBLEM: " + why);   // never throttled: every stop says why
         if (!wasSub) emitBenchmark(false, elapsedMs);
     }
 

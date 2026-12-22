@@ -341,12 +341,12 @@ final class Capture {
         return "Captured " + (ty == Type.SAFE ? "safe area" : "area") + " '" + n + "': " + CaptureSheet.box(b) + ".";
     }
 
-    /** The current Midtown selection (#sel) as boxes of the chosen area role. */
+    /** The current Midtown selection as boxes of the chosen area role. */
     static String useSelection() {
         Type ty = type();
         if (ty.kind != Kind.AREA) return "Choose an area role first (mine, fill, building block, safe or other area).";
         List<int[]> boxes = Areas.read();
-        if (boxes.isEmpty()) return "There is no selection (#sel pos1 / pos2).";
+        if (boxes.isEmpty()) return "There is no selection (/queue area pos1 and pos2).";
         String keep = name;
         String last = "";
         try {
@@ -451,7 +451,7 @@ final class Capture {
                         Math.max(corner1.x(), p.x()), Math.max(corner1.y(), p.y()), Math.max(corner1.z(), p.z())}, ParticleTypes.ELECTRIC_SPARK, new int[]{600});
             }
         }
-        boolean menu = Shell.isOpen() && Shell.drawer == Shell.Drawer.CAPTURE;
+        boolean menu = Shell.isOn(Shell.Page.PLACES);
         if (!cfg.captureShow || !(menu || aiming || mc.gui.screen() == null)) return;
         if (!menu && !aiming && pulse % 40 != 0) return;   // in normal play only every 2 s
         int[] budget = {1500};

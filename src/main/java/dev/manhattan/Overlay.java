@@ -28,7 +28,7 @@ final class Overlay {
         if (mc == null || mc.level == null || mc.player == null) return false;
         if (mc.gui.screen() != null && !(mc.gui.screen() instanceof ChatScreen)) return false;
         pollErrors();
-        return QueueMod.runner.running() || Capture.aiming || QueueMod.picking || toastActive();
+        return QueueMod.runner.running() || Capture.aiming || QueueMod.picking || PresetWorldBridge.isAiming() || toastActive();
     }
 
     private static void pollErrors() {
@@ -54,7 +54,7 @@ final class Overlay {
         float s = ImGuiManager.getUiScale();
         ImDrawList dl = ImGui.getForegroundDrawList();
         float y = 10f * s;
-        if (Capture.aiming || QueueMod.picking) {
+        if (Capture.aiming || QueueMod.picking || PresetWorldBridge.isAiming()) {
             y = hint(dl, W, y, s);
         } else if (snap.running()) {
             y = pill(dl, snap, W, y, s);
@@ -91,7 +91,10 @@ final class Overlay {
         Places.Target t = Places.target();
         String key = QueueMod.open.getTranslatedKeyMessage().getString();
         String a, b;
-        if (Capture.aiming) {
+        if (PresetWorldBridge.isAiming()) {
+            a = PresetWorldBridge.aimPromptText();
+            b = (t == null ? "Looking at nothing" : "Looking at: " + t.name() + " at " + t.pos()) + "   |   Esc cancels";
+        } else if (Capture.aiming) {
             Capture.Type ty = Capture.type();
             String step = ty.kind == Capture.Kind.AREA ? (Capture.corner1 == null ? " (corner 1)" : " (corner 2; corner 1 at " + Capture.corner1 + ")") : "";
             a = "Capture " + ty.label + step + ": look at a block and press " + key + ".  "
