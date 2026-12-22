@@ -451,6 +451,8 @@ struct ActiveSuiteRun {
     chest_open_sent_tick: u64,
     chest_click_cooldown_until: u64,
     /// the slot a dump clicks, and since when
+    /// a fill found no block to place since the tick
+    no_blocks_since: Option<u64>,
     last_dump_slot: Option<(i16, u64)>,
     take_start_count: Option<u32>,
     /// dumpable items when the dump step started: a dump that put nothing away fails, one that filled the chest does not
@@ -865,6 +867,7 @@ impl WorkerState {
                     chest_open_sent_tick: 0,
                     chest_click_cooldown_until: 0,
                     last_dump_slot: None,
+                    no_blocks_since: None,
                     take_start_count: None,
                     dump_start_count: None,
                     scaffolds_placed: Vec::new(),
@@ -3767,6 +3770,24 @@ impl WorkerState {
         Ok(())
     }
 
+    /// The block under the feet can be dug, and the fall after it leaves 6 health or more.
+    fn survives_dig_down(&self, here: (i32, i32, i32)) -> bool {
+        let (x, y, z) = (here.0, here.1 - 1, here.2);
+        let w = &self.world;
+        if !w.is_solid(x, y, z) || w.is_unbreakable(x, y, z) || w.touches_fluid(x, y, z) {
+            return false;
+        }
+        for drop in 1..=24 {
+            if w.info(x, y - drop, z).is_none() || w.is_lava(x, y - drop, z) {
+                return false;
+            }
+            if w.is_solid(x, y - drop, z) {
+                return f64::from(drop - 3) <= f64::from(self.health) - 6.0;
+            }
+        }
+        false
+    }
+
     /// The server stands still: no packet of any kind for 2 s (the time alone comes every second).
     fn server_quiet(&self) -> bool {
         self.tick_num > self.heard_tick + 40
@@ -4324,7 +4345,9 @@ impl WorkerState {
                 // radius for a few ticks and falls back 2 below the target (nav_climb 'player 2.2 blocks
                 // from target')
                 let standing = self.sent_flags.map_or(false, |f| f.0) || self.stepper.in_water;
-                if dist <= radius
+                if self.server_quiet() {
+                    // it has not seen the last steps yet: neither arrived nor stuck
+                } else if dist <= radius
                     && (ignore_y || ((self.pose.xyz[1] - f64::from(target[1])).abs() <= 1.2 && standing))
                 {
                     self.stepper.clear_path();
@@ -4562,6 +4585,7 @@ impl WorkerState {
                         PlaceOutcome::Placed => {
                             self.settle_until_tick = self.tick_num + 2;
                             self.chase = None;
+                            self.active_suite.as_mut().unwrap().no_blocks_since = None;
                         }
                         PlaceOutcome::TooFar => {
                             let d = ((f64::from(cell.0) + 0.5 - self.pose.xyz[0]).powi(2)
@@ -4592,7 +4616,12 @@ impl WorkerState {
                                     });
                                 }
                             } else {
-                                fail_reason = Some("out of blocks for fill_water".into());
+                                // the last ones may come back: a slow server has not answered their placement
+                                let now = self.tick_num;
+                                let since = *self.active_suite.as_mut().unwrap().no_blocks_since.get_or_insert(now);
+                                if now > since + 60 && !self.server_quiet() {
+                                    fail_reason = Some("out of blocks for fill_water".into());
+                                }
                             }
                         }
                         PlaceOutcome::Cooldown | PlaceOutcome::NeedJumpWait | PlaceOutcome::NoSupport => {}
@@ -4860,6 +4889,7 @@ impl WorkerState {
                 s.chest_open_sent_tick = 0;
                 s.chest_click_cooldown_until = 0;
                 s.last_dump_slot = None;
+                s.no_blocks_since = None;
                 s.take_start_count = None;
                 s.scaffolds_placed.clear();
                 s.skip_retried = false;
@@ -5411,6 +5441,12 @@ impl WorkerState {
             } else if !self.stepper.on_ground && !self.stepper.in_water {
                 // mid-jump the feet read a block high, and a step "one up" from there is two: wait to land
                 branch = "step_in airborne".to_string();
+            } else if (ahead_x, ahead_z) == (0, 0) && target[1] < here.1 && self.survives_dig_down(here) {
+                // on its own pillar over the dug-out area, the target right below: ride it down even when that
+                // leaves a drop of 4 or more (terrain_clear stood there until the time ran out)
+                self.stepper.clear_path();
+                let r = self.drive_break(tx_wire, (here.0, here.1 - 1, here.2)).await?;
+                branch = format!("drop_down {r:?}");
             } else if !self.stepper.has_path() && (ahead_x != 0 || ahead_z != 0) {
                 // carved through: step into it (a tunnel toward a buried target goes on from there), or up
                 // onto the block ahead when only that is left

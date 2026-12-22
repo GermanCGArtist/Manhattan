@@ -143,6 +143,10 @@ where
             best_partial = cur;
         }
 
+        // Swimming with the feet over the surface: there is nothing to jump from, and a bank one block over that is
+        // out of reach (terrain_nav bobbed below one until the time ran out).
+        let afloat = !world.is_water(x, y, z) && world.is_water(x, y - 1, z) && !world.is_solid(x, y - 1, z);
+
         // Cardinal steps: same Y, step up +1, drop -1..-3 (or deeper into water)
         for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
             let nx = x + dx;
@@ -170,7 +174,7 @@ where
                 );
             }
             // Step up +1
-            if is_open_for_body(world, x, y + 2, z) && is_standable(world, nx, y + 1, nz) {
+            if !afloat && is_open_for_body(world, x, y + 2, z) && is_standable(world, nx, y + 1, nz) {
                 let up_water = if world.is_water(nx, y + 1, nz) { 10 } else { 0 };
                 push_neighbor(
                     cur,
@@ -759,6 +763,38 @@ mod tests {
         .unwrap();
         assert_eq!(p.last(), Some(&(14, -60, 0)));
         assert!(p.iter().all(|c| !world.is_water(c.0, c.1 + 1, c.2)), "{p:?}");
+    }
+
+    #[test]
+    fn leaves_the_water_where_the_bank_is_low() {
+        let mut world = flat_test_world();
+        let water = crate::registry::find_block_by_name("water").unwrap().start_id;
+        let stone = crate::registry::find_block_by_name("stone").unwrap().start_id;
+        for z in -6..=6 {
+            for x in 2..=12 {
+                for y in -64..=-61 {
+                    world.set_block(x, y, z, water);
+                }
+            }
+            // a bank two over the surface's block, but for one gap
+            for x in 13..=15 {
+                if z != 5 {
+                    world.set_block(x, -60, z, stone);
+                }
+            }
+        }
+        let goal = (14, -59, 0);
+        let p = find_path(
+            &world,
+            (6, -60, 0),
+            |x, y, z| (x, y, z) == goal,
+            |x, y, z| ((14 - x).abs() + (-59 - y).abs() + z.abs()) * 10,
+            20000,
+        )
+        .unwrap();
+        assert_eq!(p.last(), Some(&goal));
+        let out = p.iter().find(|c| c.0 >= 13 || c.2.abs() > 6 || c.0 <= 1).unwrap();
+        assert_eq!(out.1, -60, "climbs a bank it cannot: {p:?}");
     }
 
     #[test]
