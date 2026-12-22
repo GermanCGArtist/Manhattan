@@ -151,7 +151,8 @@ fn next_fluid(
     }
 }
 
-/// Cells beside or below the section where water would run out of the whole area.
+/// Cells beside or below the section where water would run out of the whole area. (Protected cells get no water, so
+/// nothing is closed round them.)
 fn leaks(world: &World, boxes: &[Box3], area: &[Box3]) -> Vec<Pos> {
     let mut out = Vec::new();
     for b in boxes {
@@ -161,7 +162,7 @@ fn leaks(world: &World, boxes: &[Box3], area: &[Box3]) -> Vec<Pos> {
                     if y != b.y && x != b.x && x != b.east && z != b.z && z != b.south {
                         continue;
                     }
-                    if world.is_solid(x, y, z) {
+                    if world.is_solid(x, y, z) || world.is_protected(x, y, z) {
                         continue;
                     }
                     for (dx, dy, dz) in [(0, -1, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1)] {
@@ -181,7 +182,52 @@ fn leaks(world: &World, boxes: &[Box3], area: &[Box3]) -> Vec<Pos> {
     out
 }
 
-/// The lowest layer of the boxes that is not all water yet: its cells to fill.
+/// A flood still has to turn this cell into a water source.
+fn to_flood(world: &World, c: Pos) -> bool {
+    !world.is_solid(c.0, c.1, c.2) && !world.is_fluid_source(c.0, c.1, c.2)
+}
+
+fn cells(boxes: &[Box3]) -> impl Iterator<Item = Pos> + '_ {
+    boxes.iter().flat_map(|b| (b.y..=b.top).flat_map(move |y| (b.z..=b.south).flat_map(move |z| (b.x..=b.east).map(move |x| (x, y, z)))))
+}
+
+/// A protected cell that water poured into the section would run into: 7 cells to the side, and 7 more after every drop.
+/// Only through the area, whose open sides are closed before anything is poured.
+fn runs_into_protected(world: &World, boxes: &[Box3], area: &[Box3]) -> Option<Pos> {
+    let touches = |a: &Box3, k: &Box3| {
+        a.x - 1 <= k.east && k.x <= a.east + 1 && a.y - 1 <= k.top && k.y <= a.top && a.z - 1 <= k.south && k.z <= a.south + 1
+    };
+    if !area.iter().any(|a| world.kept_boxes.iter().any(|k| touches(a, k))) {
+        return None;
+    }
+    let mut far: HashMap<Pos, u8> = HashMap::new();
+    let mut next = std::collections::VecDeque::new();
+    for c in cells(boxes).filter(|c| to_flood(world, *c) && !world.is_protected(c.0, c.1, c.2)) {
+        far.insert(c, 0);
+        next.push_back((c, 0));
+    }
+    while let Some((c, d)) = next.pop_front() {
+        if far[&c] < d {
+            continue;
+        }
+        for (dx, dy, dz) in [(0, -1, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1)] {
+            let (n, nd) = ((c.0 + dx, c.1 + dy, c.2 + dz), if dy == 0 { d + 1 } else { 0 });
+            if nd > 7 || !world.is_passable(n.0, n.1, n.2) || world.is_fluid_source(n.0, n.1, n.2) {
+                continue;
+            }
+            if world.is_protected(n.0, n.1, n.2) {
+                return Some(n);
+            }
+            if in_any_box(area, n.0, n.1, n.2) && far.get(&n).is_none_or(|old| *old > nd) {
+                far.insert(n, nd);
+                next.push_back((n, nd));
+            }
+        }
+    }
+    None
+}
+
+/// The lowest layer of the boxes that is not all water yet: its cells to fill. Protected cells are left out.
 fn flood_layer(world: &World, boxes: &[Box3]) -> Vec<Pos> {
     let mut out: Vec<Pos> = Vec::new();
     for b in boxes {
@@ -191,7 +237,7 @@ fn flood_layer(world: &World, boxes: &[Box3]) -> Vec<Pos> {
             }
             let layer: Vec<Pos> = (b.z..=b.south)
                 .flat_map(|z| (b.x..=b.east).map(move |x| (x, y, z)))
-                .filter(|c| !world.is_solid(c.0, c.1, c.2) && !world.is_fluid_source(c.0, c.1, c.2))
+                .filter(|c| to_flood(world, *c) && !world.is_protected(c.0, c.1, c.2))
                 .collect();
             if !layer.is_empty() {
                 if out.first().is_none_or(|c| c.1 > y) {
@@ -777,7 +823,8 @@ impl WorkerState {
     // ------------------------------------------------------------------------------------------- FLOOD
 
     /// Close the area's open sides and floor with blocks, then fill it with water sources from the bottom up: every
-    /// second cell by bucket, the ones between fill themselves.
+    /// second cell by bucket, the ones between fill themselves. Locked land and protected areas stay as they are: no water
+    /// is poured there or where it would run in, and none is taken from there.
     async fn step_flood(&mut self, tx: &mut WireWriter, boxes: &[Box3]) -> Result<()> {
         let now = self.tick_num;
         if now < self.job().wait_until {
@@ -789,6 +836,10 @@ impl WorkerState {
         if let Some(c) = mine.filter(|c| !self.job().skipped.contains_key(c)) {
             return self.job_dig(tx, c).await;
         }
+        if let Some(c) = runs_into_protected(&self.world, boxes, &area) {
+            let why = format!("no water poured: it would run into locked or protected land at {} {} {}", c.0, c.1, c.2);
+            return self.finish_job(tx, "DEFERRED", why).await;
+        }
         let holes = leaks(&self.world, boxes, &area);
         if !holes.is_empty() {
             return self.step_seal(tx, holes).await;
@@ -799,6 +850,10 @@ impl WorkerState {
                 return self.job_dig(tx, c).await;
             }
             if self.job().calm_since.get_or_insert(now).saturating_add(20) <= now {
+                let dry = cells(boxes).filter(|c| to_flood(&self.world, *c)).count();
+                if dry > 0 {
+                    return self.finish_job(tx, "DEFERRED", format!("{dry} cell(s) not flooded: locked or protected land")).await;
+                }
                 return self.finish_job(tx, "DONE", "flooded".into()).await;
             }
             return Ok(());
@@ -857,7 +912,11 @@ impl WorkerState {
             for y in f.1 - 6..=f.1 + 3 {
                 for z in f.2 - 20..=f.2 + 20 {
                     for x in f.0 - 20..=f.0 + 20 {
-                        if refills(&self.world, (x, y, z)) && self.world.is_air(x, y + 1, z) && !self.job().skipped.contains_key(&(x, y, z)) {
+                        if refills(&self.world, (x, y, z))
+                            && !self.world.is_protected(x, y, z)
+                            && self.world.is_air(x, y + 1, z)
+                            && !self.job().skipped.contains_key(&(x, y, z))
+                        {
                             wells.push((x, y, z));
                         }
                     }
@@ -1430,6 +1489,37 @@ mod tests {
             w.set_block(x, 64, 0, state("water", &[("level", "0")]));
         }
         assert_eq!(flood_layer(&w, &b), vec![(0, 65, 0), (1, 65, 0)]);
+    }
+
+    #[test]
+    fn a_flood_keeps_off_protected_land() {
+        let mut w = flat();
+        let area = vec![Box3::new(0, 64, 0, 9, 65, 0).unwrap()];
+        // all of it protected: nothing to pour, nothing to close
+        w.kept_boxes = vec![Box3::new(-2, i32::MIN, -2, 12, i32::MAX, 2).unwrap()];
+        assert!(flood_layer(&w, &area).is_empty());
+        assert!(leaks(&w, &area, &area).is_empty());
+        assert_eq!(runs_into_protected(&w, &area, &area), None);
+        // a part of it: water poured beside it would run in
+        w.kept_boxes = vec![Box3::new(5, 60, -2, 12, 70, 2).unwrap()];
+        assert_eq!(flood_layer(&w, &area), (0..5).map(|x| (x, 64, 0)).collect::<Vec<_>>());
+        assert_eq!(runs_into_protected(&w, &area, &area).map(|c| c.0), Some(5));
+        // from another section of the area too, as far as water runs
+        let section = |east| vec![Box3::new(0, 64, 0, east, 64, 0).unwrap()];
+        w.kept_boxes = vec![Box3::new(9, 60, -2, 12, 70, 2).unwrap()];
+        assert!(runs_into_protected(&w, &section(2), &area).is_some());
+        assert!(runs_into_protected(&w, &section(1), &area).is_none());
+        // behind a wall the rest can be flooded
+        w.kept_boxes = vec![Box3::new(5, 60, -2, 12, 70, 2).unwrap()];
+        for y in 64..=65 {
+            w.set_block(4, y, 0, state("stone", &[]));
+        }
+        assert_eq!(runs_into_protected(&w, &area, &area), None);
+        assert_eq!(flood_layer(&w, &area).len(), 4);
+        // protected land under the area
+        w.set_block(0, 63, 0, 0);
+        w.kept_boxes = vec![Box3::new(0, 60, 0, 0, 63, 0).unwrap()];
+        assert_eq!(runs_into_protected(&w, &area, &area), Some((0, 63, 0)));
     }
 
     #[test]

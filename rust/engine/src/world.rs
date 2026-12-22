@@ -184,10 +184,15 @@ impl World {
         self.info(x, y, z).is_some_and(BlockInfo::is_falling)
     }
 
+    /// On locked land or in one of the project's protected areas.
+    pub fn is_protected(&self, x: i32, y: i32, z: i32) -> bool {
+        self.kept_boxes.iter().any(|b| b.covers(x, y, z))
+    }
+
     /// A block the work must leave alone: on locked land, in one of the project's protected areas, or of a kind
     /// the task preserves. Every dig asks (drive_break), so travel, pillars and carving keep off it too.
     pub fn is_kept(&self, x: i32, y: i32, z: i32) -> bool {
-        self.kept_boxes.iter().any(|b| b.covers(x, y, z))
+        self.is_protected(x, y, z)
             || (self.basins.iter().any(|b| x >= b.x - 1 && x <= b.east + 1 && y >= b.y - 1 && y <= b.top && z >= b.z - 1 && z <= b.south + 1)
                 && !self.basins.iter().any(|b| b.covers(x, y, z)))
             || (!self.kept_names.is_empty()

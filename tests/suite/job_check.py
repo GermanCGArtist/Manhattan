@@ -158,6 +158,28 @@ def cases(tmp):
     a = At("flood_no_water")
     a.add({"kind": "FLOOD"}, [a.fill((1, -2, 1), (4, -1, 4), "air"), "give @a dirt 64"], a.gone((1, -2, 1), (4, -1, 4)),
           area=a.box((1, -2, 1), (4, -1, 4)), state="DEFERRED", reason="supplies short")
+    pit, wet = ((1, -2, 1), (6, -1, 6)), ["give @a water_bucket", "give @a water_bucket", "give @a dirt 64"]
+    a = At("flood_protected")
+    a.add({"kind": "FLOOD"}, [a.fill(*pit, "air")] + wet, a.gone(*pit), area=a.box(*pit), state="DEFERRED", reason="locked or protected land",
+          places={"protectedAreas": {"keep": [a.box((-1, -4, -1), (8, 3, 8))]}})
+    a = At("flood_locked")
+    # locked land beside the area, open to it (the Fleet server hands out no task whose area is on locked land)
+    LOCKED.append({"x": a.x + 5, "y": -64, "z": 0, "east": a.x + 8, "top": 0, "south": 7})
+    a.add({"kind": "FLOOD"}, [a.fill(*pit, "air")] + wet, a.gone(*pit), area=a.box((1, -2, 1), (4, -1, 6)), state="DEFERRED", reason="would run into")
+    a = At("flood_half_protected")
+    # open to the protected half: water poured into the other one would run in
+    a.add({"kind": "FLOOD"}, [a.fill(*pit, "air")] + wet, a.gone(*pit), area=a.box(*pit), state="DEFERRED", reason="would run into",
+          places={"protectedAreas": {"keep": [a.box((4, -4, -1), (8, 3, 8))]}})
+    a = At("flood_beside_protected")
+    # a wall between: the free half is flooded, the protected one stays dry
+    a.add({"kind": "FLOOD"}, [a.fill(*pit, "air"), a.fill((4, -2, 1), (4, -1, 6), "stone")] + wet,
+          a.gone((1, -2, 1), (3, -1, 6), "water[level=0]") + a.gone((5, -2, 1), (6, -1, 6)), area=a.box(*pit), state="DEFERRED",
+          reason="24 cell(s) not flooded: locked or protected land", places={"protectedAreas": {"keep": [a.box((5, -4, -1), (8, 3, 8))]}})
+    a = At("flood_protected_well")
+    # empty buckets and a protected pond: not scooped
+    a.add({"kind": "FLOOD"}, [a.fill((1, -2, 1), (4, -1, 4), "air"), a.fill((8, -1, 1), (11, -1, 4), "water"), "give @a bucket", "give @a dirt 64"],
+          a.gone((1, -2, 1), (4, -1, 4)) + a.gone((8, -1, 1), (11, -1, 4), "water[level=0]"), area=a.box((1, -2, 1), (4, -1, 4)),
+          state="DEFERRED", reason="supplies short", places={"protectedAreas": {"pond": [a.box((7, -3, 0), (12, 3, 5))]}})
     a = At("dump")
     a.add({"kind": "DUMP"}, ["give @a cobblestone 64"] + a.chest(3, 0, -9),
           ["execute if items block %s container.* cobblestone" % a.p(3, 0, -9)], places={"dumpChest": a.xyz(3, 0, -9)}, survival={"dumpEnabled": False})
