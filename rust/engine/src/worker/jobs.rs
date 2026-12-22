@@ -44,6 +44,8 @@ pub(super) struct JobState {
     placed: HashSet<Pos>,
     /// The section's cells of the schematic, bottom up.
     cells: Option<Arc<Vec<(Pos, u32)>>>,
+    /// How often each cell waited for another bot to get out of it.
+    waited: HashMap<Pos, u32>,
     /// Where the bot was last tick, about to use a bucket, and since when it waits to stand still.
     steady: Option<([f64; 3], u64)>,
     /// The column job_walk last saw the bot in, and since when.
@@ -729,6 +731,13 @@ impl WorkerState {
         Ok(())
     }
 
+    /// The cell holds what the schematic wants there. (A pillar block in the neighbour's wall that was the right one:
+    /// the neighbour's section counted it as built, and it must not be taken down again.)
+    fn as_planned(&self, c: Pos) -> bool {
+        let want = self.world.built.as_ref().and_then(|p| p.cells.get(&c).copied());
+        want.zip(self.world.get_block(c.0, c.1, c.2)).is_some_and(|(want, state)| schem::same(state, want))
+    }
+
     /// The highest pillar or step this bot built nearby: taken down when the work is done.
     fn next_teardown(&self) -> Option<Pos> {
         let feet = self.pose.block_pos();
@@ -739,6 +748,7 @@ impl WorkerState {
                 !j.skipped.contains_key(c)
                     && self.world.is_solid(c.0, c.1, c.2)
                     && !self.world.is_kept(c.0, c.1, c.2)
+                    && !self.as_planned(**c)
                     && (c.0 - feet.0).abs() <= 24
                     && (c.2 - feet.2).abs() <= 24
             })
@@ -1254,6 +1264,12 @@ impl WorkerState {
         }
         let (click, sup) = clicks[tries as usize % clicks.len()];
         let solid = !registry::block_info(want).is_passable();
+        if solid && self.cell_taken(cell) && self.job().waited.entry(cell).and_modify(|n| *n += 1).or_insert(1) <= &mut 30 {
+            // half a minute at most: the position of a bot that left is an old one
+            let until = self.tick_num + 20;
+            self.job().later.insert(cell, until);
+            return Ok(());
+        }
         let reach = |eye: [f64; 3]| dist_to_block(eye[0], eye[1], eye[2], sup.0, sup.1, sup.2) <= 4.3;
         let me = self.pose.xyz;
         let eye = [me[0], me[1] + 1.62, me[2]];

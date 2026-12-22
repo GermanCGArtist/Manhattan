@@ -519,6 +519,8 @@ struct WorkerState {
     eat_fail: u8,
     /// lease work eating: until when, the food it started at, and no new eat before `lease_eat_cd`
     lease_eat_until: u64,
+    /// this bot runs suite cases, no jobs
+    suite_bot: bool,
     lease_eat_start: i32,
     lease_eat_cd: u64,
     held_slot: i16,
@@ -676,6 +678,7 @@ impl WorkerState {
             living_flags: 0,
             eat_fail: 0,
             lease_eat_until: 0,
+            suite_bot: false,
             lease_eat_start: 0,
             lease_eat_cd: 0,
             held_slot: 0,
@@ -832,6 +835,7 @@ impl WorkerState {
                 self.air_supply = 300;
                 self.dist_accum = 0.0;
                 self.last_pos = Some(self.pose.xyz);
+                self.suite_bot = true;
                 self.active_suite = Some(ActiveSuiteRun {
                     case_id: case_id.clone(),
                     steps: steps.into_iter().collect(),
@@ -1486,8 +1490,12 @@ impl WorkerState {
             } else if self.active_suite.is_none() && self.positioned {
                 // waiting for work: the last sections of the 64-bot trench left most bots idle at night and
                 // zombies killed 24 of them, standing
-                if !self.survive(tx_wire).await? && self.trip.is_some() {
-                    self.step_trip(tx_wire).await?;
+                if !self.survive(tx_wire).await? {
+                    if self.trip.is_some() {
+                        self.step_trip(tx_wire).await?;
+                    } else {
+                        self.make_room();
+                    }
                 }
             }
         }
@@ -2203,7 +2211,10 @@ impl WorkerState {
         }
         let hungry = self.food < 14 || (self.health < 16.0 && self.food < 20);
         let hurting = self.health < 10.0 && self.food < 20;
+        // (between two suite cases it only waits: a bite begun there ran on into the next case, whose first item in
+        // that slot the server then counted one down)
         if (hungry || hurting)
+            && !self.suite_bot
             && self.tick_num >= self.lease_eat_cd
             && self.entities.nearest_hostile(self.pose.xyz, if hurting { 4.0 } else { 8.0 }).is_none()
             && self.start_eating(tx_wire).await?
@@ -2435,6 +2446,49 @@ impl WorkerState {
                 false
             }
         }
+    }
+
+    /// Waiting for work in a cell another bot wants to build in: walk off. (A finished bot stood in its neighbour's
+    /// wall, the server refused the blocks and the section failed.)
+    fn make_room(&mut self) {
+        let me = self.pose.xyz;
+        if let Ok(mut m) = bot_positions().lock() {
+            m.insert(self.name.clone(), me);
+        }
+        if self.stepper.has_path() || self.tick_num % 5 != 0 {
+            return;
+        }
+        let wanted: Vec<(i32, i32, i32)> = {
+            let Ok(mut m) = wanted_cells().lock() else { return };
+            let now = Instant::now();
+            m.retain(|_, until| *until > now);
+            m.keys().copied().collect()
+        };
+        if !wanted.iter().any(|c| stands_in(me, *c)) {
+            return;
+        }
+        let f = self.pose.block_pos();
+        let free = |x: i32, y: i32, z: i32| {
+            (x - f.0).abs() + (z - f.2).abs() >= 3
+                && !wanted.iter().any(|c| stands_in([f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5], *c))
+        };
+        let path = movement::find_path(&self.world, nearest_standable(&self.world, f), free, |_, _, _| 0, 3000);
+        if let Some(p) = path.filter(|p| p.last().is_some_and(|c| free(c.0, c.1, c.2))) {
+            println!("{}", json!({"event":"make_room","worker":self.name,"pos":me,"to":p.last()}));
+            self.stepper.set_path(p);
+            self.path_target = None;
+        }
+    }
+
+    /// Another bot of this Engine stands in the cell: asks it to move off.
+    fn cell_taken(&self, cell: (i32, i32, i32)) -> bool {
+        let taken = bot_positions().lock().is_ok_and(|m| m.iter().any(|(n, p)| *n != self.name && stands_in(*p, cell)));
+        if taken {
+            if let Ok(mut m) = wanted_cells().lock() {
+                m.insert(cell, Instant::now() + Duration::from_secs(3));
+            }
+        }
+        taken
     }
 
     /// Record this bot's position; with 10 or more of this Engine's bots in its spot, step to a free
@@ -5905,6 +5959,19 @@ fn pillar_target_cell(world: &World, y_hint: i32, x: i32, z: i32) -> (i32, i32, 
 /// Where this Engine's bots stand, by name: bots do not push each other apart, and 25 in one cell die of
 /// cramming (64-bot trench: 7 died at once on the path from spawn).
 static BOT_POSITIONS: std::sync::OnceLock<std::sync::Mutex<HashMap<String, [f64; 3]>>> = std::sync::OnceLock::new();
+
+/// Cells a bot of this Engine wants to build in while another one stands there, and until when: an idle bot moves off.
+static WANTED_CELLS: std::sync::OnceLock<std::sync::Mutex<HashMap<(i32, i32, i32), Instant>>> = std::sync::OnceLock::new();
+
+fn wanted_cells() -> &'static std::sync::Mutex<HashMap<(i32, i32, i32), Instant>> {
+    WANTED_CELLS.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+/// A player standing at `p` has its body in the cell.
+fn stands_in(p: [f64; 3], c: (i32, i32, i32)) -> bool {
+    let near = |v: f64, lo: i32| v + 0.3 > f64::from(lo) && v - 0.3 < f64::from(lo + 1);
+    near(p[0], c.0) && near(p[2], c.2) && p[1] < f64::from(c.1 + 1) && p[1] + 1.8 > f64::from(c.1)
+}
 
 fn bot_positions() -> &'static std::sync::Mutex<HashMap<String, [f64; 3]>> {
     BOT_POSITIONS.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
