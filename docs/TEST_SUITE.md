@@ -473,10 +473,10 @@ reads schematics with its own code (`SchemPlan.java`, and `schem_plan.py` for th
 checks the dry run itself in a few minutes: one job with every kind that must pass, and one with each kind made
 impossible that must fail on the right tasks. It also compares the bridge's counts with the census of the saved world.
 
-Open (2026-12-22): **a job that clears an area and then builds or floods in it loses that work.** When every section is
+Open (2026-12-22): **a job that clears an area and then builds or floods in it can lose that work.** When every section is
 done, the Fleet server's audit (`SectionAuditor`, `auditRounds`) counts the new blocks and water as left by the
-`CLEAR_AREA` task and opens its sections again; the bots dig them out and the job ends `DONE`. The dry run reports it
-as a fail. `dryrun_kinds.py --only shared` shows it. The same audit runs on real servers.
+`CLEAR_AREA` task and opens its sections again. In one run the bots dug out the whole build and flood and the job ended `DONE`; in another
+the build stayed and half the flood was gone. The dry run reports both as a fail. `dryrun_kinds.py --only shared` shows it. The same audit runs on real servers.
 
 Per run, in `F:/workflow/dryruns/<job id>/<run>/`: `preflight.json` (tasks, mods, rules, census of the work),
 `status.json` (every 15 s), `summary.json`, `real-audit.jsonl` (chest contents at start and end, each bot's item
