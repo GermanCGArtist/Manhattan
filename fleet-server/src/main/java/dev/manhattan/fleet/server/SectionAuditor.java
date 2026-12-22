@@ -19,7 +19,8 @@ import java.util.Set;
 /**
  * Counts what is left in one chunk of a CLEAR_AREA job: every block but air and bedrock (fluids and plants
  * too) in the chunk's boxes, as the Engine resolves them from the chunk key (rust/core project.rs
- * resolve_section_work). Other kinds count nothing.
+ * resolve_section_work). Other kinds count nothing. FleetManager does not ask about a chunk that a later task has
+ * flooded or built in.
  */
 final class SectionAuditor implements FleetManager.SectionAudit {
     private final MinecraftServer server;

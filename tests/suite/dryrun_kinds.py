@@ -2,13 +2,12 @@
 
     python tests/suite/dryrun_kinds.py --run k1 [--engine EXE] [--bots 4] [--only good|bad|shared]
 
-Two jobs run side by side on copies of the same world:
+Three jobs run side by side on copies of the same world:
   good   every kind once: must pass
   bad    every kind in a way the bots cannot finish (protected land, blocks or buckets no chest has, an unknown block, a
          schematic the job does not carry) beside one task they can: must fail, and name the right tasks
---only shared runs a third one: areas that two tasks share, cleared and then flooded or built in. It fails as of
-2026-12-22, rightly: the Fleet server's audit at a job's end (SectionAuditor) takes the later task's work for blocks
-the clear left, and the bots dig it out again.
+  shared areas that two tasks share, cleared and then flooded or built in: must pass (the Fleet server must not open the
+         clear again once the later task has worked there)
 Each task's result (REAL_TASK in the bridge's log) is compared with what is expected, and its count of cells left with
 the census read from the saved world. Output in tmp/suite/dryrun-kinds/<run>/. Takes 2-4 minutes.
 """
@@ -189,7 +188,7 @@ def main():
     world = make_world(root, java, cmds)
     procs = []
     for name, p, minutes in (("good", good, 8), ("bad", bad, 3), ("shared", shared, 8)):
-        if name != a.only if a.only else name == "shared":
+        if a.only and name != a.only:
             continue
         job = os.path.join(root, name + ".mproj")
         json.dump(p, open(job, "w"), indent=1)
