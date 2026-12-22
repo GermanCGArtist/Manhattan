@@ -13,7 +13,7 @@ import static dev.manhattan.UiTheme.*;
 
 /**
  * Top-down map (x right, z down = north up) of what the script works with near the player: saved areas (the last
- * used one highlighted), the current #sel selection, chests and captured spots, positions named in the script
+ * used one highlighted), the current selection, chests and captured spots, positions named in the script
  * ({@code let name = pos(x, y, z)}), and the player with its heading. Fits itself around those within 192 blocks.
  */
 final class MapView {
@@ -52,7 +52,7 @@ final class MapView {
             for (Box o : boxes) {
                 if (o.x1() == Math.min(b[0], b[3]) && o.x2() == Math.max(b[0], b[3]) && o.z1() == Math.min(b[2], b[5]) && o.z2() == Math.max(b[2], b[5])) same = true;
             }
-            if (!same) addBox(boxes, "#sel", b, 2, px, pz);
+            if (!same) addBox(boxes, "selection", b, 2, px, pz);
         }
 
         List<Pt> pts = new ArrayList<>();

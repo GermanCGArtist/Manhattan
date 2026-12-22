@@ -2,6 +2,15 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## Unreleased – old script features removed
+- Removed: `#` command lines (`#goto`, `#sel ca`, `#set` ...). They are errors now, and the message names the function
+  to use. `goto()`, `mine()`, `clear_area()` and `midtown("...")` work as before. The shipped scripts are ported.
+- Removed: the Presets drawer, **Save preset**, the palette's "Insert preset" and preset sharing. The Job Presets
+  window (G) stays.
+- Removed: the converter for scripts from before 2.0.
+- On the first start the settings are copied to `manhattan-before-3.2.json`, with your saved snippets in it.
+- Not tested in game yet.
+
 ## 3.1.1 – stability and performance fixes (2026-12-20)
 Merges `codex/manhattan-stability-performance`: `clear_area` stands, pillars and falling blocks, travel that breaks and
 places only inside what a clear job grants, and Fleet fixes. Offline checks passed; not tested in game.

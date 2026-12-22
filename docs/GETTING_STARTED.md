@@ -64,7 +64,7 @@ Let the bot dig out an area while it keeps itself alive.
 - [SCRIPTING.md](SCRIPTING.md): the language (variables, loops, `on` blocks, resumable `job`s)
 - [FUNCTIONS.md](FUNCTIONS.md): every built-in function
 - [GUIDES.md](GUIDES.md): water filling, digging, trees, schematics, chest lists, long AFK scripts
-- [WORKSPACE.md](WORKSPACE.md): the editor, Monitor, presets and Capture
+- [WORKSPACE.md](WORKSPACE.md): the editor, Monitor and Capture
 - [COMMANDS.md](COMMANDS.md) and [OPTIONS.md](OPTIONS.md): chat commands and settings
 - [TROUBLESHOOTING.md](TROUBLESHOOTING.md): when something goes wrong
 - `scripts/` in this repository: real scripts (a water job, canals, a schematic build, trenches)

@@ -1595,14 +1595,14 @@ public final class JobPresetsWindow implements UiLayer {
                 });
             }
             ImGui.sameLine(0f, 4f * s);
-            if (MubWidgets.termButton("Use #sel##sel_" + id, SemanticColor.PLAYER)) {
+            if (MubWidgets.termButton("Use selection##sel_" + id, SemanticColor.PLAYER)) {
                 JobPreset.AreaRef sel = PresetWorldBridge.fetchCurrentSelectionArea();
                 if (sel != null && sel.isSet()) {
                     ref.setBoxes(sel.boxes, sel.label);
                     markDirty();
-                    MubWidgets.ToastHost.push("Captured #sel into " + title, SemanticColor.MR);
+                    MubWidgets.ToastHost.push("Captured the selection into " + title, SemanticColor.MR);
                 } else {
-                    MubWidgets.ToastHost.push("No active #sel selection found", SemanticColor.WARN);
+                    MubWidgets.ToastHost.push("Nothing is selected", SemanticColor.WARN);
                 }
             }
             ImGui.sameLine(0f, 4f * s);
@@ -1908,7 +1908,6 @@ public final class JobPresetsWindow implements UiLayer {
                 ImGui.sameLine(0f, 0f);
                 String trimmed = line.trim();
                 int col = trimmed.startsWith("//") ? UiTheme.GUTTER
-                        : trimmed.startsWith("#") ? UiTheme.PLAYER
                         : trimmed.startsWith("on ") ? UiTheme.BOT
                         : trimmed.startsWith("let ") ? UiTheme.META
                         : UiTheme.FG;

@@ -16,7 +16,7 @@ import java.util.Locale;
 import static dev.manhattan.Config.cfg;
 import static dev.manhattan.UiTheme.*;
 
-/** Ctrl+P: type to find a command (run, test, skip, stop, switch layout, open a panel, insert a preset, go to a chest ...). */
+/** Ctrl+P: type to find a command (run, test, skip, stop, switch layout, open a panel, go to a chest ...). */
 final class CommandPalette {
     private CommandPalette() {}
 
@@ -107,9 +107,6 @@ final class CommandPalette {
         out.add(new Cmd("Workspace", "UI scale 125%", "", () -> ImGuiManager.setUiScale(1.25f)));
         out.add(new Cmd("Workspace", "UI scale 150%", "", () -> ImGuiManager.setUiScale(1.5f)));
         out.add(new Cmd("Insert", "Pick block: position of the looked-at block", "", DockedPanels::pickBlock));
-        for (String name : cfg.presets.keySet()) {
-            out.add(new Cmd("Insert", "Insert preset: " + name, cfg.presets.get(name).size() + " lines", () -> DockedPanels.insertPresetByName(name)));
-        }
         for (int i = 0; i < DockedPanels.tabCount(); i++) {
             int idx = i;
             out.add(new Cmd("Go", "Open script tab: " + DockedPanels.tabName(i), "", () -> {
@@ -178,7 +175,7 @@ final class CommandPalette {
                 focusInput = false;
             }
             ImGui.pushStyleColor(ImGuiCol.FrameBg, r(BG), g(BG), b(BG), 1f);
-            ImGui.inputTextWithHint("##paletteQuery", "Type a command: run, test, monitor, preset, chest ...", query);
+            ImGui.inputTextWithHint("##paletteQuery", "Type a command: run, test, monitor, chest ...", query);
             ImGui.popStyleColor();
             List<Cmd> items = filter(commands(), query.get());
             if (ImGui.isKeyPressed(ImGuiKey.DownArrow)) selected++;

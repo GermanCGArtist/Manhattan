@@ -56,13 +56,9 @@ public final class LogBuffer {
                 || lower.startsWith("line ")) {
             return Kind.ERROR;
         }
-        if (text.startsWith("#")
-                || text.startsWith("[Midtown]")
+        if (text.startsWith("[Midtown]")
                 || lower.startsWith("midtown")
-                || lower.contains("#sel")
-                || lower.contains("#mine")
-                || lower.contains("#goto")
-                || lower.contains("#build")) {
+                || lower.startsWith("going to ")) {
             return Kind.MIDTOWN;
         }
         return Kind.INFO;

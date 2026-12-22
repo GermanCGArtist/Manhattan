@@ -23,7 +23,7 @@ Tools and Alerts tiles.
 **Alerts** shows the latest error, a stalled step, a tool close to the item-saver limit, low health or food, and a
 full inventory.
 
-Switch layouts with the activity bar, **Ctrl+P** (Liskov unified Command Palette), **Ctrl+Shift+P** (Manhattan script & workspace palette), or `/queue ui edit|monitor|close`. The activity bar also opens **Projects**, **Fleet**, **Presets**, **Chests**, **Areas**, **Capture** and **Log** as a drawer over the left side.
+Switch layouts with the activity bar, **Ctrl+P** (Liskov unified Command Palette), **Ctrl+Shift+P** (Manhattan script & workspace palette), or `/queue ui edit|monitor|close`. The activity bar also opens **Projects**, **Fleet**, **Chests**, **Areas**, **Capture** and **Log** as a drawer over the left side.
 
 Clicking into the docked game viewport gives the game keyboard and mouse focus so you can move, open chat (`T` or `/`), or interact with chests and inventories directly inside the workspace:
 
@@ -41,30 +41,18 @@ Clicking into the docked game viewport gives the game keyboard and mouse focus s
 | **Test** | checks the script and the world without running it ([what it checks](SCRIPTING.md#checking-a-script)) |
 | **Stop** / **Skip** | ends the script / ends only the action that runs now |
 | **Pick block** | aim at a block and press J: its position goes into the script |
-| **Save preset** | saves the selected lines as a preset |
 | `Tab` / `Enter` | takes the completion (shown as grey ghost text and a list) |
 | `Up` / `Down` / `PgUp` / `PgDn` / `Esc` | moves through / closes the completion list |
 | `Ctrl+Space` | lists every completion |
 | `Ctrl+/` | comments or uncomments the selected lines |
 | `Ctrl+P` | Liskov unified command palette (all installed suite mods, themes, explorer, Manhattan quick actions) |
-| `Ctrl+Shift+P` | Manhattan workspace palette: run, test, skip, stop, layouts, drawers, UI scale (100/125/150%), Pick block, insert a preset, open a script tab, go to a chest or spot |
+| `Ctrl+Shift+P` | Manhattan workspace palette: run, test, skip, stop, layouts, drawers, UI scale (100/125/150%), Pick block, open a script tab, go to a chest or spot |
 | `F8` | open / toggle Liskov File Explorer |
 
 **Tabs**: `main` is the script saved in the mod's config; every `<game folder>/scripts/*.txt` is a tab too. The job
 memory ([jobs](SCRIPTING.md#jobs-resumable-phases)) is kept per tab.
 
 Problems are marked 400 ms after you stop typing: a squiggle under the line, with the message.
-
-## Presets
-
-**Presets** inserts ready-made scripts at the cursor: the canal (dig, plug the old water, build the schematics, fill
-with water), building a Litematica schematic with materials from chests, digging an area top down, mining one or
-several areas, the water job, filling water with dirt, flooding an area, clearing trees, the survival helpers,
-staying fed and sleeping, emptying into a chest when full, and mining, farming and travel. Positions are
-placeholders: put the cursor on a `pos(...)` and use Pick block.
-
-When a new version brings new presets, the old ones you never changed are replaced. Ones you edited stay, next to the
-new one as "name (yours)". Your own presets are never touched.
 
 ## Capture (K)
 

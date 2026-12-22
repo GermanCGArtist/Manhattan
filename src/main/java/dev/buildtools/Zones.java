@@ -127,7 +127,7 @@ final class Zones {
         return false;
     }
 
-    /** Sets corner 1 or 2 to the block you look at (or the one you stand in). Independent of #sel. */
+    /** Sets corner 1 or 2 to the block you look at (or the one you stand in). Independent of the selection. */
     static int setCorner(int which) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null) return 0;

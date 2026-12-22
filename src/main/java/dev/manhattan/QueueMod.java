@@ -39,8 +39,8 @@ import java.util.function.Supplier;
 import static dev.manhattan.Config.cfg;
 
 /**
- * Manhattan scripts: a small programming language whose lines can be Midtown commands (#sel ca), and whose functions
- * reach the helpers that used to be separate addons (fill_water, take, dump, sleep, restock, unload ...).
+ * Manhattan scripts: a small programming language whose functions drive Midtown (goto, mine, clear_area)
+ * and reach the helpers that used to be separate addons (fill_water, take, dump, sleep, restock, unload ...).
  * Edit it on screen (key J, changeable in the controls); start it with Run or /queue run.
  */
 public class QueueMod implements ClientModInitializer {
@@ -540,7 +540,7 @@ public class QueueMod implements ClientModInitializer {
     }
 
     private static int areaList() {
-        if (cfg.areas.isEmpty()) Util.msg("No saved areas. Select the area (#sel pos1 / pos2), then /queue area save <name>. In a script: area(\"name\").");
+        if (cfg.areas.isEmpty()) Util.msg("No saved areas. Select the area (/queue area pos1 and pos2), then /queue area save <name>. In a script: area(\"name\").");
         cfg.areas.forEach((k, v) -> {
             var meta = Areas.meta(k);
             String info = (meta != null ? " [" + meta.owner + ", " + meta.role + "]" : "");

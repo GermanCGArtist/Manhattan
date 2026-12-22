@@ -101,20 +101,8 @@ final class Config {
     /** clear_area puts wall torches up in a tunnel it digs, wherever the floor gets dark enough for monsters. */
     public boolean tunnelTorches = true;
 
-    /** Which default presets were already offered; newer ones are added once on load (deleted ones stay deleted). */
-    int presetsVersion = 1;
-
-    /** 0/1 = scripts of the old one-command-per-line kind; 2 = the script language. Old ones are converted on load. */
-    int scriptVersion = 0;
-
     /** The helpers' automatic triggers were switched off once (2026-11-07: the user wants the script to call them). */
     boolean helpersManual = false;
-
-    /** The script as it was before the conversion to the script language (kept, just in case). */
-    List<String> scriptBeforeV2 = null;
-
-    /** Saved snippets: name -> lines. Inserted into the script from the editor. */
-    java.util.Map<String, List<String>> presets = Presets.defaults();
 
 
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
@@ -136,11 +124,11 @@ final class Config {
         try {
             Path p = path();
             if (Files.exists(p)) {
+                keepRetired(p);
                 try (Reader r = Files.newBufferedReader(p)) {
                     Config c = GSON.fromJson(r, Config.class);
                     if (c != null) cfg = c;
                     if (cfg.script == null) cfg.script = new ArrayList<>();
-                    if (cfg.presets == null) cfg.presets = Presets.defaults();
                     if (cfg.chests == null) cfg.chests = new java.util.LinkedHashMap<>();
                     if (cfg.areas == null) cfg.areas = new java.util.LinkedHashMap<>();
                     if (cfg.areaMeta == null) cfg.areaMeta = new java.util.LinkedHashMap<>();
@@ -163,15 +151,7 @@ final class Config {
                     if (cfg.overlayHiddenAreas == null) cfg.overlayHiddenAreas = new java.util.LinkedHashSet<>();
                     if (cfg.overlayHiddenPoints == null) cfg.overlayHiddenPoints = new java.util.LinkedHashSet<>();
                 }
-                if (cfg.scriptVersion < 2) migrate();
-                if (cfg.presetsVersion < Presets.VERSION) {   // new default presets: untouched old ones are replaced
-                    cfg.presets = Presets.upgrade(cfg.presets);
-                    cfg.presetsVersion = Presets.VERSION;
-                    save();
-                }
             } else {
-                cfg.scriptVersion = 2;
-                cfg.presetsVersion = Presets.VERSION;
                 save();
             }
         } catch (Exception e) {
@@ -179,28 +159,15 @@ final class Config {
         }
     }
 
-    /** Old scripts and presets into the script language; the new default presets replace the old ones. */
-    private static void migrate() {
-        if (!cfg.script.isEmpty()) {
-            cfg.scriptBeforeV2 = new ArrayList<>(cfg.script);
-            cfg.script = new ArrayList<>(Migrate.convert(cfg.script));
-            cfg.script.add(0, "// Converted from the old kind of script. The old one is kept in config/manhattan.json (scriptBeforeV2).");
-        }
-        java.util.Map<String, List<String>> converted = new java.util.LinkedHashMap<>();
-        Presets.defaults().forEach(converted::put);
-        java.util.Set<String> oldDefaults = java.util.Set.of("Clear trees", "Replace water and lava", "Mine area", "Profile: AFK mining",
-                "Profile: building", "Wait for night, then sleep", "Mine diamonds", "Mine iron and coal", "Mine all common ores",
-                "Gather wood", "Farm crops", "Explore", "Strip mine (100 blocks)", "Follow me", "Save home / go home",
-                "Go to coordinates", "Clear area, then fill with stone", "Timed mining session (6 x 20 min)", "Pause between jobs",
-                "Mine all trees, then take down the scaffolding", "Mine the entire area (layers)", "Fill water with dirt, then mine (chests)",
-                "Fill water from dry ground (terminator)", "Remove water (layers)");
-        cfg.presets.forEach((k, v) -> {
-            if (!oldDefaults.contains(k) && !converted.containsKey(k)) converted.put(k, new ArrayList<>(Migrate.convert(v)));
-        });
-        cfg.presets = converted;
-        cfg.presetsVersion = Presets.VERSION;
-        cfg.scriptVersion = 2;
-        save();
+    /**
+     * Saved snippets and the pre-2.0 script are no longer read, and the next save drops them from the file. Copies the
+     * file once to manhattan-before-3.2.json next to it, so nothing the user wrote is lost.
+     */
+    static void keepRetired(Path file) throws java.io.IOException {
+        Path backup = file.resolveSibling("manhattan-before-3.2.json");
+        if (Files.exists(backup)) return;
+        String text = Files.readString(file);
+        if (text.contains("\"presets\"") || text.contains("\"scriptBeforeV2\"")) Files.copy(file, backup);
     }
 
     static void save() {

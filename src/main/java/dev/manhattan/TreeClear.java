@@ -31,7 +31,7 @@ import static dev.manhattan.Values.error;
 
 /**
  * clear_trees([chest]): the selection's trees one by one, nearest first. For each tree its own small selection and a
- * "#sel replace <its blocks> air" with buildInLayers off (Midtown climbs on dirt where it must), then the drops are
+ * a mine order for its blocks (Midtown climbs on dirt where it must), then the drops are
  * picked up and the scaffolding is taken down before the next tree. Leaves are left to decay; at the end it waits for
  * them a little and sweeps the area for saplings, sticks and apples. With a chest, a nearly full inventory and the end
  * go into it. Returns what was gained (item -> count, what went into the chest included).

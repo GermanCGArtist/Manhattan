@@ -20,7 +20,7 @@ import static dev.manhattan.UiTheme.*;
  *   <li>Monitor: a top strip (step, bar, percent, estimate, Skip/Stop), the game in the middle, steps/vitals/handlers on
  *       the left, map/inventory/tools on the right, alerts and log under the game.</li>
  * </ul>
- * Presets, Chests, Areas, Capture and Log open as a drawer from the activity bar. Closed, the game is full-size and
+ * Chests, Areas, Capture and Log open as a drawer from the activity bar. Closed, the game is full-size and
  * {@link Overlay} shows a small status pill.
  */
 final class Shell {
@@ -29,7 +29,7 @@ final class Shell {
     enum Mode { CLOSED, EDIT, MONITOR }
 
     enum Drawer {
-        NONE(""), PROJECTS("Jobs"), FLEET("Fleet"), PRESETS("Presets"), CHESTS("Chests"), AREAS("Areas"), CAPTURE("Capture"), LOG("Log");
+        NONE(""), PROJECTS("Jobs"), FLEET("Fleet"), CHESTS("Chests"), AREAS("Areas"), CAPTURE("Capture"), LOG("Log");
         final String title;
         Drawer(String title) { this.title = title; }
     }
@@ -198,7 +198,7 @@ final class Shell {
 
     // ------------------------------------------------------------------ activity bar and status bar
 
-    private enum Act { EDITOR, MONITOR, PROJECTS, FLEET, PRESETS, CHESTS, AREAS, CAPTURE, LOG }
+    private enum Act { EDITOR, MONITOR, PROJECTS, FLEET, CHESTS, AREAS, CAPTURE, LOG }
 
     private static void activityBar(float H, float s) {
         float w = activityW(s);
@@ -220,7 +220,6 @@ final class Shell {
                 case MONITOR -> mode == Mode.MONITOR && drawer == Drawer.NONE;
                 case PROJECTS -> drawer == Drawer.PROJECTS;
                 case FLEET -> drawer == Drawer.FLEET;
-                case PRESETS -> drawer == Drawer.PRESETS;
                 case CHESTS -> drawer == Drawer.CHESTS;
                 case AREAS -> drawer == Drawer.AREAS;
                 case CAPTURE -> drawer == Drawer.CAPTURE;
@@ -233,7 +232,6 @@ final class Shell {
                     case MONITOR -> { ImGuiManager.openShell(Mode.MONITOR); drawer = Drawer.NONE; }
                     case PROJECTS -> toggleDrawer(Drawer.PROJECTS);
                     case FLEET -> toggleDrawer(Drawer.FLEET);
-                    case PRESETS -> toggleDrawer(Drawer.PRESETS);
                     case CHESTS -> toggleDrawer(Drawer.CHESTS);
                     case AREAS -> toggleDrawer(Drawer.AREAS);
                     case CAPTURE -> toggleDrawer(Drawer.CAPTURE);
@@ -280,7 +278,6 @@ final class Shell {
             case MONITOR -> "Monitor: run telemetry around the game";
             case PROJECTS -> "Jobs & folders";
             case FLEET -> "Multi-Bot Fleet Coordinator";
-            case PRESETS -> "Presets";
             case CHESTS -> "Chests";
             case AREAS -> "Areas";
             case CAPTURE -> "Capture (K)";
@@ -457,7 +454,6 @@ final class Shell {
                 switch (drawer) {
                     case PROJECTS -> ProjectPanel.render();
                     case FLEET -> FleetPanel.render();
-                    case PRESETS -> DockedPanels.renderPresetsPanel();
                     case CHESTS -> DockedPanels.renderChestsPanel();
                     case AREAS -> DockedPanels.renderAreasPanel();
                     case CAPTURE -> DockedPanels.renderCapturePanel();

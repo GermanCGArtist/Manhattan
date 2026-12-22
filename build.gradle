@@ -65,10 +65,10 @@ tasks.register('langTest', JavaExec) {
 }
 tasks.register('parseScripts', JavaExec) {
     group = 'verification'
-    description = 'Checks that every scripts/*.txt parses.'
+    description = 'Checks that every shipped script and in-game test scenario parses.'
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'dev.manhattan.ParseFile'
-    def scripts = fileTree('scripts') { include '*.txt' }
+    def scripts = fileTree('scripts') { include '*.txt' } + fileTree('tests/ingame/scenarios') { include '*.txt' }
     inputs.files scripts
     argumentProviders.add({ scripts.files.collect { it.absolutePath } } as CommandLineArgumentProvider)
 }

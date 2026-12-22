@@ -64,14 +64,14 @@ All movement goes through **Midtown**, Manhattan's own path engine (see [DESIGN.
 | `tunnel([blocks])` | waits; digs a tunnel straight ahead (default 16 blocks) |
 | `cancel()` | stops whatever the path engine is doing; the script goes on |
 | `wait(seconds)` | waits; does nothing for a while. Also written `wait 30` and `wait until <condition>` |
-| `midtown("command")` | waits; the same as a `#` line, with a text you built (see [legacy # lines](SCRIPTING.md#legacy--lines)) |
+| `midtown("command")` | waits; an engine command as text: `pause`, `resume`, `goto 1 2 3`, `mine 64 iron_ore` ... |
 | `chat("/command")` | waits; the same as a `/` line: runs a chat command (server or client) |
 | `disconnect([reason])` | stops the script cleanly, switches off automatic reconnect and leaves the server or world |
 | `stop([text])` | ends the script here (with a message) |
 
 ## Building, digging and water
 
-These work on the **selection** (set it with `area()`, `select()`, `add_box()` or `#sel`). Big selections are split
+These work on the **selection** (set it with `area()`, `select()`, `add_box()` or `/queue area pos1` and `pos2`). Big selections are split
 into 32x32 chunks and worked chunk by chunk; finished chunks are remembered (see [Chunked runs](GUIDES.md#chunked-runs-and-resuming)).
 
 | function | |

@@ -5,7 +5,7 @@ There are three kinds of settings:
 * **Helper options**: `option("group.name", value)` in a script (or the matching chat command). These are saved in
   the helpers' config files and stay set after the script ends. `options()` prints all of them, `options("survival")`
   one group.
-* **Path engine settings**: `set("name", value)` / `setting("name")` (also `#set name value`). These apply until
+* **Path engine settings**: `set("name", value)` / `setting("name")`. These apply until
   the game is restarted.
 * **Limits**: `timeout(seconds)` and `stall(minutes)`. See [FUNCTIONS.md](FUNCTIONS.md#settings-and-limits).
 

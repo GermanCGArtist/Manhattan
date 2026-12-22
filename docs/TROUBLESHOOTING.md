@@ -20,7 +20,7 @@
 | Chunks stay "deferred" or "failed" after you fixed the cause | they were given up on in the earlier run | `/queue retry <job>`, then Run |
 | `on` blocks stop working after the last line | the `on` blocks end with the script | end the script with `wait until false` |
 | An `on` block or function does nothing when its job is skipped | it was written inside the job | move `on` and `func` above the first `job` |
-| The script never gets past a `#` line | `#mine` without a number, `#follow`, `#farm`, `#explore` never finish | use `mine()`, `clear_area()` or `#mine 64 iron_ore`; **Skip** moves on |
+| `'#' lines were removed` | the script has an old `#` command | write what the message says ([table](SCRIPTING.md#the-old--lines)) |
 | "made no progress for 30 min, so I stopped it and go on" | the stall limit | `stall(60)` or `/queue stall <minutes\|off>` if the task is just slow |
 | The bot stops after dying | more than `survival.maxDeaths` deaths in 10 minutes | raise it, or `0` on keep-inventory servers |
 | The game is left on an error and the bot stands around | expected without auto-logoff | `option("queue.logoffOnError", true)` |
@@ -31,7 +31,7 @@
 |---|---|---|
 | `fill_water` returns > 0 ("cells left that it cannot get at") | the engine bridged over the water and roofed it, deep pockets without open water above, or water just outside reach | `set("allowPlace", false)` and `set("allowBreak", false)` while filling; keep `buildtools.dive` on |
 | Water floods the trench while `clear_area()` digs | water just outside the selection flows in when the edge is broken | fill one block wider than you dig, or dig one block narrower than the water area ([guide](GUIDES.md#filling-water-fill_water)) |
-| `clear_area()` returns > 0 | it skips blocks next to water or lava and in safe areas on purpose | dry leftovers: run it again or `#sel ca`; never next to water |
+| `clear_area()` returns > 0 | it skips blocks next to water or lava and in safe areas on purpose | dry leftovers: run it again; never next to water |
 | `flood()`: "No water source to refill from within 16 blocks" | not enough water buckets and no source nearby | carry two water buckets, or start next to water |
 | Scaffolding towers stay behind | the scaffolding memory was off or forgotten | `collect_scaffold()` at the end of the job |
 

@@ -30,8 +30,7 @@ import static dev.manhattan.Config.cfg;
  * Stage 3 Docked UI Panels rendered inside {@link ImGuiManager}'s 2x2 DockSpace:
  * <ul>
  *   <li>Top-Left: {@code Script Editor} (file tabs, Run/Test/Pick block, syntax colours from {@link Syntax},
- *       Tab completion from {@link Suggest}, error hints from {@link ScriptCheck}, running-line highlight)
- *       and {@code Presets} (list, insert, save, share via {@link PresetShare}).</li>
+ *       Tab completion from {@link Suggest}, error hints from {@link ScriptCheck}, running-line highlight).</li>
  *   <li>Bottom-Left: {@code Chests} (searchable, sortable table over {@link ChestIndexView}, category filters,
  *       low-stock filter, detail pane with Show in world, Copy {@code pos(...)}, Go there),
  *       {@code Areas}, and {@code Capture}.</li>
@@ -72,7 +71,7 @@ public final class DockedPanels {
     private static int editorCursorPos = 0;
     private static int editorSelStart = 0;
     private static int editorSelEnd = 0;
-    /** Cursor (char index) when the editor was last active; -1 = never. Pick block and presets go in here. */
+    /** Cursor (char index) when the editor was last active; -1 = never. Pick block goes in here. */
     private static int lastCursor = -1;
     // an edit to apply inside the input callback (completion, comment toggle, pick) while the editor is active
     private static String pendingText = null;
@@ -133,11 +132,6 @@ public final class DockedPanels {
     public static float runBtnX, runBtnY, runBtnW, runBtnH;
     public static float testBtnX, testBtnY, testBtnW, testBtnH;
     public static float pickBtnX, pickBtnY, pickBtnW, pickBtnH;
-
-    // ------------------------------------------------------------------ Presets state
-    private static final ImString presetSearch = new ImString("", 128);
-    private static final ImString newPresetName = new ImString("", 64);
-    private static String lastInsertedPreset = "";
 
     // ------------------------------------------------------------------ Chests state
     private static final ImString chestSearch = new ImString("", 128);
@@ -202,9 +196,9 @@ public final class DockedPanels {
             }
             editorStatus = "Picked " + t.name() + " at " + p + " -> " + unique;
         } else {
-            // inside a line: pos(...) at the cursor; bare coordinates in # and / lines
+            // inside a line: pos(...) at the cursor; bare coordinates in / lines
             String before = cur.substring(ls, at);
-            boolean bare = before.stripLeading().startsWith("#") || before.stripLeading().startsWith("/");
+            boolean bare = before.stripLeading().startsWith("/");
             String insert = bare ? p.x() + " " + p.y() + " " + p.z() : before.endsWith("pos(") ? p.x() + ", " + p.y() + ", " + p.z() + ")" : pos;
             updated = cur.substring(0, at) + insert + cur.substring(at);
             cursorAfter = at + insert.length();
@@ -529,7 +523,7 @@ public final class DockedPanels {
         String before = text.substring(0, start);
         String line = before.substring(before.lastIndexOf('\n') + 1).stripLeading();
         String insert = s;
-        if (line.startsWith("#") || Lexer.KEYWORDS.contains(s)) insert += " ";
+        if (Lexer.KEYWORDS.contains(s)) insert += " ";
         String updated = text.substring(0, start) + insert + text.substring(cur);
         suggestForced = false;
         replaceText(updated, start + insert.length());
@@ -624,34 +618,6 @@ public final class DockedPanels {
         replaceText(updated, Math.max(0, Math.min(cursor + delta, updated.length())));
     }
 
-    /** The selected whole lines, or the whole script when nothing is selected. */
-    static List<String> selectedLines() {
-        String value = currentScriptText();
-        int a = Math.min(editorSelStart, editorSelEnd), b = Math.max(editorSelStart, editorSelEnd);
-        if (a == b) { a = 0; b = value.length(); }
-        a = Math.max(0, Math.min(a, value.length()));
-        b = Math.max(0, Math.min(b, value.length()));
-        int ls = a == 0 ? 0 : value.lastIndexOf('\n', a - 1) + 1;
-        int le = value.indexOf('\n', b);
-        if (le < 0) le = value.length();
-        List<String> lines = new ArrayList<>(List.of(value.substring(ls, le).split("\n", -1)));
-        while (!lines.isEmpty() && lines.get(lines.size() - 1).isBlank()) lines.remove(lines.size() - 1);
-        while (!lines.isEmpty() && lines.get(0).isBlank()) lines.remove(0);
-        return lines;
-    }
-
-    /** Saves the selected lines (or the whole script) as a preset. */
-    static String savePreset(String name) {
-        name = name == null ? "" : name.trim();
-        if (name.isEmpty()) return "Type a name for the preset first.";
-        List<String> lines = selectedLines();
-        if (lines.isEmpty()) return "Nothing to save: select some lines first (or write something).";
-        boolean replaced = cfg.presets.containsKey(name);
-        cfg.presets.put(name, lines);
-        Config.save();
-        return (replaced ? "Updated" : "Saved") + " preset '" + name + "' (" + lines.size() + " line" + (lines.size() == 1 ? "" : "s") + ").";
-    }
-
     /** Live check while typing: ScriptCheck 400 ms after the last edit (no chat messages). */
     private static void liveCheck(String text) {
         if (text.equals(liveCheckedText)) return;
@@ -706,39 +672,6 @@ public final class DockedPanels {
         if (suggestions.isEmpty()) return text;
         acceptSuggestion(selectedSuggestion);
         return currentScriptText();
-    }
-
-    /** Puts a preset in at the cursor line (what was there moves below; a blank cursor line is replaced), or at the end. */
-    public static void insertPresetByName(String name) {
-        List<String> lines = cfg.presets.get(name);
-        if (lines == null || lines.isEmpty()) return;
-        String cur = currentScriptText();
-        String block = String.join("\n", lines);
-        String updated;
-        int cursorAfter;
-        if (lastCursor < 0 || cur.isBlank()) {
-            updated = cur.isBlank() ? block : cur + "\n" + block;
-            cursorAfter = updated.length();
-        } else {
-            int at = Math.min(lastCursor, cur.length());
-            int ls = at == 0 ? 0 : cur.lastIndexOf('\n', at - 1) + 1;
-            int le = cur.indexOf('\n', at);
-            if (le < 0) le = cur.length();
-            if (cur.substring(ls, le).isBlank()) {
-                updated = cur.substring(0, ls) + block + cur.substring(le);
-            } else {
-                updated = cur.substring(0, ls) + block + "\n" + cur.substring(ls);
-            }
-            cursorAfter = ls + block.length();
-        }
-        replaceText(updated, cursorAfter);
-        lastInsertedPreset = name;
-        editorStatus = "Inserted preset '" + name + "' (" + lines.size() + " lines).";
-        Util.msg(editorStatus);
-    }
-
-    public static String lastInsertedPreset() {
-        return lastInsertedPreset;
     }
 
     public static List<ChestIndexView.Row> currentChestRows() {
@@ -894,20 +827,6 @@ public final class DockedPanels {
         pickBtnW = ImGui.getItemRectSizeX();
         pickBtnH = ImGui.getItemRectSizeY();
         if (ImGui.isItemHovered()) ImGui.setTooltip("Puts in the position of the block you look at (at the cursor).");
-        ImGui.sameLine();
-        if (Widgets.button("Save preset##EditorSavePreset", 0)) ImGui.openPopup("##savePresetPopup");
-        if (ImGui.isItemHovered()) ImGui.setTooltip("Saves the selected lines (or the whole script) as a preset.");
-        if (ImGui.beginPopup("##savePresetPopup")) {
-            ImGui.setNextItemWidth(200f * s);
-            ImGui.inputTextWithHint("##EditorPresetName", "Preset name", newPresetName);
-            ImGui.sameLine();
-            if (Widgets.button("Save##EditorPresetSave", 1)) {
-                editorStatus = savePreset(newPresetName.get());
-                Util.msg(editorStatus);
-                ImGui.closeCurrentPopup();
-            }
-            ImGui.endPopup();
-        }
 
         String text = currentScriptText();
         liveCheck(text);
@@ -1162,66 +1081,6 @@ public final class DockedPanels {
         }
     }
 
-    /** 2. Top-Left Tab 2: Presets (list, insert, save, share). */
-    public static void renderPresetsPanel() {
-        ImGui.setNextItemWidth(140f);
-        ImGui.inputTextWithHint("##PresetSearch", "Filter presets...", presetSearch);
-        ImGui.sameLine(0f, 6f);
-        if (ImGui.button("Copy all##PresetsCopyAll")) PresetShare.copy(cfg.presets);
-        ImGui.sameLine(0f, 4f);
-        if (ImGui.button("Paste##PresetsPaste")) PresetShare.paste();
-        ImGui.sameLine(0f, 4f);
-        if (ImGui.button("Export##PresetsExport")) PresetShare.export();
-        ImGui.sameLine(0f, 4f);
-        if (ImGui.button("Import##PresetsImport")) PresetShare.importFile();
-
-        ImGui.setNextItemWidth(160f);
-        ImGui.inputTextWithHint("##NewPresetName", "New preset name...", newPresetName);
-        ImGui.sameLine(0f, 6f);
-        if (ImGui.button("Save selected lines##SavePresetBtn")) {
-            Util.msg(savePreset(newPresetName.get()));
-        }
-        if (ImGui.isItemHovered()) ImGui.setTooltip("The lines selected in the editor, or the whole script when nothing is selected.");
-        UiTheme.textColored(UiTheme.DIM, "Insert puts a preset in at the editor's cursor line.");
-
-        ImGui.separator();
-        String q = presetSearch.get().trim().toLowerCase();
-        if (ImGui.beginChild("##PresetsListScroll", 0f, 0f, false)) {
-            List<String> names = new ArrayList<>(cfg.presets.keySet());
-            for (int i = 0; i < names.size(); i++) {
-                String name = names.get(i);
-                if (!q.isEmpty() && !name.toLowerCase().contains(q)) continue;
-                List<String> lines = cfg.presets.get(name);
-                if (lines == null) continue;
-
-                if (ImGui.button("Insert##ins_" + i)) {
-                    insertPresetByName(name);
-                }
-                ImGui.sameLine(0f, 4f);
-                if (ImGui.button("Copy##cpy_" + i)) {
-                    PresetShare.copy(Map.of(name, lines));
-                }
-                ImGui.sameLine(0f, 4f);
-                if (ImGui.button("X##del_" + i)) {
-                    cfg.presets.remove(name);
-                    Config.save();
-                    continue;
-                }
-                ImGui.sameLine(0f, 8f);
-                ImGui.text(name + " (" + lines.size() + " lines)");
-                if (ImGui.isItemHovered()) {
-                    StringBuilder tip = new StringBuilder();
-                    for (int k = 0; k < Math.min(lines.size(), 8); k++) {
-                        tip.append(lines.get(k)).append('\n');
-                    }
-                    if (lines.size() > 8) tip.append("... +").append(lines.size() - 8).append(" more");
-                    ImGui.setTooltip(tip.toString().trim());
-                }
-            }
-        }
-        ImGui.endChild();
-    }
-
     /** 3. Bottom-Left Tab 1: Chests (searchable, sortable table over ChestIndex, category filters, low-stock, detail pane). */
     public static void renderChestsPanel() {
         ImGui.setNextItemWidth(130f);
@@ -1319,11 +1178,11 @@ public final class DockedPanels {
 
     /** 4. Bottom-Left Tab 2: Areas (saved areas, chests, beds, Litematica placements). */
     public static void renderAreasPanel() {
-        Widgets.wrapped(UiTheme.FG, "Current #sel: " + AreasView.currentSelectionSummary());
+        Widgets.wrapped(UiTheme.FG, "Selection: " + AreasView.currentSelectionSummary());
         ImGui.setNextItemWidth(120f);
         ImGui.inputTextWithHint("##NewAreaName", "Area name...", newAreaName);
         ImGui.sameLine(0f, 6f);
-        if (ImGui.button("Save #sel as area##SaveAreaBtn")) {
+        if (ImGui.button("Save selection as area##SaveAreaBtn")) {
             String err = AreasView.saveCurrent(newAreaName.get());
             if (err != null) Util.msg(err);
         }
@@ -1491,7 +1350,7 @@ public final class DockedPanels {
         if (ImGui.isItemHovered()) ImGui.setTooltip("Aim in world keeps capturing with every J press until K.");
         if (curType.kind == Capture.Kind.AREA) {
             ImGui.sameLine();
-            if (ImGui.button("Use #sel##CapUseSel")) {
+            if (ImGui.button("Use selection##CapUseSel")) {
                 Capture.name = captureNameBuf.get();
                 lastCaptureNotice = Capture.useSelection();
                 Util.msg(lastCaptureNotice);

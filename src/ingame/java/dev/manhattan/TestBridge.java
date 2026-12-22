@@ -574,11 +574,6 @@ public class TestBridge implements ClientModInitializer {
                 case "complete" -> DockedPanels.acceptTopSuggestion();
                 case "check" -> DockedPanels.runTest();
                 case "pick" -> DockedPanels.handleImGuiPick(Places.target());
-                case "presetinsert" -> {
-                    int idx = rest.indexOf("presetinsert");
-                    String name = idx >= 0 ? rest.substring(idx + "presetinsert".length()).trim() : "";
-                    DockedPanels.insertPresetByName(name);
-                }
                 case "clearchests" -> dev.survivalkit.Api.clearChestIndex();
                 case "indexchest" -> {
                     int x = Integer.parseInt(a[1]);
@@ -666,8 +661,6 @@ public class TestBridge implements ClientModInitializer {
                 + ",\"runX\":" + DockedPanels.runBtnX + ",\"runY\":" + DockedPanels.runBtnY + ",\"runW\":" + DockedPanels.runBtnW + ",\"runH\":" + DockedPanels.runBtnH
                 + ",\"testX\":" + DockedPanels.testBtnX + ",\"testY\":" + DockedPanels.testBtnY + ",\"testW\":" + DockedPanels.testBtnW + ",\"testH\":" + DockedPanels.testBtnH
                 + ",\"pickX\":" + DockedPanels.pickBtnX + ",\"pickY\":" + DockedPanels.pickBtnY + ",\"pickW\":" + DockedPanels.pickBtnW + ",\"pickH\":" + DockedPanels.pickBtnH
-                + ",\"presetCount\":" + Config.cfg.presets.size()
-                + ",\"lastInsertedPreset\":" + q(DockedPanels.lastInsertedPreset())
                 + ",\"chestRowCount\":" + chestRows.size()
                 + ",\"firstChestItem\":" + q(chestRows.isEmpty() ? "" : chestRows.get(0).itemName())
                 + ",\"firstChestCount\":" + (chestRows.isEmpty() ? 0 : chestRows.get(0).count())

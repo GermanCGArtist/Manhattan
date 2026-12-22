@@ -393,7 +393,7 @@ def test_monitor(t):
 
 
 def test_panels(t):
-    """Editor (tabs, completion at the cursor, Ctrl+/, live check / Test, Pick block, presets at the cursor line, Run),
+    """Editor (tabs, completion at the cursor, Ctrl+/, live check / Test, Pick block, Run),
     Chests, Areas & Capture (Fetch looked-at, Aim in world closes and J brings the workspace back), Log."""
     reset_area(t)
     ui_reset(t)
@@ -448,15 +448,6 @@ def test_panels(t):
     p = t.b("panels pick")
     if "pos(100, -60, 102)" not in p["scriptText"]:
         raise Fail("ImGui Pick block did not insert pos(100, -60, 102): %s" % p)
-
-    # preset at the cursor line (a blank cursor line is replaced)
-    t.b("panels setscript wait 1\\n\\nwait 2")
-    t.b("panels cursor 7")
-    p = t.b("panels presetinsert Wait for the morning")
-    lines = p["scriptText"].split("\n")
-    if p["lastInsertedPreset"] != "Wait for the morning" or "wait until day" not in p["scriptText"] \
-            or lines[0] != "wait 1" or lines[-1] != "wait 2" or "" in lines:
-        raise Fail("preset was not put in at the cursor line: %r" % p["scriptText"])
 
     # Run button + running line
     t.b("panels setscript print(\"TEST panel editor run\")\\nwait 20")
@@ -544,7 +535,7 @@ def test_panels(t):
     t.b("panels logfilter ALL")
     t.b("imgui drawer NONE")
     t.b("imgui close")
-    return "Editor (tabs, completion at cursor, Ctrl+/, Test, Pick, preset at cursor, Run) ok, Chests ok, Capture aim/J/back ok, Log ok"
+    return "Editor (tabs, completion at cursor, Ctrl+/, Test, Pick, Run) ok, Chests ok, Capture aim/J/back ok, Log ok"
 
 
 def test_ui_screens(t):
@@ -2010,7 +2001,7 @@ def test_canal_layers(t, scen="canal-layers.txt", topdown=True):
             break
         if time.time() > end:
             t.b("stopscript")
-            raise Fail("#sel ca did not finish in 240 s; solid per height now %s" % solid)
+            raise Fail("clear_area() did not finish in 240 s; solid per height now %s" % solid)
         time.sleep(0.25)
     if not any("TEST layers done" in l for l in t.lines()):
         raise Fail("the script did not reach 'TEST layers done' (%s)" % t.lines()[-4:])
@@ -2029,7 +2020,7 @@ def test_canal_layers(t, scen="canal-layers.txt", topdown=True):
 
 
 def test_canal_pillar_scaffold(t):
-    """PILLAR test, not a canal dig: #sel ca on a stone patch floating in the air; Midtown builds dirt up to it, and
+    """PILLAR test, not a canal dig: clear_area() on a stone patch floating in the air; Midtown builds dirt up to it, and
     collect_scaffold() takes the dirt back down."""
     new_world(t, "canal-pillar-scaffold")
     fill(t, (103, -56, 103, 105, -56, 105), "stone")
@@ -3259,7 +3250,6 @@ def run_far(t, n):
     with open(path, "w") as f:
         f.write("""// trees_far: a natural forest %d blocks from the chest, cleared into it; prints how many seconds it took
 stall(1)
-#acceptableThrowawayItems dirt
 let wood_chest = pos(%d, %d, %d)
 let body = ["oak_log", "birch_log", "bee_nest", "vine"]
 select(pos(%d, %d, %d), pos(%d, %d, %d))

@@ -28,7 +28,6 @@ final class Icons {
                     dl.addLine(x0 + r * 0.55f, ry, x1, ry, col, t);
                 }
             }
-            case "PRESETS" -> poly(dl, col, t, x0 + r * 0.35f, y0, x1 - r * 0.35f, y0, x1 - r * 0.35f, y1, cx, cy + r * 0.4f, x0 + r * 0.35f, y1, x0 + r * 0.35f, y0);
             case "CHESTS" -> {
                 dl.addRect(x0, cy - r * 0.2f, x1, y1, col, 1f, 0, t);
                 poly(dl, col, t, x0, cy - r * 0.2f, x0 + r * 0.25f, y0 + r * 0.1f, x1 - r * 0.25f, y0 + r * 0.1f, x1, cy - r * 0.2f);

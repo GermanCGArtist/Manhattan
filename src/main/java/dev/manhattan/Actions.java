@@ -226,39 +226,22 @@ final class Actions {
             return 2;
         }
 
-        /** Whether this came from a literal "#cmd" line in a script (the only case that is deprecated). */
-        private final boolean legacy;
-
-        /** Used by the native script functions (goto(), mine(), clear_trees() ...): no deprecation warning. */
+        /** The commands goto(), mine(), midtown("...") and clear_trees() build. */
         MidtownCommand(String command) {
-            this(command, false);
+            this(command, Estimate.of(command));
         }
 
-        /** A literal "#cmd" line typed in a script: runs the same, but warns that it is deprecated. */
-        static MidtownCommand legacy(String command) {
-            return new MidtownCommand(command, true);
-        }
-
-        private MidtownCommand(String command, boolean legacy) {
-            this(command, legacy, Estimate.of(command));
-        }
-
-        protected MidtownCommand(String label, Estimate estimate) {
-            this(label, false, estimate);
-        }
-
-        private MidtownCommand(String command, boolean legacy, Estimate estimate) {
+        protected MidtownCommand(String command, Estimate estimate) {
             this.command = command;
-            this.legacy = legacy;
             this.estimate = estimate != null ? estimate : new Estimate();
         }
 
-        protected boolean dispatch(boolean warnLegacy) {
-            return execute(command, warnLegacy);
+        protected boolean dispatch() {
+            return execute(command);
         }
 
         protected String displayName() {
-            return "'#" + command + "'";
+            return "'" + command + "'";
         }
 
         void start() {
@@ -268,10 +251,10 @@ final class Actions {
             still = 0;
             anchored = false;
             wasBusyOnSuspend = false;
-            if (!dispatch(legacy)) fail("Midtown did not accept " + displayName() + " (check the spelling).");
+            if (!dispatch()) fail("Midtown did not accept " + displayName() + " (check the spelling).");
         }
 
-        static boolean execute(String command, boolean warnLegacy) {
+        static boolean execute(String command) {
             try {
                 String norm = Util.normalize(command);
                 String trimmed = norm.trim();
@@ -279,7 +262,6 @@ final class Actions {
                 String[] parts = trimmed.split("\\s+");
                 String cmd = parts[0].toLowerCase();
                 var engine = dev.midtown.api.EngineSelector.current();
-                if (warnLegacy) Util.warn("shim-" + cmd,"Legacy '#" + cmd + "' command is deprecated; use native script functions (goto(), mine(), ...).");
                 switch (cmd) {
                     case "goto" -> {
                         if (parts.length >= 4) {
@@ -414,7 +396,7 @@ final class Actions {
                 if (walking && st == dev.midtown.api.EngineStatus.DONE && gotoRetries < 3 && !nearGotoTarget()) {
                     gotoRetries++;
                     idle = 0;
-                    execute(command, false);
+                    execute(command);
                     return;
                 }
                 if (st == dev.midtown.api.EngineStatus.FAILED && command != null && command.startsWith("goto")) {
@@ -452,7 +434,7 @@ final class Actions {
                 Util.msg("The task has stood still for " + KICK_TICKS / 1200 + " min without getting anywhere. Starting "
                         + displayName() + " again (" + kicks + "/" + MAX_KICKS + ").");
                 dev.midtown.api.EngineSelector.current().cancel();
-                if (!dispatch(false)) fail("Engine did not accept " + displayName() + " when restarting it.");
+                if (!dispatch()) fail("Engine did not accept " + displayName() + " when restarting it.");
                 return false;
             }
             int limit = Runner.stallLimit();
@@ -502,15 +484,10 @@ final class Actions {
         }
 
         @Override
-        protected boolean dispatch(boolean warnLegacy) {
+        protected boolean dispatch() {
             if (filter == null || filter.isEmpty()) return false;
             dev.midtown.api.EngineSelector.current().mine(filter, box);
             return true;
-        }
-
-        @Override
-        protected String displayName() {
-            return "'" + command + "'";
         }
 
         @Override

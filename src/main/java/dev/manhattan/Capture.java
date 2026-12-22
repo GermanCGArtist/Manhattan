@@ -341,12 +341,12 @@ final class Capture {
         return "Captured " + (ty == Type.SAFE ? "safe area" : "area") + " '" + n + "': " + CaptureSheet.box(b) + ".";
     }
 
-    /** The current Midtown selection (#sel) as boxes of the chosen area role. */
+    /** The current Midtown selection as boxes of the chosen area role. */
     static String useSelection() {
         Type ty = type();
         if (ty.kind != Kind.AREA) return "Choose an area role first (mine, fill, building block, safe or other area).";
         List<int[]> boxes = Areas.read();
-        if (boxes.isEmpty()) return "There is no selection (#sel pos1 / pos2).";
+        if (boxes.isEmpty()) return "There is no selection (/queue area pos1 and pos2).";
         String keep = name;
         String last = "";
         try {

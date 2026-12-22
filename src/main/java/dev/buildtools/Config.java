@@ -55,7 +55,7 @@ final class Config {
     /** Draw those cylinders in the world (orange: scaffolding still standing inside, green: taken down, cyan: the tree being cut). */
     boolean showTreeZones = true;
 
-    /** Cut #sel selections around safe areas, so the builder never targets anything inside them. */
+    /** Cut selections around safe areas, so the builder never targets anything inside them. */
     boolean trim = true;
     List<Zone> zones = new ArrayList<>();
 
