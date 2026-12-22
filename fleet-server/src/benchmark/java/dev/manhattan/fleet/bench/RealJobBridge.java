@@ -114,6 +114,8 @@ public final class RealJobBridge implements ModInitializer {
     /** manhattan-real-kit=bare: armour only; the bots fetch tools, food and dirt from the project's chests.
      * manhattan-real-kit=none: the bots start with nothing at all, as on a real server (dry runs). */
     private boolean bareKit, noKit;
+    /** manhattan-real-start=spawn: the bots stay where the server put them and walk from there. */
+    private boolean walkFromSpawn;
     /** manhattan-real-kit=want: the project's want-list in ordinary breakable tools (efficiency 2, unbreaking 2),
      * its food as bread and its keep blocks, no armour: for bot counts the base's chests cannot equip. */
     private boolean wantKit;
@@ -134,8 +136,6 @@ public final class RealJobBridge implements ModInitializer {
     private final Map<String, double[]> lastMove = new HashMap<>();
     private final Map<String, Set<String>> stalled = new HashMap<>();
     private final Map<String, Map<String, Integer>> streaks = new HashMap<>();
-    /** manhattan-real-start=spawn: the bots stay where the server put them and walk from there. */
-    private boolean walkFromSpawn;
     private int raidSpawned, raidKilledByBots, raidDiedOther;
     private final java.util.Random rnd = new java.util.Random(7);
 
