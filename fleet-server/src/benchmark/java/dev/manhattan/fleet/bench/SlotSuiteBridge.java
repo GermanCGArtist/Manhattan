@@ -90,6 +90,7 @@ public final class SlotSuiteBridge implements ModInitializer {
         int deaths;
         int offlineSince = -1;
         boolean droppedMidCase;
+        ServerPlayer player;
 
         Slot(String bot) {
             this.bot = bot;
@@ -185,7 +186,23 @@ public final class SlotSuiteBridge implements ModInitializer {
                 }
             }
         }
-        LOG.info("[Suite] world set up, {} slot areas force-loaded", areas.size());
+        // Find every terrain case's ground now, before the bots join: the search generates chunks on the server
+        // thread, and done between running cases it froze them for up to 7 minutes.
+        int found = 0;
+        for (Slot s : slots) {
+            for (JsonObject c : s.queue) {
+                for (JsonElement e : c.getAsJsonArray("setup")) {
+                    if (!e.getAsString().startsWith("suite:surface ")) continue;
+                    try {
+                        SuiteServerBridge.findSurface(server, e.getAsString().substring(14).trim().split("\\s+"));
+                        found++;
+                    } catch (IllegalStateException x) {
+                        LOG.warn("[Suite] {}: {}", c.get("id").getAsString(), x.getMessage());   // the case reports it
+                    }
+                }
+            }
+        }
+        LOG.info("[Suite] world set up, {} slot areas force-loaded, {} terrain spots found", areas.size(), found);
     }
 
     private void onSuiteMessage(String bot, String raw) {
@@ -245,6 +262,7 @@ public final class SlotSuiteBridge implements ModInitializer {
 
     private void step(MinecraftServer server, FleetManager fm, Slot s) {
         ServerPlayer p = server.getPlayerList().getPlayerByName(s.bot);
+        s.player = p;
         switch (s.phase) {
             case WAIT_BOT -> {
                 if (s.queue.isEmpty()) {
@@ -369,6 +387,27 @@ public final class SlotSuiteBridge implements ModInitializer {
         s.start = BlockPos.ZERO;
     }
 
+    /** What the server knows of a failed case's bot: a bot whose moves it ignores looks fine from the Engine's side. */
+    private static String serverView(ServerPlayer p) {
+        String awaiting;
+        try {
+            var f = net.minecraft.server.network.ServerGamePacketListenerImpl.class.getDeclaredField("awaitingPositionFromClient");
+            f.setAccessible(true);
+            awaiting = String.valueOf(f.get(p.connection));
+        } catch (ReflectiveOperationException e) {
+            awaiting = "?";
+        }
+        StringBuilder items = new StringBuilder();
+        for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
+            var st = p.getInventory().getItem(i);
+            if (!st.isEmpty()) items.append(i).append(':').append(st).append(' ');
+        }
+        return "bot=" + p.getGameProfile().name() + " pos=" + p.position() + " onGround=" + p.onGround()
+                + " clientLoaded=" + p.connection.hasClientLoaded() + " awaitingTeleport=" + awaiting
+                + " vehicle=" + p.getVehicle() + " sleeping=" + p.isSleeping() + " mode=" + p.gameMode()
+                + " removed=" + p.isRemoved() + " alive=" + p.isAlive() + " slot=" + p.getInventory().getSelectedSlot() + " inventory=" + items;
+    }
+
     private void result(Slot s, String reason, boolean scriptPass) {
         boolean pass = reason == null && scriptPass;
         long elapsed = s.started ? s.endMs - s.startMs : -1;
@@ -376,6 +415,7 @@ public final class SlotSuiteBridge implements ModInitializer {
                 + " checks=" + (reason == null ? "ok" : "failed") + " elapsed_ms=" + elapsed
                 + " deaths=" + s.deaths + " reason=" + (reason == null ? "-" : reason.replace('\n', ' '));
         LOG.info("[Suite] {}", line);
+        if (!pass && s.player != null) LOG.info("[Suite] SUITE_SERVER_VIEW id={} {}", s.caseId, serverView(s.player));
         JsonObject r = new JsonObject();
         r.addProperty("id", s.caseId);
         r.addProperty("pass", pass);

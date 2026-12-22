@@ -46,6 +46,16 @@ import java.util.Set;
  * from Minecraft 26.3 registries and prints exact protocol packet / component IDs.
  */
 public final class DumpRegistries263 {
+    private static <T extends Comparable<T>> List<String> valueNames(net.minecraft.world.level.block.state.properties.Property<T> p) {
+        List<String> out = new ArrayList<>();
+        for (T v : p.getPossibleValues()) out.add(p.getName(v));
+        return out;
+    }
+
+    private static <T extends Comparable<T>> String valueName(BlockState st, net.minecraft.world.level.block.state.properties.Property<T> p) {
+        return p.getName(st.getValue(p));
+    }
+
     public static void main(String[] args) throws Exception {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
@@ -126,6 +136,28 @@ public final class DumpRegistries263 {
                     .append(r.sourceStateId).append('\n');
         }
         Files.writeString(outDir.resolve("mc26_3_blocks.tsv"), blocksTsv.toString(), StandardCharsets.UTF_8);
+
+        // Block states: the default state's offset from the block's first id, and the properties in the order the ids
+        // count them (the last one fastest). Checked here against every state's real id.
+        StringBuilder statesTsv = new StringBuilder();
+        for (Block block : BuiltInRegistries.BLOCK) {
+            var props = new ArrayList<>(block.getStateDefinition().getProperties());
+            if (props.isEmpty()) continue;
+            int first = Integer.MAX_VALUE;
+            for (BlockState st : block.getStateDefinition().getPossibleStates()) {
+                first = Math.min(first, Block.BLOCK_STATE_REGISTRY.getId(st));
+            }
+            for (BlockState st : block.getStateDefinition().getPossibleStates()) {
+                int off = 0;
+                for (var p : props) off = off * p.getPossibleValues().size() + valueNames(p).indexOf(valueName(st, p));
+                if (first + off != Block.BLOCK_STATE_REGISTRY.getId(st)) throw new IllegalStateException("state id order: " + st);
+            }
+            statesTsv.append(BuiltInRegistries.BLOCK.getKey(block).getPath()).append('\t')
+                    .append(Block.BLOCK_STATE_REGISTRY.getId(block.defaultBlockState()) - first);
+            for (var p : props) statesTsv.append('\t').append(p.getName()).append('=').append(String.join(",", valueNames(p)));
+            statesTsv.append('\n');
+        }
+        Files.writeString(outDir.resolve("mc26_3_states.tsv"), statesTsv.toString(), StandardCharsets.UTF_8);
 
         Set<String> foods = Set.of(
                 "apple", "baked_potato", "beef", "beetroot", "beetroot_soup", "bread", "carrot",
