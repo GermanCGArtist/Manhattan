@@ -49,6 +49,7 @@ final class FleetReliabilityTest {
         testLeftoverWithAndWithoutWetCountIsTheSame();
         testFailureCategories();
         testAuditReopensChunksWithBlocksLeft();
+        testDigUnderLaterWorkStaysClosed();
         for (long seed = 1; seed <= 12; seed++) {
             testChaosSimulation(seed, 8, 120);
         }
@@ -147,6 +148,48 @@ final class FleetReliabilityTest {
             check(rounds <= 10, "audit rounds are bounded");
         }
         check(rounds == new FleetConfig().auditRounds + 1, "one pass plus auditRounds re-opens: " + rounds);
+        passed++;
+    }
+
+    /** A dig chunk that a later task flooded or built in is not opened again: the bots would dig that work out. */
+    private static void testDigUnderLaterWorkStaysClosed() {
+        AtomicLong clock = new AtomicLong(10_000_000L);
+        FleetManager fm = new FleetManager(new FleetConfig(), clock::get);
+        AssignmentPolicy p = new AssignmentPolicy();
+        p.maxBots = 4;
+        p.maxDistance = 0;
+        String proj = """
+                {"chunkSize":16,"chunkSizeY":16,
+                 "places":{"areas":{"a":[[0,0,0,79,31,15]],"pool":[[0,4,0,3,7,3]],"early":[[64,0,0,79,31,15]]}},
+                 "tasks":[
+                  {"id":"early","kind":"FLOOD","areaName":"early"},
+                  {"id":"dig","kind":"CLEAR_AREA","areaName":"a"},
+                  {"id":"flood","kind":"FLOOD","areaName":"pool"},
+                  {"id":"build","kind":"SCHEM_BUILD","placement":"hut"},
+                  {"id":"fill","kind":"FILL_WATER","areaName":"a"},
+                  {"id":"low","kind":"CLEAR_AREA","areaName":"a"}
+                ]}""";
+        List<String> keys = List.of("early/64,0", "dig/0,0,0", "dig/0,0,16", "dig/16,0,0", "dig/32,0,0", "dig/32,0,16",
+                "dig/64,0,0", "flood/0,0", "build/32,0", "fill/16,0", "low/0,0,16", "low/16,0,0");
+        List<ChunkSpec> specs = new ArrayList<>();
+        for (String k : keys) specs.add(new ChunkSpec(k, 0, 0, FleetManager.originOf(k)[0] + 8, 8));
+        fm.setSectionAudit((j, key) -> key.startsWith("dig/") ? 5 : 0);
+        FleetJob job = fm.submitJob("p", "P", proj, "minecraft:overworld", p, specs, List.of(), "Ed");
+        ChunkEntry wet = job.chunks.get("dig/0,0,0"), flood = job.chunks.get("flood/0,0"), low = job.chunks.get("low/0,0,16");
+
+        // a dig that disturbs its columns opens the done dig there, until the flood has begun
+        wet.state = ChunkState.DONE;
+        check(fm.reopenDigsUnder(job, low, FleetManager.DISTURBED) == 1 && wet.state == ChunkState.PENDING, "flood not begun: reopened");
+        wet.state = flood.state = ChunkState.DONE;
+        check(fm.reopenDigsUnder(job, low, FleetManager.DISTURBED) == 0 && wet.state == ChunkState.DONE, "flooded: stays done");
+
+        for (ChunkEntry c : job.chunks.values()) c.state = ChunkState.DONE;
+        fm.tick(clock.get());
+        check(job.auditRound == 1 && job.status == JobStatus.ACTIVE, "audited: " + job.auditRound + " " + job.status);
+        Set<String> open = new TreeSet<>();
+        for (ChunkEntry c : job.chunks.values()) if (c.state == ChunkState.PENDING) open.add(c.chunkKey);
+        // open again: over the pool, under a water fill only, and where the flood came before the dig
+        check(open.equals(Set.of("dig/0,0,16", "dig/16,0,0", "dig/64,0,0")), "opened again: " + open);
         passed++;
     }
 

@@ -63,7 +63,7 @@ public final class FleetManager {
     }
 
     private record TaskMeta(String id, String kind, Boolean waitForPrevious, List<String> requiresDone,
-                            List<dev.manhattan.jobs.Work.Box> footprint) {}
+                            List<dev.manhattan.jobs.Work.Box> footprint, int expand) {}
     private dev.manhattan.jobs.Protection protection = dev.manhattan.jobs.Protection.empty();
     List<String> setProtection(dev.manhattan.jobs.Protection next) {
         protection = next;
@@ -85,7 +85,7 @@ public final class FleetManager {
                 && zone.footprint().stream().anyMatch(a -> task.footprint().stream().anyMatch(a::overlapsXZ)));
     }
 
-    private record ProjectMeta(int chunkSize, Map<String, TaskMeta> tasks) {}
+    private record ProjectMeta(int chunkSize, int chunkSizeY, Map<String, TaskMeta> tasks) {}
 
     private record EligibleTask(String taskId, boolean spatiallyGated, List<String> precedingTaskIds) {}
 
@@ -1500,6 +1500,7 @@ public final class FleetManager {
                     || (dig && taskIdOf(d.chunkKey).equals(taskIdOf(filled.chunkKey)))) continue;
             int[] o = originOf(d.chunkKey);
             if (o == null || Math.abs(o[0] - at[0]) >= size || Math.abs(o[1] - at[1]) >= size) continue;
+            if (holdsLaterWork(job, meta, d)) continue;
             resetChunk(d, ChunkState.PENDING);
             d.tries = 0;
             d.wetUnchanged = 0;
@@ -1516,6 +1517,55 @@ public final class FleetManager {
         }
         if (n > 0) dirty = true;
         return n;
+    }
+
+    /**
+     * True when a later task of the job has flooded or built inside this dig chunk's boxes (or is at it now). Such a
+     * chunk must not be opened again: the bots dig out all its boxes hold, the finished water and blocks too (dry run
+     * "shared", 2026-12-22: a whole build and flood gone, and the job DONE). The blocks of a schematic are not known
+     * here, so a build chunk counts for its whole columns. A water fill does not count: its blocks are there to be dug
+     * (see {@link #reopenDigsUnder(FleetJob, ChunkEntry)}).
+     */
+    private static boolean holdsLaterWork(FleetJob job, ProjectMeta meta, ChunkEntry dig) {
+        String digId = taskIdOf(dig.chunkKey);
+        if (!isDigTask(meta, digId)) return false;
+        List<dev.manhattan.jobs.Work.Box> mine = null;
+        boolean later = false;
+        for (TaskMeta t : meta.tasks().values()) {
+            if (!later) {
+                later = t.id().equals(digId);
+                continue;
+            }
+            boolean build = "schem_build".equalsIgnoreCase(t.kind());
+            if (!build && !"flood".equalsIgnoreCase(t.kind())) continue;
+            for (ChunkEntry ce : job.chunksByTask().getOrDefault(t.id(), List.of())) {
+                if (ce.state == ChunkState.PENDING && ce.attempts.isEmpty()) continue;   // not begun
+                if (mine == null) mine = chunkBoxes(meta, digId, dig.chunkKey, false);
+                for (var a : chunkBoxes(meta, t.id(), ce.chunkKey, build)) {
+                    for (var b : mine) if (a.overlapsXZ(b) && a.y() <= b.top() && b.y() <= a.top()) return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** The boxes of a chunk, as the Engine cuts them (rust/core project.rs resolve_section_work). */
+    private static List<dev.manhattan.jobs.Work.Box> chunkBoxes(ProjectMeta meta, String taskId, String chunkKey, boolean wholeColumns) {
+        int[] o = originOf(chunkKey);
+        if (o == null) return List.of();
+        int size = !wholeColumns && taskId.startsWith("phase_") ? DEFAULT_CHUNK_SIZE : meta.chunkSize();
+        Integer band = meta.chunkSizeY() > 0 ? parseBandY(chunkKey) : null;
+        int y0 = band == null ? Integer.MIN_VALUE : band, y1 = band == null ? Integer.MAX_VALUE : band + meta.chunkSizeY() - 1;
+        if (wholeColumns) return List.of(new dev.manhattan.jobs.Work.Box(o[0], y0, o[1], o[0] + size - 1, y1, o[1] + size - 1));
+        TaskMeta t = meta.tasks().get(taskId);
+        List<dev.manhattan.jobs.Work.Box> out = new ArrayList<>();
+        for (var b : t.footprint()) {
+            int xa = Math.max(b.x() - t.expand(), o[0]), xb = Math.min(b.east() + t.expand(), o[0] + size - 1);
+            int za = Math.max(b.z() - t.expand(), o[1]), zb = Math.min(b.south() + t.expand(), o[1] + size - 1);
+            int ya = Math.max(b.y(), y0), yb = Math.min(b.top(), y1);
+            if (xa <= xb && ya <= yb && za <= zb) out.add(new dev.manhattan.jobs.Work.Box(xa, ya, za, xb, yb, zb));
+        }
+        return out;
     }
 
     private static boolean isDigTask(ProjectMeta meta, String taskId) {
@@ -2201,12 +2251,13 @@ public final class FleetManager {
 
     private ProjectMeta projectMetaFor(FleetJob job) {
         if (job == null || job.projectJson == null || job.projectJson.isBlank()) {
-            return new ProjectMeta(DEFAULT_CHUNK_SIZE, Map.of());
+            return new ProjectMeta(DEFAULT_CHUNK_SIZE, 0, Map.of());
         }
         String cacheKey = (job.projectHash != null && !job.projectHash.isBlank()) ? job.projectHash : job.jobId;
         ProjectMeta cached = projectMetaCache.get(cacheKey);
         if (cached != null) return cached;
         int chunkSize = DEFAULT_CHUNK_SIZE;
+        int chunkSizeY = 0;
         Map<String, TaskMeta> parsed = new LinkedHashMap<>();
         try {
             JsonObject root = JsonParser.parseString(job.projectJson).getAsJsonObject();
@@ -2214,6 +2265,7 @@ public final class FleetManager {
                 int cs = root.get("chunkSize").getAsInt();
                 if (cs > 0) chunkSize = cs;
             }
+            if (root.has("chunkSizeY") && !root.get("chunkSizeY").isJsonNull()) chunkSizeY = root.get("chunkSizeY").getAsInt();
             if (root.has("tasks") && root.get("tasks").isJsonArray()) {
                 JsonArray arr = root.getAsJsonArray("tasks");
                 for (JsonElement el : arr) {
@@ -2229,6 +2281,7 @@ public final class FleetManager {
                     List<String> requires = new ArrayList<>();
                     if (obj.has("requiresDone") && obj.get("requiresDone").isJsonArray())
                         for (var dep : obj.getAsJsonArray("requiresDone")) requires.add(dep.getAsString());
+                    int expand = obj.has("expand") && !obj.get("expand").isJsonNull() ? obj.get("expand").getAsInt() : 0;
                     var footprint = new ArrayList<dev.manhattan.jobs.Work.Box>();
                     if (obj.has("areaName") && obj.get("areaName").isJsonPrimitive()
                             && root.has("places") && root.get("places").isJsonObject()) {
@@ -2243,14 +2296,14 @@ public final class FleetManager {
                             }
                         }
                     }
-                    parsed.put(id, new TaskMeta(id, kind, waitPrev, requires,footprint));
+                    parsed.put(id, new TaskMeta(id, kind, waitPrev, requires, footprint, expand));
                 }
             }
         } catch (Exception e) {
             // not a Manhattan project (tests submit "{}"): no task metadata, the first unfinished task runs alone
             parsed.clear();
         }
-        ProjectMeta meta = new ProjectMeta(chunkSize, parsed);
+        ProjectMeta meta = new ProjectMeta(chunkSize, chunkSizeY, parsed);
         projectMetaCache.put(cacheKey, meta);
         return meta;
     }
@@ -2559,9 +2612,11 @@ public final class FleetManager {
         if (audit != null && job.auditRound < config.auditRounds) {
             job.auditRound++;
             int reopened = 0;
+            ProjectMeta meta = projectMetaFor(job);
             for (ChunkEntry ce : job.chunks.values()) {
                 // a FAILED chunk ran out of retries on a block or two: the audit gives it fresh ones
                 if (ce.state != ChunkState.DONE && ce.state != ChunkState.FAILED) continue;
+                if (holdsLaterWork(job, meta, ce)) continue;
                 int left;
                 try {
                     left = audit.left(job, ce.chunkKey);
