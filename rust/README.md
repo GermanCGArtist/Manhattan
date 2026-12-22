@@ -57,7 +57,8 @@ directory and verifies a result for each requested worker.
 | `SCRIPT` | refused with a reason: Engine workers do not run scripts |
 
 Phase locks, `protectedAreas` and `preserve` hold for every dig and placement, also while travelling: a worker
-pillars over a wall it must not break. A section that cannot be finished ends `DEFERRED` or `FAILED` with the reason
+pillars over a wall it must not break. `FLOOD` pours no water on locked or protected land or where it would run in, and
+takes none from there. A section that cannot be finished ends `DEFERRED` or `FAILED` with the reason
 (`supplies short: ...`, `could not reach ...`), never as `DONE`. A job without progress for 20 s logs a `job_waits`
 event with what it is at.
 

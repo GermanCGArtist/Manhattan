@@ -38,8 +38,11 @@ Also ask which Engine build the real job will use if it is not the newest `rust/
 - Script or K sheet: compile to a project with `references/kind-mapping.md` (read it first, and the
   `manhattan-script` skill / `docs/FUNCTIONS.md` for the script functions). Write `job.mproj` and
   `script-map.json` into `F:/workflow/dryruns/_compiled/<name>/`. Never guess area coordinates.
-- Show the user the task list: kind, area, simulated or **not simulated** (only CLEAR_AREA, CLEAR_TREES and
-  FILL_WATER run on Rust bots today; SCHEM_BUILD, FLOOD, DRAIN, MINE do not).
+- Show the user the task list: kind, area, simulated or **not simulated**. CLEAR_AREA, CLEAR_TREES, FILL_WATER,
+  DRAIN, FLOOD, MINE and SCHEM_BUILD run on the bots; DUMP, RESTOCK and SCRIPT tasks do not.
+- SCHEM_BUILD needs the schematic in the project: in `embeddedSchematics`, with its data or a `filePath` this PC can
+  read. A `.mproj` saved on disk often has neither (the client adds the Litematica placements only when it submits to
+  the Fleet server); then the task is not simulated. Ask the user for the `.litematic` and its origin and rotation.
 
 Preflight (fast, no server) to catch problems before a long run:
 

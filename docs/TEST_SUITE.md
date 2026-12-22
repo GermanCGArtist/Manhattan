@@ -450,9 +450,38 @@ nothing** (`--kit none`): they take tools, food and blocks from the project's ch
     python tests/suite/dryrun.py --world F:/backups/world.zip --job job.mproj --bots 16 --start "x y z" \
         [--mods F:/server/mods] [--minutes 120] --detach
 
-Only CLEAR_AREA, CLEAR_TREES and FILL_WATER tasks run (the kinds the Rust Engine works); SCHEM_BUILD, FLOOD,
-DRAIN and MINE are logged as `REAL_SKIP` and counted from the world for the materials sheet. A run ends when
-nothing is left in the boxes or at the `--minutes` cap.
+CLEAR_AREA, CLEAR_TREES, FILL_WATER, DRAIN, FLOOD, MINE and SCHEM_BUILD tasks run. Others (DUMP, RESTOCK, SCRIPT), a
+task whose area has no boxes and a build whose schematic is not in the project are logged as `REAL_SKIP` with the
+reason. A run ends when the Fleet job ends (and leaves that decay by themselves are gone) or at the `--minutes` cap. It passes when no cell is left:
+
+| kind | a cell is left when it |
+|---|---|
+| `CLEAR_AREA` | holds anything but air or bedrock (fluids and plants too) |
+| `CLEAR_TREES` | holds a log or leaves |
+| `MINE` | holds one of the task's `mineBlocks` |
+| `FILL_WATER`, `DRAIN` | holds a fluid (a waterlogged block too) |
+| `FLOOD` | has no solid block and is not source water |
+| `SCHEM_BUILD` | does not hold the schematic's block (`exact` mode: or holds a block where it has air) |
+
+- **Areas that tasks share.** The last task that has a say about a cell decides: a pit that is cleared and then flooded
+  is not left for being full of water.
+- **Builds.** What neighbours or use set (fence sides, stair shapes, open doors) is no difference. Two sorts of cells do
+  not count as left but make the verdict "partial go": in `add` mode, cells that held another block before the job and
+  that no earlier task clears (`foreign`), and cells no bot can place, such as fluids (`unbuildable`).
+- **MINE without block names, or with an unknown one,** cannot pass (`REAL_INVALID`).
+
+The log has a `REAL_TASK` line per task (start, left, foreign, unbuildable, pass) before `REAL_RESULT`. The end check
+reads schematics with its own code (`SchemPlan.java`, and `schem_plan.py` for the census), not the Engine's.
+
+    python tests/suite/dryrun_kinds.py --run NAME [--engine EXE]
+
+checks the dry run itself in a few minutes: one job with every kind that must pass, and one with each kind made
+impossible that must fail on the right tasks. It also compares the bridge's counts with the census of the saved world.
+
+Open (2026-12-22): **a job that clears an area and then builds or floods in it can lose that work.** When every section is
+done, the Fleet server's audit (`SectionAuditor`, `auditRounds`) counts the new blocks and water as left by the
+`CLEAR_AREA` task and opens its sections again. In one run the bots dug out the whole build and flood and the job ended `DONE`; in another
+the build stayed and half the flood was gone. The dry run reports both as a fail. `dryrun_kinds.py --only shared` shows it. The same audit runs on real servers.
 
 Per run, in `F:/workflow/dryruns/<job id>/<run>/`: `preflight.json` (tasks, mods, rules, census of the work),
 `status.json` (every 15 s), `summary.json`, `real-audit.jsonl` (chest contents at start and end, each bot's item

@@ -209,11 +209,13 @@ class World:
 
     def fluid(self, x, y, z):
         b = self.block(x, y, z)
-        if b is None:
-            return False
-        base = b.split("[")[0]
-        return base in ("water", "lava", "bubble_column") or "waterlogged=true" in b or base in (
-            "kelp", "kelp_plant", "seagrass", "tall_seagrass")
+        return b is not None and is_fluid(b)
+
+
+def is_fluid(b):
+    base = b.split("[")[0]
+    return base in ("water", "lava", "bubble_column") or "waterlogged=true" in b or base in (
+        "kelp", "kelp_plant", "seagrass", "tall_seagrass")
 
 
 def base(block):

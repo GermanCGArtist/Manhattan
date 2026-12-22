@@ -106,7 +106,7 @@ def analyze(run_dir):
     job = load_json(os.path.join(run_dir, "job.mproj"), {}) or {}
     areas = (job.get("places") or {}).get("areas") or {}
     used = {t.get("areaName") for t in job.get("tasks", []) if t.get("enabled", True)}
-    bx = [b for n, bs in areas.items() if n in used for b in bs]
+    bx = [b for n, bs in areas.items() if n in used for b in bs] + [e["bounds"] for e in census_start if e.get("bounds")]
     if bx:
         f["job_bounds"] = {"x": [min(min(b[0], b[3]) for b in bx), max(max(b[0], b[3]) for b in bx)],
                            "y": [min(min(b[1], b[4]) for b in bx), max(max(b[1], b[4]) for b in bx)],
@@ -128,13 +128,17 @@ def analyze(run_dir):
     for t in pf.get("tasks", []):
         c = next((e for e in census_start if e["task"] == t["task"]), None)
         e = end_by_task.get(t["task"])
-        tasks.append(dict(t, start=c["count"] if c else None, left=e["count"] if e else None,
+        # "left": without the cells a later task decides about (runs before 2026-12-22 have only "count")
+        tasks.append(dict(t, start=c["count"] if c else None, left=e.get("left", e["count"]) if e else None,
+                          owed=c.get("left", c["count"]) if c else None, materials=c.get("materials") if c else None,
+                          foreign=e.get("foreign") if e else None, unbuildable=e.get("unbuildable") if e else None,
+                          invalid=c.get("invalid") if c else None,
                           volume=c["volume"] if c else None, missing_chunks_cells=c["missing"] if c else None,
                           left_by_block=e["by_block"] if e else None, left_columns=e["columns"] if e else None))
     f["tasks"] = tasks
     f["not_simulated"] = pf.get("not_simulated_tasks", [])
     sim = [t for t in tasks if t["enabled"] and t["simulated"]]
-    f["simulated_start"] = sum(t["start"] or 0 for t in sim)
+    f["simulated_start"] = sum(t["owed"] or 0 for t in sim)
     f["simulated_left"] = sum(t["left"] or 0 for t in sim) if census_end is not None else None
 
     # ---- time and rate ----
@@ -165,7 +169,8 @@ def analyze(run_dir):
     passed = res.get("pass") == "true" and (f["simulated_left"] in (None, 0))
     stalls = [a for a in audit if a.get("type") == "stall"]
     missing_reasons = sorted({s["reason"] for s in stalls if s["reason"] != "stuck"})
-    if passed and not f["not_simulated"]:
+    unlike = [t for t in sim if t["foreign"] or t["unbuildable"]]
+    if passed and not f["not_simulated"] and not unlike:
         verdict = "go"
     elif passed:
         verdict = "partial go"
@@ -181,6 +186,14 @@ def analyze(run_dir):
             f["verdict_reasons"].append("%d blocks left after the job ended (%s)" % (left_n, res.get("end") or f["end_reason"]))
         if not res:
             f["verdict_reasons"].append("no REAL_RESULT: %s" % (f["end_reason"] or status.get("phase")))
+    for t in sim:
+        if t["invalid"]:
+            f["verdict_reasons"].append("task %s cannot be done as written: %s" % (t["task"], t["invalid"]))
+        if t["left"]:
+            f["verdict_reasons"].append("%d left in task %s (%s)" % (t["left"], t["task"], t["kind"]))
+    for t in unlike:
+        f["verdict_reasons"].append("task %s: %d schematic cells keep another block (mode add), %d no bot can place" % (
+            t["task"], t["foreign"] or 0, t["unbuildable"] or 0))
     for r in missing_reasons:
         n = len({s["bot"] for s in stalls if s["reason"] == r})
         f["verdict_reasons"].append("%d of %d bots stalled with %s" % (n, bots, r.replace("_", " ")))
@@ -263,6 +276,14 @@ def analyze(run_dir):
     for item, n in totals["broken"].items():
         if item not in want:
             need_row(item, 0, n)
+    # blocks a build takes: known from the schematic, whatever the run got done
+    build = collections.Counter()
+    for t in sim:
+        build.update(t["materials"] or {})
+    for item, n in build.items():
+        have = present.get(item, 0)
+        stock.append({"item": item, "per_bot": 0, "bots": bots, "start_kit": 0, "used_in_run": totals["placed"].get(item, 0),
+                      "projected_job_use": n, "recommended": n, "in_chests": have, "short": max(0, n - have)})
     f["stock"] = stock
     f["scale_to_full_job"] = round(scale, 2) if scale else None
 
@@ -275,15 +296,15 @@ def analyze(run_dir):
             mats.append({"task": t["task"], "kind": t["kind"], "what": "blocks to fill water cells",
                          "count": t["start"], "simulated": t["simulated"]})
         elif t["kind"] == "FLOOD":
-            mats.append({"task": t["task"], "kind": t["kind"], "what": "air cells to flood (water)",
+            mats.append({"task": t["task"], "kind": t["kind"], "what": "cells to flood (two water buckets a bot; they refill)",
                          "count": t["start"], "simulated": t["simulated"]})
         elif t["kind"] == "DRAIN":
-            mats.append({"task": t["task"], "kind": t["kind"], "what": "fluid cells to drain (sponges/blocks)",
+            mats.append({"task": t["task"], "kind": t["kind"], "what": "fluid cells to drain (blocks to plug the sources, dug out again)",
                          "count": t["start"], "simulated": t["simulated"]})
         elif t["kind"] == "SCHEM_BUILD":
-            mats.append({"task": t["task"], "kind": t["kind"],
-                         "what": "schematic blocks (count from the schematic; box volume shown)",
-                         "count": t["volume"], "simulated": t["simulated"]})
+            unknown = {"schematic not in the project: count unknown": None}
+            for item, n in (unknown if t["materials"] is None or not t["simulated"] else t["materials"]).items():
+                mats.append({"task": t["task"], "kind": t["kind"], "what": item, "count": n, "simulated": t["simulated"]})
     f["materials"] = mats
 
     # ---- prep work the run points at ----
@@ -293,7 +314,7 @@ def analyze(run_dir):
             prep.append({"what": "mod/plugin not in the test: %s" % m["jar"], "why": m["reason"]})
     for t in f["not_simulated"]:
         prep.append({"what": "check task %s (%s) by hand or in a small test" % (t["task"], t["kind"]),
-                     "why": "the Rust Engine cannot run %s yet" % t["kind"]})
+                     "why": t.get("why") or "the Rust Engine cannot run %s yet" % t["kind"]})
     if not starts or not c0:
         prep.append({"what": "set up the project's chests (supply, scaffold, dump)",
                      "why": "the bridge found no containers at the project's chest places"})
