@@ -1656,7 +1656,7 @@ impl WorkerState {
             // a second click on a cell whose first one is still on its way is refused by the server
             return Ok(PlaceOutcome::Cooldown);
         }
-        if self.world.kept_boxes.iter().any(|b| b.covers(target.0, target.1, target.2)) {
+        if self.world.is_protected(target.0, target.1, target.2) {
             return Ok(PlaceOutcome::NoSupport);
         }
         let Some((sup, face)) = self.world.find_place_support(target.0, target.1, target.2) else {
