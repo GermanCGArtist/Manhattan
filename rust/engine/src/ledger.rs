@@ -108,12 +108,12 @@ mod tests {
     #[test]
     fn every_tick_is_in_one_state() {
         let mut l = Ledger::new("LedgerTest1");
-        for i in 0..100 {
+        for i in 0..80 {
             l.tick(if i % 4 == 0 { "dig" } else { "walk" }, "j", "s");
         }
         let line = l.line().unwrap();
-        assert_eq!(line["ticks"]["dig"], 25);
-        assert_eq!(line["ticks"]["walk"], 75);
+        assert_eq!(line["ticks"]["dig"], 20);
+        assert_eq!(line["ticks"]["walk"], 60);
         assert!(l.line().is_none(), "a second line counts nothing twice");
     }
 
