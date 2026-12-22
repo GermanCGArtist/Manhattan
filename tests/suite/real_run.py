@@ -114,7 +114,7 @@ def run_job(run_dir, world, project, bots, start, minutes, engine=None, java=Non
                                   stdout=open(os.path.join(run_dir, "engine.log"), "a"), stderr=subprocess.STDOUT)
             phase = "bots joining"
             print("server up after %.0f s, Engine started" % (time.time() - t0), flush=True)
-        elif ep is not None and ep.poll() is not None and "REAL_RESULT" not in text and restarts < 10:
+        elif ep is not None and ep.poll() is not None and "REAL_RESULT" not in text and "REAL_SETTLE" not in text and restarts < 10:
             restarts += 1
             print("Engine exited (%s), restart %d" % (ep.returncode, restarts), flush=True)
             ep = None

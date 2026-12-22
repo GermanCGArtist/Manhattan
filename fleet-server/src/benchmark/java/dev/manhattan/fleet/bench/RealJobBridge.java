@@ -104,6 +104,9 @@ public final class RealJobBridge implements ModInitializer {
     private long jobStartMs;
     private long lastProgressMs;
     private int startSolid = -1;
+    /** When the last job ended (0: it runs) and since when its leaves' count stands still. */
+    private long jobEndMs, settleSince;
+    private int settleLast;
     private boolean finished;
     /** Test of the bots' defence: every this many seconds a skeleton or pillager appears near a working bot
      * (0 = off), see {@link #raid}. */
@@ -585,7 +588,7 @@ public final class RealJobBridge implements ModInitializer {
             int n = fm.retryFailedChunks(jobId);
             LOG.info("[Real] retried {} FAILED sections ({} retries left)", n, retriesLeft);
         }
-        if (now - lastProgressMs >= 60_000L || ended) {
+        if (now - lastProgressMs >= 60_000L || ended && jobEndMs == 0) {
             lastProgressMs = now;
             progress(server, job, now);
         }
@@ -596,11 +599,34 @@ public final class RealJobBridge implements ModInitializer {
                 LOG.info("[Real] job ended {}: retried {} FAILED sections ({} retries left)", job.status, n, retriesLeft);
                 if (n > 0) return;
             }
+            if (settling(server, now)) return;
             end(server, job, job.status.name());
         } else if (now - jobStartMs >= timeoutMs) {
             end(server, job, "timeout");
             if (holdStage > 0) fm.cancelJob(jobId);
         }
+    }
+
+    /** After the last job's end, while nothing is left but leaves that decay on their own: until their count has stood
+     * still for 3 minutes, at most 10 minutes past the job's time limit. (Between two jobs {@link #hold} waits.) */
+    private boolean settling(MinecraftServer server, long now) {
+        if (!queue.isEmpty()) return false;
+        if (jobEndMs == 0) {
+            jobEndMs = settleSince = now;
+            settleLast = -1;
+        }
+        if (now - jobStartMs > timeoutMs + 600_000L) return false;
+        if (settleLast >= 0 && ticks % 200 != 0) return true;
+        int[] n = new int[2];
+        scan(server, (x, y, z, st, c) -> n[c.kind == Kind.CLEAR_TREES && st.getOptionalValue(
+                net.minecraft.world.level.block.state.properties.BlockStateProperties.PERSISTENT).map(p -> !p).orElse(false) ? 0 : 1]++);
+        if (n[0] == 0 || n[1] > 0) return false;
+        if (n[0] != settleLast) {
+            settleSince = now;
+            LOG.info("[Real] REAL_SETTLE job={} leaves={}", jobNo, n[0]);
+        }
+        settleLast = n[0];
+        return now - settleSince < 180_000L;
     }
 
     private static boolean free(ServerLevel level, BlockPos q) {
@@ -856,15 +882,20 @@ public final class RealJobBridge implements ModInitializer {
         return n;
     }
 
-    /** Remembers the cells of "add" builds that hold another block before the job begins. */
+    /** Remembers the cells of "add" builds that hold another block before the job begins, unless an earlier task
+     * clears them. */
     private void noteForeign(MinecraftServer server) {
         ServerLevel level = server.overworld();
-        for (Check c : checks) {
+        for (int i = 0; i < checks.size(); i++) {
+            Check c = checks.get(i);
             c.foreign.clear();
             if (c.plan == null || c.mode.equals("fix") || c.mode.equals("exact")) continue;
+            List<Check> clears = checks.subList(0, i).stream().filter(o -> o.kind == Kind.CLEAR_AREA).toList();
             for (var e : c.plan.cells.entrySet()) {
-                BlockState st = level.getBlockState(BlockPos.of(e.getKey())), want = e.getValue();
-                if (!want.isAir() && !SchemPlan.same(st, want) && inTheWay(st, want)) c.foreign.add(e.getKey());
+                BlockPos q = BlockPos.of(e.getKey());
+                BlockState st = level.getBlockState(q), want = e.getValue();
+                if (want.isAir() || SchemPlan.same(st, want) || !inTheWay(st, want)) continue;
+                if (clears.stream().noneMatch(o -> o.covers(q.getX(), q.getY(), q.getZ()))) c.foreign.add(e.getKey());
             }
         }
     }
@@ -1098,7 +1129,7 @@ public final class RealJobBridge implements ModInitializer {
         }
         int left = solidLeft(server);
         int dead = deaths.values().stream().mapToInt(Integer::intValue).sum() - deathsBefore;
-        long sec = (System.currentTimeMillis() - jobStartMs) / 1000L;
+        long sec = ((jobEndMs > 0 ? jobEndMs : System.currentTimeMillis()) - jobStartMs) / 1000L;
         Map<String, Integer> byTask = leftByTask(server);
         for (var e : byTask.entrySet()) {
             Kind kind = checks.stream().filter(c -> c.task.equals(e.getKey())).findFirst().orElseThrow().kind;
