@@ -325,6 +325,25 @@ Faults that came up more than once in the Engine:
   already replaced the local one; the bot then built with a block it did not have.
 - **Tick counts against a slow server.** Wait for the acknowledgement, not for 15 ticks.
 
+## Job checks: one small real job of every kind (`tests/suite/job_check.py`)
+
+    python tests/suite/job_check.py --run NAME [--only REGEX] [--servers 15] [--engine EXE]
+
+The suite drives the bots step by step and never sends them a real Fleet job. The job checks do: 29 small jobs through
+the Fleet server, two bots per flat world, and a block-by-block check after each. They cover digging with locks,
+`preserve` and `protectedAreas`, chest trips, fill, drain, flood, dump, restock, mine, schematic builds (four rotations,
+three modes) and jobs a worker must refuse. With 15 servers they take under 3 minutes. Results are in
+`tmp/suite/job-checks/NAME/`.
+
+What they found in the Engine (2026-12-22):
+
+- **A wall it may not dig.** The bot kept starting to dig a locked wall; it now pillars over it.
+- **A build that closed round the bot.** It digs its way out through the build and puts the blocks back from outside.
+- **Water in the wrong cell.** The server aims from the position of the last tick's packet, so a bucket used while
+  falling or walking pours elsewhere, and a line of sight that grazes an edge pours onto the edge. Pour standing still,
+  with 0.08 blocks to spare around the line.
+- **Clicks a stalled server never answered** counted a chest as full (also `dump_chest` in the suite).
+
 ## Real job: the autobahn trench (2026-12-19 to 20)
 
 Two real dig jobs on a copy of a real world, Rust Engine bots on one server per run, with
