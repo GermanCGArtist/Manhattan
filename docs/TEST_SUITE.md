@@ -355,11 +355,16 @@ What they found in the Engine (2026-12-22):
 |---|---|---|
 | ba23ed6, right after the merge | 3072 | 4 |
 | 1dd033d | 3074 | 2 |
+| 44ff9a4, with the flood fix | 2983, then 93 of 93 in a rerun | 0 |
 
 29 of 29 job checks pass on 1dd033d, and the 48 trench job ends with 0 blocks left (16 bots, 1005 s).
 
 Two checks came later: `clear_then_flood` and `clear_then_build` make sure the audit leaves finished work in a cleared
 area alone. The Fleet server before that fix fails both; with it 31 of 31 pass.
+
+At 44ff9a4 36 of 36 job checks and `dryrun_kinds.py` pass, and the 48 trench job ends with 0 blocks left (16 bots,
+1235 s). In that full run several servers froze together for up to 47 s, cause unknown; three lost all their bots, which
+failed the 93 cases going on there. They passed when rerun with `--replay` and `--parallel 3`.
 
 Still open:
 
