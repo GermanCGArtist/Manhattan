@@ -30,7 +30,7 @@ import static dev.survivalkit.Config.cfg;
  *   sleep    - sleep(): sleeps through the night in the saved bed (getter bed_time)
  *   restock  - restock(): refills food and tools from the supply chest, worn tools to the return chest (restock_needed)
  *   recovery - respawn, resume and reconnect, so the running script comes back after a death or a disconnect
- * Every feature is a temporary Midtown process, so the running task (#mine, #build, #sel ca, ...) is paused and then
+ * Every feature is a temporary Midtown process, so the running task (mining, building, clearing ...) is paused and then
  * continues by itself. None of them acts on its own unless switched on with option(...) or enable(...).
  */
 public class SurvivalKitMod implements ClientModInitializer {

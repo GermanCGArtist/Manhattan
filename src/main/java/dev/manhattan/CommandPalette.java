@@ -16,7 +16,7 @@ import java.util.Locale;
 import static dev.manhattan.Config.cfg;
 import static dev.manhattan.UiTheme.*;
 
-/** Ctrl+P: type to find a command (run, test, skip, stop, switch layout, open a panel, insert a preset, go to a chest ...). */
+/** Ctrl+P: type to find a command (run, test, skip, stop, switch layout, open a panel, go to a chest ...). */
 final class CommandPalette {
     private CommandPalette() {}
 
@@ -52,35 +52,34 @@ final class CommandPalette {
         out.add(new Cmd("Script", "Test script (check without running)", "", DockedPanels::runTest));
         out.add(new Cmd("Script", "Skip current step", "", RunnerView::skip));
         out.add(new Cmd("Script", "Stop", "", ImGuiManager::triggerStop));
-        out.add(new Cmd("Projects", "Open Projects", "", () -> Shell.drawer = Shell.Drawer.PROJECTS));
+        out.add(new Cmd("Jobs", "Open Jobs", "", () -> ImGuiManager.openShell(Shell.Page.JOBS)));
         try {
             GameProjectRuntime rt = GameProjectRuntime.instance();
             if (rt != null) {
                 Project active = rt.activeProject();
                 String activeHint = active != null ? (active.name != null && !active.name.isBlank() ? active.name : active.id) : "";
-                out.add(new Cmd("Projects", "Run project layers", rt.projectQueue().enabledCount() + " enabled", () -> {
+                out.add(new Cmd("Jobs", "Run the layers list", rt.projectQueue().enabledCount() + " enabled", () -> {
                     String err = GameProjectRuntime.instance().startLayerQueue();
                     if (err != null && !err.isBlank()) Util.msg(err);
                 }));
-                out.add(new Cmd("Projects", "Run active project", activeHint, () -> {
+                out.add(new Cmd("Jobs", "Run the open job", activeHint, () -> {
                     String err = GameProjectRuntime.instance().startQueue();
                     if (err != null && !err.isBlank()) Util.msg(err);
                 }));
-                out.add(new Cmd("Projects", "Stop project queue", "", () ->
+                out.add(new Cmd("Jobs", "Stop the running job", "", () ->
                         GameProjectRuntime.instance().stopQueue("Stopped from command palette.")));
                 for (String pid : rt.projectIds()) {
-                    out.add(new Cmd("Projects", "Switch project: " + pid, "", () ->
+                    out.add(new Cmd("Jobs", "Switch to job: " + pid, "", () ->
                             GameProjectRuntime.instance().selectProject(pid)));
                 }
             }
         } catch (Throwable ignored) {
         }
-        out.add(new Cmd("Workspace", "Edit layout", "", () -> { ImGuiManager.openShell(Shell.Mode.EDIT); Shell.drawer = Shell.Drawer.NONE; }));
-        out.add(new Cmd("Workspace", "Monitor layout", "", () -> { ImGuiManager.openShell(Shell.Mode.MONITOR); Shell.drawer = Shell.Drawer.NONE; }));
-        for (Shell.Drawer d : Shell.Drawer.values()) {
-            if (d == Shell.Drawer.NONE || d == Shell.Drawer.PROJECTS) continue;
-            out.add(new Cmd("Workspace", "Open " + d.title, "", () -> Shell.drawer = d));
+        for (Shell.Page p : Shell.Page.values()) {
+            if (p == Shell.Page.JOBS) continue;
+            out.add(new Cmd("Workspace", "Open " + p.title, "", () -> ImGuiManager.openShell(p)));
         }
+        out.add(new Cmd("Workspace", "Open Roads", "", RoadsEditor::open));
         out.add(new Cmd("Workspace", "Close workspace (play)", "J", ImGuiManager::closeShell));
         out.add(new Cmd("Overlay", "Toggle World Overlay (Chests, Beds & Safe Areas)",
                 cfg.showWorldOverlay ? "currently ON" : "currently OFF", () -> {
@@ -94,8 +93,8 @@ final class CommandPalette {
                     Config.save();
                     Util.msg("World overlay when idle: " + (cfg.overlayShowWhenIdle ? "ON" : "OFF") + ".");
                 }));
-        out.add(new Cmd("Liskov", "Open Liskov File Explorer (F8)", "", () -> dev.liskov.ui.explorer.LiskovExplorer.get().toggle()));
-        out.add(new Cmd("Liskov", "Reload Projects, Scripts & Captures from Disk", "", () -> {
+        out.add(new Cmd("Workspace", "Open Files (F8)", "", () -> dev.liskov.ui.explorer.LiskovExplorer.get().toggle()));
+        out.add(new Cmd("Liskov", "Reload Jobs, Scripts & Captures from Disk", "", () -> {
             dev.liskov.ui.LiskovClientMod.watcher().reloadNow();
             QueueMod.reloadAllFromDisk();
         }));
@@ -107,14 +106,11 @@ final class CommandPalette {
         out.add(new Cmd("Workspace", "UI scale 125%", "", () -> ImGuiManager.setUiScale(1.25f)));
         out.add(new Cmd("Workspace", "UI scale 150%", "", () -> ImGuiManager.setUiScale(1.5f)));
         out.add(new Cmd("Insert", "Pick block: position of the looked-at block", "", DockedPanels::pickBlock));
-        for (String name : cfg.presets.keySet()) {
-            out.add(new Cmd("Insert", "Insert preset: " + name, cfg.presets.get(name).size() + " lines", () -> DockedPanels.insertPresetByName(name)));
-        }
         for (int i = 0; i < DockedPanels.tabCount(); i++) {
             int idx = i;
             out.add(new Cmd("Go", "Open script tab: " + DockedPanels.tabName(i), "", () -> {
                 DockedPanels.selectTab(idx);
-                ImGuiManager.openShell(Shell.Mode.EDIT);
+                ImGuiManager.openShell(Shell.Page.SCRIPTS);
             }));
         }
         for (PlacesView.SavedSpot sp : PlacesView.spots()) {
@@ -178,7 +174,7 @@ final class CommandPalette {
                 focusInput = false;
             }
             ImGui.pushStyleColor(ImGuiCol.FrameBg, r(BG), g(BG), b(BG), 1f);
-            ImGui.inputTextWithHint("##paletteQuery", "Type a command: run, test, monitor, preset, chest ...", query);
+            ImGui.inputTextWithHint("##paletteQuery", "Type a command: run, test, monitor, chest ...", query);
             ImGui.popStyleColor();
             List<Cmd> items = filter(commands(), query.get());
             if (ImGui.isKeyPressed(ImGuiKey.DownArrow)) selected++;

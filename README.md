@@ -1,6 +1,6 @@
 # Manhattan
 
-> **3.0 development branch** — Start with the [Jobs, Fleet, protection and JavaScript guide](docs/MANHATTAN3.md). See [verification and known gaps](docs/REWRITE.md) before testing. The remaining reference describes the legacy workflow.
+> **3.0 development branch** â€“ Start with the [Jobs, Fleet, protection and JavaScript guide](docs/MANHATTAN3.md). See [verification and known gaps](docs/REWRITE.md) before testing.
 
 A script language and project automation suite for Minecraft 26.3 (Fabric client mod, mod id `manhattan`), built on [Liskov](https://github.com/GermanCGArtist/Liskov).
 
@@ -31,18 +31,19 @@ job "dig"
 end
 ```
 
-Press **J** in game to open the workspace (script editor, live monitor, map), **K** for Capture.
+Press **J** in game to open the workspace (jobs, fleet, live monitor, scripts), **G** for quick
+tasks, **K** for places.
 
 ## Documentation
 
 | | |
 |---|---|
 | [Getting started](docs/GETTING_STARTED.md) | install, first script, a first real job |
-| [The language](docs/SCRIPTING.md) | syntax, `on` blocks, jobs, legacy `#` lines |
+| [The language](docs/SCRIPTING.md) | syntax, `on` blocks, jobs, the old `#` lines |
 | [Functions](docs/FUNCTIONS.md) | every built-in function and getter |
 | [Guides](docs/GUIDES.md) | AFK scripts, chest index, water, digging, trees, schematics, chunked runs, safe areas |
 | [Fleets](docs/FLEET.md) | several bots sharing one job through manhattan-fleet-server |
-| [Workspace](docs/WORKSPACE.md) | editor, Monitor, presets, Capture |
+| [Workspace](docs/WORKSPACE.md) | editor, Monitor, Capture |
 | [Chat commands](docs/COMMANDS.md) | `/queue`, `/schem`, `/survival`, `/buildtools`, `/loadchest` |
 | [Options](docs/OPTIONS.md) | `option()`, `set()`, config files |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | symptoms, causes, fixes |
@@ -60,7 +61,7 @@ water bottom-up, then mine two areas).
 - **Minecraft:** `26.3`
 - **Fabric Loader:** `0.20.1+` and **Fabric API**
 - **Java:** `25`
-- **[Liskov](https://github.com/GermanCGArtist/Liskov):** `0.2.3+mc26.3` (shared ImGui UI host, Drives filesystem, Command Palette, and server sync)
+- **[Liskov](https://github.com/GermanCGArtist/Liskov):** `0.4.4+mc26.3` (shared ImGui UI host, Drives filesystem, Command Palette, and server sync)
 - **Optional:** Litematica (for schematics) and [Manhattan Fleet Server](https://github.com/GermanCGArtist/manhattan-fleet-server) (for multi-bot fleets). Baritone is not needed.
 
 ## Related Suite Mods

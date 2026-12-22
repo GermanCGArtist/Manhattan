@@ -27,7 +27,6 @@ end
 print("{len(chests)} material chests found: {chests}")
 if len(chests) == 0 then stop("No chests in the material area.") end
 
-#acceptableThrowawayItems {scaffold_item}
 
 let unavailable = []
 func fetch()

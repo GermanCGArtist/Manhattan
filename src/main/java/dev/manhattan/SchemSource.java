@@ -23,17 +23,39 @@ import java.util.Map;
 /**
  * The user's Litematica schematic placements. Primary source: the running Litematica (found by reflection, so this mod
  * loads and works without it). If Litematica is not there or its classes look different, the same data is read from
- * Litematica's own per-world file in config/litematica/.
+ * Litematica's own per-world file in config/litematica/. Placements that came with a Fleet job stand before them, those
+ * of the live Vitruvius scene (which does not use Litematica) after them.
  */
 final class SchemSource {
     private SchemSource() {}
 
     record Sub(String name, BlockPos pos, Rotation rotation, Mirror mirror, boolean enabled) {}
 
-    record Placement(String name, Path file, BlockPos origin, Rotation rotation, Mirror mirror, boolean enabled, List<Sub> subs, String via) {}
+    record Placement(String name, Path file, BlockPos origin, Rotation rotation, Mirror mirror, boolean enabled, List<Sub> subs, String via) {
+        boolean fromVitruvius() { return via.startsWith(VITRUVIUS); }
+
+        /** Which source it is from; a name takes the placements of the first source that has it. */
+        int rank() { return via.equals(EMBEDDED) ? 0 : fromVitruvius() ? 2 : 1; }
+
+        String sourceName() { return via.equals(EMBEDDED) ? "Fleet job" : fromVitruvius() ? "Vitruvius" : "Litematica"; }
+    }
+
+    private static final String EMBEDDED = "fleet-embedded";
+    private static final String VITRUVIUS = "vitruvius:";   // followed by the placement's id
 
     static String lastSource = "";
     private static volatile List<Placement> fleetEmbedded = List.of();
+
+    /** Runs {@code work} with a project's own placements, then puts back those of the job that may be running. */
+    static <T> T withEmbedded(dev.manhattan.project.Project p, java.util.function.Supplier<T> work) {
+        List<Placement> before = fleetEmbedded;
+        try {
+            setFleetEmbedded(p.embeddedSchematics, p.embeddedSchematicFiles);
+            return work.get();
+        } finally {
+            fleetEmbedded = before;
+        }
+    }
 
     static void setFleetEmbedded(
             List<dev.manhattan.project.Project.EmbeddedSchematic> embedded,
@@ -86,7 +108,7 @@ final class SchemSource {
                 }
                 BlockPos origin = new BlockPos(es.origin[0], es.origin[1], es.origin[2]);
                 loaded.add(new Placement(es.name, outFile, origin,
-                        parseRotation(es.rotation), parseMirror(es.mirror), es.enabled, subs, "fleet-embedded"));
+                        parseRotation(es.rotation), parseMirror(es.mirror), es.enabled, subs, EMBEDDED));
             } catch (Throwable t) {
                 System.out.println("[Queue] schem: failed to decode embedded fleet schematic '" + es.name + "': " + t);
             }
@@ -200,22 +222,42 @@ final class SchemSource {
                 local = List.of();
             }
         }
-        if (embedded == null || embedded.isEmpty()) {
-            lastSource = localSrc;
-            return local;
-        }
+        List<Placement> vitruvius = fromVitruvius();
         List<Placement> merged = new ArrayList<>(embedded);
         java.util.Set<String> seen = new java.util.HashSet<>();
-        for (Placement p : embedded) {
-            seen.add(placementFingerprint(p));
-        }
-        for (Placement p : local) {
-            if (seen.add(placementFingerprint(p))) {
-                merged.add(p);
-            }
-        }
-        lastSource = local.isEmpty() ? "Fleet embedded" : "Fleet embedded + " + localSrc;
+        for (Placement p : embedded) seen.add(placementFingerprint(p));
+        for (Placement p : local) if (embedded.isEmpty() || seen.add(placementFingerprint(p))) merged.add(p);
+        merged.addAll(vitruvius);
+        List<String> from = new ArrayList<>();
+        if (!embedded.isEmpty()) from.add("Fleet embedded");
+        if (!local.isEmpty() || (embedded.isEmpty() && vitruvius.isEmpty())) from.add(localSrc);
+        if (!vitruvius.isEmpty()) from.add("Vitruvius (live)");
+        lastSource = String.join(" + ", from);
         return merged;
+    }
+
+    // ------------------------------------------------------------------ the live Vitruvius scene
+
+    private static List<Placement> fromVitruvius() {
+        List<Placement> out = new ArrayList<>();
+        for (VitruviusBridge.LivePlacement p : VitruviusBridge.livePlacements()) {
+            Path file = null;
+            try {
+                if (!p.sourceFile().isBlank()) file = Path.of(p.sourceFile());
+            } catch (java.nio.file.InvalidPathException ignored) {
+            }
+            out.add(new Placement(p.name(), file, new BlockPos(p.originX(), p.originY(), p.originZ()),
+                    parseRotation(p.rotation()), parseMirror(p.mirror()), p.enabled(), List.of(), VITRUVIUS + p.id()));
+        }
+        return out;
+    }
+
+    /** The placement with the file to build it from: Vitruvius writes one when Booleans or overlaps cut the schematic. Null when it cannot. */
+    static Placement ready(Placement p) {
+        if (!p.fromVitruvius()) return p;
+        VitruviusBridge.PlacementFile f = VitruviusBridge.placementFile(p.via().substring(VITRUVIUS.length()));
+        return f == null ? null : new Placement(p.name(), Path.of(f.filePath()), new BlockPos(f.originX(), f.originY(), f.originZ()),
+                p.rotation(), p.mirror(), p.enabled(), p.subs(), p.via());
     }
 
     // ------------------------------------------------------------------ live, by reflection

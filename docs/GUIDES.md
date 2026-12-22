@@ -199,7 +199,7 @@ over most of it is dug as a **tunnel**, not from the top:
 - A tunnel is never cut into chunks or shared out across a fleet: one bot digs it from its end.
 - An area with a stair shaft, one that reaches up to open sky, or a wide hall is still dug from the top.
 
-Don't hand the leftovers to `#sel ca` next to water: it will not break those blocks either, and just walks back and
+Don't run `clear_area()` on the leftovers next to water again: it will not break those blocks either, and just walks back and
 forth.
 
 ## Clearing trees: clear_trees

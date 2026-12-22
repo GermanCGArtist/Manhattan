@@ -34,20 +34,20 @@ final class HarlemRender {
     static void render() {
         Minecraft mc = Minecraft.getInstance();
         if (mc.levelRenderer == null || mc.player == null || mc.level == null) return;
-        boolean editing = HarlemWindow.get().selectedRoadId() != null;
-        boolean recording = HarlemWindow.get().recorder().active();
+        boolean editing = RoadsEditor.get().selectedRoadId() != null;
+        boolean recording = RoadsEditor.get().recorder().active();
         RoutePlan trip = HarlemTravel.instance().plan();
-        RoutePlan test = HarlemWindow.get().testPlan();
+        RoutePlan test = RoadsEditor.get().testPlan();
         if (!Harlem.config().showRoads && !editing && !recording && trip == null && test == null) return;
         RoadDb db = Harlem.db();
         if (db.roads.isEmpty() && !recording) return;
         String dim = mc.level.dimension().identifier().toString();
         Vec3 me = mc.player.position();
-        String selected = HarlemWindow.get().selectedRoadId();
+        String selected = RoadsEditor.get().selectedRoadId();
         try (var ignored = mc.levelRenderer.collectPerFrameRenderThreadGizmos()) {
             for (Road r : db.roads) {
                 if (!dim.equals(r.dimension)) continue;
-                int base = 0xFF000000 | HarlemWindow.roadColor(r);
+                int base = 0xFF000000 | RoadsEditor.roadColor(r);
                 float width = r.id.equals(selected) ? 4f : 2f;
                 for (Carriageway c : r.carriageways) {
                     for (int i = 0; i + 1 < c.vertices.size(); i++) {
@@ -84,7 +84,7 @@ final class HarlemRender {
             if (trip != null) drawPlan(trip, me);
             if (test != null && test != trip) drawPlan(test, me);
             if (recording) {
-                List<P> pts = HarlemWindow.get().recorder().samples();
+                List<P> pts = RoadsEditor.get().recorder().samples();
                 for (int i = Math.max(0, pts.size() - 400); i + 1 < pts.size(); i++) {
                     Gizmos.line(centre(pts.get(i)), centre(pts.get(i + 1)), RECORD, 3f);
                 }

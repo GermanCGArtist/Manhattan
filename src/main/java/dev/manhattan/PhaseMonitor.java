@@ -26,21 +26,25 @@ final class PhaseMonitor {
             default -> "Pending";
         };
     }
-    static void draw(Project p, GameProjectRuntime rt) {
+    /** Whether the job has steps that are split into sections. */
+    static boolean hasSections(Project p) {
+        return p.tasks.stream().anyMatch(t->t!=null && t.operationId!=null && p.places.areas.containsKey(t.areaName));
+    }
+    static void draw(Project p, GameProjectRuntime rt, float mapHeight) {
         var mc = Minecraft.getInstance();
         if (mc.level == null) return;
         Map<String,List<ProjectTask>> groups = new LinkedHashMap<>();
         for (var t : p.tasks) if (t!=null && t.operationId!=null && p.places.areas.containsKey(t.areaName))
             groups.computeIfAbsent(t.operationId,id->new ArrayList<>()).add(t);
         if (groups.isEmpty()) {
-            ImGui.textWrapped("Add spatial work in Create job to monitor its phases here.");
+            ImGui.textWrapped("This job has no sections. Dig, mine, fill and clear steps are split into sections when you add them with New job.");
             return;
         }
         String here=p.world+"/"+mc.level.dimension().identifier()+"/"+p.id;
         if (!here.equals(folder) || !groups.containsKey(operation)) {
             folder=here; operation=groups.keySet().iterator().next(); selected=""; export="";
         }
-        if (ImGui.beginCombo("Operation",groups.get(operation).getFirst().label)) {
+        if (ImGui.beginCombo("##operation",groups.get(operation).getFirst().label)) {
             for (var e : groups.entrySet()) if (ImGui.selectable(e.getValue().getFirst().label+"##"+e.getKey())) {
                 operation=e.getKey(); selected="";
             }
@@ -56,7 +60,7 @@ final class PhaseMonitor {
         if (!tasks.get(index).id.equals(selected)) {
             map.reset(); hit=null; selected=tasks.get(index).id; rename.set(tasks.get(index).label);
         }
-        float height=Math.clamp(ImGui.getContentRegionAvailY()-155,130f,500f);
+        float height=mapHeight;
         var pick=map.draw("monitor",cells,Set.of(index),p,height);
         if (pick!=null) {
             hit=pick;
@@ -75,14 +79,14 @@ final class PhaseMonitor {
         }
         PhaseLocks.button(focus.id,p.places.areas.get(focus.areaName));
         if (!rt.running()) {
-            ImGui.setNextItemWidth(180);
+            ImGui.setNextItemWidth(180*Ui.s());
             ImGui.inputText("##phaseName",rename);
             ImGui.sameLine();
-            if (ImGui.button("Rename") && !rename.get().isBlank()) {
+            if (Ui.button("Rename",Ui.NORMAL) && !rename.get().isBlank()) {
                 focus.label=rename.get().trim(); rt.saveActive();
             }
             ImGui.sameLine();
-            if (ImGui.button("Duplicate job")) { PhaseEditor.duplicate(p,tasks); ProjectPanel.openCreate(); }
+            if (Ui.button("Copy as new job",Ui.NORMAL)) { PhaseEditor.duplicate(p,tasks); }
         }
         ImGui.textWrapped(focus.label+" / "+state(rt,p,focus));
         ImGui.textWrapped(Areas.describe(p.places.areas.get(focus.areaName)));
@@ -97,12 +101,12 @@ final class PhaseMonitor {
             if (bot.activeChunkKey!=null && bot.activeChunkKey.startsWith(focus.id+"/"))
                 ImGui.textWrapped(bot.name+" / "+bot.activeChunkKey+" / "+bot.phase+" "+bot.alertSummary);
         if (record!=null && (record.state()==TaskQueue.TaskLedger.State.FAILED
-                || record.state()==TaskQueue.TaskLedger.State.DEFERRED) && ImGui.button("Retry phase")) rt.retryTask(focus.id);
-        if (ImGui.button("Export incident")) {
+                || record.state()==TaskQueue.TaskLedger.State.DEFERRED) && Ui.button("Retry section",Ui.NORMAL)) rt.retryTask(focus.id);
+        if (Ui.button("Copy report",Ui.NORMAL)) {
             var path=IncidentBundle.captureAndWrite("phase",focus.id+" / "+focus.label+" / "+record);
-            export=path==null?"Export failed":path.toString();
+            export=path==null?"Could not write the report":path.toString();
         }
-        if (WorkBoundary.lastDenial()!=null) ImGui.textWrapped("Last denied action: "+WorkBoundary.lastDenial());
+        if (WorkBoundary.lastDenial()!=null) ImGui.textWrapped("Last blocked action: "+WorkBoundary.lastDenial());
         ImGui.textWrapped(export);
     }
 }

@@ -9,16 +9,15 @@ Manhattan stays a solo bot and nothing here applies.
 1. Put `manhattan-fleet-server-<version>.jar` (and Fabric API) on the server. Fleet servers 0.2.0+ need
    Manhattan 2.15.0+ on every client, and the other way round (protocol v2; an older peer gets a clear message
    naming both versions).
-2. On each bot, open the workspace (J) → Fleet, and pick a **Client Mode**:
+2. On each bot, open the workspace (J) → Fleet, and choose its role under **This client**:
    - **Worker** claims chunks and works on them, also while no editor is online;
    - **Editor** submits and steers jobs (needs op level 2, or an entry in `editors` of `config/manhattan-fleet.json`);
    - **Editor + Worker** does both; **Local** ignores the fleet.
-3. As editor, open the **Job Library** (the project button in the workspace's top bar, the JOB LIBRARY button in the
-   Fleet panel, or "Manhattan: Open Job Library" in Ctrl+P) and press **Queue on fleet** on a project, or check
-   several and queue them at once. Each goes to the end of the queue. The project is cut into chunks (16 x 16 by
+3. As editor, open **Jobs**, choose a job and press **Run on the fleet**, or tick several and press **Add to fleet
+   queue**. Each goes to the end of the queue. The job is cut into chunks (16 x 16 by
    default, embedded in the job so every worker cuts the same way) and the workers start at once.
 
-The Fleet panel shows what each worker does, the chunks on the map, and on a worker how many reports are still
+The Fleet page shows what each worker does, the chunks on the map, and on a worker how many reports are still
 waiting for the server.
 
 ## Bots without a Minecraft account
@@ -102,25 +101,16 @@ Server admins can do the same from the console: `/fleet queue`, `/fleet move <jo
 `/fleet scale <jobId> <maxBots>`, `/fleet add <jobId> <bot>`, `/fleet remove <jobId> <bot>`,
 `/fleet hold <bot>`, `/fleet unhold <bot>`.
 
-## The Job Library
+## Keeping many jobs in order
 
-The Job Library is a file manager for the world's projects, opened instead of the old project dropdown:
-
-- **Folders** on the left, nested, with colours. Drag projects (or all checked ones) onto a folder to move them,
-  drag a folder onto another to nest it. Right-click a folder to rename, colour, archive what is inside or delete
-  it (its projects move up, nothing is lost).
-- **Archive**: archived projects leave every list but the Archive (drag onto *Archive*, or ARCHIVE / RESTORE).
-- **Search** looks through all names, ids and notes.
-- Per project: open in the workspace (double-click), queue on the fleet, duplicate, star (keeps it on top),
-  rename, a note, and delete. Deleted projects go to the Liskov trash (F8) and can be restored there.
-- The Fleet column shows where a project is in the queue (`#2 in queue · 4/11`) or when it was last queued.
-
-The organisation is kept in `_library.json` next to the project files; the project files stay where they are.
+The Jobs page has folders, an archive and a search ([WORKSPACE.md](WORKSPACE.md#jobs)). Archived jobs leave every
+other list. Deleted jobs go to the Liskov trash (F8) and can be restored there. The folders are kept in `_library.json`
+next to the job files; the job files stay where they are.
 
 ## When chunks fail
 
-A job ends **DONE** once every chunk is done or failed. The Server Job Queue shows such a job as
-**DONE, N failed**, with the reasons grouped (fleet server 0.2.3+), for example
+A job ends **DONE** once every chunk is done or failed. The Fleet page lists such a job under
+**Finished** as not finished, with the reasons grouped (fleet server 0.2.3+), for example
 `12x 40 left next to water or lava (fill the water, then retry the failed chunks)`.
 
 - A chunk fails after 3 tries that did not finish it (`maxChunkRetries` in `config/manhattan-fleet.json`). A run

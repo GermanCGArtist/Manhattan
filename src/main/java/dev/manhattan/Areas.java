@@ -199,7 +199,7 @@ public final class Areas {
     /** Saves the current selection; returns an error text or null. */
     static String save(String name) {
         List<int[]> now = read();
-        if (now.isEmpty()) return "There is no selection to save. Select the area first (#sel pos1 / pos2).";
+        if (now.isEmpty()) return "There is no selection to save. Select the area first (/queue area pos1 and pos2).";
         cfg.areas.put(name, now);
         writeMeta(name, "manual", null);
         Config.save();

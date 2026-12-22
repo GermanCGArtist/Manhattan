@@ -74,6 +74,34 @@ public class LangTest {
         System.out.println("FAIL " + name + "\n  expected: false\n  got:      true");
     }
 
+    private static void hash(String name, String script, String expected) {
+        try {
+            Parser.parse(script);
+            same("# line: " + name, "parsed", expected);
+        } catch (Parser.ParseError e) {
+            same("# line: " + name, e.getMessage().contains(expected) ? expected : e.getMessage(), expected);
+        }
+    }
+
+    /** The settings file is copied once before the retired snippets and the pre-2.0 script are dropped from it. */
+    private static void retiredSettings() throws Exception {
+        java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("manhattan-config");
+        java.nio.file.Path file = dir.resolve("manhattan.json"), backup = dir.resolve("manhattan-before-3.2.json");
+        java.nio.file.Files.writeString(file, "{\"script\": []}");
+        Config.keepRetired(file);
+        same("no backup without snippets", String.valueOf(java.nio.file.Files.exists(backup)), "false");
+        String old = "{\"presets\": {\"mine\": [\"print(1)\"]}}";
+        java.nio.file.Files.writeString(file, old);
+        Config.keepRetired(file);
+        same("snippets backed up", java.nio.file.Files.readString(backup), old);
+        java.nio.file.Files.writeString(file, "{\"presets\": {}}");
+        Config.keepRetired(file);
+        same("backup never overwritten", java.nio.file.Files.readString(backup), old);
+        java.nio.file.Files.delete(backup);
+        java.nio.file.Files.delete(file);
+        java.nio.file.Files.delete(dir);
+    }
+
     /** The capture sheet's text handling. */
     static void sheet() {
         String t = CaptureSheet.header("w", "main");
@@ -202,7 +230,7 @@ public class LangTest {
         }
     }
 
-    public static void main(String[] a) {
+    public static void main(String[] a) throws Exception {
         check("arith", "out(1 + 2 * 3, (1 + 2) * 3, 7 / 2, 7 % 3, -2 * 3)", "7 9 3.5 1 -6");
         check("strings", "let n = 5\nout(\"n is {n}, twice {n * 2}\", 'x{y}', \"a\" + 1)", "n is 5, twice 10 x{y} a1");
         check("if", "let x = 3\nif x > 2 then out(\"big\") elif x > 1 then out(\"mid\") else out(\"small\") end", "big");
@@ -228,11 +256,19 @@ public class LangTest {
         check("bare call", "func hi()\n  out(\"hi\")\nend\nhi", "hi");
         check("comments", "// top\nlet x = 2 // after\n/* block\ncomment */ out(x)", "2");
         check("semicolons", "let a = 1; let b = 2; out(a + b)", "3");
-        check("midtown line", "let p = pos(1, 2, 3)\n#goto {p}\nout(\"done\")", "done");
-        check("shim goto", "#goto 100 64 200\nout(\"done\")", "done");
-        check("shim mine", "#mine iron_ore\nout(\"done\")", "done");
-        check("shim stop", "#stop\nout(\"done\")", "done");
-        check("shim cancel", "#cancel\nout(\"done\")", "done");
+        // # lines were removed: the error names the function that replaces them
+        hash("goto", "#goto 100 64 -20", "Write goto(100, 64, -20) instead.");
+        hash("goto vars", "#goto {canal_x} {sz}", "Write goto(canal_x, sz) instead.");
+        hash("mine", "#mine 64 iron_ore", "Write mine(64, \"iron_ore\") instead.");
+        hash("stop", "#stop", "Write cancel() instead.");
+        hash("clear area", "#sel ca", "Write clear_area() instead.");
+        hash("clear selection", "#sel clear", "Write clear_selection() instead.");
+        hash("corners", "#sel pos1 1 2 3", "Write select(corner1, corner2) instead.");
+        hash("replace", "#sel replace oak_log birch_log air", "Write mine(\"oak_log\", \"birch_log\") instead.");
+        hash("set", "#set allowBreak false", "Write set(\"allowBreak\", false) instead.");
+        hash("ignored setting", "#buildInLayers true", "never did anything. Delete this line.");
+        hash("comment", "# dig the trench", "or // for a comment.");
+        hash("indented", "if true\n  #sel ca\nend", "Write clear_area() instead.");
         check("native goto pos", "let p = pos(1, 2, 3)\ngoto(p)\nout(\"done\")", "done");
         check("native goto xz", "goto(10, 20)\nout(\"done\")", "done");
         check("native mine", "mine(\"diamond_ore\", \"iron_ore\")\nout(\"done\")", "done");
@@ -274,7 +310,7 @@ public class LangTest {
         List<String> progScript = List.of(
                 "// header comment",
                 "let a = 1",
-                "#goto 100 -60 100",
+                "goto(100, -60, 100)",
                 "fill_water(\"dirt\")",
                 "dump(pos(1, 2, 3))"
         );
@@ -289,7 +325,7 @@ public class LangTest {
         LogBuffer.clear();
         LogBuffer.append("Script started.");
         LogBuffer.append("PROBLEM: No water source within 16 blocks.");
-        LogBuffer.append("#goto 100 -60 100");
+        LogBuffer.append("Going to 100 -60 100");
         same("log total", String.valueOf(LogBuffer.count(LogBuffer.Filter.ALL)), "3");
         same("log errors", String.valueOf(LogBuffer.count(LogBuffer.Filter.ERRORS)), "1");
         same("log midtown", String.valueOf(LogBuffer.count(LogBuffer.Filter.MIDTOWN)), "1");
@@ -306,35 +342,7 @@ public class LangTest {
         List<ChestIndexView.Row> toolRows = ChestIndexView.filterAndSort(sampleChests, "pickaxe", ChestIndexView.Category.TOOLS, false, ChestIndexView.SortColumn.ITEM, true);
         same("chest tool search", String.valueOf(toolRows.size()), "1");
 
-        // the old script of the user, converted
-        List<String> old = List.of(
-                "def_chest dirt 1794 74 -840",
-                "def_chest dump 1787 74 -837",
-                "",
-                "area 1",
-                "chest dirt get dirt to 512",
-                "/buildtools terminator dirt",
-                "chest dirt put dirt",
-                "",
-                "buildInLayers true      // layer settings only matter for the sel ca steps",
-                "layerOrder true",
-                "area 2",
-                "sel ca",
-                "chest dump put rest",
-                "if not has dirt 64",
-                "  wait until 06:30",
-                "end",
-                "addons off escape drain",
-                "timeout off");
-        List<String> conv = Migrate.convert(old);
-        conv.forEach(l -> System.out.println("  | " + l));
-        try {
-            Parser.parse(String.join("\n", conv));
-            passes++;
-        } catch (Parser.ParseError e) {
-            fails++;
-            System.out.println("FAIL converted script does not parse: line " + e.line + ": " + e.getMessage());
-        }
+        retiredSettings();
         sheet();
         ledger();
         jobs();

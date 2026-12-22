@@ -63,7 +63,7 @@ public final class PhaseLocks {
         String id = runtime.telemetry().taskId();
         for (var task : project.tasks) if (task.id.equals(id) && task.areaName != null) {
             var boxes = project.places.areas.get(task.areaName);
-            if (boxes != null && overlaps(boxes)) runtime.stopQueue("Phase locked: "+task.displayLabel());
+            if (boxes != null && overlaps(boxes)) runtime.stopQueue("Section protected: "+task.displayLabel());
             break;
         }
     }
@@ -90,12 +90,12 @@ public final class PhaseLocks {
         if (local==null || remote==null || pending || (online && !fleet.isEditorAllowed())) return;
         for (var zone:(online?remote:local).zones()) {
             if (zone.id().equals(id) && zone.dimension().equals(dimension)) {
-                if (imgui.ImGui.button("Unlock section##map")) change(zone,false,online);
+                if (Ui.button("Unprotect##map",Ui.NORMAL)) change(zone,false,online);
                 return;
             }
         }
-        if (overlaps(boxes)) { imgui.ImGui.textWrapped("Protected by another lock. Inspect Phase locks above."); return; }
-        if (imgui.ImGui.button("Lock full height##map"))
+        if (overlaps(boxes)) { imgui.ImGui.textWrapped("Protected by another section's protection (see Protected sections)."); return; }
+        if (Ui.button("Protect##map",Ui.NORMAL))
             change(new Protection.Zone(id,dimension,boxes.stream().map(Work.Box::of).toList()),true,online);
     }
 
@@ -104,23 +104,23 @@ public final class PhaseLocks {
         if (local == null || remote == null || file == null) return;
         FleetClient fleet = FleetClient.instance();
         boolean online = fleet.isConnected();
-        if (pending) imgui.ImGui.textWrapped("Protection update pending worker confirmation.");
-        if (online && !fleet.isEditorAllowed()) imgui.ImGui.textWrapped("Fleet editor permission required to change locks.");
-        if (!imgui.ImGui.collapsingHeader("Phase locks / full height")) return;
+        if (pending) imgui.ImGui.textWrapped("Waiting for the bots to confirm the protection.");
+        if (online && !fleet.isEditorAllowed()) imgui.ImGui.textWrapped("You need fleet editor rights to protect sections.");
+        if (!imgui.ImGui.collapsingHeader("Protected sections")) return;
         var current = online ? remote : local;
         for (var zone : current.zones()) {
             if (!zone.dimension().equals(dimension)) continue;
-            if (imgui.ImGui.button("Unlock##"+zone.id())) change(zone,false,online);
+            if (Ui.button("Unprotect##"+zone.id(),Ui.NORMAL)) change(zone,false,online);
             imgui.ImGui.sameLine();
             var first = zone.footprint().getFirst();
-            imgui.ImGui.text("Locked at "+first.x()+", "+first.z()+" ("+zone.footprint().size()+" boxes)");
+            imgui.ImGui.text("Protected at "+first.x()+", "+first.z()+" ("+zone.footprint().size()+" boxes)");
         }
         for (var task : project.tasks) {
             if (task == null || task.id == null || !task.id.startsWith("phase_")) continue;
             var boxes = project.places.areas.get(task.areaName);
             if (boxes == null || boxes.isEmpty()) continue;
             if (current.zones().stream().anyMatch(z -> z.id().equals(task.id) && z.dimension().equals(dimension))) continue;
-            if (imgui.ImGui.button("Lock##"+task.id)) change(new Protection.Zone(task.id,dimension,
+            if (Ui.button("Protect##"+task.id,Ui.NORMAL)) change(new Protection.Zone(task.id,dimension,
                     boxes.stream().map(Work.Box::of).toList()),true,online);
             imgui.ImGui.sameLine();
             imgui.ImGui.text(task.label);
