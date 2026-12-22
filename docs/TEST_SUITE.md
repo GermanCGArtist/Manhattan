@@ -1,5 +1,7 @@
 # Manhattan test suite (design)
 
+Speed, combat, recovery and other measurements on real jobs: [EXPERIMENTS.md](EXPERIMENTS.md).
+
 Status: **design agreed 2026-11-26; first version built the same night; first full run 2026-11-27** (25 families,
 generator, checker, runner and report in `tests/suite/`; fleet cases and the endurance suite are not built yet).
 Results of the first run: [First run](#first-run-2026-11-27). This is the plan for a large generated test suite run through

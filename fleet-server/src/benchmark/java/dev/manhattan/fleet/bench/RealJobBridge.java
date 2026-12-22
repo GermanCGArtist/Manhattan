@@ -183,6 +183,7 @@ public final class RealJobBridge implements ModInitializer {
             }
         });
         ServerTickEvents.END_SERVER_TICK.register(this::onTick);
+        Metrics.register();
     }
 
     private static String readProperty(String key) {
@@ -951,6 +952,9 @@ public final class RealJobBridge implements ModInitializer {
         r.addProperty("total", job.chunks.size());
         r.addProperty("solid_left", left);
         r.addProperty("deaths", dead);
+        r.addProperty("mspt", Math.round(server.getAverageTickTimeNanos() / 1e5) / 10.0);
+        r.addProperty("items", items);
+        r.addProperty("ts_ms", now);
         try (Writer w = Files.newBufferedWriter(Path.of("real-progress.jsonl"), StandardCharsets.UTF_8,
                 StandardOpenOption.CREATE, StandardOpenOption.APPEND)) {
             w.write(r + "\n");
