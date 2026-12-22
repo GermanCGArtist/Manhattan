@@ -29,7 +29,8 @@ The menu on the left switches pages; so do **Ctrl+Shift+P** and `/queue ui jobs|
 - **New job**: choose what to do (dig, mine, fill water, clear trees, build, drain or flood), choose where, check it.
   Large areas are cut into sections, so several bots can work at once and a failed part can be repeated alone.
 - **Steps**: click one to change it. **More** moves, skips or retries it. **Add step** adds one, also from the
-  Vitruvius scene (F6); you can drag schematics from there onto the steps.
+  Vitruvius scene (F6); you can drag schematics from there onto the steps. When the scene changes later, **Update changed** above the
+  steps takes over the new state.
 - **Base and survival**: beds, chests, protected areas, eating, sleeping and fighting. Save them as a **base camp** to
   use them in other jobs.
 - While a job runs on this computer, other jobs can be looked at but not changed. Opening one stops the running job.
