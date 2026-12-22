@@ -645,12 +645,33 @@ struct WorkerState {
     last_pos: Option<[f64; 3]>,
     dist_accum: f64,
     done: bool,
+    ledger: crate::ledger::Ledger,
+    /// What the tick under way went to, where only the step that took it knows (see `activity`).
+    act: Option<&'static str>,
+    /// Tick of the last block click sent.
+    last_place_tick: u64,
+    /// The fight under way, for its `fight` event at the end.
+    bout: Option<Bout>,
+}
+
+/// One fight with one mob, from the first tick it is the bot's target.
+struct Bout {
+    id: i32,
+    mob: &'static str,
+    since: u64,
+    /// The mob was last hurt (by anyone) at this tick.
+    mob_hurt: Option<u64>,
+    health_lost: f32,
 }
 
 impl WorkerState {
     fn new(name: String, efficiency_ench_id: Option<usize>) -> Self {
         let now = Instant::now();
         Self {
+            ledger: crate::ledger::Ledger::new(&name),
+            act: None,
+            last_place_tick: 0,
+            bout: None,
             name,
             entity_id: 0,
             pose: Pose::default(),
@@ -879,9 +900,7 @@ impl WorkerState {
                     dump_start_count: None,
                     scaffolds_placed: Vec::new(),
                 });
-                println!(
-                    "{}",
-                    json!({"event":"suite_run","worker":self.name,"caseId":case_id})
+                crate::ledger::emit(json!({"event":"suite_run","worker":self.name,"caseId":case_id})
                 );
             }
             "suite_abort" => {
@@ -896,9 +915,7 @@ impl WorkerState {
                 self.set_sneak(tx_wire, false).await?;
             }
             "suite_exit" => {
-                println!(
-                    "{}",
-                    json!({"event":"probe_passed","worker":self.name,"fleet":true,"suite":true})
+                crate::ledger::emit(json!({"event":"probe_passed","worker":self.name,"fleet":true,"suite":true})
                 );
                 self.done = true;
             }
@@ -1003,9 +1020,7 @@ impl WorkerState {
                 let new_project = self.base.as_ref().is_none_or(|(h, _)| *h != project_hash);
                 if new_project {
                     let plan = BasePlan::from_project(proj);
-                    println!(
-                        "{}",
-                        json!({"event":"base_plan","worker":self.name,"tools":plan.tools.0.len() + plan.tools.1.len(),
+                    crate::ledger::emit(json!({"event":"base_plan","worker":self.name,"tools":plan.tools.0.len() + plan.tools.1.len(),
                                "scaffold":plan.scaffold.0.len() + plan.scaffold.1.len(),"dump":plan.dump.0.len() + plan.dump.1.len(),
                                "want":plan.want,"keep":plan.keep})
                     );
@@ -1036,9 +1051,7 @@ impl WorkerState {
                     allowed: work.boxes.clone(),
                     excluded: Vec::new(),
                 };
-                println!(
-                    "{}",
-                    json!({"event":"lease_claimed","worker":self.name,"jobId":job_id,"chunkKey":chunk_key,"epoch":grant.lease_epoch})
+                crate::ledger::emit(json!({"event":"lease_claimed","worker":self.name,"jobId":job_id,"chunkKey":chunk_key,"epoch":grant.lease_epoch})
                 );
                 self.active_lease = Some(ActiveLease {
                     job_id,
@@ -1092,9 +1105,7 @@ impl WorkerState {
                 {
                     let accepted = body["accepted"].as_bool().unwrap_or(false);
                     let chunk_key = body["chunkKey"].as_str().unwrap_or("");
-                    println!(
-                        "{}",
-                        json!({"event":"chunk_done","worker":self.name,"chunkKey":chunk_key,"accepted":accepted})
+                    crate::ledger::emit(json!({"event":"chunk_done","worker":self.name,"chunkKey":chunk_key,"accepted":accepted})
                     );
                     if accepted {
                         self.completed_chunks += 1;
@@ -1242,9 +1253,7 @@ impl WorkerState {
                     .send(SB_ACCEPT_TELEPORTATION, &self.pose.teleport(b)?)
                     .await?;
                 if self.trace && self.teleports % 50 == 5 {
-                    println!(
-                        "{}",
-                        json!({"event":"teleport","worker":self.name,"before":before,"after":self.pose.xyz,
+                    crate::ledger::emit(json!({"event":"teleport","worker":self.name,"before":before,"after":self.pose.xyz,
                             "sent":self.sent_pos,"n":self.teleports})
                     );
                 }
@@ -1298,14 +1307,15 @@ impl WorkerState {
                 if self.fight.is_some_and(|f| f.0 == id) {
                     self.shots_since_hit = 0;
                 }
+                if let Some(b) = self.bout.as_mut().filter(|b| b.id == id) {
+                    b.mob_hurt = Some(self.tick_num);
+                }
                 if id == self.entity_id {
                     let by = [cause, direct].into_iter().find_map(|i| self.entities.by_id.get(&i).filter(|e| e.is_hostile));
                     if let Some(m) = by {
                         self.hurt_by = Some((m.id, self.tick_num));
                     }
-                    println!(
-                        "{}",
-                        json!({"event":"hurt","worker":self.name,"by":by.map(|m| m.name),"health":self.health,
+                    crate::ledger::emit(json!({"event":"hurt","worker":self.name,"by":by.map(|m| m.name),"health":self.health,
                                "kind":_kind,"cause":cause,"direct":direct,
                                "pos":self.pose.xyz,"dist":by.map(|m| ((m.xyz[0]-self.pose.xyz[0]).powi(2)
                                +(m.xyz[1]-self.pose.xyz[1]).powi(2)+(m.xyz[2]-self.pose.xyz[2]).powi(2)).sqrt())})
@@ -1313,14 +1323,19 @@ impl WorkerState {
                 }
             }
             CB_SET_HEALTH => {
+                let before = self.health;
                 self.health = read_f32(&mut b)?;
+                if let Some(f) = &mut self.bout {
+                    f.health_lost += (before - self.health).max(0.0);
+                }
                 self.food = num(&mut b)? as i32;
                 if self.health <= 0.0 {
                     if let Some(s) = &mut self.active_suite {
                         s.deaths += 1;
                     }
                     let by = self.hurt_by.and_then(|(i, _)| self.entities.by_id.get(&i)).map(|m| m.name);
-                    println!("{}", json!({"event":"death","worker":self.name,"by":by,"pos":self.pose.xyz}));
+                    crate::ledger::emit(json!({"event":"death","worker":self.name,"by":by,"pos":self.pose.xyz}));
+                    self.end_bout("died");
                     self.world.note_death(self.pose.xyz[0].floor() as i32, self.pose.xyz[2].floor() as i32);
                     // the respawn point is clicked again: in a 4-bot run 27 of 32 deaths ended at the world
                     // spawn, 120 blocks from the base, so the first click had not held for most of them
@@ -1340,7 +1355,7 @@ impl WorkerState {
                         if n > 0 {
                             if let (Ok(_id), Ok(t)) = (num(&mut c), crate::wire::read_varlong_u64(&mut c)) {
                                 if self.clock.is_none() {
-                                    println!("{}", json!({"event":"clock","worker":self.name,"total":t as i64,"clocks":n,"len":b.len()}));
+                                    crate::ledger::emit(json!({"event":"clock","worker":self.name,"total":t as i64,"clocks":n,"len":b.len()}));
                                 }
                                 self.clock = Some((t as i64, self.tick_num));
                             }
@@ -1359,15 +1374,86 @@ impl WorkerState {
             tx_wire.send(SB_PLAYER_LOADED, &[]).await?;
             self.loaded = true;
             self.loaded_at = Some(Instant::now());
-            println!(
-                "{}",
-                json!({"event":"ready","worker":self.name,"chunk":true})
+            crate::ledger::emit(json!({"event":"ready","worker":self.name,"chunk":true})
             );
         }
         Ok(())
     }
 
     async fn on_tick(&mut self, tx_wire: &mut WireWriter) -> Result<()> {
+        self.act = None;
+        let done = self.step_tick(tx_wire).await;
+        self.follow_bout();
+        let state = self.activity();
+        let (job, section) = match (&self.active_lease, &self.active_suite) {
+            (Some(l), _) => (l.job_id.as_str(), l.chunk_key.as_str()),
+            (None, Some(s)) => ("suite", s.case_id.as_str()),
+            _ => ("", ""),
+        };
+        self.ledger.tick(state, job, section);
+        done
+    }
+
+    /// Starts and ends the record of a fight as the bot's target changes.
+    fn follow_bout(&mut self) {
+        let target = self.fight.map(|f| f.0);
+        if self.bout.as_ref().map(|b| b.id) == target {
+            return;
+        }
+        if let Some(b) = &self.bout {
+            // the server only says that the mob is gone: hurt just before, it was killed
+            let outcome = if self.entities.by_id.contains_key(&b.id) {
+                "left"
+            } else if b.mob_hurt.is_some_and(|t| self.tick_num <= t + 60) {
+                "killed"
+            } else {
+                "gone"
+            };
+            self.end_bout(outcome);
+        }
+        if let Some(e) = target.and_then(|id| self.entities.by_id.get(&id)) {
+            self.bout = Some(Bout { id: e.id, mob: e.name, since: self.tick_num, mob_hurt: None, health_lost: 0.0 });
+        }
+    }
+
+    fn end_bout(&mut self, outcome: &str) {
+        if let Some(b) = self.bout.take() {
+            crate::ledger::emit(json!({"v":1,"event":"fight","worker":self.name,"mob":b.mob,"outcome":outcome,
+                "health_lost":b.health_lost,"ticks":self.tick_num - b.since}));
+        }
+    }
+
+    /// The one thing this tick counts for in the ledger.
+    fn activity(&self) -> &'static str {
+        if !self.loaded || !self.welcome || !self.positioned {
+            return "join";
+        }
+        if self.health <= 0.0 {
+            return "dead";
+        }
+        if let Some(act) = self.act {
+            return act;
+        }
+        if self.trip.is_some() {
+            return if self.stepper.has_path() { "restock_walk" } else { "restock" };
+        }
+        if self.active_lease.is_none() && self.active_suite.is_none() {
+            return if self.server_has_active_jobs { "wait_section" } else { "idle" };
+        }
+        if self.pending_break.is_some() || (self.last_dig_tick > 0 && self.tick_num <= self.last_dig_tick + 2) {
+            return "dig";
+        }
+        if !self.pending_places.is_empty() || (self.last_place_tick > 0 && self.tick_num <= self.last_place_tick + 4) {
+            return "place";
+        }
+        if self.stepper.has_path() {
+            return "walk";
+        }
+        // on a section, and neither digging, placing nor going anywhere
+        "stall"
+    }
+
+    async fn step_tick(&mut self, tx_wire: &mut WireWriter) -> Result<()> {
         let _t = crate::prof::TICK.time();
         if !self.loaded || !self.welcome {
             return Ok(());
@@ -1452,13 +1538,9 @@ impl WorkerState {
                     && !self.server_has_active_jobs
                     && self.idle_streak >= 4
                 {
-                    println!(
-                        "{}",
-                        json!({"event":"worker_done","worker":self.name,"chunks":self.completed_chunks})
+                    crate::ledger::emit(json!({"event":"worker_done","worker":self.name,"chunks":self.completed_chunks})
                     );
-                    println!(
-                        "{}",
-                        json!({"event":"probe_passed","worker":self.name,"fleet":true,"chunks":self.completed_chunks})
+                    crate::ledger::emit(json!({"event":"probe_passed","worker":self.name,"fleet":true,"chunks":self.completed_chunks})
                     );
                     self.done = true;
                     return Ok(());
@@ -1466,6 +1548,7 @@ impl WorkerState {
                 // the respawn point first: a bot that dies respawns at the world's spawn, hundreds of blocks
                 // from the job (a 2-bot trench run walked back through the same mobs after every death)
                 if self.positioned && self.trip.is_none() && self.step_spawn_bed(tx_wire).await? {
+                    self.act = Some("bed");
                     return Ok(());
                 }
                 // a base trip comes before the next section (batchBaseTrips: everything in one go)
@@ -1621,7 +1704,7 @@ impl WorkerState {
         for p in done {
             let accepted = self.world.is_solid(p.target.0, p.target.1, p.target.2);
             if self.trace_clicks {
-                println!("{}", json!({"event":"place_settled","worker":self.name,"seq":p.seq,"target":p.target,"accepted":accepted}));
+                crate::ledger::emit(json!({"event":"place_settled","worker":self.name,"seq":p.seq,"target":p.target,"accepted":accepted}));
             }
             if !accepted {
                 self.inv.give_back_hotbar(p.hotbar, p.item);
@@ -1752,10 +1835,11 @@ impl WorkerState {
             .await?;
         tx_wire.send(SB_PUNCH, &[]).await?;
         if self.trace_clicks {
-            println!("{}", json!({"event":"place_click","worker":self.name,"seq":self.block_seq,"target":target,"support":sup,
+            crate::ledger::emit(json!({"event":"place_click","worker":self.name,"seq":self.block_seq,"target":target,"support":sup,
                 "pos":self.pose.xyz,"hotbar":hb,"held":self.inv.slots[36 + usize::from(hb)].as_ref().map(|i| i.count)}));
         }
         if let Some(item) = self.inv.consume_one_hotbar(hb) {
+            self.last_place_tick = self.tick_num;
             self.pending_places.push(PendingPlace {
                 seq: self.block_seq,
                 target,
@@ -1922,9 +2006,7 @@ impl WorkerState {
                     )
                     .await?;
                 self.pending_break = None;
-                println!(
-                    "{}",
-                    json!({"event":"break_retry","worker":self.name,"target":[bx,by,bz],"retries":retries,
+                crate::ledger::emit(json!({"event":"break_retry","worker":self.name,"target":[bx,by,bz],"retries":retries,
                         "block":self.world.block_name(bx,by,bz),"expected":pb_expected,"elapsed":elapsed,
                         "pos":[self.pose.xyz[0],self.pose.xyz[1],self.pose.xyz[2]],"ground":self.stepper.on_ground})
                 );
@@ -1988,7 +2070,7 @@ impl WorkerState {
             let expected = if expected <= 1 && switched { 2 } else { expected };
             self.block_seq += 1;
             if self.trace_clicks {
-                println!("{}", json!({"event":"dig_start","worker":self.name,"seq":self.block_seq,"target":target,
+                crate::ledger::emit(json!({"event":"dig_start","worker":self.name,"seq":self.block_seq,"target":target,
                     "expected":expected,"tick":self.tick_num}));
             }
             tx_wire
@@ -2041,9 +2123,7 @@ impl WorkerState {
                 |_, _, _| 0,
                 2000,
             );
-            println!(
-                "{}",
-                json!({"event":"leave_lava","worker":self.name,"pos":self.pose.xyz,"health":self.health,
+            crate::ledger::emit(json!({"event":"leave_lava","worker":self.name,"pos":self.pose.xyz,"health":self.health,
                     "to":path.as_ref().and_then(|p| p.last()).map(|c| [c.0,c.1,c.2])})
             );
             if let Some(p) = path {
@@ -2130,6 +2210,7 @@ impl WorkerState {
         }
         // at the base with its tools: the respawn point before the walk to the section
         if self.step_spawn_bed(tx_wire).await? || self.step_sleep(tx_wire).await? {
+            self.act = Some("bed");
             // the section's watchdogs start over, as after a base trip: the time in bed or on the way to it
             // counted as no progress and the section went back as 'stuck 284 blocks away' (4 times in a
             // 2-bot trench run)
@@ -2149,6 +2230,7 @@ impl WorkerState {
     async fn survive(&mut self, tx_wire: &mut WireWriter) -> Result<bool> {
         // drowning: 6 bots drowned in the 64-bot trench where it crosses water (only suite steps had this)
         if self.drown_guard(tx_wire).await? {
+            self.act = Some("escape");
             return Ok(true);
         }
         // eating: lease work never ate, so health stopped coming back once food fell under 18 and night
@@ -2179,6 +2261,7 @@ impl WorkerState {
                 }
                 self.lease_eat_until = 0;
             } else {
+                self.act = Some("eat");
                 return Ok(true);
             }
         }
@@ -2196,9 +2279,7 @@ impl WorkerState {
                         self.flee_until = self.tick_num + 100;
                         self.fight = None;
                         self.release_bow(tx_wire).await?;
-                        println!(
-                            "{}",
-                            json!({"event":"flee","worker":self.name,"mob":m.name,"dist":d,"health":self.health})
+                        crate::ledger::emit(json!({"event":"flee","worker":self.name,"mob":m.name,"dist":d,"health":self.health})
                         );
                     }
                     let away = (
@@ -2211,6 +2292,7 @@ impl WorkerState {
                         // nowhere to go that way: stand and fight
                         self.flee_until = 0;
                     } else {
+                        self.act = Some("flee");
                         return Ok(true);
                     }
                 }
@@ -2226,6 +2308,7 @@ impl WorkerState {
             && self.entities.nearest_hostile(self.pose.xyz, if hurting { 4.0 } else { 8.0 }).is_none()
             && self.start_eating(tx_wire).await?
         {
+            self.act = Some("eat");
             return Ok(true);
         }
         // a zombie or pillager at night killed working bots: hit back what comes close. Archers shoot from
@@ -2287,6 +2370,7 @@ impl WorkerState {
                 .map(|(_, e)| e.clone())
         };
         if let Some(mob) = near.or_else(current).or_else(attacker).or_else(archer) {
+            self.act = Some("fight");
             self.step_defend_mob(tx_wire, mob).await?;
             return Ok(true);
         }
@@ -2422,9 +2506,7 @@ impl WorkerState {
             Some(p) if !p.is_empty() => {
                 let n = p.len() as u64;
                 if self.tick_num % 20 == 0 {
-                    println!(
-                        "{}",
-                        json!({"event":"reach_walk","worker":self.name,"target":[target.0,target.1,target.2],
+                    crate::ledger::emit(json!({"event":"reach_walk","worker":self.name,"target":[target.0,target.1,target.2],
                             "to":p.last().map(|c| [c.0,c.1,c.2]),"len":n,
                             "pos":[self.pose.xyz[0],self.pose.xyz[1],self.pose.xyz[2]]})
                     );
@@ -2481,7 +2563,7 @@ impl WorkerState {
         };
         let path = movement::find_path(&self.world, nearest_standable(&self.world, f), free, |_, _, _| 0, 3000);
         if let Some(p) = path.filter(|p| p.last().is_some_and(|c| free(c.0, c.1, c.2))) {
-            println!("{}", json!({"event":"make_room","worker":self.name,"pos":me,"to":p.last()}));
+            crate::ledger::emit(json!({"event":"make_room","worker":self.name,"pos":me,"to":p.last()}));
             self.stepper.set_path(p);
             self.path_target = None;
         }
@@ -2545,9 +2627,7 @@ impl WorkerState {
         let Some((cell, _)) = best else {
             return false;
         };
-        println!(
-            "{}",
-            json!({"event":"uncrowd","worker":self.name,"crowd":crowd,"to":[cell.0,cell.1,cell.2],
+        crate::ledger::emit(json!({"event":"uncrowd","worker":self.name,"crowd":crowd,"to":[cell.0,cell.1,cell.2],
                 "pos":[me[0],me[1],me[2]]})
         );
         self.stepper.set_path(vec![cell]);
@@ -2579,9 +2659,7 @@ impl WorkerState {
         };
         self.active_lease.as_mut().unwrap().plug_chase = Some((cell, since));
         let give_up = |w: &mut Self, why: &str| {
-            println!(
-                "{}",
-                json!({"event":"plug_give_up","worker":w.name,"cell":[cell.0,cell.1,cell.2],"why":why,
+            crate::ledger::emit(json!({"event":"plug_give_up","worker":w.name,"cell":[cell.0,cell.1,cell.2],"why":why,
                     "block":w.world.block_name(cell.0,cell.1,cell.2),
                     "pos":[w.pose.xyz[0],w.pose.xyz[1],w.pose.xyz[2]]})
             );
@@ -2604,9 +2682,7 @@ impl WorkerState {
                 l.progress_tick = now;
                 self.settle_until_tick = self.tick_num + 4;
                 if self.tick_num % 20 == 0 {
-                    println!(
-                        "{}",
-                        json!({"event":"plug_work","worker":self.name,"cell":[cell.0,cell.1,cell.2],
+                    crate::ledger::emit(json!({"event":"plug_work","worker":self.name,"cell":[cell.0,cell.1,cell.2],
                             "pos":[self.pose.xyz[0],self.pose.xyz[1],self.pose.xyz[2]]})
                     );
                 }
@@ -2642,9 +2718,7 @@ impl WorkerState {
             now > l.travel_best.1 + 3600
         };
         if gave_up {
-            println!(
-                "{}",
-                json!({"event":"lease_unreached","worker":self.name,"dist":d,
+            crate::ledger::emit(json!({"event":"lease_unreached","worker":self.name,"dist":d,
                     "pos":[self.pose.xyz[0],self.pose.xyz[1],self.pose.xyz[2]]})
             );
             if let Some(pb) = self.pending_break.take() {
@@ -2695,9 +2769,7 @@ impl WorkerState {
                     }
                 }
             }
-            println!(
-                "{}",
-                json!({"event":"lease_travel","worker":self.name,"target":[center.0,center.1,center.2],
+            crate::ledger::emit(json!({"event":"lease_travel","worker":self.name,"target":[center.0,center.1,center.2],
                     "pos":[self.pose.xyz[0].round(),self.pose.xyz[1].round(),self.pose.xyz[2].round()],
                     "reached":reached,"has_path":self.stepper.has_path(),"pending_break":self.pending_break.is_some(),
                     "next":self.stepper.waypoints.iter().take(3).map(|w| [w.0,w.1,w.2]).collect::<Vec<_>>(),
@@ -2958,9 +3030,7 @@ impl WorkerState {
                             }
                         }
                         if self.tick_num % 20 == 0 || matches!(r, PlaceOutcome::Placed) {
-                            println!(
-                                "{}",
-                                json!({"event":"water_step","worker":self.name,"cell":[c.0,c.1,c.2],"result":format!("{r:?}"),
+                            crate::ledger::emit(json!({"event":"water_step","worker":self.name,"cell":[c.0,c.1,c.2],"result":format!("{r:?}"),
                                     "pos":[self.pose.xyz[0],self.pose.xyz[1],self.pose.xyz[2]]})
                             );
                         }
@@ -3001,9 +3071,7 @@ impl WorkerState {
                 l.started_tick.max(l.progress_tick)
             };
             if self.tick_num > quiet + 6000 {
-                println!(
-                    "{}",
-                    json!({"event":"lease_unreached","worker":self.name,"why":"no progress",
+                crate::ledger::emit(json!({"event":"lease_unreached","worker":self.name,"why":"no progress",
                         "pos":[self.pose.xyz[0],self.pose.xyz[1],self.pose.xyz[2]]})
                 );
                 if let Some(pb) = self.pending_break.take() {
@@ -3050,9 +3118,7 @@ impl WorkerState {
                 && self.tick_num > self.last_dig_tick + 200
                 && self.tick_num >= self.pillar_jump_until + 20
             {
-                println!(
-                    "{}",
-                    json!({"event":"no_move","worker":self.name,"target":[target.0,target.1,target.2],
+                crate::ledger::emit(json!({"event":"no_move","worker":self.name,"target":[target.0,target.1,target.2],
                         "pos":[p[0],p[1],p[2]],"has_path":self.stepper.has_path()})
                 );
                 self.moved_at = (p, self.tick_num);
@@ -3109,9 +3175,7 @@ impl WorkerState {
                     self.reach_on_own_pillar = true;
                     return Ok(());
                 }
-                println!(
-                    "{}",
-                    json!({"event":"pillar_down","worker":self.name,"pos":[self.pose.xyz[0],self.pose.xyz[1],self.pose.xyz[2]],
+                crate::ledger::emit(json!({"event":"pillar_down","worker":self.name,"pos":[self.pose.xyz[0],self.pose.xyz[1],self.pose.xyz[2]],
                         "result":format!("{r:?}")})
                 );
             }
@@ -3124,9 +3188,7 @@ impl WorkerState {
                 .active_lease
                 .as_ref()
                 .map_or((String::new(), 0), |l| (l.chunk_key.clone(), l.skipped.len()));
-            println!(
-                "{}",
-                json!({"event":"lease_work","worker":self.name,"key":key,"target":[target.0,target.1,target.2],
+            crate::ledger::emit(json!({"event":"lease_work","worker":self.name,"key":key,"target":[target.0,target.1,target.2],
                     "block":self.world.block_name(target.0,target.1,target.2),
                     "pos":[self.pose.xyz[0],self.pose.xyz[1],self.pose.xyz[2]],"has_path":self.stepper.has_path(),
                     "pending_break":self.pending_break.as_ref().map(|p| [p.pos.0,p.pos.1,p.pos.2]),
@@ -3191,9 +3253,7 @@ impl WorkerState {
             self.lease_eat_start = self.food;
             self.lease_eat_until = self.tick_num + LEASE_EAT_TICKS;
         }
-        println!(
-            "{}",
-            json!({"event":"eat","worker":self.name,"food":self.food,"fails":self.eat_fail,"choice":format!("{choice:?}"),"offhand":offhand,
+        crate::ledger::emit(json!({"event":"eat","worker":self.name,"food":self.food,"fails":self.eat_fail,"choice":format!("{choice:?}"),"offhand":offhand,
                 "caseId":self.active_suite.as_ref().map(|s| s.case_id.clone())})
         );
         Ok(true)
@@ -3299,7 +3359,7 @@ impl WorkerState {
             if let Some(s) = &mut me.spawn_bed {
                 s.done = true;
             }
-            println!("{}", json!({"event":"spawn_bed","worker":me.name,"why":why}));
+            crate::ledger::emit(json!({"event":"spawn_bed","worker":me.name,"why":why}));
         };
         if base.beds.is_empty() || now >= st.since + 1600 {
             finish(self, if base.beds.is_empty() { "no bed in the project" } else { "timeout" });
@@ -3353,7 +3413,7 @@ impl WorkerState {
                 s.clicks += 1;
                 s.last_click = now;
             }
-            println!("{}", json!({"event":"spawn_bed","worker":self.name,"click":st.clicks + 1,"bed":bed}));
+            crate::ledger::emit(json!({"event":"spawn_bed","worker":self.name,"click":st.clicks + 1,"bed":bed}));
         }
         Ok(true)
     }
@@ -3434,14 +3494,12 @@ impl WorkerState {
             .await?;
         self.sleep_tries.0 += 1;
         self.sleep_until = self.tick_num + 60;
-        println!("{}", json!({"event":"sleep","worker":self.name,"bed":bed,"try":self.sleep_tries.0,"tod":tod}));
+        crate::ledger::emit(json!({"event":"sleep","worker":self.name,"bed":bed,"try":self.sleep_tries.0,"tod":tod}));
         Ok(true)
     }
 
     fn start_trip(&mut self, reason: String) {
-        println!(
-            "{}",
-            json!({"event":"trip_start","worker":self.name,"reason":reason,"free":self.inv.free_player_slots(),"food":self.food})
+        crate::ledger::emit(json!({"event":"trip_start","worker":self.name,"reason":reason,"free":self.inv.free_player_slots(),"food":self.food})
         );
         self.stepper.clear_path();
         self.path_target = None;
@@ -3470,9 +3528,7 @@ impl WorkerState {
                 unmet.push(k);
             }
         }
-        println!(
-            "{}",
-            json!({"event":"trip_end","worker":self.name,"why":why,"reason":trip.reason,"secs":(self.tick_num - trip.started) / 20,
+        crate::ledger::emit(json!({"event":"trip_end","worker":self.name,"why":why,"reason":trip.reason,"secs":(self.tick_num - trip.started) / 20,
                    "clicks":trip.took,"dumped":trip.dumped,"unmet":unmet,"free":self.inv.free_player_slots(),"have":have})
         );
         self.stepper.clear_path();
@@ -3639,9 +3695,7 @@ impl WorkerState {
         t.carried_at_click = Some((carried, now));
         if std::env::var_os("MANHATTAN_TRIP_TRACE").is_some() || stage > 0 {
             let counts: Vec<(String, u32)> = kinds.iter().map(|k| (k.clone(), self.inv.count_kind(k))).collect();
-            println!(
-                "{}",
-                json!({"event":"trip_click","worker":self.name,"stage":stage,"item":name,"slot":slot,"chest":chest,
+            crate::ledger::emit(json!({"event":"trip_click","worker":self.name,"stage":stage,"item":name,"slot":slot,"chest":chest,
                        "counts":counts,"carried":carried,"state":sid})
             );
         }
@@ -3692,9 +3746,7 @@ impl WorkerState {
                 if self.tick_num >= t0 + 22 && !blocked {
                     self.release_bow(tx_wire).await?;
                     self.shots_since_hit += 1;
-                    println!(
-                        "{}",
-                        json!({"event":"bow_shot","worker":self.name,"mob":mob.name,"dist":horiz,"dy":ty - ey,"pitch":pitch})
+                    crate::ledger::emit(json!({"event":"bow_shot","worker":self.name,"mob":mob.name,"dist":horiz,"dy":ty - ey,"pitch":pitch})
                     );
                 }
             }
@@ -3740,9 +3792,7 @@ impl WorkerState {
                 self.release_bow(tx_wire).await?;
                 self.shots_since_hit = 0;
                 self.fight = Some((mob.id, now, dist, now));
-                println!(
-                    "{}",
-                    json!({"event":"fight","worker":self.name,"mob":mob.name,"dist":dist,"dy":mob.xyz[1] - self.pose.xyz[1],
+                crate::ledger::emit(json!({"event":"fight","worker":self.name,"mob":mob.name,"dist":dist,"dy":mob.xyz[1] - self.pose.xyz[1],
                            "hurt_by":self.hurt_by.is_some_and(|(i, _)| i == mob.id)})
                 );
             }
@@ -3761,10 +3811,9 @@ impl WorkerState {
             if now >= closer + 100 || now >= since + 1200 || (missing && now >= closer + 40) {
                 self.mob_skip.insert(mob.id, now + 600);
                 self.fight = None;
+                self.end_bout("gave_up");
                 self.release_bow(tx_wire).await?;
-                println!(
-                    "{}",
-                    json!({"event":"mob_unreachable","worker":self.name,"mob":mob.name,"dist":dist,"shot":shot,"bow":bow,"missed":self.shots_since_hit,
+                crate::ledger::emit(json!({"event":"mob_unreachable","worker":self.name,"mob":mob.name,"dist":dist,"shot":shot,"bow":bow,"missed":self.shots_since_hit,
                            "secs":(now - since) / 20})
                 );
                 return Ok(());
@@ -4038,9 +4087,7 @@ impl WorkerState {
                 SuiteStep::Pickup => "pickup",
                 SuiteStep::Wait { .. } => "wait",
             };
-            println!(
-                "{}",
-                json!({
+            crate::ledger::emit(json!({
                     "event": "suite_progress",
                     "worker": self.name,
                     "caseId": s.case_id,
@@ -4474,9 +4521,7 @@ impl WorkerState {
                                 .collect();
                             around.push(row);
                         }
-                        println!(
-                            "{}",
-                            json!({"event":"goto_work","worker":self.name,
+                        crate::ledger::emit(json!({"event":"goto_work","worker":self.name,
                                 "caseId":self.active_suite.as_ref().map(|s| s.case_id.clone()),
                                 "pos":[self.pose.xyz[0],self.pose.xyz[1],self.pose.xyz[2]],"dist":dist,"stalled":stalled,
                                 "on_ground":self.stepper.on_ground,"vy":self.stepper.vy,"teleports":self.teleports,
@@ -4536,9 +4581,7 @@ impl WorkerState {
                     if let Some(target) = next_dry {
                         let result = self.drive_break(tx_wire, target).await?;
                         if self.tick_num % 100 == 0 {
-                            println!(
-                                "{}",
-                                json!({"event":"clear_work","worker":self.name,
+                            crate::ledger::emit(json!({"event":"clear_work","worker":self.name,
                                     "caseId":self.active_suite.as_ref().map(|s| s.case_id.clone()),
                                     "target":[target.0,target.1,target.2],"block":self.world.block_name(target.0,target.1,target.2),
                                     "result":format!("{result:?}"),"pos":[self.pose.xyz[0],self.pose.xyz[1],self.pose.xyz[2]],
@@ -4653,9 +4696,7 @@ impl WorkerState {
                             .iter()
                             .map(|d| format!("{},{},{}={}", d.0, d.1, d.2, self.world.block_name(f.0 + d.0, f.1 + d.1, f.2 + d.2).unwrap_or("?")))
                             .collect();
-                        println!(
-                            "{}",
-                            json!({"event":"fill_work","worker":self.name,
+                        crate::ledger::emit(json!({"event":"fill_work","worker":self.name,
                                 "caseId":self.active_suite.as_ref().map(|s| s.case_id.clone()),
                                 "cell":[cell.0,cell.1,cell.2],"outcome":format!("{outcome:?}"),
                                 "pos":[self.pose.xyz[0],self.pose.xyz[1],self.pose.xyz[2]],
@@ -4749,9 +4790,7 @@ impl WorkerState {
                 } else if let Some(target) = found {
                     let result = self.drive_break(tx_wire, target).await?;
                     if self.tick_num % 100 == 0 {
-                        println!(
-                            "{}",
-                            json!({"event":"mine_work","worker":self.name,
+                        crate::ledger::emit(json!({"event":"mine_work","worker":self.name,
                                 "caseId":self.active_suite.as_ref().map(|s| s.case_id.clone()),
                                 "target":[target.0,target.1,target.2],"result":format!("{result:?}"),
                                 "pos":[self.pose.xyz[0],self.pose.xyz[1],self.pose.xyz[2]],
@@ -4795,9 +4834,7 @@ impl WorkerState {
                         .take(8)
                         .collect();
                     let n_items = self.entities.by_id.values().filter(|e| e.is_item).count();
-                    println!(
-                        "{}",
-                        json!({"event":"pickup_work","worker":self.name,
+                    crate::ledger::emit(json!({"event":"pickup_work","worker":self.name,
                             "caseId":self.active_suite.as_ref().map(|s| s.case_id.clone()),
                             "pos":[self.pose.xyz[0],self.pose.xyz[1],self.pose.xyz[2]],"items":n_items,"near":items,
                             "mined_left":self.active_suite.as_ref().map(|s| s.mined_positions.len()),
@@ -5573,9 +5610,7 @@ impl WorkerState {
             }
         }
         if self.tick_num % 100 == 0 || self.trace {
-            println!(
-                "{}",
-                json!({"event":"unstick","worker":self.name,"target":target,"here":[here.0,here.1,here.2],
+            crate::ledger::emit(json!({"event":"unstick","worker":self.name,"target":target,"here":[here.0,here.1,here.2],
                     "pillar":allow_pillar,"bridge":allow_bridge,"blocks":self.inv.has_placeable_block(None),
                     "branch":branch})
             );
@@ -5620,18 +5655,14 @@ impl WorkerState {
             }
         }
         if !left.is_empty() {
-            println!(
-                "{}",
-                json!({"event":"area_left","worker":self.name,
+            crate::ledger::emit(json!({"event":"area_left","worker":self.name,
                     "caseId":self.active_suite.as_ref().map(|s| s.case_id.clone()),"left":left})
             );
         }
     }
 
     fn log_skip(&self, target: (i32, i32, i32), why: &str) {
-        println!(
-            "{}",
-            json!({"event":"skip","worker":self.name,"target":[target.0,target.1,target.2],"why":why,
+        crate::ledger::emit(json!({"event":"skip","worker":self.name,"target":[target.0,target.1,target.2],"why":why,
                 "block":self.world.block_name(target.0,target.1,target.2),
                 "pos":[self.pose.xyz[0],self.pose.xyz[1],self.pose.xyz[2]],
                 "caseId":self.active_suite.as_ref().map(|s| s.case_id.clone())})
