@@ -344,6 +344,33 @@ What they found in the Engine (2026-12-22):
   with 0.08 blocks to spare around the line.
 - **Clicks a stalled server never answered** counted a chest as full (also `dump_chest` in the suite).
 
+- **A finished bot in its neighbour's wall.** Idle bots now move out of cells another bot of the same Engine wants.
+- **A hole in the neighbour's section.** A bot that digs its way out of a build also closes what it opened there.
+
+## Merged Engine: full runs (2026-12-22)
+
+`suite/rust-merged` joins `suite/rust-server`, `sim/dryrun` and `feat/port-old-jar-to-rust`.
+
+| Engine | passed | failed |
+|---|---|---|
+| ba23ed6, right after the merge | 3072 | 4 |
+| 1dd033d | 3074 | 2 |
+
+29 of 29 job checks pass on 1dd033d, and the 48 trench job ends with 0 blocks left (16 bots, 1005 s).
+
+Still open:
+
+- `terrain_nav/d8f338f4e1` bridges a ravine with 64 blocks of dirt and runs out 8 short of the target in some runs. The
+  bot has no way to go back for more blocks.
+- `defend_work/7306a70eea` (five husks, no armor) is lost in some runs. Backing off between swings was tried: more hits
+  taken (260-310 a run against 224-240), so it is not in.
+
+Fixed on the way: no path from the water up a bank that is out of reach; a pillar is ridden down over a deeper drop; a
+`goto` ends only when the server has confirmed the last steps; no bites between two suite cases (one cost the next
+case a block).
+
+Do not compile or run other checks beside a full run: servers fell up to 50 s behind and three cases failed for that.
+
 ## Real job: the autobahn trench (2026-12-19 to 20)
 
 Two real dig jobs on a copy of a real world, Rust Engine bots on one server per run, with
