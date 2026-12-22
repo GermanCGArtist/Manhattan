@@ -21,6 +21,35 @@ Manhattan stays a solo bot and nothing here applies.
 The Fleet panel shows what each worker does, the chunks on the map, and on a worker how many reports are still
 waiting for the server.
 
+## Bots without a Minecraft account
+
+On your own server with `online-mode=true`, the Fleet mod can let registered bots in without a paid account. People
+still log in through Mojang as always. It is off until you turn it on. Only the console and owners (op level 4) can use
+these commands:
+
+| Command | What it does |
+|---|---|
+| `/fleet bots add <count>` | registers `+bot001`, `+bot002`, ... and writes the pairing file |
+| `/fleet bots enable` / `disable` | turns bot login on or off; off kicks the bots |
+| `/fleet bots cap <n>` | how many of them may be online at once (16 at first) |
+| `/fleet bots status` | on or off, who is registered, how many are online |
+| `/fleet bots remove <name>` | takes a bot off the list and kicks it |
+| `/fleet bots rotate` | makes a new secret, kicks every bot; pair again afterwards |
+
+Setup: `add`, `enable`, then copy `config/manhattan-fleet-bots-pairing.json` to the PC that runs the bots, import it
+there and delete the file on both sides. **It holds the secret: whoever has it can join as one of your bots.** If it may
+have leaked, run `/fleet bots rotate`.
+
+- `+` cannot be part of a Mojang name, so a bot never meets a real player's name, inventory or rights.
+- The bots need no whitelist entry and take no player slot. Bans apply to them (a name can be banned once it has joined).
+- A bot is never a Fleet editor or an operator. `/op +bot001` prints vanilla's success line, but the log says it was
+  not done.
+- A new bot starts at the world spawn with nothing.
+- With `online-mode=false` bot login does nothing: such a server lets anyone in under any name.
+- A broken `config/manhattan-fleet-bots.json` turns bot login off and is left as it is. After editing it: `/fleet reload`.
+
+Check: `python tests/suite/bot_login_check.py`.
+
 ## The queue (fleet server 0.3.0+, Manhattan 2.23.0+)
 
 Jobs run **in order, top first**. The top job takes every bot it can use (up to its *max bots*, and only as long

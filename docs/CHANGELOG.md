@@ -2,6 +2,11 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## Unreleased – Fleet bots without a Minecraft account
+- New: `/fleet bots`: the Fleet server lets registered bots join an `online-mode=true` server without a paid account,
+  after they prove a shared secret. Off by default. See "Bots without a Minecraft account" in `docs/FLEET.md`.
+- Checked on local servers with `tests/suite/bot_login_check.py`; not on the real server yet.
+
 ## 3.1.1 – stability and performance fixes (2026-12-20)
 Merges `codex/manhattan-stability-performance`: `clear_area` stands, pillars and falling blocks, travel that breaks and
 places only inside what a clear job grants, and Fleet fixes. Offline checks passed; not tested in game.
