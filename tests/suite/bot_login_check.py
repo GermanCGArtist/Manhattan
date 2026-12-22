@@ -6,6 +6,7 @@ Needs fleet-server built (gradlew :fleet-server:assemble) and what server_run.py
 tmp/botlogin/<time>/. A person's login is asked of the player list through the test bridge (/botlogincheck).
 """
 import base64, glob, json, os, queue, re, subprocess, sys, threading, time
+from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -60,9 +61,13 @@ class Server:
         tmp = os.path.join(sr.REPO, "tmp", "jt")
         os.makedirs(tmp, exist_ok=True)
         self.env = dict(os.environ, TMP=tmp, TEMP=tmp)
+        self.probes = []
+        self.start()
+
+    def start(self):
+        tmp = self.env["TMP"]
         self.p = Proc([self.java, "-Xmx2G", "-Djdk.net.unixdomain.tmpdir=" + tmp, "-Djava.io.tmpdir=" + tmp, "-jar",
                        "server.jar", "nogui"], self.dir, os.path.join(self.dir, "console.log"), self.env)
-        self.probes = []
         if not self.p.wait_for(r"Done \(", 240):
             self.stop()
             sys.exit("server did not start: " + self.dir)
@@ -108,10 +113,7 @@ def outcome(p, timeout=40):
     return m.group(0) if m else "nothing: %s" % p.lines[-3:]
 
 
-def main():
-    root = os.path.join(sr.REPO, "tmp", "botlogin", time.strftime("%Y%m%d-%H%M%S"))
-    os.makedirs(root)
-    print(root)
+def check_main(root):
     s = Server(root, "main", **{"max-players": "1", "white-list": "true", "enforce-whitelist": "true"})
     try:
         o = outcome(s.probe("+bot001", "AAAA"))
@@ -196,6 +198,8 @@ def main():
     finally:
         s.stop()
 
+
+def check_full(root):
     s = Server(root, "full", **{"max-players": "0"})
     try:
         s.cmd("fleet bots add 1", r"Registered")
@@ -207,6 +211,8 @@ def main():
     finally:
         s.stop()
 
+
+def check_offline(root):
     s = Server(root, "offline", **{"online-mode": "false", "white-list": "true"})
     try:
         s.cmd("fleet bots add 1", r"Registered")
@@ -218,9 +224,19 @@ def main():
         check("offline-mode server: logins as before", outcome(p) == "JOINED", p.lines[-2:])
     finally:
         s.stop()
+
+
+def run_parts(suffix, *parts):
+    """Each part has its own server, so they run at the same time."""
+    root = os.path.join(sr.REPO, "tmp", "botlogin", time.strftime("%Y%m%d-%H%M%S") + suffix)
+    os.makedirs(root)
+    print(root, flush=True)
+    with ThreadPoolExecutor(len(parts)) as pool:
+        for f in [pool.submit(part, root) for part in parts]:
+            f.result()
     print("%d of %d passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)
 
 
 if __name__ == "__main__":
-    main()
+    run_parts("", check_main, check_full, check_offline)
