@@ -8,6 +8,7 @@ import com.google.gson.JsonParser;
 import com.google.gson.reflect.TypeToken;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
+import dev.manhattan.fleet.botlogin.BotLogin;
 import dev.manhattan.fleet.server.FleetModels.*;
 import dev.manhattan.fleet.westside.WestsideRecipes;
 import dev.manhattan.fleet.westside.WestsideState;
@@ -93,6 +94,7 @@ public final class FleetServerMod implements ModInitializer {
         config = FleetConfig.loadOrCreate(configPath);
         manager = new FleetManager(config, System::currentTimeMillis);
         WestsideState.setEnabled(config.westsideEnabled);
+        BotLogin.init(configPath.getParent());
 
         PayloadTypeRegistry.serverboundPlay().register(FleetPayload.TYPE, FleetPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(FleetPayload.TYPE, FleetPayload.CODEC);
@@ -830,6 +832,7 @@ public final class FleetServerMod implements ModInitializer {
     }
 
     private boolean isEditorAllowed(ServerPlayer player) {
+        if (BotLogin.isBot(player)) return false;
         if (manager.config().isEditorWhitelisted(player.getUUID(), player.getGameProfile().name())) {
             return true;
         }
@@ -1171,14 +1174,89 @@ public final class FleetServerMod implements ModInitializer {
                                                 .executes(ctx -> handoffRecordingCommand(ctx.getSource(),
                                                         StringArgumentType.getString(ctx, "jobId"),
                                                         StringArgumentType.getString(ctx, "bot")))))))
+                .then(botCommands())
                 .then(Commands.literal("reload").executes(ctx -> {
                     config = FleetConfig.loadOrCreate(configPath);
                     manager.updateConfig(config);
                     WestsideState.setEnabled(config.westsideEnabled);
+                    BotLogin.reload();
+                    BotLogin.kickStale(ctx.getSource().getServer(), "the bot list was reloaded");
                     ctx.getSource().sendSuccess(() -> Component.literal("[Fleet] Reloaded config/manhattan-fleet.json"), false);
                     return 1;
                 }))
         );
+    }
+
+    /** One change to the bot roster; the text it returns is the answer. */
+    private interface BotChange {
+        String run(MinecraftServer server) throws java.io.IOException;
+    }
+
+    private static int botChange(net.minecraft.commands.CommandSourceStack src, BotChange change) {
+        try {
+            String text = change.run(src.getServer());
+            src.sendSuccess(() -> Component.literal("[Fleet] " + text), true);
+            return 1;
+        } catch (java.io.IOException e) {
+            src.sendFailure(Component.literal("[Fleet] Nothing changed: " + e.getMessage()));
+            return 0;
+        }
+    }
+
+    /** {@code /fleet bots}: who may join without a Mojang account. Console and owners (level 4) only. */
+    private static com.mojang.brigadier.builder.LiteralArgumentBuilder<net.minecraft.commands.CommandSourceStack> botCommands() {
+        String pairing = "Copy config/manhattan-fleet-bots-pairing.json to the bots' PC, import it, then delete it on both sides.";
+        return Commands.literal("bots")
+                .requires(src -> src.permissions().hasPermission(
+                        new net.minecraft.server.permissions.Permission.HasCommandLevel(
+                                net.minecraft.server.permissions.PermissionLevel.OWNERS)))
+                .then(Commands.literal("status").executes(ctx -> {
+                    MinecraftServer server = ctx.getSource().getServer();
+                    var r = BotLogin.roster();
+                    String text = r.error() != null ? "off, config/manhattan-fleet-bots.json: " + r.error()
+                            : !r.enabled() ? "off"
+                            : !server.usesAuthentication() ? "not in use: the server runs in offline mode"
+                            : "on";
+                    int online = BotLogin.onlineBots(server.getPlayerList().getPlayers());
+                    ctx.getSource().sendSuccess(() -> Component.literal("[Fleet] Bot login: " + text + ". " + online
+                            + " online, cap " + r.cap() + ", registered: " + r.bots().size()
+                            + (r.bots().isEmpty() ? "" : " (" + String.join(", ", r.bots()) + ")")), false);
+                    return 1;
+                }))
+                .then(Commands.literal("enable").executes(ctx -> botChange(ctx.getSource(), server -> {
+                    BotLogin.roster().setEnabled(true);
+                    return "Bot login is on."
+                            + (server.usesAuthentication() ? "" : " It has no effect while the server runs in offline mode.");
+                })))
+                .then(Commands.literal("disable").executes(ctx -> botChange(ctx.getSource(), server -> {
+                    BotLogin.roster().setEnabled(false);
+                    return "Bot login is off, " + BotLogin.kickStale(server, "bot login was turned off") + " bot(s) kicked.";
+                })))
+                .then(Commands.literal("add")
+                        .then(Commands.argument("count", IntegerArgumentType.integer(1, 256)).executes(ctx ->
+                                botChange(ctx.getSource(), server -> {
+                                    List<String> added = BotLogin.roster().add(IntegerArgumentType.getInteger(ctx, "count"));
+                                    return "Registered " + String.join(", ", added) + ". " + pairing;
+                                }))))
+                .then(Commands.literal("remove")
+                        .then(Commands.argument("name", StringArgumentType.word()).executes(ctx ->
+                                botChange(ctx.getSource(), server -> {
+                                    String name = StringArgumentType.getString(ctx, "name");
+                                    if (!BotLogin.roster().remove(name)) throw new java.io.IOException(name + " is not registered");
+                                    BotLogin.kickStale(server, "this bot was removed");
+                                    return "Removed " + name + ".";
+                                }))))
+                .then(Commands.literal("cap")
+                        .then(Commands.argument("count", IntegerArgumentType.integer(0, 256)).executes(ctx ->
+                                botChange(ctx.getSource(), server -> {
+                                    int n = IntegerArgumentType.getInteger(ctx, "count");
+                                    BotLogin.roster().setCap(n);
+                                    return "Up to " + n + " bot(s) may be online. Bots already online stay.";
+                                }))))
+                .then(Commands.literal("rotate").executes(ctx -> botChange(ctx.getSource(), server -> {
+                    BotLogin.roster().rotate();
+                    return "New secret, " + BotLogin.kickStale(server, "the secret has changed") + " bot(s) kicked. " + pairing;
+                })));
     }
 
     private int setRecordingCommand(net.minecraft.commands.CommandSourceStack src, String jobId,

@@ -134,6 +134,8 @@ public final class RealJobBridge implements ModInitializer {
     private final Map<String, double[]> lastMove = new HashMap<>();
     private final Map<String, Set<String>> stalled = new HashMap<>();
     private final Map<String, Map<String, Integer>> streaks = new HashMap<>();
+    /** manhattan-real-start=spawn: the bots stay where the server put them and walk from there. */
+    private boolean walkFromSpawn;
     private int raidSpawned, raidKilledByBots, raidDiedOther;
     private final java.util.Random rnd = new java.util.Random(7);
 
@@ -144,7 +146,9 @@ public final class RealJobBridge implements ModInitializer {
         for (String part : p.trim().split(";")) if (!part.isBlank()) queue.add(Path.of(part.trim()));
         projectPath = queue.poll();
         bots = Integer.parseInt(readProperty("manhattan-real-bots", "4").trim());
-        String[] s = readProperty("manhattan-real-start", "0 80 0").trim().split("\\s+");
+        String from = readProperty("manhattan-real-start", "0 80 0").trim();
+        walkFromSpawn = from.equals("spawn");
+        String[] s = (walkFromSpawn ? "0 0 0" : from).split("\\s+");
         start = new double[]{Double.parseDouble(s[0]), Double.parseDouble(s[1]), Double.parseDouble(s[2])};
         timeoutMs = 1000L * Long.parseLong(readProperty("manhattan-real-timeout", "3600").trim());
         retriesLeft = Integer.parseInt(readProperty("manhattan-real-retries", "3").trim());
@@ -342,16 +346,16 @@ public final class RealJobBridge implements ModInitializer {
     private void equip(MinecraftServer server, String name) {
         ServerPlayer p = server.getPlayerList().getPlayerByName(name);
         if (p == null) return;
-        run(server, String.format(Locale.ROOT, "tp %s %.1f %.1f %.1f", name, start[0], start[1], start[2]));
+        if (!walkFromSpawn) run(server, String.format(Locale.ROOT, "tp %s %.1f %.1f %.1f", name, start[0], start[1], start[2]));
         // many bots on one block die of entity cramming: spread them on the ground around the start
-        if (bots > 8) {
+        if (!walkFromSpawn && bots > 8) {
             run(server, String.format(Locale.ROOT, "spreadplayers %.1f %.1f 1 %d false %s", start[0], start[2],
                     Math.max(4, (int) Math.ceil(Math.sqrt(bots)) + 2), name));
         }
         if (equipped.add(name)) {
             run(server, "clear " + name);
             if (noKit) {
-                LOG.info("[Real] equipped {} (no kit)", name);
+                LOG.info("[Real] equipped {} (no kit) at {}", name, p.blockPosition().toShortString());
                 return;
             }
             if (wantKit) {

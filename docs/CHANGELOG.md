@@ -2,6 +2,11 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## Unreleased – Fleet bots without a Minecraft account
+- New: `/fleet bots`: the Fleet server lets registered bots join an `online-mode=true` server without a paid account,
+  after they prove a shared secret. Off by default. See "Bots without a Minecraft account" in `docs/FLEET.md`.
+- Checked on local servers with `tests/suite/bot_login_check.py`; not on the real server yet.
+
 ## 3.2.0 – new workspace, and Vitruvius and Manhattan work from the same scene
 ### New workspace, old features removed
 - New: the workspace has pages instead of two layouts and drawers: **Jobs**, **Fleet**, **Monitor**, **Quick tasks**
