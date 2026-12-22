@@ -58,6 +58,9 @@ public final class ExperimentBridge implements ModInitializer {
     private JsonObject c, saved;
     private String jobId;
     private long startMs;
+    /** When every section was over (0: not yet), and when a mob and a bot last hurt each other. */
+    private int jobTicks, lastContact;
+    private long jobMs;
     private int caseTicks, startLeft;
     private final Set<Integer> acted = new HashSet<>();
     private final Map<String, Integer> reached = new TreeMap<>();
@@ -97,10 +100,19 @@ public final class ExperimentBridge implements ModInitializer {
             else brokenOutside++;
         });
         ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, source, base, taken, blocked) -> {
-            if (jobId == null || !(entity instanceof ServerPlayer)) return;
+            if (jobId == null) return;
             Entity by = source.getEntity();
+            if (entity.entityTags().contains("exp") || by != null && by.entityTags().contains("exp")) lastContact = caseTicks;
+            if (!(entity instanceof ServerPlayer)) return;
             healthLost.merge(by == null ? source.getMsgId() : Metrics.kind(by), (double) taken, Double::sum);
             if (by instanceof ServerPlayer && by != entity) friendlyHits++;
+        });
+        // (the blow that kills raises no AFTER_DAMAGE)
+        ServerLivingEntityEvents.ALLOW_DEATH.register((entity, source, amount) -> {
+            if (jobId != null && entity instanceof ServerPlayer) {
+                healthLost.merge(source.getEntity() == null ? source.getMsgId() : Metrics.kind(source.getEntity()), (double) amount, Double::sum);
+            }
+            return true;
         });
         ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
             if (jobId == null) return;
@@ -123,6 +135,9 @@ public final class ExperimentBridge implements ModInitializer {
         try {
             server.getCommands().getDispatcher().execute(text, server.createCommandSourceStack().withSuppressedOutput());
         } catch (Exception e) {
+            String why = String.valueOf(e.getMessage());
+            // it is as the case wants it
+            if (why.contains("already set") || why.contains("did not change") || why.contains("is already at")) return;
             if (!mayFail) failedCommands.add(text + ": " + e.getMessage());
         }
     }
@@ -208,13 +223,19 @@ public final class ExperimentBridge implements ModInitializer {
         if (caseTicks % 10 != 0) return;
         int left = left(server);
         for (int pct : new int[]{50, 90, 99, 100}) {
-            if (startLeft > 0 && left * 100L <= startLeft * (100L - pct)) reached.putIfAbsent("t" + pct, caseTicks);
+            if (startLeft > 0 && left * 100L <= startLeft * (100L - pct)) reached.putIfAbsent("t" + pct + "_ms", (int) (System.currentTimeMillis() - startMs));
         }
         actions(server, left);
         FleetJob job = fm.jobsView().get(jobId);
         int over = 0;
         for (ChunkEntry ce : job.chunks.values()) if (ce.state == ChunkState.DONE || ce.state == ChunkState.FAILED) over++;
-        boolean done = over == job.chunks.size() && (!c.has("mobs") || acted.size() == actionCount() && mobsLeft(server) == 0);
+        if (over == job.chunks.size() && jobTicks == 0) {
+            jobTicks = caseTicks;
+            jobMs = System.currentTimeMillis() - startMs;
+        }
+        // mobs that keep away from the bots for 30 s are left alone ("mobs_left")
+        boolean done = jobTicks > 0 && (!c.has("mobs") || acted.size() == actionCount()
+                && (mobsLeft(server) == 0 || caseTicks > Math.max(jobTicks, lastContact) + 600));
         boolean timeout = caseTicks > 20 * c.get("seconds").getAsInt();
         if (done || timeout) finish(server, fm, job, left, done);
     }
@@ -326,9 +347,11 @@ public final class ExperimentBridge implements ModInitializer {
         r.addProperty("start_ms", startMs);
         r.addProperty("end_ms", System.currentTimeMillis());
         r.addProperty("ticks", caseTicks);
+        // the clock, not ticks: an overloaded server has fewer of those (64 bots in "54 s" took four minutes)
+        r.addProperty("job_ms", jobTicks == 0 ? null : jobMs);
         r.addProperty("work", startLeft);
         r.addProperty("left", left);
-        for (String k : List.of("t50", "t90", "t99", "t100")) r.addProperty(k, reached.get(k));
+        for (String k : List.of("t50_ms", "t90_ms", "t99_ms", "t100_ms")) r.addProperty(k, reached.get(k));
         int leases = 0;
         JsonArray bad = new JsonArray();
         for (ChunkEntry ce : job.chunks.values()) {
@@ -368,7 +391,7 @@ public final class ExperimentBridge implements ModInitializer {
 
     private void clear() {
         jobId = null;
-        caseTicks = brokenInside = brokenOutside = friendlyHits = 0;
+        caseTicks = jobTicks = lastContact = brokenInside = brokenOutside = friendlyHits = 0;
         acted.clear();
         reached.clear();
         healthLost.clear();

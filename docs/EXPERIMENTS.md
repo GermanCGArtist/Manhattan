@@ -16,13 +16,15 @@ python tests/suite/experiments.py accuracy DRYRUN_FOLDER real.json
 Build the Engine and `:fleet-server:build` first. Results: `tmp/suite/experiments/<run>/results.json` and `report.md`;
 every result also becomes a line of `tmp/suite/experiments/history.jsonl` with the commit, the Engine's hash and the
 machine's load. Do not run it beside a full suite or a timed real run: each disturbs the other's times.
+Timed categories (speed, crowding, conditions, endurance) want `--servers 1`: `scale_64` took 140 s alone and 240 s beside
+six other servers. Combat, damage, supplies and recovery can run six at a time.
 
 ## Categories
 
 | category | question | cases |
 |---|---|---|
 | speed | blocks per bot-minute, the last 100 blocks, the way, a chest trip, filling water, building | `dig_open` `dig_tail` `travel` `restock` `fill_water` `build_hut` |
-| crowding | what 4, 16 and 64 bots gain on one dig and at one chest, and the server's tick time | `scale_*` `one_chest_*` |
+| crowding | what 4, 16 and 64 bots gain on one dig and at one chest, and the server's tick time | `scale_*` `scale_64_no_drops` `one_chest_*` |
 | combat | does a working bot live, what does it cost | `duel_*` `zombies_*` `skeleton_*` `creeper_at_chest` `wave` `wave_calm` |
 | recovery | Engine or server restart, everyone kicked: is work lost or done twice | `engine_restart` `server_restart` `all_kicked` |
 | damage | does anything outside the job change | `beside_house` `tower` `gravel_on_farm` |
@@ -36,13 +38,14 @@ Dry-run accuracy is the `accuracy` command: it needs the real job's numbers in a
 ## Reading a report
 
 - **Combat has no pass mark.** "no death" is a rate with its 95 % interval; 20 of 20 still means only "84 % or more".
+- **A mob left alone.** The case ends 30 s after a mob and a bot last hurt each other; "left alive" counts the mob.
 - **An interval needs five runs.** Below that `compare` says "too few runs". It says "faster" or "slower" only when the
   whole interval is on one side.
 - **`--engine-b`** runs every repeat as a pair on fresh servers in the order A B, B A. Use it for a speed claim, with
   `--servers 1` for the steadiest times. `compare` of two separate runs also contains what changed on the machine.
 - **breaks per block** over 1.0: work was done twice. **outside changed**: blocks outside the job that are another kind
   now, within 12 blocks of it (20 to the north).
-- Times are server ticks / 20. In `server_8_tps` they are therefore not wall time.
+- Times are wall time. **ticks a second** well under 20 means the server was overloaded and held the bots up.
 - After `server_restart` the world compare starts at the restart, and deaths before it are not counted.
 
 ## Event format
