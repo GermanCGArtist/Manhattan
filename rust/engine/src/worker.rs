@@ -453,6 +453,8 @@ struct ActiveSuiteRun {
     /// the slot a dump clicks, and since when
     /// a fill found no block to place since the tick
     no_blocks_since: Option<u64>,
+    /// a goto stands at its target: the sequence number the server has to answer, sent at the tick
+    arrived: Option<(i32, u64)>,
     last_dump_slot: Option<(i16, u64)>,
     take_start_count: Option<u32>,
     /// dumpable items when the dump step started: a dump that put nothing away fails, one that filled the chest does not
@@ -872,6 +874,7 @@ impl WorkerState {
                     chest_click_cooldown_until: 0,
                     last_dump_slot: None,
                     no_blocks_since: None,
+                    arrived: None,
                     take_start_count: None,
                     dump_start_count: None,
                     scaffolds_placed: Vec::new(),
@@ -1437,6 +1440,7 @@ impl WorkerState {
             }
         }
 
+        self.ask_if_quiet(tx_wire).await?;
         if self.active_suite.is_some() {
             self.step_suite(tx_wire).await?;
         } else {
@@ -3845,9 +3849,22 @@ impl WorkerState {
         false
     }
 
-    /// The server stands still: no packet of any kind for 2 s (the time alone comes every second).
+    /// The server stands still: no packet of any kind for 2 s, not even the answer to ask_if_quiet's question.
     fn server_quiet(&self) -> bool {
         self.tick_num > self.heard_tick + 40
+    }
+
+    /// In a quiet world a healthy server may send nothing for seconds: after 1 s of silence ask for an answer (the
+    /// abort of a dig that is not going on; never while digging, it would end that).
+    async fn ask_if_quiet(&mut self, tx_wire: &mut WireWriter) -> Result<()> {
+        let silent = self.tick_num.saturating_sub(self.heard_tick);
+        if silent < 20 || silent % 20 != 0 || self.pending_break.is_some() || !self.positioned {
+            return Ok(());
+        }
+        self.block_seq += 1;
+        let f = self.pose.block_pos();
+        let ask = encode_player_action(PlayerActionKind::AbortDestroyBlock, f.0, f.1, f.2, Direction::Down, self.block_seq);
+        tx_wire.send(SB_PLAYER_ACTION, &ask).await
     }
 
     async fn ensure_chest_open(&mut self, tx_wire: &mut WireWriter, cpos: [i32; 3]) -> Result<bool> {
@@ -4402,15 +4419,30 @@ impl WorkerState {
                 // radius for a few ticks and falls back 2 below the target (nav_climb 'player 2.2 blocks
                 // from target')
                 let standing = self.sent_flags.map_or(false, |f| f.0) || self.stepper.in_water;
-                if self.server_quiet() {
-                    // it has not seen the last steps yet: neither arrived nor stuck
-                } else if dist <= radius
+                if dist <= radius
                     && (ignore_y || ((self.pose.xyz[1] - f64::from(target[1])).abs() <= 1.2 && standing))
                 {
                     self.stepper.clear_path();
                     self.set_sneak(tx_wire, false).await?;
-                    advance = true;
+                    // arrived once the server has worked off the steps up to here: seconds behind, it still had the
+                    // bot 5 blocks short. It answers a sequence number on its tick, after the moves sent before it.
+                    let now = self.tick_num;
+                    match self.active_suite.as_ref().unwrap().arrived {
+                        Some((seq, since)) => advance = self.acked_seq >= seq || now > since + 600,
+                        None => {
+                            self.block_seq += 1;
+                            let f = self.pose.block_pos();
+                            tx_wire
+                                .send(
+                                    SB_PLAYER_ACTION,
+                                    &encode_player_action(PlayerActionKind::AbortDestroyBlock, f.0, f.1, f.2, Direction::Down, self.block_seq),
+                                )
+                                .await?;
+                            self.active_suite.as_mut().unwrap().arrived = Some((self.block_seq, now));
+                        }
+                    }
                 } else {
+                    self.active_suite.as_mut().unwrap().arrived = None;
                     let goal = (target[0], target[1], target[2]);
                     let water_wait = self.active_suite.as_ref().map_or(0, |s| s.water_wait_until);
                     let stalled = {
@@ -4947,6 +4979,7 @@ impl WorkerState {
                 s.chest_click_cooldown_until = 0;
                 s.last_dump_slot = None;
                 s.no_blocks_since = None;
+                s.arrived = None;
                 s.take_start_count = None;
                 s.scaffolds_placed.clear();
                 s.skip_retried = false;
