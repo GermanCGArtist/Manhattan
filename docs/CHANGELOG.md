@@ -36,6 +36,23 @@ Needs Vitruvius with API 5 for live placements and correct origins; older versio
 - Built against Liskov 0.4.4.
 - Offline checks only; not tested in game yet.
 
+### Rust Engine and Fleet server
+Update the client mod, the Fleet server mod and the Engine together.
+- New: Engine workers run schematic builds, drain, flood, dump and restock jobs. Scripts are refused with a reason.
+- New: `/manhattan-dryrun` runs a job on a copy of the server world with local Engine bots first.
+- New: Engine bots set their respawn point at a base bed, sleep through the night and never break a bed.
+- Fixed: digs stay off preserved, locked and protected land, also while travelling. Floods stay off it too.
+- Fixed: `MINE` without block names no longer digs everything, and a badly formed job no longer ends the worker.
+- Fixed: the check at a job's end no longer reopens a cleared section where a later task built or flooded.
+- Fixed: bots got stuck below a high bank, on their own pillar and in a neighbour's wall; they wait for a slow server.
+- Tested on local servers, before the merge with the new workspace: all 3,076 suite cases passed (93 of them in a
+  rerun, after several test servers froze), 36 of 36 job checks, and the 48 trench job with 16 bots.
+- Known: retrying a failed clear section by hand can dig out what was built or flooded there since. Blocks a clear
+  missed in a section that is later built or flooded are not found at the job's end.
+- Known: a bot bridging a long gap can run out of blocks, and one without armor can lose to five husks.
+- Known: some survival settings do nothing yet, such as auto-armor and returning tools.
+- Not run on this version: the 97 trench job.
+
 ## 3.1.1 – stability and performance fixes (2026-12-20)
 Merges `codex/manhattan-stability-performance`: `clear_area` stands, pillars and falling blocks, travel that breaks and
 places only inside what a clear job grants, and Fleet fixes. Offline checks passed; not tested in game.
