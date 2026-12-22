@@ -1,5 +1,31 @@
 # Testing Manhattan
 
+## All test layers at a glance
+
+| Layer | What runs | Needs Minecraft | Typical cost | Where |
+|---|---|---|---|---|
+| Java offline checks | 20 `JavaExec` tasks (`langTest`, `midtownTest`, `projectQueueTest`, `harlemTest`, ...) plus `scriptCompilerTest`; they are plain `main` programs, not JUnit | no | seconds to a minute | `build.bat` / `./gradlew check`, sources in `src/test` |
+| Shared and server tests | `common` geometry and protection, `:fleet-server:fleetTest`, `:client:javascript:engineTest` | no | seconds | `common/`, `fleet-server/`, `client/javascript/` |
+| MCP bridge | `node mcp/test.mjs` | no | seconds | `mcp/` |
+| Rust unit tests | 40 tests in `core`, `engine`, `studio` | no | under a second after compiling | `cargo test --locked --manifest-path rust/Cargo.toml --workspace` |
+| Suite harness tests | `tests/suite/test_smoke.py`, `test_validation.py` check the runner and the generator, not the game | no | seconds | `python -m unittest` in `tests/suite` |
+| In-game tests | about 85 scripted scenarios in a real client (the table further down documents the first 13) | yes, 1 game | minutes | `tests\ingame\run.bat`, see below |
+| Deming benchmarks | 29 specs: navigation, digging, water, schematics, survival, fleet, Rust engine | yes, up to 32 games | minutes to hours | `tests/deming/`, see [DEMING_BENCHMARKS.md](DEMING_BENCHMARKS.md) |
+| Generated suite | 3,384 cases from 32 families, run through Deming | yes, 20 to 32 games, 1.5 to 2.5 GB RAM each | about 8 hours | `tests/suite/`, see [TEST_SUITE.md](TEST_SUITE.md) and [VALIDATION.md](VALIDATION.md) |
+| Real jobs | The autobahn trench with 4 to 64 Rust engine bots on one server | yes, one server | 8 minutes to 2 hours | `tests/suite/real_run.py` |
+
+**What is well covered:** navigation over obstacles, clearing in many materials and shapes, water fill and drain,
+schematic builds, eating and fighting while working, chests, and combinations of these. The last full run passed
+3,371 of 3,384 cases (99.6%).
+
+**What is thin:** the Rust worker (6,265 lines, 6 unit tests, no tests against a server inside `cargo test`), fleet
+failure handling at scale, fluid and falling-block chains beyond immediate neighbours, and anything that needs more
+than one real player. See [KNOWN_ISSUES.md](KNOWN_ISSUES.md) for the list.
+
+The sections below describe each level in detail.
+
+## The first three levels
+
 Three levels:
 
 | | what | needs Minecraft |
@@ -69,8 +95,7 @@ and put it in `TESTS`.
 
 ## Parallel runs, schematic tests, no focus stealing (2.5.0)
 
-`tests\ingame
-un.bat` starts several games at once when there is RAM for it (about 3.5 GB each; the default is as many as fit in the free RAM, at most 16 and never more than there are tests;
+`tests\ingame\run.bat` starts several games at once when there is RAM for it (about 3.5 GB each; the default is as many as fit in the free RAM, at most 16 and never more than there are tests;
 `-j N` / `--workers N` sets it, up to 16, `-j 1` is one game in the "Manhatten Testing" profile as before). Each worker is its own game:
 game dir `tmp\ingame\wN` (own `config/`, `saves/`, `logs/`, `options.txt`, Litematica placements), bridge port
 25700+N (25701..25716; 25599 and 25601..25603 belong to the other harness), log `tmp\ingame\wN.log`. Workers take tests from a queue (slow ones first), each test has a hard limit

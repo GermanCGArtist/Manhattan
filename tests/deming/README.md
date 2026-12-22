@@ -1,7 +1,7 @@
 # Deming benchmark specs
 
 `TestJobSpec` files for **Deming** (`GermanCGArtist/Deming`, `crates/deming-core/src/spec.rs`). Every instance is
-an isolated Fabric 26.1.1 client with `manhattan-<version>.jar` and `manhattan-testbridge-<version>.jar`, started
+an isolated Fabric 26.3 client with `manhattan-<version>.jar` and `manhattan-testbridge-<version>.jar`, started
 with `-Dmanhattan.benchmark=<scenario>`: the test bridge opens a flat creative world, sets the scenario up, runs it
 and logs one `BENCHMARK_RESULT ... pass=true|false` line, which is the spec's `log_pattern` rule.
 
