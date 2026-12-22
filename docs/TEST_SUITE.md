@@ -329,7 +329,7 @@ Faults that came up more than once in the Engine:
 
     python tests/suite/job_check.py --run NAME [--only REGEX] [--servers 15] [--engine EXE]
 
-The suite drives the bots step by step and never sends them a real Fleet job. The job checks do: 31 small jobs through
+The suite drives the bots step by step and never sends them a real Fleet job. The job checks do: 36 small jobs through
 the Fleet server, two bots per flat world, and a block-by-block check after each. They cover digging with locks,
 `preserve` and `protectedAreas`, chest trips, fill, drain, flood, dump, restock, mine, schematic builds (four rotations,
 three modes) and jobs a worker must refuse. With 15 servers they take under 3 minutes. Results are in
@@ -478,10 +478,8 @@ reads schematics with its own code (`SchemPlan.java`, and `schem_plan.py` for th
 checks the dry run itself in a few minutes: one job with every kind that must pass, and one with each kind made
 impossible that must fail on the right tasks. It also compares the bridge's counts with the census of the saved world.
 
-Open (2026-12-22): **a job that clears an area and then builds or floods in it can lose that work.** When every section is
-done, the Fleet server's audit (`SectionAuditor`, `auditRounds`) counts the new blocks and water as left by the
-`CLEAR_AREA` task and opens its sections again. In one run the bots dug out the whole build and flood and the job ended `DONE`; in another
-the build stayed and half the flood was gone. The dry run reports both as a fail. `dryrun_kinds.py --only shared` shows it. The same audit runs on real servers.
+A job that clears an area and then builds or floods in it keeps that work: the Fleet server's audit does not open such
+`CLEAR_AREA` sections again (fixed 2026-12-22). `dryrun_kinds.py` runs that job (`shared`) too.
 
 Per run, in `F:/workflow/dryruns/<job id>/<run>/`: `preflight.json` (tasks, mods, rules, census of the work),
 `status.json` (every 15 s), `summary.json`, `real-audit.jsonl` (chest contents at start and end, each bot's item
