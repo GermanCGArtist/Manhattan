@@ -28,8 +28,8 @@ import java.util.Properties;
  * Test-only: runs small Fleet jobs of every kind on a flat world, one after the other, and checks the world after each.
  * Inert unless {@code server.properties} names the case file in {@code manhattan-jobcheck} (written by
  * {@code tests/suite/job_check.py}). A case has {@code setup} commands, the {@code project}, its {@code sections}, the
- * {@code state} every section must end in (DONE, DEFERRED or FAILED), a {@code reason} text one of them must give and
- * {@code checks}: commands that must succeed.
+ * {@code state} every section must end in (DONE, DEFERRED or FAILED), a {@code reason} text one of them must give, a
+ * section that may be handed out only {@code once} and {@code checks}: commands that must succeed.
  */
 public final class JobCheckBridge implements ModInitializer {
     private static final Logger LOG = LoggerFactory.getLogger("manhattan-jobcheck");
@@ -61,6 +61,8 @@ public final class JobCheckBridge implements ModInitializer {
             run(server, "difficulty peaceful");
             run(server, "time set noon");
             run(server, "gamerule advance_time false");
+            // (grass grew over a block of dirt before the check read it)
+            run(server, "gamerule random_tick_speed 0");
         });
         ServerTickEvents.END_SERVER_TICK.register(this::tick);
     }
@@ -125,6 +127,10 @@ public final class JobCheckBridge implements ModInitializer {
         List<String> bad = new ArrayList<>();
         if (there < job.chunks.size()) bad.add(timeout ? "timeout" : "wrong end state");
         if (c.has("reason") && !why.toString().contains(c.get("reason").getAsString())) bad.add("reason lacks '" + c.get("reason").getAsString() + "'");
+        if (c.has("once")) {
+            ChunkEntry ce = job.chunks.get(c.get("once").getAsString());
+            if (ce == null || ce.leaseEpoch != 1) bad.add(c.get("once").getAsString() + " handed out " + (ce == null ? 0 : ce.leaseEpoch) + " times");
+        }
         for (JsonElement e : c.getAsJsonArray("checks")) if (!holds(server, e.getAsString())) bad.add(e.getAsString());
         JsonObject r = new JsonObject();
         r.addProperty("case", c.get("name").getAsString());

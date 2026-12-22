@@ -51,7 +51,7 @@ class At:
                 for y in range(a[1], b[1] + 1) for z in range(a[2], b[2] + 1)]
 
     def add(self, task, setup, checks, state="DONE", reason=None, places=None, area=None, survival=None, sections=((0, 0),),
-            seconds=120, tools=True, **project):
+            seconds=120, tools=True, once=None, **project):
         pl = {"areas": {"a": [area]} if area else {}}
         pl.update(places or {})
         task = dict({"id": "t", "areaName": "a" if area else None}, **task)
@@ -60,10 +60,12 @@ class At:
         before = ["kill @e[type=!player]", "forceload remove all", "forceload add %d -32 %d 63" % (self.x - 32, self.x + 95), "clear @a",
                   "effect give @a instant_health 1 5", "tp @a %d.5 %d -7.5" % (self.x + 3, G)]
         CASES.append({"name": self.name, "setup": before + setup + (TOOLS if tools else []), "checks": checks, "state": state, "reason": reason,
-                      "seconds": seconds, "sections": ["t/%d,%d" % (self.x + 16 * sx, 16 * sz) for sx, sz in sections],
+                      "seconds": seconds, "sections": ["%s/%d,%d" % ((s[2] if len(s) > 2 else "t"), self.x + 16 * s[0], 16 * s[1]) for s in sections],
                       "project": dict({"id": self.name, "chunkSize": 16, "places": pl, "survival": sv, "tasks": [task]}, **project)})
         if reason is None:
             del CASES[-1]["reason"]
+        if once:
+            CASES[-1]["once"] = "%s/%d,0" % (once, self.x)
 
 
 def turn(block, quarters):
@@ -198,6 +200,16 @@ def cases(tmp):
         a.add({"kind": "SCHEM_BUILD", "schemMode": mode}, ["setblock %s gold_block" % wrong, "setblock %s gold_block" % extra, "give @a stone_bricks 64"],
               checks, seconds=300,
               embeddedSchematics=[{"name": "cube", "origin": a.xyz(1, 0, 1), "rotation": "NONE", "mirror": "NONE", "enabled": True, "dataBase64": cube_data}])
+    a = At("clear_then_flood")
+    # the audit at the job's end must not take the flood for blocks the clear left
+    a.add({}, [a.fill((1, -2, 1), (6, -1, 6), "stone"), "give @a water_bucket", "give @a water_bucket", "give @a dirt 64"],
+          a.gone((1, -2, 1), (6, -1, 6), "water[level=0]"), area=a.box((1, -2, 1), (6, -1, 6)), seconds=200, sections=((0, 0, "dig"), (0, 0, "wet")), once="dig",
+          tasks=[{"id": "dig", "kind": "CLEAR_AREA", "areaName": "a"}, {"id": "wet", "kind": "FLOOD", "areaName": "a", "waitForPrevious": True}])
+    a = At("clear_then_build")
+    a.add({}, [a.fill((1, 0, 1), (6, 2, 6), "stone"), "give @a stone_bricks 64"], a.gone((2, 0, 2), (5, 1, 5), "stone_bricks") + a.gone((1, 0, 1), (6, 2, 1)),
+          area=a.box((1, 0, 1), (6, 2, 6)), seconds=200, sections=((0, 0, "dig"), (0, 0, "put")), once="dig",
+          tasks=[{"id": "dig", "kind": "CLEAR_AREA", "areaName": "a"}, {"id": "put", "kind": "SCHEM_BUILD", "waitForPrevious": True}],
+          embeddedSchematics=[{"name": "cube", "origin": a.xyz(2, 0, 2), "rotation": "NONE", "mirror": "NONE", "enabled": True, "dataBase64": cube_data}])
     a = At("schem_in_the_air")
     a.add({"kind": "SCHEM_BUILD"}, ["give @a stone_bricks 64", "give @a dirt 64"], a.gone((2, 5, 2), (5, 6, 5), "stone_bricks") + a.gone((1, 0, 1), (6, 4, 6)),
           seconds=400, embeddedSchematics=[{"name": "cube", "origin": a.xyz(2, 5, 2), "rotation": "NONE", "mirror": "NONE", "enabled": True,

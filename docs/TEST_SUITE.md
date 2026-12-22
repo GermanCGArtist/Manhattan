@@ -329,7 +329,7 @@ Faults that came up more than once in the Engine:
 
     python tests/suite/job_check.py --run NAME [--only REGEX] [--servers 15] [--engine EXE]
 
-The suite drives the bots step by step and never sends them a real Fleet job. The job checks do: 29 small jobs through
+The suite drives the bots step by step and never sends them a real Fleet job. The job checks do: 31 small jobs through
 the Fleet server, two bots per flat world, and a block-by-block check after each. They cover digging with locks,
 `preserve` and `protectedAreas`, chest trips, fill, drain, flood, dump, restock, mine, schematic builds (four rotations,
 three modes) and jobs a worker must refuse. With 15 servers they take under 3 minutes. Results are in
@@ -357,6 +357,9 @@ What they found in the Engine (2026-12-22):
 | 1dd033d | 3074 | 2 |
 
 29 of 29 job checks pass on 1dd033d, and the 48 trench job ends with 0 blocks left (16 bots, 1005 s).
+
+Two checks came later: `clear_then_flood` and `clear_then_build` make sure the audit leaves finished work in a cleared
+area alone. The Fleet server before that fix fails both; with it 31 of 31 pass.
 
 Still open:
 
@@ -400,7 +403,9 @@ What it took, in the order the runs found it:
 - Lava: a lease clear plugs fluid in and beside its boxes once no dry block is left, and never breaks a
   block that touches fluid on a side or the top (the plug, then the dig).
 - The server audits a finished job: every section with blocks left, done or failed, is opened again with
-  fresh retries, up to `auditRounds` (4) times.
+  fresh retries, up to `auditRounds` (4) times. A `CLEAR_AREA` section where a later task of the job builds
+  (`SCHEM_BUILD`, its whole columns) or floods (`FLOOD`, its boxes) is not counted or opened again: the bots would dig
+  that work out. Blocks the dig missed there are not found by the audit.
 - The reach walk: a target out of reach walks (or pillars, up to 12) to the nearest cell whose eye
   reaches a block of the section, and that block is the next target; the bot climbs at once there.
 - Watchdogs: no movement for 10 s drops the path; 3 minutes of travel without getting 8 closer hands the
