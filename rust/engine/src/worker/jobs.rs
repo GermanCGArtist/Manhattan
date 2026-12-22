@@ -1089,7 +1089,7 @@ impl WorkerState {
             return self.step_travel(tx, (c.0, first.1, c.2)).await;
         }
         let left = dig.len() + place.len();
-        if left > 0 && self.job().leaving.is_some() && self.world.let_out {
+        if left > 0 && self.job().leaving.is_some() {
             // on its way out through the build: the hole is closed from outside
             let built = self.world.built.clone().context("no schematic")?;
             if self.walled_in(tx, &built).await? {
@@ -1217,6 +1217,22 @@ impl WorkerState {
         self.finish_job(tx, "DEFERRED", format!("{short}{left} block(s) left: {}", notes.join(", "))).await
     }
 
+    /// The bot digs its way out through this cell of the build: it is this section's to close again, also when it
+    /// belongs to a neighbour's (finished, nobody came back to it and the wall kept a hole).
+    pub(super) fn opens_build(&mut self, c: Pos) {
+        if self.active_lease.is_none() || !self.as_planned(c) {
+            return;
+        }
+        let Some(want) = self.world.built.as_ref().and_then(|p| p.cells.get(&c).copied()) else { return };
+        if let Some(cells) = &mut self.job().cells {
+            if !cells.iter().any(|(p, _)| *p == c) {
+                let cells = Arc::make_mut(cells);
+                cells.push((c, want));
+                cells.sort_unstable_by_key(|(p, _)| (p.1, p.2, p.0));
+            }
+        }
+    }
+
     /// The build closed round the bot: it digs a way out through it, and puts the blocks back from outside. True while
     /// that goes on (30 s at most, natural walls are not the build's).
     async fn walled_in(&mut self, tx: &mut WireWriter, plan: &schem::Plan) -> Result<bool> {
@@ -1226,6 +1242,9 @@ impl WorkerState {
         let covered = (1..=24).any(|d| plan.cells.contains_key(&(feet.0, feet.1 + d, feet.2)));
         if !covered || now > since + 600 {
             self.world.let_out = false;
+            if let Some(pb) = self.pending_break.take() {
+                self.maybe_abort_break(tx, pb.pos).await?;
+            }
             return Ok(false);
         }
         if self.stepper.has_path() {

@@ -1790,6 +1790,9 @@ impl WorkerState {
         if registry::block_info(state).is_unbreakable() || self.world.is_unbreakable(bx, by, bz) {
             return Ok(DigResult::Unbreakable);
         }
+        if self.world.let_out {
+            self.opens_build(target);
+        }
         // Fleet work never opens a fluid: a block with fluid beside or over it holds that fluid back.
         // Travel, unstick and pillar digs broke the floor of a lava pool over the dug trench and the lava
         // ran over the trench floor (and killed bots). The fluid is plugged first; then the block is dry.
