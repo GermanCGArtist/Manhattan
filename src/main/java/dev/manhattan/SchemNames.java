@@ -4,7 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-/** How the words of schem_build("...") name placements. Pure Java, unit-tested in {@code JobStudioTest}. */
+/** How the words of schem_build("...") name placements. Pure Java, unit-tested in {@code VitruviusImportTest}. */
 final class SchemNames {
     private SchemNames() {}
 
