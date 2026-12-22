@@ -37,10 +37,10 @@ A task: `{"id": "<step>_<n>", "label": "...", "kind": "<KIND>", "areaName": "<ar
 | `area("a")` / `area_box("a", p1, p2)` / `#sel` … then `clear_area(...)` | `CLEAR_AREA` | yes | `layers` → task `layers`; `"seal"` → `overrides.allowPlace: true` |
 | `clear_trees([chest])` | `CLEAR_TREES` | yes | the chest becomes a `dumpChest` / `dumpAreas` entry |
 | `fill_water(block [, chest [, per_trip]])` | `FILL_WATER` | yes | block → `survival.keep[block]` = per_trip (default 512); chest → `materialChests` |
-| `mine("block", ...)` with a selection | `MINE` | **no** | `blocks: [...]` |
-| `drain()` | `DRAIN` | **no** | |
-| `flood()` | `FLOOD` | **no** | needs buckets and a water source |
-| `schem_build(...)` | `SCHEM_BUILD` | **no** | `placement`: the placement name |
+| `mine("block", ...)` with a selection | `MINE` | yes | names → task `mineBlocks: [...]` (required: without names every section fails) |
+| `drain()` | `DRAIN` | yes | needs filler blocks (`scaffoldChest` / `scaffoldAreas`); they are dug out again |
+| `flood()` | `FLOOD` | yes | needs `water_bucket`s in a tool or supply chest (two a bot), and filler blocks for open sides |
+| `schem_build(...)` | `SCHEM_BUILD` | yes, if the project carries the schematic | `placement`: the placement name; mode → `schemMode` (`add`, `fix`, `exact`); chests → `materialChests`. Add the file to `embeddedSchematics`: `{"name", "origin": [x,y,z], "rotation", "mirror", "enabled": true, "filePath"}` (`dryrun.py` packs it) |
 | `project({...operations...})` (JavaScript jobs) | each operation's `kind` | as above | `minY`/`maxY` clip the area's boxes; `preserve` → task `preserve` |
 | `job "name"` blocks | one task per action inside | | the job name goes into the task `label` |
 | `want(item, n)`, `keep(item, n)` | `survival.want` / `survival.keep` | | |
