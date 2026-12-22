@@ -34,16 +34,14 @@ enable("eat", "sleep", "defence", "restock", "escape")
 on full do dump(storage) end
 on restock_needed do restock() end
 
-#acceptableThrowawayItems {scaffold}
-#allowInventory true
 restock()
 
 // ------------------------------------------------------------------ 1. dig trench_a, 2 layers at a time
 print("1/5: digging trench_a")
 area("trench_a")
-let left_a = clear_area(2)             // top down, 2 layers per pass (Midtown's #layerOrder top-down gets stuck)
-if left_a > 0                          // Midtown finishes what clear_area could not reach
-  #sel ca
+let left_a = clear_area(2)             // top down, 2 layers per pass
+if left_a > 0                          // a second pass takes what the first could not reach
+  clear_area(2)
 end
 collect_scaffold()
 
@@ -59,7 +57,7 @@ print("3/5: digging trench_canal")
 area("trench_canal")
 let left_c = clear_area(2)
 if left_c > 0
-  #sel ca
+  clear_area(2)
 end
 collect_scaffold()
 dump(storage)

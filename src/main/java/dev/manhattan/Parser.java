@@ -19,8 +19,7 @@ import java.util.Set;
  *   func name(a, b) ... return a + b end
  *   on food < 8 ... end            runs when the condition becomes true (interrupting what runs)
  *   try ... catch err ... end      wait 5      wait until day
- *   #sel ca                        a Midtown command; {expr} fills in a value: #goto {home}
- *   /say hello                     a chat command
+ *   /say hello                     a chat command; {expr} fills in a value: /tp {home}
  */
 final class Parser {
     static final class ParseError extends RuntimeException {
@@ -131,15 +130,11 @@ final class Parser {
     private Stmt statement() {
         Tok t = peek();
         int line = t.line();
-        if (t.type() == T.MIDTOWN) {
-            next();
-            if (t.text().isEmpty()) throw new ParseError("A # line needs a Midtown command, for example: #sel ca", line);
-            return new Ast.Raw(line, false, template(t.text(), line, true));
-        }
+        if (t.type() == T.HASH) throw new ParseError(HashLine.error(t.text()), line);
         if (t.type() == T.CHAT) {
             next();
             if (t.text().isEmpty()) throw new ParseError("A / line needs a command, for example: /time query daytime", line);
-            return new Ast.Raw(line, true, template(t.text(), line, true));
+            return new Ast.Raw(line, template(t.text(), line, true));
         }
         if (t.type() == T.KEYWORD) {
             switch (t.text()) {

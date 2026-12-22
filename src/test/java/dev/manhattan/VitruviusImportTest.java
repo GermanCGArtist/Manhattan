@@ -9,21 +9,26 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
- * Offline unit tests for Job Studio's core logic:
+ * Offline unit tests for adding work from Vitruvius:
  * {@link VitruviusJobImporter} (role mapping, canonical pipeline ordering, lazy schematic references,
  * out-of-sync detection & non-destructive refresh) and {@link CampProfileStore}.
  */
-public final class JobStudioTest {
+public final class VitruviusImportTest {
     private static int passed = 0;
 
     public static void main(String[] args) throws Exception {
         testHeavymaticAndSchematicPipelineAutoOrder();
         testOutOfSyncAndNonDestructiveRefresh();
+        testNamesOfPlacements();
+        testSameNamesStayApart();
+        testRenameRoleChangeAndRemoval();
+        testJobsSavedBeforeRegionLinks();
         testCampProfileStoreAndApplyPreservesTaskAreas();
-        System.out.println("JobStudioTest: " + passed + " checks passed.");
+        System.out.println("VitruviusImportTest: " + passed + " checks passed.");
     }
 
     private static void testHeavymaticAndSchematicPipelineAutoOrder() {
@@ -112,6 +117,102 @@ public final class JobStudioTest {
         eq("new box minX", 10, proj.places.areas.get(task.areaName).get(0)[0]);
         eq("now in sync", VitruviusJobImporter.SyncStatus.IN_SYNC,
                 VitruviusJobImporter.checkSyncStatus(proj, id -> "fp_v2").get(task.id));
+    }
+
+    private static VitruviusBridge.ResolvedHeavymatic hv(UUID node, String name, String region, String role, int x) {
+        return new VitruviusBridge.ResolvedHeavymatic(node, name, "", region, role, List.of(new int[]{x, 60, 0, x + 5, 64, 5}), false, "fp" + x);
+    }
+
+    private static VitruviusBridge.ResolvedSchematic sc(UUID node, String name, String cell, int x, boolean enabled) {
+        return new VitruviusBridge.ResolvedSchematic(node, name, cell, "/s/" + x + ".litematic", x, 64, 0, "NONE", "NONE", null, enabled, false, "fp" + x);
+    }
+
+    private static VitruviusBridge.ResolvedBundle bundle(List<VitruviusBridge.ResolvedSchematic> s, VitruviusBridge.ResolvedHeavymatic... h) {
+        return new VitruviusBridge.ResolvedBundle(s, List.of(h), List.of());
+    }
+
+    private static void testNamesOfPlacements() {
+        List<String> names = List.of("Pier", "Pier #1,0,0", "Pier #1,0", "Wall");
+        eq("copy name", List.of("pier #1,0,0"), SchemNames.split("pier #1,0,0", names));
+        eq("copies and others", List.of("Wall", "Pier #1,0,0", "Pier"), SchemNames.split("Wall, Pier #1,0,0, Pier", names));
+        eq("plain list", List.of("1", "2"), SchemNames.split("1,2,", names));
+        eq("exact", 3, SchemNames.fit("wall", "Wall", null));
+        eq("loose", 2, SchemNames.fit("old_wall", "Old Wall", null));
+        eq("file", 1, SchemNames.fit("house", "Wall", "house.litematic"));
+        eq("other copy", 0, SchemNames.fit("Pier", "Pier #1,0,0", null));
+        eq("prefix", 3, SchemNames.fit("Pier*", "Pier #1,0,0", null));
+        eq("only signs", 0, SchemNames.fit("#", "!", "?"));
+        eq("all takes it", true, SchemNames.names(null, "Wall"));
+        eq("list takes it", true, SchemNames.names("Roof, Wall", "Wall"));
+        eq("other name", false, SchemNames.names("Roof", "Wall"));
+    }
+
+    private static void testSameNamesStayApart() {
+        Project p = new Project("a", "A", "w");
+        p.tasks.add(new ProjectTask("t_001", "mine", ProjectTask.Kind.DUMP));
+        p.places.areas.put("pit_main", List.of(new int[]{0, 0, 0, 1, 1, 1}));   // the user's own
+        UUID a = UUID.randomUUID(), b = UUID.randomUUID(), c = UUID.randomUUID(), d = UUID.randomUUID();
+        VitruviusJobImporter.importBundle(p, bundle(List.of(sc(c, "Pier", "", 1, true), sc(d, "Pier", "", 2, true), sc(d, "Pier #1", "1", 3, true)),
+                hv(a, "Pit", "main", "DIG", 10), hv(b, "Pit", "main", "DIG", 20)));
+        eq("user area kept", 0, p.places.areas.get("pit_main").get(0)[0]);
+        eq("areas", Set.of("pit_main", "pit_main_2", "pit_main_3"), p.places.areas.keySet());
+        eq("ids unique", 5L, p.tasks.stream().map(t -> t.id).distinct().count());
+        eq("placements", List.of("Pier", "Pier (2)"), p.tasks.stream().filter(t -> t.placement != null).map(t -> t.placement).toList());
+        eq("copies grouped", 2L, p.embeddedSchematics.stream().filter(e -> e.name.equals("Pier (2)")).count());
+
+        VitruviusJobImporter.importBundle(p, bundle(List.of(sc(d, "Pier", "", 2, true)), hv(b, "Pit", "main", "DIG", 25)));
+        eq("no new tasks", 5, p.tasks.size());
+        eq("right area moved", 25, p.places.areas.get("pit_main_3").get(0)[0]);
+        eq("other area stays", 10, p.places.areas.get("pit_main_2").get(0)[0]);
+        eq("name stays", 1L, p.embeddedSchematics.stream().filter(e -> e.name.equals("Pier (2)")).count());
+    }
+
+    private static void testRenameRoleChangeAndRemoval() {
+        Project p = new Project("a", "A", "w");
+        UUID n = UUID.randomUUID(), s = UUID.randomUUID();
+        VitruviusJobImporter.importBundle(p, bundle(List.of(sc(s, "Hut", "", 1, true)), hv(n, "Pit", "main", "DIG", 1), hv(n, "Pit", "side", "DIG", 2)));
+        ProjectTask main = p.tasks.get(0), side = p.tasks.get(1), hut = p.tasks.get(2);
+
+        VitruviusJobImporter.refresh(p, bundle(List.of(sc(s, "House", "", 2, true)), hv(n, "Hole", "main", "FILL", 3), hv(n, "Hole", "side", "PROTECT", 4)));
+        eq("no second task", 3, p.tasks.size());
+        eq("renamed area kept", 3, p.places.areas.get("pit_main").get(0)[0]);
+        eq("new role", ProjectTask.Kind.FILL_WATER, main.kind);
+        eq("fill block", "dirt", main.block);
+        eq("protected now", true, p.places.protectedAreas.containsKey("pit_side") && !p.places.areas.containsKey("pit_side"));
+        eq("no digging there", false, side.enabled);
+        eq("placement kept", hut.placement, p.embeddedSchematics.get(0).name);
+
+        VitruviusJobImporter.refresh(p, bundle(List.of(), hv(n, "Hole", "main", "FILL", 3), hv(n, "Hole", "side", "DIG", 5)));
+        eq("dig again", true, side.enabled && p.places.protectedAreas.isEmpty() && p.places.areas.containsKey("pit_side"));
+
+        VitruviusJobImporter.ImportSummary gone = VitruviusJobImporter.refresh(p, bundle(List.of(sc(s, "House", "", 2, false)), hv(n, "Hole", "main", "FILL", 6)));
+        eq("removed", 2, gone.partsRemoved());
+        eq("told", 2, gone.warnings().size());
+        eq("off", false, side.enabled || hut.enabled);
+        eq("area gone", false, p.places.areas.containsKey("pit_side"));
+        eq("placement gone", 0, p.embeddedSchematics.size());
+
+        p.tasks.remove(main);
+        VitruviusJobImporter.refresh(p, bundle(List.of(), hv(n, "Hole", "main", "FILL", 6)));
+        eq("a deleted task stays deleted", false, p.tasks.stream().anyMatch(t -> t.kind == ProjectTask.Kind.FILL_WATER));
+
+        eq("a failed resolve changes nothing", false, VitruviusJobImporter.changed(VitruviusJobImporter.refresh(p,
+                new VitruviusBridge.ResolvedBundle(List.of(), List.of(), List.of("Vitruvius resolve failed: x")))));
+        eq("area kept", true, p.places.areas.containsKey("pit_main"));
+    }
+
+    private static void testJobsSavedBeforeRegionLinks() {
+        UUID n = UUID.randomUUID();
+        Project p = new Project("a", "A", "w");
+        VitruviusJobImporter.importBundle(p, bundle(List.of(), hv(n, "Pit", "main", "DIG", 1), hv(n, "Pit", "wall", "PROTECT", 2)));
+        p.places.vitruviusAreas = null;
+        p.tasks.get(0).vitruviusRegion = null;
+        VitruviusJobImporter.refresh(p, bundle(List.of(), hv(n, "Pit", "main", "DIG", 7), hv(n, "Pit", "wall", "PROTECT", 8)));
+        eq("same task", 1, p.tasks.size());
+        eq("same areas", 1, p.places.areas.size());
+        eq("moved", 7, p.places.areas.get("pit_main").get(0)[0]);
+        eq("same protected area", 8, p.places.protectedAreas.get("pit_wall").get(0)[0]);
+        eq("now linked", "main", p.tasks.get(0).vitruviusRegion);
     }
 
     private static void testCampProfileStoreAndApplyPreservesTaskAreas() throws Exception {

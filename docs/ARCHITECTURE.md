@@ -1,6 +1,6 @@
 # Architecture overview
 
-This page is the map of the repository as of **3.1.1** (client), **1.0.0** (fleet server) and **0.1.0** (Rust engine).
+This page is the map of the repository as of **3.2.0** (client), **1.0.0** (fleet server) and **0.1.0** (Rust engine).
 It describes what is in the repository and how the pieces talk to each other. [DESIGN.md](DESIGN.md) goes deeper into
 the Java client: the script language, the workspace UI, `clear_area` and `fill_water`.
 
@@ -18,7 +18,7 @@ the Java client: the script language, the workspace UI, `clear_area` and `fill_w
 | **MCP bridge** | `mcp/` | Node.js | `server.mjs` | Local MCP server that lets an AI assistant read projects, ledgers, telemetry and incident bundles |
 | **Tests and harnesses** | `src/test`, `src/ingame`, `tests/` | Java, Python | | See [TESTING.md](TESTING.md) and [TEST_SUITE.md](TEST_SUITE.md) |
 
-Versions pinned in the build: Minecraft 26.3, Fabric Loader 0.20.1, Fabric API 0.167.0+26.3, Liskov 0.2.4+mc26.3,
+Versions pinned in the build: Minecraft 26.3, Fabric Loader 0.20.1, Fabric API 0.167.0+26.3, Liskov 0.4.4+mc26.3,
 Java 25. The Rust engine speaks Minecraft protocol 777. Client and server speak Fleet protocol 5 (`FleetWire`); a peer
 on another protocol gets a message naming both versions.
 

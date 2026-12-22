@@ -61,7 +61,7 @@ public class ProjectQueueTest {
     }
 
     private static void testDraft() {
-        var d=new PhaseDraft();
+        var d=new PhaseDraft(); d.title="Excavation";
         d.width=d.depth=1;
         var area=new dev.manhattan.jobs.Work.Box(-16,-10,0,15,30,15);
         var cut=new dev.manhattan.jobs.Work.Box(-1,0,1,2,5,4);

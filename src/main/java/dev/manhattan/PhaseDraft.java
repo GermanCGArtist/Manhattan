@@ -12,8 +12,10 @@ final class PhaseDraft {
             return phase.chunks().stream().flatMap(c->c.pieces().stream()).map(Work.Box::bounds).toList();
         }
     }
-    String title="Excavation", base="", targets="minecraft:stone", preserve="", fill="minecraft:dirt";
+    String title="", base="", targets="minecraft:stone", preserve="", fill="minecraft:dirt";
     String tag="", dimension="";
+    /** For a build job: schematic names as in {@link ProjectTask#placement}. */
+    String placement="";
     ProjectTask.Kind kind=ProjectTask.Kind.CLEAR_AREA;
     int width=4, depth=4, workers=2;
     boolean dump, pickup, barrier;
@@ -79,6 +81,19 @@ final class PhaseDraft {
         return Arrays.stream(csv.split(",")).map(String::trim).filter(s->!s.isEmpty()).distinct().toList();
     }
     void append(Project project) {
+        if (kind==ProjectTask.Kind.SCHEM_BUILD) {
+            if (placement.isBlank() || title.isBlank()) throw new IllegalArgumentException("A name and a schematic are required.");
+            var ids=new HashSet<String>();
+            for (var t:project.tasks) ids.add(t.id);
+            int n=project.tasks.size()+1;
+            while (ids.contains("t"+n)) n++;
+            var build=new ProjectTask("t"+n,title.trim(),kind);
+            build.placement=placement.trim();
+            build.dumpAfter=dump;
+            if (barrier) build.waitForPrevious=true;
+            project.tasks.add(build);
+            return;
+        }
         if (parts.isEmpty() || title.isBlank()) throw new IllegalArgumentException("A name and working area are required.");
         int start=project.tasks.size();
         PhaseTasks.append(project,kind,title.trim(),parts.stream().map(Part::phase).toList(),ids(targets));

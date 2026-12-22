@@ -13,7 +13,7 @@ import java.util.Objects;
 final class Values {
     private Values() {}
 
-    /** A block position. Shows as "x y z", so it can go straight into a Midtown command: #goto {home}. */
+    /** A block position. Shows as "x y z", so it can go straight into a chat command: /tp {home}. */
     record Pos(int x, int y, int z) {
         net.minecraft.core.BlockPos block() {
             return new net.minecraft.core.BlockPos(x, y, z);

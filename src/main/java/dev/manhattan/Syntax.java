@@ -20,8 +20,7 @@ final class Syntax {
     static final int VARIABLE = 0xFF9CDCFE;
     static final int NUMBER = 0xFFB5CEA8;     // light green
     static final int TEXT = 0xFFCE9178;       // orange
-    static final int MIDTOWN = 0xFF569CD6;    // blue: # lines
-    static final int BLOCK = 0xFF4EC9B0;      // teal: block names in # lines
+    static final int CONSTANT = 0xFF569CD6;   // blue: true, false, null
     static final int CHAT = 0xFFD7BA7D;       // gold: / lines
     static final int ERROR = 0xFFF44747;      // red
 
@@ -36,7 +35,7 @@ final class Syntax {
             int s = Math.min(t.start(), c.length), e = Math.min(t.end(), c.length);
             switch (t.type()) {
                 case COMMENT -> Arrays.fill(c, s, e, COMMENT);
-                case KEYWORD -> Arrays.fill(c, s, e, CONSTANTS.contains(t.text()) ? MIDTOWN : KEYWORD);
+                case KEYWORD -> Arrays.fill(c, s, e, CONSTANTS.contains(t.text()) ? CONSTANT : KEYWORD);
                 case NUM -> Arrays.fill(c, s, e, NUMBER);
                 case STR -> colorText(value, s, e, c);
                 case ERROR -> Arrays.fill(c, s, e, ERROR);
@@ -44,7 +43,7 @@ final class Syntax {
                     Builtins.Builtin b = builtins.get(t.text());
                     Arrays.fill(c, s, e, b == null ? VARIABLE : b.getter ? GETTER : FUNCTION);
                 }
-                case MIDTOWN -> colorMidtown(value, s, e, c);
+                case HASH -> Arrays.fill(c, s, e, ERROR);
                 case CHAT -> Arrays.fill(c, s, e, CHAT);
                 default -> { }
             }
@@ -64,43 +63,6 @@ final class Syntax {
             if (ch == '}' && depth > 0) { depth--; c[i] = KEYWORD; continue; }
             if (depth > 0) c[i] = VARIABLE;
         }
-    }
-
-    /** "#sel replace water dirt": the command blue, blocks teal, numbers green, {expr} parts as code. */
-    private static void colorMidtown(String v, int s, int e, int[] c) {
-        int i = s;
-        int index = 0;
-        String label = "";
-        while (i < e) {
-            while (i < e && Character.isWhitespace(v.charAt(i))) i++;
-            if (i >= e) break;
-            int ts = i;
-            while (i < e && !Character.isWhitespace(v.charAt(i))) i++;
-            String tok = v.substring(ts, i);
-            int color;
-            if (index == 0) {
-                label = tok.replace("#", "").toLowerCase();
-                color = label.isEmpty() || known(label) ? MIDTOWN : ERROR;
-            } else if (tok.startsWith("{") && tok.endsWith("}")) {
-                color = VARIABLE;
-            } else if (tok.matches("-?\\d+(\\.\\d+)?|~-?\\d*")) {
-                color = NUMBER;
-            } else if (isBlock(tok)) {
-                color = BLOCK;
-            } else {
-                color = index == 1 ? KEYWORD : DEFAULT;
-            }
-            Arrays.fill(c, ts, i, color);
-            index++;
-        }
-    }
-
-    private static final Set<String> SHIM_COMMANDS = Set.of(
-            "goto", "mine", "m", "stop", "cancel", "p", "pause", "r", "resume", "unpause",
-            "set", "sel", "selection", "follow", "tunnel", "build", "farm", "explore");
-
-    private static boolean known(String label) {
-        return SHIM_COMMANDS.contains(label) || Util.settingName(label) != null;
     }
 
     static boolean isBlock(String word) {

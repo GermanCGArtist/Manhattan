@@ -299,7 +299,7 @@ public final class WorldOverlay {
             FleetClient fc = FleetClient.instance();
             if (fc != null && fc.isConnected() && fc.activeGrant() != null && !fc.activeGrant().idle) return true;
         } catch (Throwable ignored) {}
-        return Capture.aiming || QueueMod.picking || Shell.drawer == Shell.Drawer.CAPTURE;
+        return Capture.aiming || QueueMod.picking || Shell.isOn(Shell.Page.PLACES);
     }
 
     // ------------------------------------------------------------------ Rendering entry point
@@ -439,7 +439,7 @@ public final class WorldOverlay {
     private static boolean showAllSavedAreas() {
         if (cfg != null && cfg.overlayAllSavedAreas) return true;
         try {
-            return Capture.aiming || QueueMod.picking || Shell.drawer == Shell.Drawer.CAPTURE;
+            return Capture.aiming || QueueMod.picking || Shell.isOn(Shell.Page.PLACES);
         } catch (Throwable ignored) {
             return false;
         }

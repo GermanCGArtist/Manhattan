@@ -8,12 +8,10 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 
 /**
  * Completions while typing. In code: the language's words, the built-in functions (with what they do) and the names
- * the script defines. Inside quotes: item names, block names, settings ... depending on the function. After '#':
- * Midtown's own completion. And, like /setblock, where a position fits: the block you were looking at.
+ * the script defines. Inside quotes: item names, block names, settings ... depending on the function. And, like /setblock, where a position fits: the block you were looking at.
  */
 final class Suggest {
     private Suggest() {}
@@ -66,7 +64,7 @@ final class Suggest {
         String line = before.substring(lineStart);
         String trimmed = line.stripLeading();
 
-        if (trimmed.startsWith("#")) return midtown(trimmed.substring(1), cursor, force);
+        if (trimmed.startsWith("#")) return Result.NONE;
         if (trimmed.startsWith("//")) return Result.NONE;
         if (trimmed.startsWith("/")) {
             if (target != null && lastWord(line).isEmpty() && line.endsWith(" ")) return new Result(List.of(coords(" ")), cursor);
@@ -246,58 +244,6 @@ final class Suggest {
             for (int g = 1; g <= 4; g++) if (m.group(g) != null) out.add(m.group(g));
         }
         out.removeAll(Lexer.KEYWORDS);
-        return out;
-    }
-
-    // ------------------------------------------------------------------ # lines
-
-    private static Result midtown(String line, int cursor, boolean force) {
-        String partial = lastWord(line);
-        String lower = line.toLowerCase().stripLeading();
-        List<Item> out = new ArrayList<>();
-        if (target != null && lower.contains(" ") && (partial.isEmpty() || partial.matches("-?\\d*"))) {
-            out.add(coords(" "));
-        }
-        if (!lower.contains(" ")) {
-            if (lower.isEmpty() && !force) return Result.NONE;
-            return new Result(firstWords(lower, force), cursor - partial.length());
-        }
-        if (partial.isEmpty() && !force) return new Result(out, cursor);
-        if (lower.startsWith("mine ")) {
-            List<String> blocks = registry(net.minecraft.core.registries.BuiltInRegistries.BLOCK.keySet(), partial, List.of());
-            for (String b : blocks) out.add(new Item(b, ""));
-        }
-        return new Result(out, cursor - partial.length());
-    }
-
-    /** Legacy `#` shim commands and Midtown settings matching the partial word. */
-    private static List<Item> firstWords(String partial, boolean force) {
-        Map<String, String> all = new TreeMap<>();
-        Map<String, String> cmds = Map.of(
-                "goto", "Navigate to x y z or x z (Midtown shim; prefer goto())",
-                "mine", "Mine block(s) (Midtown shim; prefer mine())",
-                "follow", "Follow entity (Midtown shim; prefer follow())",
-                "tunnel", "Dig a tunnel (Midtown shim; prefer tunnel())",
-                "stop", "Cancel active navigation",
-                "cancel", "Cancel active navigation",
-                "pause", "Pause active navigation",
-                "resume", "Resume paused navigation",
-                "sel", "Selection command (pos1, pos2, clear, ca)",
-                "set", "Configure engine setting"
-        );
-        cmds.forEach((k, v) -> {
-            if (k.startsWith(partial)) all.put(k, v);
-        });
-        if (!partial.isEmpty()) {
-            for (String s : List.of("allowBreak", "allowPlace", "allowParkourPlace")) {
-                if (s.toLowerCase().startsWith(partial) && !all.containsKey(s)) {
-                    all.put(s, "Midtown setting");
-                }
-            }
-        }
-        if (all.size() == 1 && all.containsKey(partial) && !force) return List.of();
-        List<Item> out = new ArrayList<>();
-        all.forEach((k, v) -> { if (out.size() < MAX) out.add(new Item(k, v == null ? "" : v)); });
         return out;
     }
 

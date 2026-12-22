@@ -82,6 +82,8 @@ public final class ProjectTask {
     public Boolean waitForPrevious;
     /** Optional Vitruvius scene node UUID this task was imported from (for out-of-sync detection & refresh). */
     public String vitruviusNodeId;
+    /** The Heavymatic region this task works, inside {@link #vitruviusNodeId}; null for schematics and jobs saved before 3.1.2. */
+    public String vitruviusRegion;
     /** Optional Vitruvius metadata fingerprint captured at import/refresh time. */
     public String vitruviusFingerprint;
 

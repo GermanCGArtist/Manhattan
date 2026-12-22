@@ -2,7 +2,6 @@
 stall(2)
 option("chunk.size", 8)
 option("chunk.sizeY", 8)
-#acceptableThrowawayItems dirt
 select(pos(92, -60, 92), pos(110, -30, 110))
 let wood = ["oak_log", "birch_log"]
 let before = count_blocks(wood)

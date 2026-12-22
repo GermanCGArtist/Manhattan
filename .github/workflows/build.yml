@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: GermanCGArtist/Liskov
-          ref: fbf3a1ee021e95be0d754f7d7692735e28b7821d
+          ref: 034462f4c13ba4f6bf8dfc9b37c91aea0e18187b
           path: tmp/liskov
           persist-credentials: false
       - name: Build pinned Liskov into Maven Local
@@ -37,7 +37,7 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         with:
           name: manhattan-client
-          path: build/libs/manhattan-3.1.1.jar
+          path: build/libs/manhattan-3.2.0.jar
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: matrix.os == 'ubuntu-latest'

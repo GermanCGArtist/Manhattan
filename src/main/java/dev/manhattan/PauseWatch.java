@@ -6,7 +6,7 @@ import dev.midtown.api.RuntimeBus;
 import java.util.Locale;
 
 /**
- * Tracks pause state for script and project execution (#pause / #resume / #stop / #cancel),
+ * Tracks pause state for script and project execution (pause / resume / stop / cancel),
  * backed by {@link RuntimeBus}.
  */
 final class PauseWatch {

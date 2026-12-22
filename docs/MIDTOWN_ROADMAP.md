@@ -31,8 +31,8 @@ Script VM (Runner / Fiber / Actions)
   corridors where the bot died before.
 - `RuntimeBus` / `TelemetryProfiler` stream events and timings for the Monitor, incident bundles and the local MCP
   bridge (`mcp/`).
-- Script functions `goto()`, `mine()`, `follow()` and `tunnel()` call Midtown directly. Old `#` lines are still
-  accepted, translated to Midtown, and marked as legacy in the editor (see [SCRIPTING.md](SCRIPTING.md)).
+- Script functions `goto()`, `mine()`, `follow()` and `tunnel()` call Midtown directly. Old `#` lines
+  were removed in 3.2; the error names the function to use (see [SCRIPTING.md](SCRIPTING.md)).
 
 ## Multi-bot awareness (2.15.0)
 

@@ -12,8 +12,8 @@ import static dev.buildtools.Config.cfg;
 
 /**
  * Manhattan's building helpers (formerly the BuildTools addon), started from the script:
- *   drain      - drain(): plugs flowing water that makes #build / #sel ca pause, then resumes the builder
- *   fill       - flood(): fills the #sel selection with water using buckets (after sealing the open sides)
+ *   drain      - drain(): plugs flowing water that makes a build or dig pause, then resumes the builder
+ *   fill       - flood(): fills the selection with water using buckets (after sealing the open sides)
  *   terminator - fill_water(): fills the water in the selection with blocks, from the bottom up (dives if needed)
  *   scaffold   - collect_scaffold(): picks the scaffolding blocks back up
  *   escape     - gets out of holes Midtown got stuck in

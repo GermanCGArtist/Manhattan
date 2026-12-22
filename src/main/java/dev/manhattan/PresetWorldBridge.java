@@ -283,30 +283,30 @@ public final class PresetWorldBridge {
         JobPreset.VillagerTradeConfig v = preset.villager;
 
         if (!v.tradeHall.isSet()) {
-            items.add(new CheckItem("Trade Hall", "Not set", CheckSeverity.ERROR));
+            items.add(new CheckItem("Villagers", "Not set", CheckSeverity.ERROR));
         } else if (level != null) {
             List<Villager> vs = VillagerScan.inArea(v.tradeHall.boxes);
             if (vs.isEmpty()) {
-                items.add(new CheckItem("Trade Hall", "0 villagers detected in area", CheckSeverity.WARN));
+                items.add(new CheckItem("Villagers", "0 villagers detected in area", CheckSeverity.WARN));
             } else {
                 String wantProf = v.profession == null ? "" : v.profession.trim().toLowerCase(Locale.ROOT);
                 long matching = vs.stream().filter(vil ->
                         wantProf.isEmpty() || "all".equals(wantProf)
                                 || wantProf.equals(VillagerScan.profession(vil).toLowerCase(Locale.ROOT))
                 ).count();
-                items.add(new CheckItem("Trade Hall",
+                items.add(new CheckItem("Villagers",
                         vs.size() + " villager(s) found" + (wantProf.isEmpty() ? "" : " (" + matching + " " + wantProf + ")"),
                         matching > 0 || wantProf.isEmpty() ? CheckSeverity.OK : CheckSeverity.WARN));
             }
         } else {
-            items.add(new CheckItem("Trade Hall", v.tradeHall.summary(), CheckSeverity.OK));
+            items.add(new CheckItem("Villagers", v.tradeHall.summary(), CheckSeverity.OK));
         }
 
-        evalChestArea("Source Chests", v.sourceChests, level, true, items);
+        evalChestArea("Input chests", v.sourceChests, level, true, items);
         if (!v.payItemB.isBlank()) {
             evalChestArea("Secondary Chests", v.secondarySourceChests, level, false, items);
         }
-        evalChestArea("Return Chests", v.returnChests, level, true, items);
+        evalChestArea("Output chests", v.returnChests, level, true, items);
 
         String compactItem = null;
         for (String r : v.allReceiveItems()) {
@@ -317,18 +317,18 @@ public final class PresetWorldBridge {
         }
         if (v.compactResult && compactItem != null) {
             if (!v.craftingTable.set) {
-                items.add(new CheckItem("Crafting Table", "Required to compact " + compactItem, CheckSeverity.ERROR));
+                items.add(new CheckItem("Crafting table", "Required to compact " + compactItem, CheckSeverity.ERROR));
             } else if (level != null) {
                 BlockPos tp = new BlockPos(v.craftingTable.x, v.craftingTable.y, v.craftingTable.z);
                 if (!level.isLoaded(tp)) {
-                    items.add(new CheckItem("Crafting Table", "Chunk not loaded", CheckSeverity.WARN));
+                    items.add(new CheckItem("Crafting table", "Chunk not loaded", CheckSeverity.WARN));
                 } else if (!(level.getBlockState(tp).getBlock() instanceof CraftingTableBlock)) {
-                    items.add(new CheckItem("Crafting Table", "Block at " + v.craftingTable.summary() + " is not a crafting table", CheckSeverity.WARN));
+                    items.add(new CheckItem("Crafting table", "Block at " + v.craftingTable.summary() + " is not a crafting table", CheckSeverity.WARN));
                 } else {
-                    items.add(new CheckItem("Crafting Table", "Verified at " + v.craftingTable.summary(), CheckSeverity.OK));
+                    items.add(new CheckItem("Crafting table", "Verified at " + v.craftingTable.summary(), CheckSeverity.OK));
                 }
             } else {
-                items.add(new CheckItem("Crafting Table", v.craftingTable.summary(), CheckSeverity.OK));
+                items.add(new CheckItem("Crafting table", v.craftingTable.summary(), CheckSeverity.OK));
             }
         }
     }
@@ -391,18 +391,18 @@ public final class PresetWorldBridge {
         evalChestArea("Supply Chests", c.supplyChests, level, false, items);
         evalChestArea("Output Chests", c.outputChests, level, c.goal != JobPreset.CraftConfig.Goal.COUNT, items);
         if (!c.craftingTable.set) {
-            items.add(new CheckItem("Crafting Table", "Not set: only 2x2 recipes", CheckSeverity.WARN));
+            items.add(new CheckItem("Crafting table", "Not set: only 2x2 recipes", CheckSeverity.WARN));
         } else if (level != null) {
             BlockPos tp = new BlockPos(c.craftingTable.x, c.craftingTable.y, c.craftingTable.z);
             if (!level.isLoaded(tp)) {
-                items.add(new CheckItem("Crafting Table", "Chunk not loaded", CheckSeverity.WARN));
+                items.add(new CheckItem("Crafting table", "Chunk not loaded", CheckSeverity.WARN));
             } else if (!(level.getBlockState(tp).getBlock() instanceof CraftingTableBlock)) {
-                items.add(new CheckItem("Crafting Table", "Block at " + c.craftingTable.summary() + " is not a crafting table", CheckSeverity.WARN));
+                items.add(new CheckItem("Crafting table", "Block at " + c.craftingTable.summary() + " is not a crafting table", CheckSeverity.WARN));
             } else {
-                items.add(new CheckItem("Crafting Table", "Verified at " + c.craftingTable.summary(), CheckSeverity.OK));
+                items.add(new CheckItem("Crafting table", "Verified at " + c.craftingTable.summary(), CheckSeverity.OK));
             }
         } else {
-            items.add(new CheckItem("Crafting Table", c.craftingTable.summary(), CheckSeverity.OK));
+            items.add(new CheckItem("Crafting table", c.craftingTable.summary(), CheckSeverity.OK));
         }
     }
 
@@ -476,11 +476,11 @@ public final class PresetWorldBridge {
 
                 switch (preset.template) {
                     case VILLAGER_TRADE -> {
-                        drawArea(preset.villager.tradeHall, "Trade Hall", 0xFF38BDF8, me);
-                        drawArea(preset.villager.sourceChests, "Source Chests", 0xFFFFC107, me);
+                        drawArea(preset.villager.tradeHall, "Villagers", 0xFF38BDF8, me);
+                        drawArea(preset.villager.sourceChests, "Input chests", 0xFFFFC107, me);
                         drawArea(preset.villager.secondarySourceChests, "Secondary Chests", 0xFFC084FC, me);
-                        drawArea(preset.villager.returnChests, "Return Chests", 0xFFFF8A33, me);
-                        drawPoint(preset.villager.craftingTable, "Crafting Table", 0xFFA78BFA, me);
+                        drawArea(preset.villager.returnChests, "Output chests", 0xFFFF8A33, me);
+                        drawPoint(preset.villager.craftingTable, "Crafting table", 0xFFA78BFA, me);
                     }
                     case AREA_MINE -> {
                         drawArea(preset.areaMine.workArea, "Mine Area", 0xFFFB923C, me);
@@ -499,7 +499,7 @@ public final class PresetWorldBridge {
                     case CRAFT -> {
                         drawArea(preset.craft.supplyChests, "Supply Chests", 0xFFFFC107, me);
                         drawArea(preset.craft.outputChests, "Output Chests", 0xFFFF8A33, me);
-                        drawPoint(preset.craft.craftingTable, "Crafting Table", 0xFFA78BFA, me);
+                        drawPoint(preset.craft.craftingTable, "Crafting table", 0xFFA78BFA, me);
                     }
                 }
             }
@@ -532,65 +532,5 @@ public final class PresetWorldBridge {
         Gizmos.cuboid(box, GizmoStyle.stroke(color, 2.5f)).setAlwaysOnTop();
         Gizmos.billboardText(label, new Vec3(pos.x + 0.5, pos.y + 1.35, pos.z + 0.5),
                 TextGizmo.Style.forColorAndCentered(color).withScale(0.28f)).setAlwaysOnTop();
-    }
-
-    /** Renders a 3D wireframe preview for the working Fleet Project in {@link JobStudioWindow}. */
-    public static void renderProjectPreview(dev.manhattan.project.Project project, boolean enabled) {
-        if (!enabled || project == null) return;
-        Minecraft mc = Minecraft.getInstance();
-        if (mc == null || mc.player == null || mc.level == null) return;
-        project.ensureInitialized();
-        Vec3 me = mc.player.position();
-
-        // Task areas & stair shafts
-        for (var e : project.places.areas.entrySet()) {
-            if (e.getValue() == null || e.getValue().isEmpty()) continue;
-            String role = project.places.areaRoles.getOrDefault(e.getKey(), "dig");
-            int color = switch (role) {
-                case "stairs" -> 0xFFC084FC;
-                case "fill" -> 0xFF38BDF8;
-                case "flood" -> 0xFF60A5FA;
-                case "trees" -> 0xFF4ADE80;
-                default -> 0xFFFB923C;
-            };
-            JobPreset.AreaRef ref = new JobPreset.AreaRef();
-            ref.setBoxes(e.getValue(), e.getKey());
-            drawArea(ref, e.getKey() + " [" + role.toUpperCase(Locale.ROOT) + "]", color, me);
-        }
-
-        // Protected areas
-        for (var e : project.places.protectedAreas.entrySet()) {
-            if (e.getValue() == null || e.getValue().isEmpty()) continue;
-            JobPreset.AreaRef ref = new JobPreset.AreaRef();
-            ref.setBoxes(e.getValue(), e.getKey());
-            drawArea(ref, "PROTECT: " + e.getKey(), 0xFFEF4444, me);
-        }
-
-        // Camp storage areas
-        drawBoxes(project.places.supplyAreas, "Supply Area", 0xFFFFC107, me);
-        drawBoxes(project.places.dumpAreas, "Dump Area", 0xFF29D4FF, me);
-        drawBoxes(project.places.returnAreas, "Return Area", 0xFFFF8A33, me);
-        drawBoxes(project.places.materialAreas, "Material Area", 0xFFFACC15, me);
-
-        // Camp key blocks
-        drawRawPoint(project.places.bed, "Bed", 0xFF93C5FD, me);
-        drawRawPoint(project.places.toolChest, "Tool Chest", 0xFFFFC107, me);
-        drawRawPoint(project.places.dumpChest, "Dump Chest", 0xFF29D4FF, me);
-        drawRawPoint(project.places.returnChest, "Return Chest", 0xFFFF8A33, me);
-        drawRawPoint(project.places.scaffoldChest, "Scaffold Chest", 0xFFA78BFA, me);
-    }
-
-    private static void drawBoxes(List<int[]> boxes, String label, int color, Vec3 me) {
-        if (boxes == null || boxes.isEmpty()) return;
-        JobPreset.AreaRef ref = new JobPreset.AreaRef();
-        ref.setBoxes(boxes, label);
-        drawArea(ref, label, color, me);
-    }
-
-    private static void drawRawPoint(int[] p, String label, int color, Vec3 me) {
-        if (p == null || p.length < 3) return;
-        JobPreset.PosRef ref = new JobPreset.PosRef();
-        ref.setPos(p[0], p[1], p[2], label);
-        drawPoint(ref, label, color, me);
     }
 }

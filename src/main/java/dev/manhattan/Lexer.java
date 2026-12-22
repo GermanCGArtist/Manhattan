@@ -6,11 +6,11 @@ import java.util.Set;
 
 /**
  * Splits script text into tokens. Tolerant: it never throws, a broken piece becomes an ERROR token, so the editor can
- * colour half-typed text. Two kinds of whole-line tokens exist: a line whose first character is '#' is a Midtown
- * command, a line starting with a single '/' is a chat command; both run to the end of the line (or a " //" comment).
+ * colour half-typed text. Two kinds of whole-line tokens exist: a line starting with a single '/' is a chat
+ * command, a line whose first character is '#' is a retired command (the parser rejects it); both run to the end of the line (or a " //" comment).
  */
 final class Lexer {
-    enum T { NUM, STR, IDENT, KEYWORD, OP, NEWLINE, MIDTOWN, CHAT, COMMENT, ERROR, EOF }
+    enum T { NUM, STR, IDENT, KEYWORD, OP, NEWLINE, HASH, CHAT, COMMENT, ERROR, EOF }
 
     record Tok(T type, String text, int line, int start, int end) {
         boolean is(String s) {
@@ -109,7 +109,7 @@ final class Lexer {
                 int codeEnd = cm < 0 ? e : cm;
                 int te = codeEnd;
                 while (te > s && Character.isWhitespace(src.charAt(te - 1))) te--;
-                out.add(new Tok(c == '#' ? T.MIDTOWN : T.CHAT, src.substring(s + 1, te).trim(), line, s, te));
+                out.add(new Tok(c == '#' ? T.HASH : T.CHAT, src.substring(s + 1, te).trim(), line, s, te));
                 if (cm >= 0 && keepComments) out.add(new Tok(T.COMMENT, src.substring(cm, e), line, cm, e));
                 pos = e;
                 lineStart = false;

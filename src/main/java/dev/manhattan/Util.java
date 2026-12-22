@@ -91,7 +91,7 @@ final class Util {
         }
     }
 
-    /** Normalizes a legacy `#` command line. */
+    /** A Midtown command without the leading # it may have. */
     static String normalize(String command) {
         String c = command.trim();
         if (c.startsWith("#")) c = c.substring(1).trim();
