@@ -329,7 +329,7 @@ Faults that came up more than once in the Engine:
 
     python tests/suite/job_check.py --run NAME [--only REGEX] [--servers 15] [--engine EXE]
 
-The suite drives the bots step by step and never sends them a real Fleet job. The job checks do: 29 small jobs through
+The suite drives the bots step by step and never sends them a real Fleet job. The job checks do: 34 small jobs through
 the Fleet server, two bots per flat world, and a block-by-block check after each. They cover digging with locks,
 `preserve` and `protectedAreas`, chest trips, fill, drain, flood, dump, restock, mine, schematic builds (four rotations,
 three modes) and jobs a worker must refuse. With 15 servers they take under 3 minutes. Results are in
