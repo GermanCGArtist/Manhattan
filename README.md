@@ -60,7 +60,7 @@ water bottom-up, then mine two areas).
 - **Minecraft:** `26.3`
 - **Fabric Loader:** `0.20.1+` and **Fabric API**
 - **Java:** `25`
-- **[Liskov](https://github.com/GermanCGArtist/Liskov):** `0.2.3+mc26.3` (shared ImGui UI host, Drives filesystem, Command Palette, and server sync)
+- **[Liskov](https://github.com/GermanCGArtist/Liskov):** `0.4.4+mc26.3` (shared ImGui UI host, Drives filesystem, Command Palette, and server sync)
 - **Optional:** Litematica (for schematics) and [Manhattan Fleet Server](https://github.com/GermanCGArtist/manhattan-fleet-server) (for multi-bot fleets). Baritone is not needed.
 
 ## Related Suite Mods

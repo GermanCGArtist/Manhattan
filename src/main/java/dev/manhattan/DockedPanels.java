@@ -1405,14 +1405,14 @@ public final class DockedPanels {
         }
 
         ImGui.separator();
-        ImGui.textColored(0.290f, 0.620f, 0.878f, 1.0f, "Litematica Placements:");
+        ImGui.textColored(0.290f, 0.620f, 0.878f, 1.0f, "Schematic Placements:");
         List<PlacesView.SchematicEntry> schems = PlacesView.schematics();
         if (schems.isEmpty()) {
-            ImGui.textDisabled("No Litematica placements in this world.");
+            ImGui.textDisabled("No schematic placements in this world.");
         } else {
             for (PlacesView.SchematicEntry sc : schems) {
                 Widgets.wrapped(UiTheme.FG, sc.index() + ". " + sc.name() + " at " + sc.x() + " " + sc.y() + " " + sc.z()
-                        + " (" + sc.regions() + " region" + (sc.regions() == 1 ? "" : "s") + (sc.enabled() ? "" : ", disabled") + ")");
+                        + (sc.regions() == 0 ? "" : " (" + sc.regions() + " region" + (sc.regions() == 1 ? ")" : "s)")) + (sc.enabled() ? "" : " (disabled)"));
             }
         }
     }
@@ -1452,9 +1452,9 @@ public final class DockedPanels {
         if (curType.kind == Capture.Kind.SCHEMATIC) {
             ImGui.sameLine();
             ImGui.setNextItemWidth(Math.max(120f * s, ImGui.getContentRegionAvailX()));
-            if (ImGui.beginCombo("##CapPlacement", Capture.schematic == null ? "Litematica placement..." : Capture.schematic)) {
+            if (ImGui.beginCombo("##CapPlacement", Capture.schematic == null ? "Schematic placement..." : Capture.schematic)) {
                 List<String> files = Capture.placements();
-                if (files.isEmpty()) ImGui.textDisabled("Litematica has no placements (load a schematic in Litematica first).");
+                if (files.isEmpty()) ImGui.textDisabled("No placements (place a schematic in Vitruvius or Litematica first).");
                 for (int i = 0; i < files.size(); i++) {
                     if (ImGui.selectable(files.get(i) + "##pl" + i, files.get(i).equals(Capture.schematic))) Capture.schematic = files.get(i);
                 }

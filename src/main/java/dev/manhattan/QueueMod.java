@@ -1591,9 +1591,14 @@ public class QueueMod implements ClientModInitializer {
     ) {
         List<dev.manhattan.fleet.FleetProtocol.ChunkSpec> out = new ArrayList<>();
         if (project == null || project.tasks == null) return out;
-        if (project.embeddedSchematics != null && !project.embeddedSchematics.isEmpty()) {
-            SchemSource.setFleetEmbedded(project.embeddedSchematics, project.embeddedSchematicFiles);
-        }
+        return SchemSource.withEmbedded(project, () -> chunkSpecs(project, diagnostics, out));
+    }
+
+    private static List<dev.manhattan.fleet.FleetProtocol.ChunkSpec> chunkSpecs(
+            Project project,
+            List<String> diagnostics,
+            List<dev.manhattan.fleet.FleetProtocol.ChunkSpec> out
+    ) {
         int effectiveSize = project.chunkSize > 0 ? Math.max(8, Math.min(128, project.chunkSize)) : cfg.chunkSize;
         int effectiveSizeY = 0;
         project.chunkSize = effectiveSize;
@@ -1720,12 +1725,40 @@ public class QueueMod implements ClientModInitializer {
         Project copy = dev.manhattan.fleet.FleetProtocol.GSON.fromJson(json, Project.class);
         if (copy == null) return source;
         copy.ensureInitialized();
+        return SchemSource.withEmbedded(copy, () -> embedSchematics(copy));
+    }
 
+    /**
+     * Why enabled build tasks of a prepared project would not get their schematics on another bot, one line each: a
+     * placement nobody has, or a file that is gone.
+     */
+    public static List<String> missingSchematics(Project prepared) {
+        List<String> out = new ArrayList<>();
+        if (prepared == null) return out;
+        SchemSource.withEmbedded(prepared, () -> {
+            for (ProjectTask t : prepared.tasks) {
+                if (t == null || !t.enabled || t.kind != ProjectTask.Kind.SCHEM_BUILD) continue;
+                for (Project.EmbeddedSchematic es : prepared.embeddedSchematics) {
+                    if (es == null || !es.enabled || !SchemNames.names(t.placement, es.name)) continue;
+                    if ((es.dataBase64 == null || es.dataBase64.isBlank())
+                            && (es.fileHash == null || !prepared.embeddedSchematicFiles.containsKey(es.fileHash))) {
+                        out.add(t.displayLabel() + ": the schematic file " + es.filePath + " cannot be read; refresh the task from Vitruvius");
+                        break;
+                    }
+                }
+                String[] err = new String[1];
+                if (out.isEmpty() && SchemCmd.select(t.placement, err) == null) out.add(t.displayLabel() + ": " + err[0]);
+            }
+            return null;
+        });
+        return out;
+    }
+
+    private static Project embedSchematics(Project copy) {
         // 1. Preserve any schematics already embedded in the project (e.g. exported directly by Vitruvius)
         //    and pack any filePath-only entries into embeddedSchematicFiles so remote workers get the bytes.
         java.util.Set<String> embeddedFingerprints = new java.util.HashSet<>();
         if (!copy.embeddedSchematics.isEmpty()) {
-            SchemSource.setFleetEmbedded(copy.embeddedSchematics, copy.embeddedSchematicFiles);
             for (Project.EmbeddedSchematic es : copy.embeddedSchematics) {
                 if (es == null || es.name == null) continue;
                 es.ensureInitialized();
@@ -1748,7 +1781,9 @@ public class QueueMod implements ClientModInitializer {
                                 copy.embeddedSchematicFiles.computeIfAbsent(hash,
                                         k -> java.util.Base64.getEncoder().encodeToString(bytes));
                             }
-                        } catch (Throwable ignored) {}
+                        } catch (Throwable t) {
+                            System.out.println("[Queue] schem: cannot read " + p + ": " + t);
+                        }
                     }
                 }
                 int[] o = es.origin;
@@ -1757,7 +1792,7 @@ public class QueueMod implements ClientModInitializer {
             }
         }
 
-        // 2. Also auto-embed any additional Litematica placements referenced by enabled SCHEM_BUILD tasks.
+        // 2. Also auto-embed any additional placements (Litematica, live Vitruvius scene) referenced by enabled SCHEM_BUILD tasks.
         for (ProjectTask task : copy.tasks) {
             if (task == null || !task.enabled || task.kind != ProjectTask.Kind.SCHEM_BUILD) continue;
             String[] err = new String[1];
@@ -1940,7 +1975,7 @@ public class QueueMod implements ClientModInitializer {
         List<SchemSource.Placement> pls = SchemCmd.select(placement == null || placement.isBlank() ? null : placement, err);
         if (pls == null || pls.isEmpty()) {
             Actions.Action failAct = new Actions.Wait(0.05);
-            failAct.fail(err[0] != null ? err[0] : "No Litematica placement found for '" + placement + "'.");
+            failAct.fail(err[0] != null ? err[0] : "No schematic placement found for '" + placement + "'.");
             return wrapAction(failAct, () -> 0, null);
         }
         Schem.Mode finalMode = mode;

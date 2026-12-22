@@ -775,7 +775,7 @@ final class ProjectPanel {
                     addPlacement.set("all");
                 }
                 if (schems.isEmpty()) {
-                    ImGui.textDisabled("No Litematica placements.");
+                    ImGui.textDisabled("No schematic placements.");
                 }
                 for (int i = 0; i < schems.size(); i++) {
                     PlacesView.SchematicEntry sc = schems.get(i);
@@ -1559,6 +1559,8 @@ final class ProjectPanel {
                 ? mc.level.dimension().identifier().toString()
                 : "minecraft:overworld";
         Project prepared = QueueMod.prepareProjectForFleetSubmit(project);
+        List<String> missing = QueueMod.missingSchematics(prepared);
+        if (!missing.isEmpty()) return "Not submitted, the bots would lack a schematic. " + String.join(" | ", missing);
         dev.manhattan.fleet.FleetProtocol.RecordingPolicy recPol = new dev.manhattan.fleet.FleetProtocol.RecordingPolicy();
         recPol.enabled = fleetRecordReplay.get();
         recPol.segmentSeconds = Math.max(1, Math.min(60, fleetRecordSegmentMin.get())) * 60;

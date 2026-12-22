@@ -654,6 +654,14 @@ public final class JobStudioWindow implements UiLayer {
                 !f6Sel.isEmpty() ? SemanticColor.FOCUS : SemanticColor.INK_MUTED) && !f6Sel.isEmpty()) {
             importFromVitruviusNodes(f6Sel);
         }
+        List<UUID> stale = VitruviusJobImporter.outOfSyncNodes(workingCopy, syncStatusByTask);
+        if (!stale.isEmpty()) {
+            ImGui.sameLine(0f, 6f * s);
+            if (MubWidgets.termButton("REFRESH CHANGED (" + stale.size() + ")##st_ref_all", SemanticColor.WARN)) {
+                refreshFromVitruvius(stale, stale.size() + " changed node(s)");
+            }
+            if (ImGui.isItemHovered()) ImGui.setTooltip("Updates every enabled task whose Vitruvius object changed since the import.");
+        }
 
         ImGui.separator();
         if (workingCopy.tasks.isEmpty()) {
@@ -1225,8 +1233,7 @@ public final class JobStudioWindow implements UiLayer {
 
     private void addManualTask(ProjectTask.Kind kind) {
         if (workingCopy == null) return;
-        int nextNum = workingCopy.tasks.size() + 1;
-        ProjectTask t = new ProjectTask(String.format(Locale.ROOT, "t_%03d", nextNum), kind.name(), kind);
+        ProjectTask t = new ProjectTask(VitruviusJobImporter.nextTaskId(workingCopy, List.of()), kind.name(), kind);
         if (kind == ProjectTask.Kind.FILL_WATER) t.block = "dirt";
         workingCopy.tasks.add(t);
         selectTask(workingCopy.tasks.size() - 1);
@@ -1237,13 +1244,13 @@ public final class JobStudioWindow implements UiLayer {
         if (workingCopy == null || nodeIds == null || nodeIds.isEmpty()) return;
         VitruviusBridge.ResolvedBundle bundle = VitruviusBridge.resolveNodes(nodeIds);
         VitruviusJobImporter.ImportSummary summary = VitruviusJobImporter.importBundle(workingCopy, bundle);
-        if (summary.totalChanges() > 0 || summary.placementsAttached() > 0) {
+        if (VitruviusJobImporter.changed(summary)) {
             markDirty();
             if (selectedTaskIdx < 0 && !workingCopy.tasks.isEmpty()) selectTask(0);
             syncTaskBuffers();
             refreshSyncStatus();
             say(summary.message(), false);
-            MubWidgets.ToastHost.push(summary.message(), SemanticColor.MR);
+            MubWidgets.ToastHost.push(summary.message(), summary.warnings().isEmpty() ? SemanticColor.MR : SemanticColor.WARN);
         } else {
             String msg = summary.warnings().isEmpty()
                     ? "No schematics or Heavymatics found in the dropped Vitruvius nodes."
@@ -1255,19 +1262,23 @@ public final class JobStudioWindow implements UiLayer {
     private void refreshSingleTaskFromVitruvius(ProjectTask task) {
         if (workingCopy == null || task == null || task.vitruviusNodeId == null) return;
         try {
-            UUID id = UUID.fromString(task.vitruviusNodeId);
-            VitruviusBridge.ResolvedBundle bundle = VitruviusBridge.resolveNodes(List.of(id));
-            if (VitruviusJobImporter.refreshTask(workingCopy, task, bundle)) {
-                markDirty();
-                refreshSyncStatus();
-                syncTaskBuffers();
-                say("Refreshed '" + task.displayLabel() + "' from Vitruvius.", false);
-            } else {
-                say("Could not refresh '" + task.displayLabel() + "' (node missing or empty).", true);
-            }
-        } catch (Exception e) {
-            say("Refresh failed: " + e.getMessage(), true);
+            refreshFromVitruvius(List.of(UUID.fromString(task.vitruviusNodeId)), "'" + task.displayLabel() + "'");
+        } catch (IllegalArgumentException e) {
+            say("Refresh failed: the task's Vitruvius link is damaged.", true);
         }
+    }
+
+    private void refreshFromVitruvius(List<UUID> nodes, String what) {
+        VitruviusJobImporter.ImportSummary sum = VitruviusJobImporter.refresh(workingCopy, VitruviusBridge.resolveNodes(nodes));
+        String warn = String.join(" ", sum.warnings());
+        if (!VitruviusJobImporter.changed(sum)) {
+            say("Could not refresh " + what + (warn.isEmpty() ? " (node missing or empty)." : ": " + warn), true);
+            return;
+        }
+        markDirty();
+        refreshSyncStatus();
+        syncTaskBuffers();
+        say("Refreshed " + what + " from Vitruvius." + (warn.isEmpty() ? "" : " " + warn), !warn.isEmpty());
     }
 
     private void saveWorkingCopy() {
@@ -1292,8 +1303,11 @@ public final class JobStudioWindow implements UiLayer {
         } else {
             refreshPreflight();
             String msg = "Queued '" + workingCopy.name + "' on the fleet (" + cachedChunks.size() + " chunks).";
-            say(msg, false);
-            MubWidgets.ToastHost.push(msg, SemanticColor.MR);
+            refreshSyncStatus();
+            int stale = VitruviusJobImporter.outOfSyncNodes(workingCopy, syncStatusByTask).size();
+            if (stale > 0) msg += " " + stale + " object(s) changed in Vitruvius since the import; the job has the old state.";
+            say(msg, stale > 0);
+            MubWidgets.ToastHost.push(msg, stale > 0 ? SemanticColor.WARN : SemanticColor.MR);
         }
     }
 
@@ -1332,10 +1346,6 @@ public final class JobStudioWindow implements UiLayer {
             cachedChunks = List.of();
             cachedChunkDiags = List.of();
             return;
-        }
-        // Temporarily expose workingCopy's lazy embedded placements so chunk calculation sees them accurately
-        if (!workingCopy.embeddedSchematics.isEmpty()) {
-            SchemSource.setFleetEmbedded(workingCopy.embeddedSchematics, workingCopy.embeddedSchematicFiles);
         }
         List<String> diags = new ArrayList<>();
         cachedChunks = QueueMod.collectProjectChunkSpecs(workingCopy, diags);

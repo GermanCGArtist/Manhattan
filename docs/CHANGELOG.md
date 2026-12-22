@@ -2,6 +2,22 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## Unreleased – Vitruvius and Manhattan work from the same scene
+Needs Vitruvius with API 5 for live placements and correct origins; older versions and older jobs still work.
+- New: `schem_build("name")`, `/schem`, Capture and the task pickers see what is placed in the live Vitruvius scene,
+  without Litematica. "All placements" takes the Vitruvius scene only when there is nothing else to build.
+- New: Job Studio has **Refresh changed**, and warns when a queued job holds an older state than the Vitruvius scene.
+- Fixed: array copies ("Pier #1,0,0") could not be selected by name, nor names with spaces in `/schem`.
+- Fixed: a name also took other placements that come from a file of that name. Only the best match counts now, and
+  a Fleet job's own placements win over local ones of the same name.
+- Fixed (import from Vitruvius): two objects with the same name overwrote each other; a renamed object gave a second
+  task; a changed role, a removed region or a hidden object left the old task and area; new tasks could get the id of
+  another task.
+- Fixed: a job was submitted without its schematic when the file was gone. It is refused now, with the reason.
+- Fixed: looking at one project's preflight gave its schematics to the job that was running, or to the next one.
+- Built against Liskov 0.4.4.
+- Offline checks only; not tested in game yet.
+
 ## 3.1.1 – stability and performance fixes (2026-12-20)
 Merges `codex/manhattan-stability-performance`: `clear_area` stands, pillars and falling blocks, travel that breaks and
 places only inside what a clear job grants, and Fleet fixes. Offline checks passed; not tested in game.

@@ -50,7 +50,7 @@ job.run();
 
 ## Build and compatibility
 
-Use Java 25 and publish Liskov fbf3a1ee021e95be0d754f7d7692735e28b7821d to Maven Local first.
+Use Java 25 and publish Liskov 034462f4c13ba4f6bf8dfc9b37c91aea0e18187b to Maven Local first.
 The workflow performs this step on clean machines. Run ./gradlew build once online to populate the caches.
 Install the root client artifact and the fleet-server artifact separately. Both contain common.
 The release pair is 3.0.0/1.0.0 with protocol 5. Mismatched clients may play without worker authorization.

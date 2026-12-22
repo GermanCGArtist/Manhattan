@@ -293,12 +293,12 @@ final class Capture {
         }
     }
 
-    /** A Litematica placement as a line: let canal = "canal"   // schematic: ...; schem_build(canal) builds it. */
+    /** A placement as a line: let canal = "canal"   // schematic: ...; schem_build(canal) builds it. */
     static String addPlacement(String placement) {
-        if (placement == null) return "Pick a Litematica placement in the menu first.";
+        if (placement == null) return "Pick a schematic placement in the menu first.";
         SchemSource.Placement pl = null;
         for (SchemSource.Placement p : SchemSource.list()) if (p.name().equals(placement)) pl = p;
-        if (pl == null) return "Litematica has no placement '" + placement + "' (any more).";
+        if (pl == null) return "There is no placement '" + placement + "' (any more).";
         String sheet = text();
         Set<String> taken = CaptureSheet.names(sheet);
         String base = CaptureSheet.cleanName(placement);
@@ -312,13 +312,13 @@ final class Capture {
     /** "schematic: Litematica placement at x y z, rotated ..., 2 regions" */
     private static String describe(SchemSource.Placement p) {
         var o = p.origin();
-        return "schematic: Litematica placement at " + o.getX() + " " + o.getY() + " " + o.getZ()
+        return "schematic: " + p.sourceName() + " placement at " + o.getX() + " " + o.getY() + " " + o.getZ()
                 + (p.rotation() != net.minecraft.world.level.block.Rotation.NONE ? ", " + p.rotation().name().toLowerCase() : "")
                 + (p.mirror() != net.minecraft.world.level.block.Mirror.NONE ? ", mirror " + p.mirror().name().toLowerCase() : "")
-                + ", " + p.subs().size() + " region" + (p.subs().size() == 1 ? "" : "s") + (p.enabled() ? "" : ", off in Litematica");
+                + (p.subs().isEmpty() ? "" : ", " + SchemCmd.regions(p)) + (p.enabled() ? "" : ", off in " + p.sourceName());
     }
 
-    /** The names of the Litematica placements (empty without Litematica). */
+    /** The names of the placements in Litematica, the Vitruvius scene and the current Fleet job. */
     static List<String> placements() {
         List<String> out = new ArrayList<>();
         try {
@@ -398,7 +398,7 @@ final class Capture {
             addPlacement(pl);
             n++;
         }
-        return n == 0 ? "Nothing new: the sheet has every saved chest, area and Litematica placement." : "Imported " + n + " saved chests, areas and placements.";
+        return n == 0 ? "Nothing new: the sheet has every saved chest, area and schematic placement." : "Imported " + n + " saved chests, areas and placements.";
     }
 
     // ------------------------------------------------------------------ checks
@@ -554,7 +554,7 @@ final class Capture {
         try {
             List<SchemSource.Placement> pls = SchemSource.list();
             if (!pls.isEmpty()) {
-                sb.append("// Litematica placements (schem_build(n or \"name\")):\n");
+                sb.append("// Schematic placements (schem_build(n or \"name\")):\n");
                 for (int i = 0; i < pls.size(); i++) sb.append("//   ").append(i + 1).append(". \"").append(pls.get(i).name()).append("\" ").append(describe(pls.get(i))).append('\n');
             }
         } catch (Throwable ignored) {}

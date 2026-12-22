@@ -22,85 +22,81 @@ final class SchemCmd {
 
     // ------------------------------------------------------------------ choosing placements
 
-    /** The placements the words name ("all" = every enabled one, "2" = the second one, nothing = the only enabled one). */
+    /**
+     * The placements the words name: "all" or nothing = every enabled one, "2" = the second one, a name (any copies that
+     * share it), "Wall, Roof" = several, "Array*" = every name that starts so. The live Vitruvius scene counts for "all"
+     * only when there is nothing else to build.
+     */
     static List<SchemSource.Placement> select(String sel, String[] err) {
         List<SchemSource.Placement> all = SchemSource.list();
         if (all.isEmpty()) {
-            err[0] = "No Litematica placements found (" + SchemSource.lastSource + "). Load a schematic in Litematica first.";
+            err[0] = "No schematic placements found (" + SchemSource.lastSource + "). Place a schematic in Vitruvius or Litematica first.";
             return null;
         }
         List<SchemSource.Placement> out = new ArrayList<>();
-        if (sel == null || sel.isEmpty()) {
-            for (SchemSource.Placement p : all) if (p.enabled()) out.add(p);
+        if (sel == null || sel.isBlank() || sel.trim().equalsIgnoreCase("all")) {
+            for (SchemSource.Placement p : all) if (p.enabled() && !p.fromVitruvius()) out.add(p);
+            if (out.isEmpty()) for (SchemSource.Placement p : all) if (p.enabled()) out.add(p);
             if (out.isEmpty()) {
-                err[0] = "No placement is enabled. Enable a placement in Litematica or name one explicitly.";
+                err[0] = "No placement is enabled. Enable one in Vitruvius or Litematica, or name one explicitly.";
                 return null;
             }
-            return out;
-        } else if (sel.equalsIgnoreCase("all")) {
-            for (SchemSource.Placement p : all) if (p.enabled()) out.add(p);
-            if (out.isEmpty()) {
-                err[0] = "No placement is enabled.";
+            return ready(out, err);
+        }
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (String tok : SchemNames.split(sel, all.stream().map(SchemSource.Placement::name).toList())) {
+            try {
+                int n = Integer.parseInt(tok);
+                if (n < 1 || n > all.size()) {
+                    err[0] = "There is no placement " + n + " (there are " + all.size() + "). /schem list shows them.";
+                    return null;
+                }
+                SchemSource.Placement p = all.get(n - 1);
+                if (seen.add(SchemSource.placementFingerprint(p))) out.add(p);
+                continue;
+            } catch (NumberFormatException ignored) {
+            }
+            int best = 0;
+            List<SchemSource.Placement> hits = new ArrayList<>();
+            for (SchemSource.Placement p : all) {
+                int fit = SchemNames.fit(tok, p.name(), p.file() == null || p.file().getFileName() == null ? null : p.file().getFileName().toString());
+                if (fit == 0 || fit < best) continue;
+                if (fit > best) hits.clear();
+                best = fit;
+                hits.add(p);
+            }
+            if (hits.stream().anyMatch(SchemSource.Placement::enabled)) hits.removeIf(p -> !p.enabled());
+            int source = hits.stream().mapToInt(SchemSource.Placement::rank).min().orElse(0);
+            for (SchemSource.Placement p : hits) {
+                if (p.rank() == source && seen.add(SchemSource.placementFingerprint(p))) out.add(p);
+            }
+        }
+        if (out.isEmpty()) {
+            String avail = all.stream().map(SchemSource.Placement::name).distinct().limit(5)
+                    .collect(java.util.stream.Collectors.joining(", "));
+            err[0] = "There is no placement '" + sel + "' (available via " + SchemSource.lastSource + ": " + avail + ").";
+            return null;
+        }
+        return ready(out, err);
+    }
+
+    private static List<SchemSource.Placement> ready(List<SchemSource.Placement> pls, String[] err) {
+        List<SchemSource.Placement> out = new ArrayList<>(pls.size());
+        for (SchemSource.Placement p : pls) {
+            SchemSource.Placement r = SchemSource.ready(p);
+            if (r == null) {
+                err[0] = "Vitruvius could not give the schematic of '" + p.name() + "' (see the log).";
                 return null;
             }
-        } else {
-            // Support comma-separated assembly lists ("Wall, Corner, Roof"), wildcard prefixes ("Array*"),
-            // numeric 1-based indices, duplicate-name arrays (Vitruvius), and normalized/filename fallback matching.
-            String[] tokens = sel.contains(",") ? sel.split(",") : new String[]{sel};
-            java.util.Set<String> seen = new java.util.HashSet<>();
-            for (String rawTok : tokens) {
-                String tok = rawTok.trim();
-                if (tok.isEmpty()) continue;
-                try {
-                    int n = Integer.parseInt(tok);
-                    if (n < 1 || n > all.size()) {
-                        err[0] = "There is no placement " + n + " (there are " + all.size() + "). /schem list shows them.";
-                        return null;
-                    }
-                    SchemSource.Placement p = all.get(n - 1);
-                    if (seen.add(SchemSource.placementFingerprint(p))) out.add(p);
-                    continue;
-                } catch (NumberFormatException ignored) {
-                }
-                boolean prefix = tok.endsWith("*");
-                String pat = (prefix ? tok.substring(0, tok.length() - 1) : tok).toLowerCase(java.util.Locale.ROOT);
-                String normPat = normalizeSchemName(pat);
-                List<SchemSource.Placement> enabledMatches = new ArrayList<>();
-                List<SchemSource.Placement> anyMatches = new ArrayList<>();
-                for (SchemSource.Placement p : all) {
-                    if (p.name() == null) continue;
-                    String pn = p.name().toLowerCase(java.util.Locale.ROOT);
-                    String normPn = normalizeSchemName(pn);
-                    String fileStem = (p.file() != null && p.file().getFileName() != null)
-                            ? normalizeSchemName(p.file().getFileName().toString())
-                            : "";
-                    boolean hit = prefix
-                            ? (pn.startsWith(pat) || normPn.startsWith(normPat) || fileStem.startsWith(normPat))
-                            : (pn.equals(pat) || normPn.equals(normPat) || (!normPat.isEmpty() && fileStem.equals(normPat)));
-                    if (!hit) continue;
-                    anyMatches.add(p);
-                    if (p.enabled()) enabledMatches.add(p);
-                }
-                List<SchemSource.Placement> chosen = !enabledMatches.isEmpty() ? enabledMatches : anyMatches;
-                for (SchemSource.Placement p : chosen) {
-                    if (seen.add(SchemSource.placementFingerprint(p))) out.add(p);
-                }
-            }
-            if (out.isEmpty()) {
-                String avail = all.stream().map(SchemSource.Placement::name).distinct().limit(5)
-                        .collect(java.util.stream.Collectors.joining(", "));
-                err[0] = "There is no placement '" + sel + "' (available via " + SchemSource.lastSource + ": " + avail + ").";
-                return null;
-            }
+            out.add(r);
         }
         return out;
     }
 
-    private static String normalizeSchemName(String s) {
-        if (s == null) return "";
-        String lower = s.trim().toLowerCase(java.util.Locale.ROOT);
-        if (lower.endsWith(".litematic")) lower = lower.substring(0, lower.length() - ".litematic".length());
-        return lower.replaceAll("[^a-z0-9]+", "_").replaceAll("^_+|_+$", "");
+    /** "  2 regions (1 off)"; a Vitruvius placement does not list its regions. */
+    static String regions(SchemSource.Placement p) {
+        long off = p.subs().stream().filter(s -> !s.enabled()).count();
+        return p.subs().isEmpty() ? "" : p.subs().size() + " region" + (p.subs().size() == 1 ? "" : "s") + (off > 0 ? " (" + off + " off)" : "");
     }
 
     // ------------------------------------------------------------------ the actions
@@ -108,17 +104,16 @@ final class SchemCmd {
     static int list() {
         List<SchemSource.Placement> all = SchemSource.list();
         if (all.isEmpty()) {
-            Util.msg("No Litematica placements found (" + SchemSource.lastSource + ").");
+            Util.msg("No schematic placements found (" + SchemSource.lastSource + ").");
             return 0;
         }
         Util.msg(all.size() + " placements (from " + SchemSource.lastSource + "):");
         for (int i = 0; i < all.size(); i++) {
             SchemSource.Placement p = all.get(i);
-            long off = p.subs().stream().filter(s -> !s.enabled()).count();
             Util.msg((i + 1) + ". " + p.name() + (p.enabled() ? "" : " [off]") + "  at " + p.origin().getX() + " " + p.origin().getY() + " " + p.origin().getZ()
                     + (p.rotation() != net.minecraft.world.level.block.Rotation.NONE ? "  " + p.rotation().name().toLowerCase() : "")
                     + (p.mirror() != net.minecraft.world.level.block.Mirror.NONE ? "  mirror " + p.mirror().name().toLowerCase() : "")
-                    + "  " + p.subs().size() + " region" + (p.subs().size() == 1 ? "" : "s") + (off > 0 ? " (" + off + " off)" : ""));
+                    + (p.fromVitruvius() ? "  [Vitruvius]" : "  " + regions(p)));
         }
         return all.size();
     }
@@ -189,7 +184,7 @@ final class SchemCmd {
             if (w.isEmpty()) continue;
             if (Mode.of(w) != null) mode = w;
             else if (w.equalsIgnoreCase("skip") || w.equalsIgnoreCase("strict")) missing = w.toLowerCase();
-            else sel = w;
+            else sel = sel == null ? w : sel + " " + w;   // names may have spaces
         }
         return new String[]{sel, mode, missing};
     }
