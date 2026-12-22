@@ -38,17 +38,15 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * The road editor ({@link UiLayer} {@code manhattan.harlem}): create, name, record, edit and inspect Harlem roads.
+ * The road editor (the Roads tab of {@link PlacesPage}): create, name, record, edit and inspect Harlem roads.
  * Roads on the left, the chosen road in the middle (flags, status, its carriageways, vertices, access points), and
  * a top-down map with reports and a route tester on the right. Every change is saved at once (and sent to the fleet
- * server when connected). Recording keeps running with the window closed: {@code /roads mark on|off|both},
+ * server when connected). Recording keeps running while you play: {@code /roads mark on|off|both},
  * {@code /roads stop}.
  */
-public final class HarlemWindow implements UiLayer {
-    private static final HarlemWindow INSTANCE = new HarlemWindow();
+public final class RoadsEditor {
+    private static final RoadsEditor INSTANCE = new RoadsEditor();
 
-    private static boolean registered;
-    private boolean open;
 
     private String selectedRoad;
     private int carriageway;
@@ -76,41 +74,19 @@ public final class HarlemWindow implements UiLayer {
     private float mapZoom = 1f;
     private float mapPanX, mapPanZ;
 
-    private HarlemWindow() {}
+    private RoadsEditor() {}
 
-    public static synchronized void register() {
-        if (registered) return;
-        registered = true;
-        LiskovUiHost.register(INSTANCE);
-    }
-
-    public static HarlemWindow get() {
+    public static RoadsEditor get() {
         return INSTANCE;
     }
 
-    public static void toggle() {
-        INSTANCE.setOpen(!INSTANCE.open);
-    }
-
     public static void open() {
-        INSTANCE.setOpen(true);
-    }
-
-    public void setOpen(boolean value) {
-        if (open == value) return;
-        open = value;
-        if (value) {
-            KeyMapping.releaseAll();
-            Minecraft mc = Minecraft.getInstance();
-            if (mc != null && mc.mouseHandler != null && mc.mouseHandler.isMouseGrabbed()) mc.mouseHandler.releaseMouse();
-        } else {
-            LiskovUiHost.regrabMouseIfFree();
-        }
+        PlacesPage.openTab(PlacesPage.Tab.ROADS);
     }
 
     /** The road the editor has selected (highlighted in the world), or null. */
     public String selectedRoadId() {
-        return open ? selectedRoad : null;
+        return PlacesPage.roadsUsed() ? selectedRoad : null;
     }
 
     public RoutePlan testPlan() {
@@ -159,81 +135,23 @@ public final class HarlemWindow implements UiLayer {
         return r.name + ": recorded " + c.vertices.size() + " vertices, " + Math.round(c.length()) + " blocks.";
     }
 
-    // ------------------------------------------------------------------ UiLayer
+    // ------------------------------------------------------------------ page
 
-    @Override public String id() { return "manhattan.harlem"; }
-    @Override public int order() { return 37; }
-    @Override public boolean visible() { return open; }
-    @Override public boolean blocksMouseGrab() { return open; }
-    @Override public float[] dockedGameViewport() { return null; }
-
-    @Override
-    public boolean wantsKeyboard() {
-        if (!open) return false;
-        Minecraft mc = Minecraft.getInstance();
-        if (mc != null && mc.gui != null && mc.gui.screen() != null) return LiskovUiHost.imguiWantsTextInput();
-        return true;
-    }
-
-    @Override
-    public boolean wantsMouse() {
-        if (!open) return false;
-        Minecraft mc = Minecraft.getInstance();
-        if (mc != null && mc.gui != null && mc.gui.screen() != null) return LiskovUiHost.imguiWantsMouse();
-        return true;
-    }
-
-    @Override
-    public boolean wantsKey(int key, int scancode, int action, int mods) {
-        if (!open) return false;
-        if (key == 290 || key == 291 || key == 292 || key == 300) return false;
-        Minecraft mc = Minecraft.getInstance();
-        if (mc != null && mc.gui != null && mc.gui.screen() != null) return LiskovUiHost.imguiWantsTextInput();
-        return true;
-    }
-
-    @Override
-    public void onKey(int key, int scancode, int action, int mods) {
-        if (!open || action != InputMap.GLFW_PRESS) return;
-        if (!LiskovUiHost.imguiWantsTextInput() && key == 256) setOpen(false);
-    }
-
-    @Override
-    public void draw() {
-        if (!open) return;
-        UiTheme.syncFromMubTheme();
-        float s = Math.max(0.75f, LiskovUiHost.scale());
-        var vp = ImGui.getMainViewport();
-        float vpW = Math.max(800f, vp.getSizeX());
-        float vpH = Math.max(540f, vp.getSizeY());
-        float initW = Math.min(1180f * s, vpW - 48f * s);
-        float initH = Math.min(700f * s, vpH - 48f * s);
-        ImGui.setNextWindowPos(vp.getPosX() + (vpW - initW) * 0.5f, vp.getPosY() + (vpH - initH) * 0.5f, ImGuiCond.FirstUseEver);
-        ImGui.setNextWindowSize(initW, initH, ImGuiCond.FirstUseEver);
-        ImGui.setNextWindowSizeConstraints(760f * s, 420f * s, vpW, vpH);
-        ImGui.pushStyleVar(ImGuiStyleVar.WindowRounding, 0f);
-        ImGui.pushStyleVar(ImGuiStyleVar.WindowBorderSize, 1f);
-        ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding, 10f * s, 8f * s);
-        ImGui.pushStyleColor(ImGuiCol.WindowBg, UiTheme.r(UiTheme.PANEL), UiTheme.g(UiTheme.PANEL), UiTheme.b(UiTheme.PANEL), 0.98f);
-        ImGui.pushStyleColor(ImGuiCol.Border, UiTheme.r(UiTheme.BORDER_HI), UiTheme.g(UiTheme.BORDER_HI), UiTheme.b(UiTheme.BORDER_HI), 1f);
-        if (ImGui.begin("##ManhattanHarlem", ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoCollapse)) {
-            drawTopBar(s);
-            ImGui.separator();
-            float availH = ImGui.getContentRegionAvailY() - ImGui.getFrameHeightWithSpacing();
-            float availW = ImGui.getContentRegionAvailX();
-            float listW = Math.min(250f * s, Math.max(200f * s, availW * 0.22f));
-            float mapW = Math.min(380f * s, Math.max(260f * s, availW * 0.33f));
-            child("##harlem_list", listW, availH, UiTheme.BG, () -> drawList(s));
-            ImGui.sameLine(0f, 6f * s);
-            child("##harlem_detail", availW - listW - mapW - 12f * s, availH, UiTheme.PANEL2, () -> drawDetail(s));
-            ImGui.sameLine(0f, 6f * s);
-            child("##harlem_map", 0f, availH, UiTheme.PANEL2, () -> drawRight(s));
-            if (!notice.isEmpty()) UiTheme.textColored(noticeError ? UiTheme.ERR : UiTheme.DIM, notice);
-            else UiTheme.textColored(UiTheme.GUTTER, "Esc closes. Changes save at once. Recording goes on with the window closed: /roads mark on|off|both, /roads stop.");
-        }
-        ImGui.end();
-        ImGui.popStyleColor(2);
-        ImGui.popStyleVar(3);
+    /** The editor, inside the Roads tab of {@link PlacesPage}. */
+    void renderPage() {
+        float s = Ui.s();
+        drawTopBar(s);
+        float availH = ImGui.getContentRegionAvailY() - ImGui.getFrameHeightWithSpacing();
+        float availW = ImGui.getContentRegionAvailX();
+        float listW = Math.min(250f * s, Math.max(200f * s, availW * 0.22f));
+        float mapW = Math.min(380f * s, Math.max(260f * s, availW * 0.33f));
+        child("##harlem_list", listW, availH, UiTheme.PANEL, () -> drawList(s));
+        ImGui.sameLine(0f, 14f * s);
+        child("##harlem_detail", availW - listW - mapW - 28f * s, availH, UiTheme.PANEL, () -> drawDetail(s));
+        ImGui.sameLine(0f, 14f * s);
+        child("##harlem_map", 0f, availH, UiTheme.PANEL, () -> drawRight(s));
+        if (!notice.isEmpty()) UiTheme.textColored(noticeError ? UiTheme.ERR : UiTheme.DIM, notice);
+        else UiTheme.textColored(UiTheme.GUTTER, "Changes save at once. Recording goes on while you play: /roads mark on|off|both, /roads stop.");
     }
 
     private static void child(String id, float w, float h, int bg, Runnable body) {
@@ -249,12 +167,6 @@ public final class HarlemWindow implements UiLayer {
     }
 
     private void drawTopBar(float s) {
-        MubTheme.push(MubTheme.uiBold());
-        UiTheme.textColored(UiTheme.ACCENT, "MANHATTAN");
-        ImGui.sameLine(0f, 4f * s);
-        UiTheme.textColored(UiTheme.DIM, "// ROADS (HARLEM)");
-        ImGui.popFont();
-        ImGui.sameLine(0f, 14f * s);
         boolean connected = dev.manhattan.fleet.FleetClient.instance().isConnected();
         String sync = connected ? (Harlem.hasUnsynced() ? "fleet: sending changes" : "fleet: in sync (rev " + Harlem.db().revision + ")")
                 : (Harlem.hasUnsynced() ? "local: changes wait for the fleet server" : "local");
@@ -262,17 +174,14 @@ public final class HarlemWindow implements UiLayer {
         ImGui.sameLine(0f, 14f * s);
         String mode = Harlem.config().mode;
         UiTheme.textColored(UiTheme.DIM, "roads.mode = " + mode);
-        float closeW = 62f * s;
-        ImGui.sameLine(Math.max(ImGui.getCursorPosX() + 8f * s, ImGui.getWindowContentRegionMaxX() - closeW));
-        if (MubWidgets.termButton("CLOSE##harlem_close", SemanticColor.INK_MUTED)) setOpen(false);
     }
 
     // ------------------------------------------------------------------ the list
 
     private void drawList(float s) {
-        UiTheme.textColored(UiTheme.DIM, "NEW ROAD");
+        UiTheme.textColored(UiTheme.DIM, "New road");
         for (RoadClass c : RoadClass.values()) {
-            if (MubWidgets.termButton("+ " + c.prefix + "##harlem_new_" + c.prefix, SemanticColor.CTA)) {
+            if (Ui.button("+ " + c.prefix + "##harlem_new_" + c.prefix, Ui.PRIMARY)) {
                 Road r = RoadDb.newRoad(Harlem.db().nextName(c), c);
                 Harlem.putRoad(r);
                 selectedRoad = r.id;
@@ -297,25 +206,25 @@ public final class HarlemWindow implements UiLayer {
             }
         }
         ImGui.separator();
-        UiTheme.textColored(UiTheme.DIM, "RECORDING");
+        UiTheme.textColored(UiTheme.DIM, "Recording");
         if (recorder.active()) {
             Road rr = Harlem.db().road(recordRoad);
             UiTheme.textColored(UiTheme.WARN, "Recording " + (rr == null ? "?" : rr.name) + " direction " + (recordCw + 1)
                     + ": " + recorder.sampleCount() + " steps, " + recorder.markCount() + " access"
                     + (recorder.paused() ? "  (PAUSED: walk back to the last point)" : ""));
-            if (MubWidgets.termButton("ON##rec_on", SemanticColor.FOCUS)) say(mark(AccessKind.ON), false);
+            if (Ui.button("ON##rec_on", Ui.NORMAL)) say(mark(AccessKind.ON), false);
             ImGui.sameLine(0f, 4f * s);
-            if (MubWidgets.termButton("OFF##rec_off", SemanticColor.FOCUS)) say(mark(AccessKind.OFF), false);
+            if (Ui.button("Off##rec_off", Ui.NORMAL)) say(mark(AccessKind.OFF), false);
             ImGui.sameLine(0f, 4f * s);
-            if (MubWidgets.termButton("BOTH##rec_both", SemanticColor.FOCUS)) say(mark(AccessKind.BOTH), false);
-            if (MubWidgets.termButton("STOP & SAVE##rec_stop", SemanticColor.CTA)) say(stopRecording(), false);
+            if (Ui.button("Both##rec_both", Ui.NORMAL)) say(mark(AccessKind.BOTH), false);
+            if (Ui.button("Stop & save##rec_stop", Ui.PRIMARY)) say(stopRecording(), false);
             ImGui.sameLine(0f, 4f * s);
-            if (MubWidgets.termButton("CANCEL##rec_cancel", SemanticColor.DANGER)) {
+            if (Ui.button("Cancel##rec_cancel", Ui.DANGER)) {
                 recorder.cancel();
                 say("Recording cancelled.", false);
             }
         } else {
-            UiTheme.textColored(UiTheme.GUTTER, "Pick a road, then 'Record' on its direction.");
+            Ui.note("Choose a road, then press Record on its direction.");
         }
     }
 
@@ -344,7 +253,7 @@ public final class HarlemWindow implements UiLayer {
         ImGui.setNextItemWidth(90f * s);
         ImGui.inputText("##harlem_name", nameBuf);
         ImGui.sameLine(0f, 4f * s);
-        if (MubWidgets.termButton("RENAME##harlem_rename", SemanticColor.FOCUS)) {
+        if (Ui.button("Rename##harlem_rename", Ui.NORMAL)) {
             String n = nameBuf.get().trim();
             Road other = Harlem.db().roadByName(n);
             if (n.isEmpty()) say("A road needs a name.", true);
@@ -352,7 +261,7 @@ public final class HarlemWindow implements UiLayer {
             else change(road, r -> r.name = n);
         }
         ImGui.sameLine(0f, 10f * s);
-        if (MubWidgets.termButton("DELETE ROAD##harlem_delete", SemanticColor.DANGER)) {
+        if (Ui.button("Delete road##harlem_delete", Ui.DANGER)) {
             Harlem.deleteRoad(road.id);
             selectedRoad = null;
             say(road.name + " deleted.", false);
@@ -364,15 +273,14 @@ public final class HarlemWindow implements UiLayer {
         UiTheme.textColored(UiTheme.DIM, "STATUS");
         for (Status st : new Status[]{Status.OPEN, Status.MAINTENANCE, Status.CLOSED}) {
             ImGui.sameLine(0f, 6f * s);
-            if (MubWidgets.termToggle("harlem_st_" + st, st.name().toLowerCase(Locale.ROOT), road.status == st,
-                    st == Status.OPEN ? SemanticColor.FOCUS : SemanticColor.WARN)) {
+            if (Ui.chip(st.name().toLowerCase(Locale.ROOT) + "##harlem_st_" + st, road.status == st)) {
                 change(road, r -> r.status = st);
             }
         }
         UiTheme.textColored(UiTheme.DIM, "ON THIS ROAD (the road decides)");
-        if (MubWidgets.termToggle("harlem_fl_break", "May break blocks", road.flags.allowBreak, SemanticColor.WARN)) change(road, r -> r.flags.allowBreak = !r.flags.allowBreak);
-        if (MubWidgets.termToggle("harlem_fl_place", "May place blocks", road.flags.allowPlace, SemanticColor.WARN)) change(road, r -> r.flags.allowPlace = !r.flags.allowPlace);
-        if (MubWidgets.termToggle("harlem_fl_fight", "May fight mobs", road.flags.allowFighting, SemanticColor.WARN)) change(road, r -> r.flags.allowFighting = !r.flags.allowFighting);
+        if (Ui.check("May break blocks" + "##harlem_fl_break", road.flags.allowBreak)) change(road, r -> r.flags.allowBreak = !r.flags.allowBreak);
+        if (Ui.check("May place blocks" + "##harlem_fl_place", road.flags.allowPlace)) change(road, r -> r.flags.allowPlace = !r.flags.allowPlace);
+        if (Ui.check("May fight mobs" + "##harlem_fl_fight", road.flags.allowFighting)) change(road, r -> r.flags.allowFighting = !r.flags.allowFighting);
         if (!road.flags.allowFighting) {
             ImGui.textUnformatted("Leave below health");
             ImGui.sameLine(170f * s);
@@ -389,7 +297,7 @@ public final class HarlemWindow implements UiLayer {
             Carriageway c = road.carriageways.get(i);
             String label = (road.roadClass == RoadClass.AUTOBAHN ? "Direction " + (i + 1) : "Carriageway " + (i + 1))
                     + " (" + c.vertices.size() + ")" + (c.oneWay ? " one-way" : "");
-            if (MubWidgets.termToggle("harlem_cw_" + i, label, carriageway == i, SemanticColor.FOCUS)) {
+            if (Ui.chip(label + "##harlem_cw_" + i, carriageway == i)) {
                 carriageway = i;
                 vertex = -1;
             }
@@ -405,26 +313,26 @@ public final class HarlemWindow implements UiLayer {
             ImGui.inputInt("##harlem_rec_w", recordWidth);
             recordWidth.set(Math.max(1, Math.min(15, recordWidth.get())));
             ImGui.sameLine(0f, 6f * s);
-            if (MubWidgets.termButton("RECORD BY WALKING##harlem_rec", SemanticColor.CTA)) {
+            if (Ui.button("Record by walking##harlem_rec", Ui.PRIMARY)) {
                 recordRoad = road.id;
                 recordCw = carriageway;
                 recorder.start();
-                setOpen(false);
+                ImGuiManager.closeShell();
                 Util.msg("Recording " + road.name + ": walk the road (in its direction of travel). /roads mark on|off|both drops access points, /roads stop saves.");
             }
         }
 
         P me = me();
-        if (MubWidgets.termButton("+ VERTEX AT MY FEET##harlem_addv", SemanticColor.FOCUS) && me != null) addVertex(road, cw, me);
+        if (Ui.button("+ Vertex at my feet##harlem_addv", Ui.NORMAL) && me != null) addVertex(road, cw, me);
         ImGui.sameLine(0f, 4f * s);
-        if (MubWidgets.termButton("+ AT LOOKED-AT##harlem_addl", SemanticColor.FOCUS)) {
+        if (Ui.button("+ At looked-at##harlem_addl", Ui.NORMAL)) {
             P look = lookedAt();
             if (look == null) say("Look at a block of the road surface.", true);
             else addVertex(road, cw, look);
         }
         if (cw.vertices.size() >= 3) {
             ImGui.sameLine(0f, 4f * s);
-            if (MubWidgets.termButton("STRAIGHTEN##harlem_straight", SemanticColor.FOCUS)) straighten(road, cw);
+            if (Ui.button("Straighten##harlem_straight", Ui.NORMAL)) straighten(road, cw);
             if (ImGui.isItemHovered()) ImGui.setTooltip("Puts points that are a block or two off to the side back on the line. Corners, steps, access points and junctions stay.");
         }
 
@@ -451,12 +359,12 @@ public final class HarlemWindow implements UiLayer {
     private void drawVertexTools(Road road, Carriageway cw, float s) {
         int vi = vertex;
         UiTheme.textColored(UiTheme.DIM, "VERTEX #" + vi);
-        if (MubWidgets.termButton("MOVE TO MY FEET##harlem_mv", SemanticColor.FOCUS)) {
+        if (Ui.button("Move to my feet##harlem_mv", Ui.NORMAL)) {
             P me = me();
             if (me != null) change(road, r -> r.carriageways.get(carriageway).vertices.set(vi, me));
         }
         ImGui.sameLine(0f, 4f * s);
-        if (MubWidgets.termButton("DELETE##harlem_delv", SemanticColor.DANGER)) {
+        if (Ui.button("Delete##harlem_delv", Ui.DANGER)) {
             change(road, r -> RoadDb.removeVertex(r, r.carriageways.get(carriageway), vi));
             vertex = -1;
             return;
@@ -481,20 +389,19 @@ public final class HarlemWindow implements UiLayer {
                 change(road, r -> r.carriageways.get(carriageway).segments.get(vi).headroom = h);
             }
             if (road.roadClass == RoadClass.STRASSE) {
-                if (MubWidgets.termToggle("harlem_noacc", "No getting on or off here (walls, bridge, tunnel)", sg.noAccess, SemanticColor.WARN)) {
+                if (Ui.check("No getting on or off here (walls, bridge, tunnel)" + "##harlem_noacc", sg.noAccess)) {
                     change(road, r -> r.carriageways.get(carriageway).segments.get(vi).noAccess = !sg.noAccess);
                 }
             }
             if (sg.damage != null && !sg.damage.isEmpty()) {
                 UiTheme.textColored(UiTheme.WARN, "Damage reported: " + sg.damage);
                 ImGui.sameLine(0f, 6f * s);
-                if (MubWidgets.termButton("REPAIRED##harlem_fix", SemanticColor.FOCUS)) change(road, r -> r.carriageways.get(carriageway).segments.get(vi).damage = "");
+                if (Ui.button("Repaired##harlem_fix", Ui.NORMAL)) change(road, r -> r.carriageways.get(carriageway).segments.get(vi).damage = "");
             }
             double tpb = dev.harlem.HarlemTimings.ticksPerBlock(cw.id, vi);
             if (tpb > 0) UiTheme.textColored(UiTheme.GUTTER, String.format(Locale.ROOT, "Measured: %.1f ticks per block (cost x%.2f)", tpb, dev.harlem.HarlemTimings.factor(cw.id, vi)));
             for (Status st : Status.values()) {
-                if (MubWidgets.termToggle("harlem_ss_" + st, st.name().toLowerCase(Locale.ROOT), sg.status == st,
-                        st == Status.OPEN ? SemanticColor.FOCUS : SemanticColor.WARN)) {
+                if (Ui.chip(st.name().toLowerCase(Locale.ROOT) + "##harlem_ss_" + st, sg.status == st)) {
                     change(road, r -> r.carriageways.get(carriageway).segments.get(vi).status = st);
                 }
                 ImGui.sameLine(0f, 4f * s);
@@ -507,7 +414,7 @@ public final class HarlemWindow implements UiLayer {
         for (AccessKind k : AccessKind.values()) {
             ImGui.sameLine(0f, 4f * s);
             boolean on = here != null && here.kind == k;
-            if (MubWidgets.termToggle("harlem_ak_" + k, k.name().toLowerCase(Locale.ROOT), on, SemanticColor.CTA)) {
+            if (Ui.check(k.name().toLowerCase(Locale.ROOT) + "##harlem_ak_" + k, on)) {
                 change(road, r -> {
                     r.access.removeIf(a -> a.carriageway.equals(cw.id) && a.vertex == vi);
                     if (!on) {
@@ -524,7 +431,7 @@ public final class HarlemWindow implements UiLayer {
         }
         if (here != null) {
             AccessPoint ap = here;
-            if (MubWidgets.termButton("HAND-OVER POINT = MY FEET##harlem_ho", SemanticColor.FOCUS)) {
+            if (Ui.button("Hand-over point = my feet##harlem_ho", Ui.NORMAL)) {
                 P me = me();
                 change(road, r -> {
                     for (AccessPoint a : r.access) if (a.id.equals(ap.id)) a.pos = me;
@@ -534,14 +441,14 @@ public final class HarlemWindow implements UiLayer {
             UiTheme.textColored(UiTheme.GUTTER, ap.pos == null ? "(at the vertex)" : "at " + ap.pos.text());
         }
         UiTheme.textColored(UiTheme.DIM, "CONNECT");
-        if (MubWidgets.termButton("JUNCTION WITH NEAREST ROAD##harlem_junc", SemanticColor.FOCUS)) makeJunction(road, cw, vi);
+        if (Ui.button("Junction with nearest road##harlem_junc", Ui.NORMAL)) makeJunction(road, cw, vi);
         ImGui.sameLine(0f, 4f * s);
         if (linkFrom == null) {
-            if (MubWidgets.termButton("START LINK HERE##harlem_lnk", SemanticColor.FOCUS)) {
+            if (Ui.button("Start link here##harlem_lnk", Ui.NORMAL)) {
                 linkFrom = new RoadDb.Ref(cw.id, vi);
                 say("Link started at " + road.name + " #" + vi + ". Choose the other end and press 'End link here'.", false);
             }
-        } else if (MubWidgets.termButton("END LINK HERE##harlem_lnk2", SemanticColor.CTA)) {
+        } else if (Ui.button("End link here##harlem_lnk2", Ui.PRIMARY)) {
             RoadDb.Link l = new RoadDb.Link();
             l.id = RoadDb.newId("l");
             l.from = linkFrom;
@@ -623,14 +530,14 @@ public final class HarlemWindow implements UiLayer {
     // ------------------------------------------------------------------ map, reports, route test
 
     private void drawRight(float s) {
-        UiTheme.textColored(UiTheme.DIM, "MAP");
+        UiTheme.textColored(UiTheme.DIM, "Map");
         drawMap(s, Math.max(180f * s, ImGui.getContentRegionAvailY() * 0.5f));
         ImGui.separator();
-        UiTheme.textColored(UiTheme.DIM, "TEST A ROUTE FROM HERE TO  x y z");
+        UiTheme.textColored(UiTheme.DIM, "Test a route from here to");
         ImGui.setNextItemWidth(150f * s);
         ImGui.inputTextWithHint("##harlem_route", "x y z", routeTo);
         ImGui.sameLine(0f, 4f * s);
-        if (MubWidgets.termButton("TEST##harlem_test", SemanticColor.CTA)) {
+        if (Ui.button("Test##harlem_test", Ui.PRIMARY)) {
             P me = me();
             P to = parse(routeTo.get());
             if (me == null || to == null) say("Give the goal as three numbers: x y z.", true);
@@ -643,11 +550,11 @@ public final class HarlemWindow implements UiLayer {
         }
         if (testPlan != null) {
             ImGui.sameLine(0f, 4f * s);
-            if (MubWidgets.termButton("CLEAR##harlem_test_clear", SemanticColor.INK_MUTED)) testPlan = null;
+            if (Ui.button("Clear##harlem_test_clear", Ui.NORMAL)) testPlan = null;
         }
         ImGui.separator();
         List<RoadDb.Report> reports = Harlem.db().reports;
-        UiTheme.textColored(UiTheme.DIM, "REPORTS (" + reports.size() + ")");
+        UiTheme.textColored(UiTheme.DIM, "Reports (" + reports.size() + ")");
         if (ImGui.beginChild("##harlem_reports", 0f, 0f, false)) {
             for (int i = reports.size() - 1; i >= 0; i--) {
                 RoadDb.Report rep = reports.get(i);
@@ -655,7 +562,7 @@ public final class HarlemWindow implements UiLayer {
                 UiTheme.textColored(UiTheme.WARN, (r == null ? "?" : r.name) + " piece " + rep.segment + ": " + rep.reason);
                 UiTheme.textColored(UiTheme.GUTTER, "  " + (rep.pos == null ? "" : rep.pos.text()) + "  " + rep.bot);
                 ImGui.sameLine(0f, 6f * s);
-                if (MubWidgets.termButton("REOPEN##rep_" + rep.id, SemanticColor.FOCUS)) reopen(rep);
+                if (Ui.button("Reopen##rep_" + rep.id, Ui.NORMAL)) reopen(rep);
             }
         }
         ImGui.endChild();
@@ -741,7 +648,7 @@ public final class HarlemWindow implements UiLayer {
         }
         UiTheme.textColored(UiTheme.GUTTER, "wheel: zoom, drag: pan, click a road to choose it");
         ImGui.sameLine(0f, 6f * s);
-        if (MubWidgets.termButton("CENTRE##harlem_map_c", SemanticColor.INK_MUTED)) {
+        if (Ui.button("Centre##harlem_map_c", Ui.NORMAL)) {
             mapPanX = mapPanZ = 0;
         }
     }

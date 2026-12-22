@@ -53,8 +53,6 @@ want("food", 32)
 keep(scaffold, 256)             // dump() leaves this much dirt for scaffolding
 hotbar(9, "food")
 
-#acceptableThrowawayItems {scaffold}
-#allowInventory true
 set("allowBreak", false)        // never dig through blocks that are already there
 set("allowPlace", true)         // but bridge and pillar with dirt to get around the water
 
@@ -192,10 +190,10 @@ loop
   print("Canal section at z {sz}")
   left = -1
   refetched = false
-  #goto {canal_x} {sz}
+  goto(canal_x, sz)
   plug_under_walls(sz)
   loop
-    #goto {canal_x} {sz}
+    goto(canal_x, sz)
     now_left = schem_build(schem, mode, "skip")
     if now_left == 0 then break end
     // the count wobbles by a few as chunks load and unload: only a real drop counts as progress

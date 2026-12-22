@@ -57,7 +57,7 @@ public final class AreasView {
     public static String currentSelectionSummary() {
         try {
             List<int[]> sel = Areas.read();
-            if (sel.isEmpty()) return "none (#sel pos1 / pos2)";
+            if (sel.isEmpty()) return "none (/queue area pos1 and pos2)";
             return Areas.describe(sel);
         } catch (Throwable t) {
             return "none";

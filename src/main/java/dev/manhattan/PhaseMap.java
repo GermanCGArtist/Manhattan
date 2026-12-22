@@ -21,6 +21,9 @@ final class PhaseMap {
     private boolean fit=true, surface=true, roads=true, markers=true, grid=true, dragged, pressing;
     private final ImInt slice=new ImInt(64);
     void reset() { fit=true; }
+    private double[] focus;
+    /** Centres the map on a block the next time it is drawn. */
+    void focus(double x,double z) { focus=new double[]{x,z}; }
     private float x(double value) { return ox+(float)(value-cx)*zoom; }
     private float z(double value) { return oz+(float)(value-cz)*zoom; }
 
@@ -38,11 +41,11 @@ final class PhaseMap {
 
     Hit draw(String id,List<Cell> cells,Set<Integer> selection,Project project,float height) {
         var mc=Minecraft.getInstance();
-        if (mc.level==null || cells.isEmpty()) return null;
+        if (mc.level==null) return null;
         ImGui.pushID(id);
-        if (ImGui.smallButton("Fit")) fit=true;
+        if (Ui.chip("Fit",false)) fit=true;
         ImGui.sameLine();
-        if (ImGui.smallButton(surface?"Surface":"Slice")) surface=!surface;
+        if (Ui.chip(surface?"From above":"One layer",!surface)) surface=!surface;
         ImGui.sameLine();
         if (ImGui.checkbox("Grid",grid)) grid=!grid;
         ImGui.sameLine();
@@ -50,13 +53,19 @@ final class PhaseMap {
         ImGui.sameLine();
         if (ImGui.checkbox("Markers",markers)) markers=!markers;
         if (!surface) {
-            ImGui.setNextItemWidth(150);
-            ImGui.inputInt("Y slice",slice);
+            ImGui.setNextItemWidth(120*Ui.s());
+            ImGui.inputInt("Height",slice);
             slice.set(Math.clamp(slice.get(),mc.level.getMinY(),mc.level.getMaxY()-1));
         }
         float w=Math.max(10,ImGui.getContentRegionAvailX()),h=Math.max(110,height);
         float left=ImGui.getCursorScreenPosX(),top=ImGui.getCursorScreenPosY();
         ox=left+w/2; oz=top+h/2;
+        if (focus!=null || (fit && cells.isEmpty())) {
+            cx=focus!=null?focus[0]:mc.player==null?0:mc.player.getX();
+            cz=focus!=null?focus[1]:mc.player==null?0:mc.player.getZ();
+            if (focus!=null ? zoom<1 || zoom>12 : true) zoom=3;
+            fit=false; focus=null;
+        }
         if (fit) {
             IntSummaryStatistics xs=new IntSummaryStatistics(),zs=new IntSummaryStatistics();
             for (var cell:cells) for (var b:cell.boxes) {
@@ -128,10 +137,12 @@ final class PhaseMap {
             dl.addRect(x(b.x()),z(b.z()),x(b.east()+1),z(b.south()+1),0xffec89e5);
         }
         if (markers) {
+            if (project!=null) {
             point(dl,project.places.bed,"Bed");
             point(dl,project.places.dumpChest,"Dump");
             point(dl,project.places.toolChest,"Tools");
             for (int[] p:project.places.materialChests) point(dl,p,"Supply");
+            }
             var fleet=FleetClient.instance().snapshot();
             if (fleet!=null && fleet.bots!=null) for (var bot:fleet.bots)
                 if (bot.online && mc.level.dimension().identifier().toString().equals(bot.dimension))

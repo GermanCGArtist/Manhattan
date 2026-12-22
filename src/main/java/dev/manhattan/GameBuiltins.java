@@ -52,7 +52,7 @@ final class GameBuiltins {
 
     private static void schem() {
         String g = "schem";
-        def(g, "schem_list", 0, 0, "schem_list()", "list the Litematica placements in chat; returns how many there are", (in, a, l) -> (double) SchemCmd.list());
+        def(g, "schem_list", 0, 0, "schem_list()", "list the schematic placements (Litematica and the live Vitruvius scene) in chat; returns how many there are", (in, a, l) -> (double) SchemCmd.list());
         def(g, "schem_materials", 0, 2, "schem_materials([n | \"name\" | \"all\"] [, mode])", "print the items still needed for the placement (minus what is built); returns how many items the inventory lacks", (in, a, l) -> {
             String[] sm = schemArgs(a, "schem_materials()", l, "fix");
             return (double) SchemCmd.materials(sm[0], Schem.Mode.of(sm[1]));
@@ -280,7 +280,7 @@ final class GameBuiltins {
             double s = toNum(a.get(0), "wait()", l);
             return in.await(() -> new Actions.Wait(s), "wait " + Values.num(s) + " s", l);
         });
-        def(g, "midtown", 1, -1, "midtown(\"command\")", "run a Midtown command and wait for it (same as a # line)", (in, a, l) -> {
+        def(g, "midtown", 1, -1, "midtown(\"command\")", "run a Midtown command and wait for it (pause, resume, goto 1 2 3 ...)", (in, a, l) -> {
             List<String> parts = new ArrayList<>();
             for (Object o : a) parts.add(str(o));
             String c = String.join(" ", parts).trim();
@@ -347,7 +347,7 @@ final class GameBuiltins {
             String cmd = "goto " + dest.getX() + " " + dest.getY() + " " + dest.getZ();
             return in.await(() -> new Actions.MidtownCommand(cmd), "tunnel " + dist, l);
         });
-        def(g, "cancel", 0, 0, "cancel()", "stop whatever the path engine is doing (like #stop, but the script goes on)", (in, a, l) -> {
+        def(g, "cancel", 0, 0, "cancel()", "stop whatever the path engine is doing (the script goes on)", (in, a, l) -> {
             dev.midtown.api.EngineSelector.current().cancel();
             return null;
         });
@@ -435,7 +435,7 @@ final class GameBuiltins {
                 Util.msg("Another round: " + Values.num(left) + " water left.");
             }
         });
-        def(g, "schem_build", 0, 4, "schem_build([n | \"name\" | \"all\"] [, \"add\" | \"fix\" | \"exact\"] [, \"skip\" | \"strict\"] [, \"scaffold\"])", "build the Litematica placement n (or all enabled ones) with Midtown's builder, phase by phase (clear, full blocks, shaped, attached, redstone, power); add = only fill empty spots, fix = also replace wrong blocks, exact = also dig out schematic air; skip (default) = blocks you have no item for are left out and the rest is built, strict = stop when an item is missing; scaffold permits local access pillars with spare blocks; waits; returns the blocks still wrong (0 = done)", (in, a, l) -> {
+        def(g, "schem_build", 0, 4, "schem_build([n | \"name\" | \"all\"] [, \"add\" | \"fix\" | \"exact\"] [, \"skip\" | \"strict\"] [, \"scaffold\"])", "build the schematic placement n or \"name\" from Litematica or the live Vitruvius scene (or all enabled ones) with Midtown's builder, phase by phase (clear, full blocks, shaped, attached, redstone, power); add = only fill empty spots, fix = also replace wrong blocks, exact = also dig out schematic air; skip (default) = blocks you have no item for are left out and the rest is built, strict = stop when an item is missing; scaffold permits local access pillars with spare blocks; waits; returns the blocks still wrong (0 = done)", (in, a, l) -> {
             boolean scaffold = a.size() == 4;
             if (scaffold && !"scaffold".equals(str(a.get(3)))) throw error("Expected scaffold as the fourth argument.", l);
             String[] sm = schemArgs(scaffold ? a.subList(0, 3) : a, "schem_build()", l, "add");

@@ -1,93 +1,139 @@
 package dev.manhattan;
 
-import dev.liskov.ui.LiskovClientMod;
 import dev.liskov.ui.explorer.LiskovExplorer;
 import dev.liskov.ui.theme.MubTheme;
 import dev.liskov.ui.theme.MubWidgets;
 import imgui.ImDrawList;
 import imgui.ImGui;
 import imgui.flag.ImGuiCol;
+import imgui.flag.ImGuiPopupFlags;
 import imgui.flag.ImGuiStyleVar;
 import imgui.flag.ImGuiWindowFlags;
+
+import java.util.Locale;
 
 import static dev.manhattan.Config.cfg;
 import static dev.manhattan.UiTheme.*;
 
 /**
- * The workspace (key J): two fixed layouts around the live game view.
+ * The workspace (key J): a menu on the left, one page beside it, a status line below.
  * <ul>
- *   <li>Edit: activity bar, wide script editor, and on the right the game, a Now running card and vitals/tools/alerts.</li>
- *   <li>Monitor: a top strip (step, bar, percent, estimate, Skip/Stop), the game in the middle, steps/vitals/handlers on
- *       the left, map/inventory/tools on the right, alerts and log under the game.</li>
+ *   <li>Jobs, Fleet, Quick tasks (G), Places (K) and Settings are full pages; they cover the game.</li>
+ *   <li>Monitor and Scripts show the live game next to their panels.</li>
  * </ul>
- * Presets, Chests, Areas, Capture and Log open as a drawer from the activity bar. Closed, the game is full-size and
- * {@link Overlay} shows a small status pill.
+ * Closed, the game is full-size and {@link Overlay} shows a small status pill.
  */
 final class Shell {
     private Shell() {}
 
-    enum Mode { CLOSED, EDIT, MONITOR }
+    enum Page {
+        JOBS("Jobs", "PROJECTS"), NEW_JOB("New job", "PROJECTS"), FLEET("Fleet", "FLEET"), MONITOR("Monitor", "MONITOR"),
+        LOG("Log", "LOG"), QUICK("Quick tasks", "QUICK"), PLACES("Places", "PLACES"), SCRIPTS("Scripts", "EDITOR"),
+        SETTINGS("Settings", "SETTINGS");
 
-    enum Drawer {
-        NONE(""), PROJECTS("Jobs"), FLEET("Fleet"), PRESETS("Presets"), CHESTS("Chests"), AREAS("Areas"), CAPTURE("Capture"), LOG("Log");
-        final String title;
-        Drawer(String title) { this.title = title; }
+        final String title, icon;
+
+        Page(String title, String icon) {
+            this.title = title;
+            this.icon = icon;
+        }
+
+        /** The page this one belongs to: Esc goes there, and the menu marks it. */
+        Page parent() {
+            return this == NEW_JOB ? JOBS : this == LOG ? MONITOR : null;
+        }
+
+        /** Whether the live game is part of the page. */
+        boolean showsGame() {
+            return this == MONITOR || this == SCRIPTS;
+        }
+
+        static Page byName(String name) {
+            if (name != null) {
+                for (Page p : values()) if (p.name().equalsIgnoreCase(name.trim())) return p;
+            }
+            return JOBS;
+        }
     }
 
-    static Mode mode = Mode.CLOSED;
-    static Drawer drawer = Drawer.NONE;
-    /** Set while the shell is closed for aiming in the world (Pick block, Capture): J reopens it. */
-    private static Mode suspendedMode = null;
-    private static Drawer suspendedDrawer = Drawer.NONE;
+    private static boolean open;
+    private static Page page = Page.JOBS;
+    /** Set while the shell is closed for aiming in the world: J reopens it on the same page. */
+    private static boolean suspended;
+    private static boolean popupOpen;
 
     /** x, y, w, h of the area the game is fitted into (screen coordinates). */
     static float gameX, gameY, gameW, gameH;
 
     static boolean isOpen() {
-        return mode != Mode.CLOSED;
+        return open;
     }
 
-    static Mode lastMode() {
-        return "monitor".equals(cfg.uiLastMode) ? Mode.MONITOR : Mode.EDIT;
+    static Page page() {
+        return page;
     }
 
-    static void setMode(Mode m) {
-        if (m == Mode.CLOSED) {
-            mode = Mode.CLOSED;
-            return;
-        }
-        mode = m;
-        suspendedMode = null;
-        String v = m == Mode.MONITOR ? "monitor" : "edit";
-        if (!v.equals(cfg.uiLastMode)) {
-            cfg.uiLastMode = v;
+    static boolean isOn(Page p) {
+        return open && page == p;
+    }
+
+    /** True while the game is only a part of the window (Monitor, Scripts). */
+    static boolean showsGame() {
+        return open && page.showsGame();
+    }
+
+    /** The page J opens: the last one used. */
+    static Page lastPage() {
+        return Page.byName(cfg.uiLastPage);
+    }
+
+    /** Switches the open workspace to a page (or sets the page it opens with). */
+    static void show(Page p) {
+        page = p;
+        suspended = false;
+        Page keep = p.parent() != null ? p.parent() : p;
+        String v = keep.name().toLowerCase(Locale.ROOT);
+        if (!v.equals(cfg.uiLastPage)) {
+            cfg.uiLastPage = v;
             Config.save();
         }
+        switch (p) {   // files may have changed since the page was last shown
+            case JOBS -> JobsPage.shown();
+            case QUICK -> QuickTasks.shown();
+            default -> { }
+        }
     }
 
-    /** Close the workspace so the player can aim at a block; J brings it back as it was. */
+    static void setOpen(boolean value) {
+        open = value;
+    }
+
+    /** Closes the workspace so the player can aim at a block; {@link #resume} brings it back as it was. */
     static void suspendForAiming() {
-        if (!isOpen()) return;
-        suspendedMode = mode;
-        suspendedDrawer = drawer;
+        if (!open) return;
         ImGuiManager.closeShell();
+        suspended = true;
     }
 
     static boolean suspended() {
-        return suspendedMode != null;
+        return suspended;
     }
 
-    /** Reopen after aiming (or open on the given drawer). */
-    static void resume(Drawer d) {
-        Mode m = suspendedMode != null ? suspendedMode : lastMode();
-        Drawer dr = d != null ? d : suspendedDrawer;
-        suspendedMode = null;
-        ImGuiManager.openShell(m);
-        drawer = dr;
+    /** Reopens after aiming, on {@code p} or on the page that was open. */
+    static void resume(Page p) {
+        ImGuiManager.openShell(p != null ? p : page);
     }
 
-    static void toggleDrawer(Drawer d) {
-        drawer = drawer == d ? Drawer.NONE : d;
+    static void resume() {
+        resume(null);
+    }
+
+    /** Esc: one step back. False when there is nothing to go back to and the workspace should close. */
+    static boolean back() {
+        if (popupOpen) return true;   // Dear ImGui closes the popup itself
+        if (page.parent() == null) return false;
+        show(page.parent());
+        return true;
     }
 
     // ------------------------------------------------------------------ layout
@@ -95,25 +141,28 @@ final class Shell {
     private static final int FIXED = ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoMove
             | ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.NoSavedSettings | ImGuiWindowFlags.NoBringToFrontOnFocus;
 
-    static float activityW(float s) { return 48f * s; }
-    static float statusH(float s) { return 24f * s; }
-    static float topH(float s) { return 92f * s; }
+    /** Narrow windows get the icons without their names. */
+    private static boolean narrow(float W, float s) { return W < 1100f * s; }
+    static float menuW(float W, float s) { return narrow(W, s) ? 52f * s : 176f * s; }
+    static float statusH(float s) { return 28f * s; }
+    private static float monitorTopH(float s) { return 76f * s; }
+    private static float monitorRightW(float W, float s) { return clamp(W * 0.23f, 240f * s, 400f * s); }
 
-    /** Computes the game area for the current mode (called whenever the window size or scale may have changed). */
+    /** Computes the game area for the current page (called whenever the window size or scale may have changed). */
     static void layout(float W, float H, float s) {
-        float a = activityW(s), sb = statusH(s);
-        if (mode == Mode.EDIT) {
+        float m = menuW(W, s), sb = statusH(s);
+        if (isOn(Page.SCRIPTS)) {
             float rw = clamp(W * 0.3667f, Math.min(340f * s, W * 0.5f), W * 0.45f);
             gameX = W - rw;
             gameY = 0;
             gameW = rw;
             gameH = Math.min(rw * 9f / 16f, (H - sb) * 0.5f);
-        } else if (mode == Mode.MONITOR) {
-            float top = topH(s), lw = leftW(W, s), rw = rightW(W, s);
-            gameX = a + lw;
-            gameY = top;
-            gameW = Math.max(1f, W - gameX - rw);
-            gameH = Math.min(gameW * 9f / 16f, (H - top - sb) * 0.68f);
+        } else if (isOn(Page.MONITOR)) {
+            float top = monitorTopH(s), gap = 14f * s;
+            gameX = m + gap;
+            gameY = top + gap;
+            gameW = Math.max(1f, W - gameX - monitorRightW(W, s) - gap);
+            gameH = Math.max(1f, Math.min(gameW * 9f / 16f, (H - top - sb) * 0.62f));
         } else {
             gameX = 0;
             gameY = 0;
@@ -121,9 +170,6 @@ final class Shell {
             gameH = H;
         }
     }
-
-    private static float leftW(float W, float s) { return clamp(W * 0.1875f, 220f * s, 380f * s); }
-    private static float rightW(float W, float s) { return clamp(W * 0.198f, 230f * s, 400f * s); }
 
     private static float clamp(float v, float lo, float hi) {
         return Math.max(lo, Math.min(hi, v));
@@ -134,19 +180,35 @@ final class Shell {
     static void render(ProgressModel.Snapshot snap, float W, float H) {
         float s = ImGuiManager.getUiScale();
         layout(W, H, s);
-        paintBackdropAroundGame(ImGui.getBackgroundDrawList(), W, H, s);
-        DockedPanels.flushConfig(false);   // the last typed text reaches the config file in every layout
-        drawGameFrame();
-        activityBar(H, s);
+        DockedPanels.flushConfig(false);   // the last typed text reaches the config file on every page
+        float m = menuW(W, s), h = H - statusH(s);
+        boolean game = page.showsGame();
+        if (game) {
+            paintBackdropAroundGame(ImGui.getBackgroundDrawList(), W, H, s);
+            drawGameFrame();
+        }
+        menu(W, H, s);
         statusBar(snap, W, H, s);
-        if (mode == Mode.EDIT) renderEdit(snap, W, H, s);
-        else renderMonitor(snap, W, H, s);
-        if (drawer != Drawer.NONE) renderDrawer(W, H, s);
+        switch (page) {
+            case MONITOR -> renderMonitor(snap, W, H, s);
+            case SCRIPTS -> renderScripts(snap, W, H, s);
+            case JOBS -> JobsPage.render(m, W - m, h);
+            case NEW_JOB -> PhaseEditor.render(m, W - m, h);
+            case FLEET -> FleetPanel.render(m, W - m, h);
+            case LOG -> Ui.page("log", m, W - m, h, "Log", null, () -> {
+                if (Ui.button("Back to Monitor", Ui.NORMAL)) show(Page.MONITOR);
+            }, DockedPanels::renderLogPanel);
+            case QUICK -> QuickTasks.renderPage(m, W - m, h);
+            case PLACES -> PlacesPage.render(m, W - m, h);
+            case SETTINGS -> SettingsPage.render(m, W - m, h);
+        }
         CommandPalette.render(W, H, s);
-        Overlay.drawToasts(gameX, gameY, gameW, gameH, true);
+        if (game) Overlay.drawToasts(gameX, gameY, gameW, gameH, true);
+        else Overlay.drawToasts(m, 0, W - m, H, true);
+        popupOpen = ImGui.isPopupOpen("", ImGuiPopupFlags.AnyPopup);
     }
 
-    /** Paints the ModsUndBots dot-grid backdrop only outside the docked game viewport so the live game stays visible. */
+    /** Paints the dot-grid backdrop only outside the game view so the live game stays visible. */
     private static void paintBackdropAroundGame(ImDrawList dl, float W, float H, float s) {
         float[] fit = ImGuiManager.fittedViewportRect();
         float gx = fit[0], gy = fit[1], gw = fit[2], gh = fit[3];
@@ -166,310 +228,268 @@ final class Shell {
     private static void drawGameFrame() {
         float[] fit = ImGuiManager.fittedViewportRect();
         ImDrawList dl = ImGui.getBackgroundDrawList();
-        int c = ImGuiManager.isGameFocused() ? u32(ACCENT) : u32(BORDER_HI);
-        dl.addRect(fit[0] - 1f, fit[1] - 1f, fit[0] + fit[2] + 1f, fit[1] + fit[3] + 1f, c, 0f, 0, 2f);
-        if (!ImGuiManager.isGameFocused()) {
-            UiTheme.push(UiTheme.small);
-            String hint = "Click game to play/chat · Esc: close · J: full game";
-            dl.addRectFilled(fit[0] + 8, fit[1] + 8, fit[0] + 16 + ImGui.calcTextSizeX(hint), fit[1] + 12 + ImGui.getFontSize(), u32(PANEL, 0.88f), 0f);
-            dl.addRect(fit[0] + 8, fit[1] + 8, fit[0] + 16 + ImGui.calcTextSizeX(hint), fit[1] + 12 + ImGui.getFontSize(), u32(BORDER_HI), 0f);
-            dl.addText(fit[0] + 12, fit[1] + 10, u32(FG, 0.95f), hint);
-            ImGui.popFont();
-        } else {
-            UiTheme.push(UiTheme.small);
-            String hint = "Game active · T: chat · Esc: panels · J: full game";
-            dl.addRectFilled(fit[0] + 8, fit[1] + 8, fit[0] + 16 + ImGui.calcTextSizeX(hint), fit[1] + 12 + ImGui.getFontSize(), u32(PANEL, 0.80f), 0f);
-            dl.addRect(fit[0] + 8, fit[1] + 8, fit[0] + 16 + ImGui.calcTextSizeX(hint), fit[1] + 12 + ImGui.getFontSize(), u32(ACCENT, 0.85f), 0f);
-            dl.addText(fit[0] + 12, fit[1] + 10, u32(ACCENT, 0.95f), hint);
-            ImGui.popFont();
-        }
+        boolean focus = ImGuiManager.isGameFocused();
+        dl.addRect(fit[0] - 1f, fit[1] - 1f, fit[0] + fit[2] + 1f, fit[1] + fit[3] + 1f, u32(focus ? ACCENT : BORDER_HI), 0f, 0, 2f);
+        UiTheme.push(UiTheme.small);
+        String hint = focus ? "Keys go to the game. Esc: back to the panels" : "Click the game to play or chat";
+        float x1 = fit[0] + 16 + ImGui.calcTextSizeX(hint), y1 = fit[1] + 12 + ImGui.getFontSize();
+        dl.addRectFilled(fit[0] + 8, fit[1] + 8, x1, y1, u32(PANEL, 0.86f), 0f);
+        dl.addText(fit[0] + 12, fit[1] + 10, u32(focus ? ACCENT : FG, 0.95f), hint);
+        ImGui.popFont();
     }
 
     static boolean begin(String id, float x, float y, float w, float h, int bg, float padX, float padY, int extraFlags) {
         ImGui.setNextWindowPos(x, y);
         ImGui.setNextWindowSize(w, h);
         ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding, padX, padY);
+        ImGui.pushStyleVar(ImGuiStyleVar.WindowBorderSize, 0f);
+        ImGui.pushStyleVar(ImGuiStyleVar.WindowRounding, 0f);
         ImGui.pushStyleColor(ImGuiCol.WindowBg, r(bg), g(bg), b(bg), 1f);
-        boolean open = ImGui.begin(id, FIXED | extraFlags);
+        boolean vis = ImGui.begin(id, FIXED | extraFlags);
         ImGui.popStyleColor();
-        ImGui.popStyleVar();
-        return open;
+        ImGui.popStyleVar(3);
+        return vis;
     }
 
-    // ------------------------------------------------------------------ activity bar and status bar
+    // ------------------------------------------------------------------ menu and status line
 
-    private enum Act { EDITOR, MONITOR, PROJECTS, FLEET, PRESETS, CHESTS, AREAS, CAPTURE, LOG }
-
-    private static void activityBar(float H, float s) {
-        float w = activityW(s);
-        begin("##activity", 0, 0, w, H - statusH(s), PANEL2, 0, 6f * s, ImGuiWindowFlags.NoScrollbar);
+    private static void menu(float W, float H, float s) {
+        float w = menuW(W, s), h = H - statusH(s);
+        boolean icons = narrow(W, s);
+        begin("##menu", 0, 0, w, h, PANEL2, 0, 0, ImGuiWindowFlags.NoScrollbar);
         ImDrawList dl = ImGui.getWindowDrawList();
-        // sharp 0px Manhattan emblem
-        float lx = w / 2f - 11f * s, ly = 8f * s;
-        dl.addRectFilled(lx, ly, lx + 22f * s, ly + 22f * s, u32(ACCENT), 0f);
-        dl.addRect(lx, ly, lx + 22f * s, ly + 22f * s, u32(BORDER_HI), 0f);
+        dl.addLine(w - 1f, 0, w - 1f, h, u32(LINE), 1f);
+        float ex = icons ? w / 2f - 11f * s : 16f * s, ey = 19f * s;
+        dl.addRectFilled(ex, ey, ex + 22f * s, ey + 22f * s, u32(ACCENT), 0f);
         dl.addPolyline(new imgui.ImVec2[]{
-                new imgui.ImVec2(lx + 6f * s, ly + 16f * s), new imgui.ImVec2(lx + 6f * s, ly + 6f * s),
-                new imgui.ImVec2(lx + 11f * s, ly + 12f * s), new imgui.ImVec2(lx + 16f * s, ly + 6f * s),
-                new imgui.ImVec2(lx + 16f * s, ly + 16f * s)}, 5, u32(ON_ACCENT), 0, 2f * s);
-        ImGui.setCursorPosY(40f * s);
-        int errs = Widgets.failing() ? 1 : 0;
-        for (Act a : Act.values()) {
-            boolean on = switch (a) {
-                case EDITOR -> mode == Mode.EDIT && drawer == Drawer.NONE;
-                case MONITOR -> mode == Mode.MONITOR && drawer == Drawer.NONE;
-                case PROJECTS -> drawer == Drawer.PROJECTS;
-                case FLEET -> drawer == Drawer.FLEET;
-                case PRESETS -> drawer == Drawer.PRESETS;
-                case CHESTS -> drawer == Drawer.CHESTS;
-                case AREAS -> drawer == Drawer.AREAS;
-                case CAPTURE -> drawer == Drawer.CAPTURE;
-                case LOG -> drawer == Drawer.LOG;
-            };
-            float x = ImGui.getCursorScreenPosX(), y = ImGui.getCursorScreenPosY();
-            if (ImGui.invisibleButton("##act" + a, w, 40f * s)) {
-                switch (a) {
-                    case EDITOR -> { ImGuiManager.openShell(Mode.EDIT); drawer = Drawer.NONE; }
-                    case MONITOR -> { ImGuiManager.openShell(Mode.MONITOR); drawer = Drawer.NONE; }
-                    case PROJECTS -> toggleDrawer(Drawer.PROJECTS);
-                    case FLEET -> toggleDrawer(Drawer.FLEET);
-                    case PRESETS -> toggleDrawer(Drawer.PRESETS);
-                    case CHESTS -> toggleDrawer(Drawer.CHESTS);
-                    case AREAS -> toggleDrawer(Drawer.AREAS);
-                    case CAPTURE -> toggleDrawer(Drawer.CAPTURE);
-                    case LOG -> toggleDrawer(Drawer.LOG);
-                }
-            }
-            boolean hov = ImGui.isItemHovered();
-            if (hov) ImGui.setTooltip(tooltip(a));
-            int c = on ? ACCENT : hov ? FG : DIM;
-            if (on) {
-                dl.addRectFilled(x, y, x + w, y + 40f * s, u32(ACCENT, 0.12f));
-                dl.addRectFilled(x, y, x + 2f * s, y + 40f * s, u32(ACCENT));
-            }
-            Icons.draw(dl, a.name(), x + w / 2f, y + 20f * s, 9f * s, u32(c));
-            if (a == Act.LOG && errs > 0) dl.addRectFilled(x + w - 13f * s, y + 9f * s, x + w - 7f * s, y + 15f * s, u32(ERR));
+                new imgui.ImVec2(ex + 6f * s, ey + 16f * s), new imgui.ImVec2(ex + 6f * s, ey + 6f * s),
+                new imgui.ImVec2(ex + 11f * s, ey + 12f * s), new imgui.ImVec2(ex + 16f * s, ey + 6f * s),
+                new imgui.ImVec2(ex + 16f * s, ey + 16f * s)}, 5, u32(ON_ACCENT), 0, 2f * s);
+        if (!icons) {
+            MubTheme.push(MubTheme.uiBold());
+            dl.addText(ex + 32f * s, ey + (22f * s - ImGui.getFontSize()) / 2f, u32(FG), "Manhattan");
+            ImGui.popFont();
         }
+        ImGui.setCursorPosY(60f * s);
+        menuRow(Page.JOBS, "", w, 44f * s, icons, s);
+        menuRow(Page.FLEET, "", w, 44f * s, icons, s);
+        menuRow(Page.MONITOR, "", w, 44f * s, icons, s);
+        menuRow(Page.QUICK, key(QueueMod.presetsKey), w, 44f * s, icons, s);
+        float ly = ImGui.getCursorScreenPosY() + 7f * s;
+        dl.addLine(12f * s, ly, w - 12f * s, ly, u32(LINE), 1f);
+        ImGui.setCursorPosY(ImGui.getCursorPosY() + 14f * s);
+        menuRow(Page.PLACES, key(QueueMod.capture), w, 44f * s, icons, s);
+        menuRow(Page.SCRIPTS, "", w, 44f * s, icons, s);
 
-        // Bottom quick-utilities: Liskov Explorer (F8), Reload Watcher, Theme Preset cycler
-        float utilY = Math.max(ImGui.getCursorPosY() + 8f * s, H - statusH(s) - 108f * s);
-        ImGui.setCursorPosY(utilY);
-        ImGui.separator();
-        ImGui.setCursorPosX(6f * s);
-        if (Widgets.button("LK##actLiskov", 0, w - 12f * s)) {
-            LiskovExplorer.get().toggle();
-        }
-        if (ImGui.isItemHovered()) ImGui.setTooltip("Liskov File Explorer (F8)");
-        ImGui.setCursorPosX(6f * s);
-        if (Widgets.button("RL##actReload", 0, w - 12f * s)) {
-            LiskovClientMod.watcher().reloadNow();
-            QueueMod.reloadAllFromDisk();
-        }
-        if (ImGui.isItemHovered()) ImGui.setTooltip("Reload projects, scripts & captures from Liskov disk");
-        ImGui.setCursorPosX(6f * s);
-        if (Widgets.button("TH##actTheme", 3, w - 12f * s)) {
-            MubTheme.cyclePreset();
-        }
-        if (ImGui.isItemHovered()) ImGui.setTooltip("Theme: " + MubTheme.preset().displayName + " (click to switch)");
+        ImGui.setCursorPosY(Math.max(ImGui.getCursorPosY(), h - 76f * s));
+        if (row("files", "Files", "FILES", "F8", false, w, 34f * s, icons, s)) LiskovExplorer.get().toggle();
+        menuRow(Page.SETTINGS, "", w, 34f * s, icons, s);
         ImGui.end();
     }
 
-    private static String tooltip(Act a) {
-        return switch (a) {
-            case EDITOR -> "Edit: script editor (J toggles the workspace)";
-            case MONITOR -> "Monitor: run telemetry around the game";
-            case PROJECTS -> "Jobs & folders";
-            case FLEET -> "Multi-Bot Fleet Coordinator";
-            case PRESETS -> "Presets";
-            case CHESTS -> "Chests";
-            case AREAS -> "Areas";
-            case CAPTURE -> "Capture (K)";
-            case LOG -> "Log";
-        };
+    private static String key(net.minecraft.client.KeyMapping k) {
+        try {
+            return k == null || k.isUnbound() ? "" : k.getTranslatedKeyMessage().getString().toUpperCase(Locale.ROOT);
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    private static void menuRow(Page p, String keyHint, float w, float h, boolean icons, float s) {
+        boolean on = page == p || page.parent() == p;
+        if (row(p.name(), p.title, p.icon, keyHint, on, w, h, icons, s)) show(p);
+    }
+
+    private static boolean row(String id, String title, String icon, String keyHint, boolean on, float w, float h, boolean icons, float s) {
+        ImDrawList dl = ImGui.getWindowDrawList();
+        float x = 0f, y = ImGui.getCursorScreenPosY(), cy = ImGui.getCursorPosY();
+        ImGui.setCursorPosX(0f);
+        boolean clicked = ImGui.invisibleButton("##menu_" + id, w - 1f, h);
+        boolean hov = ImGui.isItemHovered();
+        if (hov && icons) ImGui.setTooltip(title + (keyHint.isEmpty() ? "" : "  (" + keyHint + ")"));
+        if (on) {
+            dl.addRectFilled(x, y, x + w - 1f, y + h, u32(ACCENT, 0.12f));
+            dl.addRectFilled(x, y, x + 3f * s, y + h, u32(ACCENT));
+        } else if (hov) {
+            dl.addRectFilled(x, y, x + w - 1f, y + h, u32(MubTheme.HOVER));
+        }
+        Icons.draw(dl, icon, icons ? w / 2f : 27f * s, y + h / 2f, 8f * s, u32(on ? ACCENT : hov ? FG : DIM));
+        boolean alert = id.equals(Page.MONITOR.name()) && Widgets.failing();
+        if (alert) dl.addCircleFilled(icons ? w - 12f * s : 38f * s, y + h / 2f - 8f * s, 3.5f * s, u32(ERR));
+        if (!icons) {
+            MubTheme.push(on ? MubTheme.uiBold() : MubTheme.ui());
+            dl.addText(48f * s, y + (h - ImGui.getFontSize()) / 2f, u32(on || hov ? FG : DIM), title);
+            ImGui.popFont();
+            if (!keyHint.isEmpty()) {
+                UiTheme.push(UiTheme.small);
+                dl.addText(w - 16f * s - ImGui.calcTextSizeX(keyHint), y + (h - ImGui.getFontSize()) / 2f, u32(GUTTER), keyHint);
+                ImGui.popFont();
+            }
+        }
+        ImGui.setCursorPosY(cy + h);
+        return clicked;
     }
 
     private static void statusBar(ProgressModel.Snapshot snap, float W, float H, float s) {
         float h = statusH(s);
         begin("##status", 0, H - h, W, h, PANEL2, 0, 0, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoInputs);
         ImDrawList dl = ImGui.getWindowDrawList();
-        boolean failing = Widgets.failing();
-        String run = !snap.running() ? "Idle" : failing ? "Error" : "Running";
-        int bg = !snap.running() ? CHIP : failing ? ERR : ACCENT;
+        boolean failing = Widgets.failing(), paused = snap.running() && PauseWatch.isPaused();
+        String run = !snap.running() ? "Idle" : failing ? "Needs attention" : paused ? "Paused" : "Running";
+        int bg = !snap.running() ? CHIP : failing ? ERR : paused ? WARN : ACCENT;
         int fg = !snap.running() ? DIM : failing ? 0x1e0808 : ON_ACCENT;
         UiTheme.push(UiTheme.small);
         float y = H - h, ty = y + (h - ImGui.getFontSize()) / 2f;
-        float rw = ImGui.calcTextSizeX(run) + 26f * s;
+        dl.addLine(0, y, W, y, u32(LINE), 1f);
+        float rw = ImGui.calcTextSizeX(run) + 30f * s;
         dl.addRectFilled(0, y, rw, H, u32(bg));
-        dl.addCircleFilled(9f * s, y + h / 2f, 3f * s, u32(fg));
-        dl.addText(16f * s, ty, u32(fg), run);
-        float x = rw + 12f * s;
-        String mid = snap.running()
-                ? (snap.line() > 0
-                    ? "step " + snap.currentStep() + "/" + snap.totalSteps() + " · line " + snap.line() + " · " + snap.overallPercent() + "%   "
-                      + snap.stepTailText() + "   elapsed " + snap.elapsedText()
-                    : "task " + snap.currentStep() + "/" + snap.totalSteps() + " · " + snap.overallPercent() + "%   "
-                      + snap.stepTailText() + "   elapsed " + snap.elapsedText())
-                : DockedPanels.activeTabName() + " · " + snap.totalSteps() + " steps";
-        dl.addText(x, ty, u32(DIM), Alerts.shorten(mid, (int) (W * 0.55f / (6.5f * s))));
-        String right = "J: full game   " + Platform.shortcutName() + "+P: palette   " + Platform.shortcutName() + "+Shift+P: scripts   " + Platform.shortcutName() + "+Enter: run   Esc: back   " + Math.round(s * 100) + "%";
-        dl.addText(W - ImGui.calcTextSizeX(right) - 12f * s, ty, u32(DIM), right);
+        dl.addCircleFilled(11f * s, y + h / 2f, 3f * s, u32(fg));
+        dl.addText(19f * s, ty, u32(fg), run);
+        String right = key(QueueMod.open) + " full game     " + Platform.shortcutName() + "+Shift+P commands     Esc back";
+        float rx = W - ImGui.calcTextSizeX(right) - 14f * s;
+        dl.addText(rx, ty, u32(DIM), right);
+        dl.addText(rw + 12f * s, ty, u32(snap.running() ? FG : DIM), Widgets.fit(statusText(snap), rx - rw - 30f * s));
         ImGui.popFont();
         ImGui.end();
     }
 
-    // ------------------------------------------------------------------ Edit
+    private static String statusText(ProgressModel.Snapshot snap) {
+        if (!snap.running()) return "Nothing is running";
+        String eta = snap.stepEtaText().isEmpty() ? "" : ", " + snap.stepEtaText();
+        return Widgets.sourceTitle() + ", step " + snap.currentStep() + " of " + snap.totalSteps() + ", "
+                + snap.overallPercent() + "%" + eta + ", running for " + snap.elapsedText();
+    }
 
-    private static void renderEdit(ProgressModel.Snapshot snap, float W, float H, float s) {
-        float a = activityW(s), sb = statusH(s);
-        float edW = gameX - a;
-        if (begin("##editor", a, 0, edW, H - sb, PANEL, 12f * s, 8f * s, 0)) {
+    // ------------------------------------------------------------------ Scripts
+
+    private static void renderScripts(ProgressModel.Snapshot snap, float W, float H, float s) {
+        float m = menuW(W, s), sb = statusH(s);
+        if (begin("##editor", m, 0, gameX - m, H - sb, PANEL, 12f * s, 8f * s, 0)) {
             DockedPanels.renderScriptEditorPanel(snap);
         }
         ImGui.end();
 
-        float colY = gameY + gameH, colH = H - sb - colY;
-        if (begin("##editRight", gameX, colY, gameW, colH, BG, 12f * s, 12f * s, 0)) {
-            float w = ImGui.getContentRegionAvailX();
-            float gap = 10f * s;
-            float nowH = 168f * s;
-            if (Widgets.beginTile("##now", w, nowH)) Widgets.nowRunning(snap);
+        float colY = gameY + gameH;
+        if (begin("##editRight", gameX, colY, gameW, H - sb - colY, BG, 12f * s, 12f * s, 0)) {
+            float w = ImGui.getContentRegionAvailX(), gap = 10f * s, half = (w - gap) / 2f;
+            if (Widgets.beginTile("##now", w, 168f * s)) Widgets.nowRunning(snap);
             Widgets.endTile();
-            float half = (w - gap) / 2f;
-            float rowH = 150f * s;
-            if (Widgets.beginTile("##vit", half, rowH)) { Widgets.label("Vitals"); Widgets.vitals(snap); }
-            Widgets.endTile();
+            Ui.tile("##vit", "You", half, 150f * s, () -> Widgets.vitals(snap));
             ImGui.sameLine(0f, gap);
-            if (Widgets.beginTile("##tools", half, rowH)) { Widgets.label("Tools"); Widgets.tools(4); }
-            Widgets.endTile();
-            float restH = Math.max(80f * s, ImGui.getContentRegionAvailY());
-            if (Widgets.beginTile("##alerts", w, restH)) { Widgets.label("Alerts"); Widgets.alerts(snap, 3); }
-            Widgets.endTile();
+            Ui.tile("##tools", "Tools", half, 150f * s, () -> Widgets.tools(4));
+            Ui.tile("##alerts", "Needs attention", w, Math.max(80f * s, ImGui.getContentRegionAvailY()), () -> Widgets.alerts(snap, 3));
         }
         ImGui.end();
     }
 
     // ------------------------------------------------------------------ Monitor
 
+    private enum Side { STEPS, HANDLERS, INVENTORY, BOTS }
+
+    private static Side side = Side.STEPS;
+
     private static void renderMonitor(ProgressModel.Snapshot snap, float W, float H, float s) {
-        float a = activityW(s), sb = statusH(s), top = topH(s);
-        float lw = leftW(W, s), rw = rightW(W, s);
-        float gap = 10f * s;
+        float m = menuW(W, s), sb = statusH(s), top = monitorTopH(s), gap = 14f * s;
+        boolean failing = Widgets.failing();
 
-        if (begin("##top", a, 0, W - a, top, PANEL, 22f * s, 12f * s, ImGuiWindowFlags.NoScrollbar)) {
-            Widgets.topStrip(snap, ImGui.getContentRegionAvailX(), top);
+        if (begin("##monTop", m, 0, W - m, top, PANEL, 18f * s, 10f * s, ImGuiWindowFlags.NoScrollbar)) {
+            monitorHeader(snap, failing, W - m - 36f * s, top, s);
         }
         ImGui.end();
 
-        float bodyH = H - top - sb;
-        if (begin("##left", a, top, lw, bodyH, BG, 12f * s, 12f * s, 0)) {
-            float w = ImGui.getContentRegionAvailX();
-            float avail = ImGui.getContentRegionAvailY();
-            float stepsH = Math.max(160f * s, avail * 0.44f);
-            if (Widgets.beginTile("##steps", w, stepsH)) {
-                Widgets.label("Steps");
-                int rows = Math.max(3, (int) ((stepsH - 46f * s) / ImGui.getTextLineHeightWithSpacing()));
-                Widgets.steps(snap, rows);
-            }
-            Widgets.endTile();
-            if (Widgets.beginTile("##vitals", w, 128f * s)) { Widgets.label("Vitals"); Widgets.vitals(snap); }
-            Widgets.endTile();
-            float hh = Math.max(90f * s, ImGui.getContentRegionAvailY());
-            if (Widgets.beginTile("##handlers", w, hh)) { Widgets.label("Handlers"); Widgets.handlers(); }
-            Widgets.endTile();
-        }
-        ImGui.end();
-
-        float bx = gameX, by = gameY + gameH, bw = gameW, bh = H - sb - by;
-        if (begin("##bottom", bx, by, bw, bh, BG, 12f * s, 12f * s, 0)) {
-            float w = ImGui.getContentRegionAvailX();
-            float h = ImGui.getContentRegionAvailY();
-            float half = (w - gap) / 2f;
-            if (Widgets.beginTile("##alertsM", half, h)) {
-                Widgets.alertsHeader();
+        float by = gameY + gameH + gap;
+        if (begin("##monBottom", gameX, by, gameW, H - sb - by - gap, BG, 0, 0, ImGuiWindowFlags.NoScrollbar)) {
+            float h = ImGui.getContentRegionAvailY(), half = (gameW - gap) / 2f;
+            Ui.tile("##alertsM", "Needs attention", Widgets::incidentButton, half, h, () -> {
                 Widgets.bottlenecksBar();
-                Widgets.alerts(snap, 3);
-            }
-            Widgets.endTile();
+                Widgets.alerts(snap, 6);
+                MonitorActions.retryRow();
+            });
             ImGui.sameLine(0f, gap);
-            if (Widgets.beginTile("##logM", half, h)) Widgets.logTile();
-            Widgets.endTile();
+            Ui.tile("##logM", "Log", Widgets::logButtons, half, h, Widgets::logList);
         }
         ImGui.end();
 
-        if (begin("##right", W - rw, top, rw, bodyH, BG, 0f, 12f * s, 0)) {
-            ImGui.setCursorPosX(0f);
-            float w = rw - 12f * s;
-            if (Widgets.beginTile("##map", w, w)) {
-                Widgets.label("Map");
-                String chunks = MapLayers.summary();
-                if (!chunks.isEmpty()) {
-                    ImGui.sameLine(ImGui.getContentRegionMaxX() - ImGui.calcTextSizeX(chunks));
-                    UiTheme.textColored(ACCENT, chunks);
-                }
-                float mw = ImGui.getContentRegionAvailX();
-                MapView.draw(ImGui.getCursorScreenPosX(), ImGui.getCursorScreenPosY(), mw, Math.max(40f, ImGui.getContentRegionAvailY()));
-            }
-            Widgets.endTile();
-            if (Widgets.beginTile("##inv", w, 0f)) {
-                Widgets.label("Inventory");
-                Widgets.inventory();
+        float rw = monitorRightW(W, s);
+        if (begin("##monRight", W - rw, top + gap, rw, H - top - sb - 2f * gap, BG, 0, 0, 0)) {
+            float w = rw - gap, avail = ImGui.getContentRegionAvailY();
+            String chunks = MapLayers.summary();
+            Ui.tile("##map", chunks.isEmpty() ? "Map" : "Map, " + chunks, w, Math.min(w, avail * 0.40f), () ->
+                    MapView.draw(ImGui.getCursorScreenPosX(), ImGui.getCursorScreenPosY(), ImGui.getContentRegionAvailX(),
+                            Math.max(40f, ImGui.getContentRegionAvailY())));
+            Ui.tile("##you", "You", w, 176f * s, () -> {
+                Widgets.vitals(snap);
+                Ui.gap(4f);
+                Widgets.tools(2);
+            });
+            if (Widgets.beginTile("##side", w, Math.max(120f * s, ImGui.getContentRegionAvailY()))) {
+                sideChip("Steps", Side.STEPS);
+                sideChip("Bots", Side.BOTS);
+                sideChip("Inventory", Side.INVENTORY);
+                sideChip("Reactions", Side.HANDLERS);
+                Ui.tooltip("The script's \"on ...\" blocks and when they last ran.");
+                ImGui.newLine();
+                Ui.scroll("##sideBody", 0f, () -> {
+                    switch (side) {
+                        case STEPS -> Widgets.steps(snap, Math.max(3, (int) (ImGui.getContentRegionAvailY() / ImGui.getTextLineHeightWithSpacing()) - 1));
+                        case HANDLERS -> Widgets.handlers();
+                        case INVENTORY -> Widgets.inventory();
+                        case BOTS -> MonitorActions.bots();
+                    }
+                });
             }
             Widgets.endTile();
         }
         ImGui.end();
     }
 
-    // ------------------------------------------------------------------ drawer
+    private static void sideChip(String label, Side value) {
+        if (Ui.chip(label + "##side_" + value, side == value)) side = value;
+        ImGui.sameLine(0f, 5f * Ui.s());
+    }
 
-    private static void renderDrawer(float W, float H, float s) {
-        float a = activityW(s), sb = statusH(s);
-        float y = mode == Mode.MONITOR ? topH(s) : 0f;
-        float w = Math.min(Math.max(520f * s, W * 0.36f), W - a - 40f);
-        if (mode == Mode.EDIT) w = Math.min(Math.max(w, (gameX - a) * 0.7f), gameX - a);
-        boolean jobs = drawer == Drawer.PROJECTS;
-        if (jobs && H < 680*s) y=0;
-        ImGui.setNextWindowPos(a,y);
-        float available = Math.max(100f, W-a-8f);
-        if (jobs) {
-            float height = H-y-sb;
-            ImGui.setNextWindowSize(Math.min(available,Math.max(710f*s,W*.58f)),height,imgui.flag.ImGuiCond.FirstUseEver);
-            ImGui.setNextWindowSizeConstraints(Math.min(available,460f*s),height,available,height);
-        } else ImGui.setNextWindowSize(w,H-y-sb);
-        ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding, 14f * s, 10f * s);
-        ImGui.pushStyleVar(ImGuiStyleVar.WindowBorderSize, 1f);
-        ImGui.pushStyleColor(ImGuiCol.WindowBg, r(PANEL2), g(PANEL2), b(PANEL2), 1f);
-        int flags = ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoMove
-                | ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.NoSavedSettings;
-        if (jobs) flags &= ~(ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoSavedSettings);
-        if (ImGui.begin(jobs ? "##jobsDrawer" : "##drawer", flags)) {
-            ImGui.popStyleColor();
-            ImGui.popStyleVar(2);
-            UiTheme.push(UiTheme.numM);
-            ImGui.textUnformatted(drawer.title.toUpperCase());
+    private static void monitorHeader(ProgressModel.Snapshot snap, boolean failing, float w, float h, float s) {
+        float x0 = ImGui.getCursorPosX(), mid = (h - 8f * s) / 2f;
+        String pct = Widgets.percentText(snap);
+        String pause = PauseWatch.isPaused() ? "Resume" : "Pause";
+        float buttons = Ui.buttonW("Skip step") + Ui.buttonW(pause) + Ui.buttonW("Stop") + 16f * s;
+        UiTheme.push(UiTheme.numL);
+        float pctW = ImGui.calcTextSizeX(pct), pctH = ImGui.getFontSize();
+        ImGui.popFont();
+        String eta = !snap.running() ? "" : snap.stepEtaText().isEmpty() ? snap.stepPercentText() : snap.stepEtaText();
+        float etaW = ImGui.calcTextSizeX(eta);
+        float left = Math.max(80f * s, w - buttons - pctW - etaW - 60f * s);
+
+        ImGui.setCursorPos(x0, 10f * s);
+        ImGui.beginGroup();
+        UiTheme.push(UiTheme.numM);
+        ImGui.textUnformatted(Widgets.fit(snap.running() ? Widgets.sourceTitle() : "Nothing is running", left));
+        ImGui.popFont();
+        String step = snap.running() ? "Step " + snap.currentStep() + " of " + snap.totalSteps() + ": " + Widgets.runningStepText(snap)
+                : "Start a job, a quick task or a script; it shows up here.";
+        UiTheme.textColored(failing ? ERR : DIM, Widgets.fit(step, left));
+        ImGui.endGroup();
+
+        float x = x0 + w - buttons;
+        if (snap.running()) {
+            ImGui.setCursorPos(x - etaW - pctW - 34f * s, mid - pctH / 2f);
+            UiTheme.push(UiTheme.numL);
+            UiTheme.textColored(failing ? ERR : ACCENT, pct);
             ImGui.popFont();
-            float closeW = ImGui.calcTextSizeX("Close") + 2f * ImGui.getStyle().getFramePaddingX();
-            ImGui.sameLine(ImGui.getContentRegionMaxX() - closeW);
-            ImGui.setCursorPosY(ImGui.getCursorPosY() + 6f * s);   // centred on the title's height
-            if (Widgets.button("Close##drawerClose", 3)) drawer = Drawer.NONE;
-            ImGui.separator();
-            // the body scrolls both ways, so long lines are never just cut off
-            if (ImGui.beginChild("##drawerBody", 0f, 0f, false, ImGuiWindowFlags.HorizontalScrollbar)) {
-                switch (drawer) {
-                    case PROJECTS -> ProjectPanel.render();
-                    case FLEET -> FleetPanel.render();
-                    case PRESETS -> DockedPanels.renderPresetsPanel();
-                    case CHESTS -> DockedPanels.renderChestsPanel();
-                    case AREAS -> DockedPanels.renderAreasPanel();
-                    case CAPTURE -> DockedPanels.renderCapturePanel();
-                    case LOG -> DockedPanels.renderLogPanel();
-                    default -> { }
-                }
-            }
-            ImGui.endChild();
-        } else {
-            ImGui.popStyleColor();
-            ImGui.popStyleVar(2);
+            ImGui.setCursorPos(x - etaW - 18f * s, mid - ImGui.getFontSize() / 2f);
+            UiTheme.textColored(DIM, eta);
         }
-        ImGui.end();
+        ImGui.setCursorPos(x, mid - ImGui.getFrameHeight() / 2f);
+        if (!snap.running()) ImGui.beginDisabled();
+        if (Ui.button("Skip step", Ui.NORMAL)) RunnerView.skip();
+        Ui.sameLine();
+        if (Ui.button(pause + "##monPause", Ui.NORMAL)) MonitorActions.togglePause();
+        Ui.sameLine();
+        if (Ui.button("Stop##monStop", Ui.DANGER)) ImGuiManager.triggerStop();
+        ImGuiManager.recordStopRect(ImGui.getItemRectMinX(), ImGui.getItemRectMinY(), ImGui.getItemRectSizeX(), ImGui.getItemRectSizeY());
+        if (!snap.running()) ImGui.endDisabled();
+
+        ImGui.setCursorPos(x0, h - 12f * s);
+        Widgets.segBar(snap, w, 5f * s, failing);
     }
 }

@@ -33,7 +33,7 @@ Put `manhattan-<version>.jar` into the `mods` folder of your Fabric profile. To 
 
 Let the bot dig out an area while it keeps itself alive.
 
-1. Stand near the area and press **K** (Capture). Choose the role **mine area**, press **Aim in world**, look at one
+1. Stand near the area and press **K** (Places) and open **Capture sheet**. Choose the role **mine area**, press **Aim in world**, look at one
    corner and press J, then look at the opposite corner and press J. Do the same with the role **dump** for a chest
    and **bed** for your bed. Press **Copy**.
 2. Press **J**, paste the sheet into the editor and add the work below it:
@@ -64,7 +64,7 @@ Let the bot dig out an area while it keeps itself alive.
 - [SCRIPTING.md](SCRIPTING.md): the language (variables, loops, `on` blocks, resumable `job`s)
 - [FUNCTIONS.md](FUNCTIONS.md): every built-in function
 - [GUIDES.md](GUIDES.md): water filling, digging, trees, schematics, chest lists, long AFK scripts
-- [WORKSPACE.md](WORKSPACE.md): the editor, Monitor, presets and Capture
+- [WORKSPACE.md](WORKSPACE.md): the editor, Monitor and Capture
 - [COMMANDS.md](COMMANDS.md) and [OPTIONS.md](OPTIONS.md): chat commands and settings
 - [TROUBLESHOOTING.md](TROUBLESHOOTING.md): when something goes wrong
 - `scripts/` in this repository: real scripts (a water job, canals, a schematic build, trenches)

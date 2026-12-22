@@ -1698,9 +1698,7 @@ public final class GameProjectRuntime implements PriorityScheduler.Env {
         dev.survivalkit.Api.setReturnAreas(p.places.returnAreas);
 
         if (p.places.dumpChest != null) QueueMod.projectSetPosOption("loadchest.chest", p.places.dumpChest);
-        if (p.embeddedSchematics != null && !p.embeddedSchematics.isEmpty()) {
-            QueueMod.importFleetSchematics(p.embeddedSchematics, p.embeddedSchematicFiles);
-        }
+        QueueMod.importFleetSchematics(p.embeddedSchematics, p.embeddedSchematicFiles);   // none: forget the last job's
 
         // Protected areas
         for (var entry : p.places.protectedAreas.entrySet()) {

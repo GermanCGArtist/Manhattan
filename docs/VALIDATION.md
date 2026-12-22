@@ -362,7 +362,7 @@ The two biggest causes of death were:
   through. It now follows the connected water by breadth-first search (up
   to 10 blocks) to the nearest cell open to the surface.
 * The death-loop guard. FBWorker1 died 4 times in 10 minutes and stopped
-  for good. With keepInventory, a death costs only time. Job Studio
+  for good. With keepInventory, a death costs only time. The job settings
   clamped "Max deaths" to at least 1. It now accepts 0 (never stop), and
   the trench project runs with 0.
 

@@ -38,7 +38,7 @@ import java.util.Set;
  * as the game allows. Short steps on level ground it walks itself; longer or awkward moves go to Midtown (which may
  * dig while this runs). Drops near the lane are picked up on the way. Blocks next to water or lava are left alone, so
  * nothing floods; protected areas and Midtown's do-not-break list are respected. What is left at the end can be
- * finished with #sel ca. At the end it says where the time went.
+ * finished with another clear_area(). At the end it says where the time went.
  *
  * An "on" block (eating, a fight, a trip to the bed or the dump chest) only pauses it: afterwards it walks back to the
  * stop it was at and carries on, keeping the blocks it already gave up on. Every 5 minutes of work it writes where the

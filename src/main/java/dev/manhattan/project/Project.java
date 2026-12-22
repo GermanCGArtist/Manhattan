@@ -153,6 +153,8 @@ public final class Project {
         public Map<String, List<int[]>> areas = new LinkedHashMap<>();
         /** Optional semantic role per embedded area (e.g. {@code "stairs"}, {@code "dig"}, {@code "fill"}, {@code "protect"}). */
         public Map<String, String> areaRoles = new LinkedHashMap<>();
+        /** Areas imported from Vitruvius: area name to {@code "<node id>/<region>"}, so a refresh finds them after a rename. */
+        public Map<String, String> vitruviusAreas = new LinkedHashMap<>();
 
         public BasePlaces() {
         }
@@ -173,6 +175,7 @@ public final class Project {
             if (protectedAreas == null) protectedAreas = new LinkedHashMap<>();
             if (areas == null) areas = new LinkedHashMap<>();
             if (areaRoles == null) areaRoles = new LinkedHashMap<>();
+            if (vitruviusAreas == null) vitruviusAreas = new LinkedHashMap<>();
         }
 
         /** Ordered, deduplicated list of all configured beds: primary {@code bed}, then {@code extraBeds}, then {@code bedPool}. */

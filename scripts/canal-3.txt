@@ -40,8 +40,6 @@ want("food", 32)
 keep(scaffold, 256)             // dump() leaves this much dirt for scaffolding
 hotbar(9, "food")
 
-#acceptableThrowawayItems {scaffold}
-#allowInventory true
 
 // higher up wins: a fight interrupts eating, eating interrupts sleeping and restocking
 on mobs > 0

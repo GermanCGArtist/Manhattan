@@ -60,7 +60,7 @@ final class Modules {
                 }
             }
         }
-        out.put("ui.layout", Config.cfg.uiLastMode);
+        out.put("ui.layout", uiLayout());
         out.put("chunk.enabled", String.valueOf(Config.cfg.chunkEnabled));
         out.put("chunk.size", String.valueOf(Config.cfg.chunkSize));
         out.put("chunk.sizeY", String.valueOf(Config.cfg.chunkSizeY));
@@ -70,11 +70,16 @@ final class Modules {
         return out;
     }
 
+    /** ui.layout: "monitor" when key J opens the Monitor page, "edit" for every other page. */
+    private static String uiLayout() {
+        return "monitor".equals(Config.cfg.uiLastPage) ? "monitor" : "edit";
+    }
+
     private static Object[] find(String key, int line) {
         String k = key.trim();
         if (k.equalsIgnoreCase("ui.layout") || k.equalsIgnoreCase("ui.mode")) {
             try {
-                Field f = Config.class.getDeclaredField("uiLastMode");
+                Field f = Config.class.getDeclaredField("uiLastPage");
                 f.setAccessible(true);
                 return new Object[]{Config.cfg, f, new Group("ui", () -> Config.cfg, Config::save)};
             } catch (NoSuchFieldException e) {
@@ -129,6 +134,7 @@ final class Modules {
         }
         Object[] r = find(key, line);
         try {
+            if (((Field) r[1]).getName().equals("uiLastPage")) return uiLayout();
             Object v = ((Field) r[1]).get(r[0]);
             if (v instanceof Integer i) return (double) i;
             if (v instanceof int[] a) return new Values.Pos(a[0], a[1], a[2]);
@@ -170,8 +176,11 @@ final class Modules {
                 f.setDouble(r[0], Values.toNum(value, key, line));
             } else if (t == String.class) {
                 String s = value == null ? null : Values.str(value);
-                if (f.getName().equals("uiLastMode") && (s == null || (!s.equals("edit") && !s.equals("monitor")))) {
-                    throw Values.error("ui.layout is \"edit\" or \"monitor\" (the layout key J opens; the old vanilla screens are gone).", line);
+                if (f.getName().equals("uiLastPage")) {
+                    if (s == null || (!s.equals("edit") && !s.equals("monitor"))) {
+                        throw Values.error("ui.layout is \"edit\" (key J opens the script editor) or \"monitor\".", line);
+                    }
+                    if (s.equals("edit")) s = "scripts";
                 }
                 if (r[0] instanceof dev.harlem.HarlemConfig && f.getName().equals("mode")) {
                     s = s == null ? "" : s.trim().toLowerCase(java.util.Locale.ROOT);

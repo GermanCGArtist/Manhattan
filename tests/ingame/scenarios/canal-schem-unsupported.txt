@@ -2,8 +2,6 @@
 // and the end report must say how many are left and why (run_tests.py canal_schem_unsupported)
 stall(1)
 // the settings of scripts/canal-build.txt
-#acceptableThrowawayItems {"dirt"}
-#allowInventory true
 set("allowBreak", false)
 set("allowPlace", true)
 let left = schem_build("all", "add", "skip")

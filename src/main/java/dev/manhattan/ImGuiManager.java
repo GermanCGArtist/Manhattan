@@ -61,8 +61,7 @@ public final class ImGuiManager {
             @Override
             public boolean wantsKeyboard() {
                 if (!Shell.isOpen()) return false;
-                Minecraft mc = Minecraft.getInstance();
-                if (mc != null && mc.gui != null && mc.gui.screen() != null) {
+                if (screenOpen()) {
                     boolean textActive = !unfocusRequested && LiskovUiHost.imguiWantsTextInput();
                     return CommandPalette.isOpen() || textActive;
                 }
@@ -72,11 +71,8 @@ public final class ImGuiManager {
             @Override
             public boolean wantsMouse() {
                 if (!Shell.isOpen()) return false;
-                Minecraft mc = Minecraft.getInstance();
-                if (mc != null && mc.gui != null && mc.gui.screen() != null) {
-                    boolean overPopup = CommandPalette.isOpen()
-                            || (Shell.drawer != Shell.Drawer.NONE && LiskovUiHost.imguiWantsMouse());
-                    if (!overPopup && insideViewport(LiskovUiHost.cursorX(), LiskovUiHost.cursorY())) {
+                if (screenOpen()) {
+                    if (!CommandPalette.isOpen() && insideViewport(LiskovUiHost.cursorX(), LiskovUiHost.cursorY())) {
                         return false;
                     }
                 }
@@ -90,10 +86,8 @@ public final class ImGuiManager {
                 if (key == 290 || key == 291 || key == 292 || key == 300) {
                     return false;
                 }
-                Minecraft mc = Minecraft.getInstance();
-                boolean screenOpen = mc != null && mc.gui != null && mc.gui.screen() != null;
                 boolean textActive = !unfocusRequested && LiskovUiHost.imguiWantsTextInput();
-                if (screenOpen) {
+                if (screenOpen()) {
                     // Never steal keys (like Enter, Esc, J, K, or typing) from ChatScreen, PauseScreen, Inventory, etc.
                     // unless the user is actively typing in a Manhattan panel or Manhattan's Command Palette is open.
                     return CommandPalette.isOpen() || textActive;
@@ -110,8 +104,7 @@ public final class ImGuiManager {
             @Override
             public void onKey(int key, int scancode, int action, int mods) {
                 if (!Shell.isOpen()) return;
-                Minecraft mc = Minecraft.getInstance();
-                boolean screenOpen = mc != null && mc.gui != null && mc.gui.screen() != null;
+                boolean screenOpen = screenOpen();
                 int sdlMods = toSdlMods(mods);
                 boolean textActive = !unfocusRequested && LiskovUiHost.imguiWantsTextInput();
                 if (screenOpen && !CommandPalette.isOpen() && !textActive) {
@@ -138,7 +131,11 @@ public final class ImGuiManager {
                         return;
                     }
                     if (uiHasKeys && !textActive && QueueMod.capture != null && QueueMod.capture.matches(ev)) {
-                        Shell.toggleDrawer(Shell.Drawer.CAPTURE);
+                        togglePage(Shell.Page.PLACES);
+                        return;
+                    }
+                    if (uiHasKeys && !textActive && QueueMod.presetsKey != null && QueueMod.presetsKey.matches(ev)) {
+                        togglePage(Shell.Page.QUICK);
                         return;
                     }
                     if (uiHasKeys && !screenOpen && ctrl && scancode == InputConstants.KEY_S) {
@@ -146,7 +143,7 @@ public final class ImGuiManager {
                         dev.liskov.ui.theme.MubWidgets.ToastHost.push("Saved Manhattan script", dev.liskov.core.SemanticColor.MR);
                         return;
                     }
-                    if (uiHasKeys && !screenOpen && ((ctrl && (scancode == InputConstants.KEY_RETURN || scancode == InputConstants.KEY_NUMPADENTER))
+                    if (uiHasKeys && !screenOpen && Shell.isOn(Shell.Page.SCRIPTS) && ((ctrl && (scancode == InputConstants.KEY_RETURN || scancode == InputConstants.KEY_NUMPADENTER))
                             || (!textActive && scancode == InputConstants.KEY_F5))) {
                         DockedPanels.runCurrent();
                         return;
@@ -154,7 +151,7 @@ public final class ImGuiManager {
                 }
                 if (uiHasKeys) {
                     if ((action == InputMap.GLFW_PRESS || action == InputMap.GLFW_REPEAT)
-                            && DockedPanels.handleEditorKey(scancode, sdlMods)) {
+                            && Shell.isOn(Shell.Page.SCRIPTS) && DockedPanels.handleEditorKey(scancode, sdlMods)) {
                         return;
                     }
                     if (action == InputMap.GLFW_PRESS && scancode == InputConstants.KEY_ESCAPE) {
@@ -162,9 +159,7 @@ public final class ImGuiManager {
                             CommandPalette.close();
                         } else if (textActive) {
                             unfocusRequested = true;
-                        } else if (Shell.drawer != Shell.Drawer.NONE) {
-                            Shell.drawer = Shell.Drawer.NONE;
-                        } else if (!screenOpen) {
+                        } else if (!Shell.back() && !screenOpen) {
                             closeShell();
                         }
                     }
@@ -184,9 +179,7 @@ public final class ImGuiManager {
                         && DockedPanels.handlePopupClick(lastMouseX, lastMouseY)) {
                     return;
                 }
-                boolean overPopup = CommandPalette.isOpen()
-                        || (Shell.drawer != Shell.Drawer.NONE && LiskovUiHost.imguiWantsMouse());
-                boolean inGame = insideViewport(lastMouseX, lastMouseY) && !overPopup;
+                boolean inGame = insideViewport(lastMouseX, lastMouseY) && !CommandPalette.isOpen();
                 if (inGame) {
                     if (action == InputMap.GLFW_PRESS) {
                         gameFocused = true;
@@ -210,7 +203,7 @@ public final class ImGuiManager {
 
             @Override
             public float[] dockedGameViewport() {
-                return Shell.isOpen() ? fittedViewportRect() : null;
+                return Shell.showsGame() ? fittedViewportRect() : null;
             }
 
             @Override
@@ -273,7 +266,25 @@ public final class ImGuiManager {
                 Overlay.draw(ProgressModel.snapshot(), Math.max(1f, lastDisplayW), Math.max(1f, lastDisplayH));
                 framesRendered++;
             }
+
+            @Override
+            public boolean wantsKey(int key, int scancode, int action, int mods) {
+                return !Shell.isOpen() && PresetWorldBridge.isAiming() && scancode == InputConstants.KEY_ESCAPE;
+            }
+
+            @Override
+            public void onKey(int key, int scancode, int action, int mods) {
+                if (action == InputMap.GLFW_PRESS && scancode == InputConstants.KEY_ESCAPE && PresetWorldBridge.isAiming()) {
+                    PresetWorldBridge.cancelAim();   // the aiming hint promises that Esc cancels
+                }
+            }
         });
+    }
+
+    /** A Minecraft screen (chat, inventory, pause) the player can see: on full pages the workspace covers it. */
+    private static boolean screenOpen() {
+        Minecraft mc = Minecraft.getInstance();
+        return Shell.showsGame() && mc != null && mc.gui != null && mc.gui.screen() != null;
     }
 
     private static int toSdlMods(int glfwMods) {
@@ -318,14 +329,20 @@ public final class ImGuiManager {
 
     public static void toggleShell() {
         if (Shell.isOpen()) closeShell();
-        else openShell(Shell.lastMode());
+        else openShell(Shell.lastPage());
     }
 
-    public static void openShell(Shell.Mode mode) {
+    /** The key of a page: opens the page, or closes the workspace when it is already showing. */
+    static void togglePage(Shell.Page page) {
+        if (Shell.isOn(page)) closeShell();
+        else openShell(page);
+    }
+
+    static void openShell(Shell.Page page) {
         registerLayers();
         boolean wasOpen = Shell.isOpen();
-        if (!wasOpen && !Shell.suspended()) Shell.drawer = Shell.Drawer.PROJECTS;
-        Shell.setMode(mode == Shell.Mode.CLOSED ? Shell.lastMode() : mode);
+        Shell.setOpen(true);
+        Shell.show(page);
         Minecraft mc = Minecraft.getInstance();
         if (!wasOpen) {
             gameFocused = false;
@@ -341,7 +358,7 @@ public final class ImGuiManager {
 
     public static void closeShell() {
         if (!Shell.isOpen()) return;
-        Shell.setMode(Shell.Mode.CLOSED);
+        Shell.setOpen(false);
         CommandPalette.close();
         DockedPanels.flushConfig(true);
         gameFocused = true;
@@ -356,13 +373,10 @@ public final class ImGuiManager {
         if (mc != null && mc.getWindow() != null) updateViewportMetrics(mc.getWindow());
     }
 
-    public static String layoutLabel() {
-        return Shell.mode.name().toLowerCase();
-    }
 
     public static boolean isGameFocused() {
         if (Shell.isOpen()) {
-            return gameFocused && !focused && (unfocusRequested || !(isInitialized() && LiskovUiHost.imguiWantsTextInput()));
+            return Shell.showsGame() && gameFocused && !focused && (unfocusRequested || !(isInitialized() && LiskovUiHost.imguiWantsTextInput()));
         }
         return true;
     }
@@ -381,7 +395,7 @@ public final class ImGuiManager {
 
     public static boolean isFocused() {
         if (Shell.isOpen()) {
-            return !gameFocused || focused || (!unfocusRequested && isInitialized() && LiskovUiHost.imguiWantsTextInput());
+            return !Shell.showsGame() || !gameFocused || focused || (!unfocusRequested && isInitialized() && LiskovUiHost.imguiWantsTextInput());
         }
         return false;
     }
@@ -449,7 +463,7 @@ public final class ImGuiManager {
     public static float[] fittedViewportRect() {
         Minecraft mc = Minecraft.getInstance();
         if (mc != null && mc.getWindow() != null) updateViewportMetrics(mc.getWindow());
-        if (!Shell.isOpen() || vpW <= 0f || vpH <= 0f) {
+        if (!Shell.showsGame() || vpW <= 0f || vpH <= 0f) {
             return new float[]{vpX, vpY, vpW, vpH};
         }
         float aspect = Math.max(1f, lastDisplayW) / Math.max(1f, lastDisplayH);
@@ -485,7 +499,9 @@ public final class ImGuiManager {
         vpH = Math.max(1f, Shell.gameH);
     }
 
+    /** Whether a point is on the live game (never on a full page, which covers it). */
     public static boolean insideViewport(double x, double y) {
+        if (Shell.isOpen() && !Shell.showsGame()) return false;
         float[] f = fittedViewportRect();
         return x >= f[0] && x <= f[0] + f[2] && y >= f[1] && y <= f[1] + f[3];
     }
@@ -503,7 +519,7 @@ public final class ImGuiManager {
         if (mc == null || mc.getWindow() == null) return guiX;
         Window win = mc.getWindow();
         double normX = guiX / Math.max(1, win.getGuiScaledWidth());
-        if (!Shell.isOpen()) return normX * win.getScreenWidth();
+        if (!Shell.showsGame()) return normX * win.getScreenWidth();
         float[] fit = fittedViewportRect();
         return fit[0] + normX * fit[2];
     }
@@ -513,7 +529,7 @@ public final class ImGuiManager {
         if (mc == null || mc.getWindow() == null) return guiY;
         Window win = mc.getWindow();
         double normY = guiY / Math.max(1, win.getGuiScaledHeight());
-        if (!Shell.isOpen()) return normY * win.getScreenHeight();
+        if (!Shell.showsGame()) return normY * win.getScreenHeight();
         float[] fit = fittedViewportRect();
         return fit[1] + normY * fit[3];
     }
