@@ -451,7 +451,7 @@ final class Capture {
                         Math.max(corner1.x(), p.x()), Math.max(corner1.y(), p.y()), Math.max(corner1.z(), p.z())}, ParticleTypes.ELECTRIC_SPARK, new int[]{600});
             }
         }
-        boolean menu = Shell.isOpen() && Shell.drawer == Shell.Drawer.CAPTURE;
+        boolean menu = Shell.isOn(Shell.Page.PLACES);
         if (!cfg.captureShow || !(menu || aiming || mc.gui.screen() == null)) return;
         if (!menu && !aiming && pulse % 40 != 0) return;   // in normal play only every 2 s
         int[] budget = {1500};

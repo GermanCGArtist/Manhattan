@@ -327,8 +327,7 @@ public class TestBridge implements ClientModInitializer {
             case "script": return onGame(() -> ok("\"running\":" + QueueMod.runner.running() + ",\"status\":" + q(QueueMod.runner.status())));
             case "stopscript": return onGame(() -> { QueueMod.runner.halt("Stopped by the test bridge."); return ok(""); });
             case "editor": return onGame(() -> {
-                ImGuiManager.openShell(Shell.Mode.EDIT);
-                Shell.drawer = Shell.Drawer.NONE;
+                ImGuiManager.openShell(Shell.Page.SCRIPTS);
                 return ok("");
             });
             case "screen": return onGame(() -> {
@@ -382,7 +381,6 @@ public class TestBridge implements ClientModInitializer {
                 case "phasepreview" -> {
                     var project=GameProjectRuntime.instance().activeProject();
                     PhaseEditor.duplicate(project,project.tasks);
-                    ProjectPanel.openCreate();
                 }
                 case "phasecheck" -> {
                     var rt = GameProjectRuntime.instance();
@@ -411,10 +409,9 @@ public class TestBridge implements ClientModInitializer {
                     if (WorkBoundary.permits(pos,action)) throw new IllegalStateException("Leaked grant");
                 }
                 case "toggle" -> ImGuiManager.toggleShell();
-                case "open" -> ImGuiManager.openShell(a.length > 1 && a[1].equalsIgnoreCase("monitor") ? Shell.Mode.MONITOR
-                        : a.length > 1 && a[1].equalsIgnoreCase("edit") ? Shell.Mode.EDIT : Shell.lastMode());
+                case "open" -> ImGuiManager.openShell(a.length > 1 ? Shell.Page.valueOf(a[1].toUpperCase()) : Shell.lastPage());
                 case "close" -> ImGuiManager.closeShell();
-                case "drawer" -> Shell.drawer = Shell.Drawer.valueOf(a[1].toUpperCase());
+                case "places" -> PlacesPage.openTab(PlacesPage.Tab.valueOf(a[1].toUpperCase()));
                 case "palette" -> {
                     if (a.length > 1) CommandPalette.runFirst(String.join(" ", java.util.Arrays.copyOfRange(a, 1, a.length)));
                     else CommandPalette.toggle();
@@ -512,8 +509,8 @@ public class TestBridge implements ClientModInitializer {
         long segPend = snap.segments().stream().filter(s -> s.state() == ProgressModel.State.PENDING).count();
         return ok("\"initialized\":" + ImGuiManager.isInitialized()
                 + ",\"shellOpen\":" + Shell.isOpen()
-                + ",\"mode\":" + q(ImGuiManager.layoutLabel())
-                + ",\"drawer\":" + q(Shell.drawer.name())
+                + ",\"page\":" + q(Shell.page().name().toLowerCase())
+                + ",\"placesTab\":" + q(PlacesPage.tab().name())
                 + ",\"paletteOpen\":" + CommandPalette.isOpen()
                 + ",\"paletteLastRun\":" + q(CommandPalette.lastRun())
                 + ",\"overlayVisible\":" + Overlay.visible()
@@ -548,7 +545,7 @@ public class TestBridge implements ClientModInitializer {
                 + ",\"posText\":" + q(snap.posText())
                 + ",\"interruptCount\":" + snap.interrupts().size()
                 + ",\"picking\":" + QueueMod.picking
-                + ",\"uiLastMode\":" + q(Config.cfg.uiLastMode)
+                + ",\"uiLastPage\":" + q(Config.cfg.uiLastPage)
                 + ",\"phaseX\":" + PhaseEditor.map.centerX() + ",\"phaseZ\":" + PhaseEditor.map.centerZ()
                 + ",\"phaseStep\":" + PhaseEditor.currentStep()
                 + ",\"phaseSelection\":" + PhaseEditor.selectionCount()

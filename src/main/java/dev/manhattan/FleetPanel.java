@@ -25,162 +25,124 @@ import static dev.manhattan.Config.cfg;
 import static dev.manhattan.UiTheme.*;
 
 /**
- * The Fleet drawer inside {@link Shell} ({@link Shell.Drawer#FLEET}).
+ * The Fleet page: the server's job queue, finished jobs, the bots, and this client's own role.
  *
- * <p>Since 2.23.0 it shows the server's job list as a real queue: bots take work from the top job first, and a job
- * further down only gets the bots the jobs above it cannot use. Jobs can be dragged (or moved with the arrows) to
- * change the order. "Assign" pins a bot to one job until that job ends; "Queue" sends it back. Every idle bot and
- * every job without a bot says why (from fleet server 0.3.0).
+ * <p>Bots take work from the top job first; a job further down only gets the bots the jobs above it cannot use. "Assign"
+ * pins a bot to one job until that job ends. Every idle bot and every job without a bot says why (fleet server 0.3.0).
  */
 final class FleetPanel {
     private FleetPanel() {}
 
     private static final String JOB_DRAG_TYPE = "MANHATTAN_FLEET_JOB";
 
-    private enum Tab { QUEUE, WORKERS, SETTINGS }
-
     private static final ImString tagsInput = new ImString("", 128);
     private static boolean tagsLoaded = false;
-    private static Tab tab = Tab.QUEUE;
-    private static Tab requestedTab = null;
     private static final ImInt rangeInput = new ImInt(0);
     /** {draggedJobId, targetJobId} of a drop this frame. */
     private static String[] pendingDrop;
 
     // ------------------------------------------------------------------ entry
 
-    static void render() {
-        float s = ImGuiManager.getUiScale();
+    static void render(float x, float w, float h) {
         FleetClient fc = FleetClient.instance();
-        if (!tagsLoaded) {
-            tagsLoaded = true;
-            tagsInput.set(String.join(", ", cfg.fleetTags));
-        }
-
-        drawHeader(fc, s);
-
         FleetProtocol.FleetSnapshot snap = fc.isConnected() ? fc.snapshot() : null;
-        if (snap == null) {
-            ImGui.separator();
-            drawSettings(fc, s);
-            return;
+        List<JobSummary> queue = new ArrayList<>(), finished = new ArrayList<>();
+        int online = 0;
+        if (snap != null) {
+            for (JobSummary j : snap.jobs) ("ACTIVE".equals(j.status) || "PAUSED".equals(j.status) ? queue : finished).add(j);
+            for (BotInfo b : snap.bots) if (b.online && isWorker(b)) online++;
         }
-
-        List<JobSummary> queue = new ArrayList<>();
-        List<JobSummary> finished = new ArrayList<>();
-        for (JobSummary j : snap.jobs) {
-            if ("ACTIVE".equals(j.status) || "PAUSED".equals(j.status)) queue.add(j);
-            else finished.add(j);
-        }
-        int workers = 0;
-        for (BotInfo b : snap.bots) if (isWorker(b)) workers++;
-
-        if (ImGui.beginTabBar("##fleetTabs")) {
-            if (tabItem("Queue (" + queue.size() + ")###fleetTabQueue", Tab.QUEUE)) {
-                drawQueue(fc, snap, queue, finished, s);
-                ImGui.endTabItem();
+        String sub = snap == null ? "Not connected" : "Connected, " + online + (online == 1 ? " bot online" : " bots online");
+        Ui.page("fleet", x, w, h, "Fleet", sub, () -> actions(fc, queue), () -> {
+            float s = Ui.s(), gap = 14f * s, aw = ImGui.getContentRegionAvailX();
+            messages(fc);
+            float ah = ImGui.getContentRegionAvailY(), rw = Math.max(300f * s, aw * 0.36f), lw = aw - rw - gap;
+            if (ImGui.beginChild("##fleetLeft", lw, ah, false)) {
+                float lower = finished.isEmpty() ? 0f : Math.min(280f * s, ah * 0.4f);
+                Ui.tile("##fleetQueue", "Queue", 0f, lower > 0f ? ah - lower - gap : 0f, () -> Ui.scroll("##fleetQueueS", 0f, () -> {
+                    if (snap == null) Ui.empty("No fleet server here", "Alone, or the server has no manhattan-fleet-server. Jobs still run on this computer.");
+                    else drawQueue(fc, snap, queue, s);
+                }));
+                if (lower > 0f) {
+                    Ui.gap(4f);
+                    Ui.tile("##fleetFinished", "Finished", () -> {
+                        if (fc.isEditorAllowed() && Ui.button("Clear##fleetClearDone", Ui.GHOST)) fc.controlQueue("clear_finished");
+                        Ui.tooltip("Removes done and stopped jobs. Jobs with failed sections stay until you retry or stop them.");
+                    }, 0f, 0f, () -> Ui.scroll("##fleetFinishedS", 0f, () -> {
+                        for (JobSummary j : finished) drawFinishedRow(fc, j, fc.isEditorAllowed(), s);
+                    }));
+                }
             }
-            if (tabItem("Workers (" + workers + ")###fleetTabWorkers", Tab.WORKERS)) {
-                drawWorkers(fc, snap, queue, s);
-                ImGui.endTabItem();
+            ImGui.endChild();
+            ImGui.sameLine(0f, gap);
+            if (ImGui.beginChild("##fleetRight", 0f, ah, false)) {
+                float own = Math.min(ah * 0.45f, 250f * s);
+                Ui.tile("##fleetBots", "Bots", 0f, ah - own - gap, () -> Ui.scroll("##fleetBotsS", 0f, () -> {
+                    if (snap != null) drawWorkers(fc, snap, queue, s);
+                    else Ui.note("Bots show up here once this client is on a server with the fleet mod.");
+                }));
+                Ui.gap(4f);
+                Ui.tile("##fleetOwn", "This client", 0f, 0f, () -> Ui.scroll("##fleetOwnS", 0f, () -> drawSettings(fc, s)));
             }
-            if (tabItem("Settings###fleetTabSettings", Tab.SETTINGS)) {
-                drawSettings(fc, s);
-                ImGui.endTabItem();
-            }
-            ImGui.endTabBar();
-        }
-        requestedTab = null;
+            ImGui.endChild();
+        });
     }
 
-    private static boolean tabItem(String label, Tab t) {
-        int flags = requestedTab == t ? ImGuiTabItemFlags.SetSelected : 0;
-        boolean open = ImGui.beginTabItem(label, flags);
-        if (open) tab = t;
-        return open;
+    private static void actions(FleetClient fc, List<JobSummary> queue) {
+        if (fc.isConnected() && fc.isEditorAllowed() && !queue.isEmpty()) {
+            boolean anyActive = queue.stream().anyMatch(j -> "ACTIVE".equals(j.status));
+            if (Ui.button((anyActive ? "Pause all" : "Resume all") + "##fleetPauseAll", Ui.NORMAL)) {
+                for (JobSummary j : queue) {
+                    if (anyActive == "ACTIVE".equals(j.status)) fc.controlJob(j.jobId, anyActive ? "pause" : "resume");
+                }
+            }
+            Ui.sameLine();
+            if (Ui.button("Stop all##fleetCancelAll", Ui.DANGER)) ImGui.openPopup("##fleetCancelAllConfirm");
+            if (ImGui.beginPopup("##fleetCancelAllConfirm")) {
+                ImGui.textUnformatted("Stop all " + queue.size() + " jobs in the queue?");
+                if (Ui.button("Stop them##fleetCancelAllYes", Ui.DANGER)) {
+                    fc.controlQueue("cancel_all");
+                    ImGui.closeCurrentPopup();
+                }
+                Ui.sameLine();
+                if (Ui.button("Keep them##fleetCancelAllNo", Ui.NORMAL)) ImGui.closeCurrentPopup();
+                ImGui.endPopup();
+            }
+            Ui.sameLine();
+        }
+        if (Ui.button("Add job to queue##fleetAddJobs", Ui.PRIMARY)) ImGuiManager.openShell(Shell.Page.JOBS);
+        Ui.tooltip("Pick a job and press \"Run on the fleet\", or tick several.");
     }
 
-    // ------------------------------------------------------------------ header
-
-    private static void drawHeader(FleetClient fc, float s) {
-        boolean connected = fc.isConnected();
-        dot(connected ? OK : GUTTER, s);
-        ImGui.sameLine(0f, 6f * s);
-        if (connected) {
-            UiTheme.textColored(FG, "Fleet server" + (fc.worldId().isBlank() ? "" : " · " + fc.worldId()));
-        } else {
-            UiTheme.textColored(DIM, "No fleet server here (solo world, or the server has no manhattan-fleet-server).");
-        }
-        ImGui.sameLine(0f, 8f * s);
-        MubWidgets.termBadge(fc.mode().label.toUpperCase(Locale.ROOT),
-                fc.mode() == FleetMode.LOCAL ? SemanticColor.INK_MUTED : SemanticColor.FOCUS);
-        ImGui.sameLine(0f, 8f * s);
-        if (MubWidgets.termButton("JOB STUDIO##fleetStudio", SemanticColor.CTA)) JobStudioWindow.toggle();
-        if (ImGui.isItemHovered()) ImGui.setTooltip("Create and edit Fleet jobs with Vitruvius drag & drop and Camp Profiles.");
-        ImGui.sameLine(0f, 8f * s);
-        if (MubWidgets.termButton("JOB LIBRARY##fleetLib", SemanticColor.MR)) JobLibraryWindow.open();
-        if (ImGui.isItemHovered()) ImGui.setTooltip("Browse, organise and archive projects, and queue them on the fleet.");
-        ImGui.sameLine(0f, 8f * s);
-        if (MubWidgets.termButton("ROADS##fleetRoads", SemanticColor.MR)) HarlemWindow.open();
-        if (ImGui.isItemHovered()) ImGui.setTooltip("Harlem: create, record and inspect the roads bots travel on.");
-
-        if (connected && fc.mode().canEdit() && !fc.isEditorAllowed()) {
-            Widgets.wrapped(WARN, "This server does not let you edit the fleet (needs op level 2 or an 'editors' entry).");
-        }
-        if (connected && fc.mode().canWork()) {
-            FleetWorker w = FleetWorker.instance();
-            int pending = fc.pendingReports();
-            UiTheme.textColored(pending > 0 ? WARN : DIM, "This bot: " + w.describe()
-                    + (pending > 0 ? " · " + pending + " report(s) waiting for the server" : "")
-                    + (fc.refusedReports() > 0 ? " · " + fc.refusedReports() + " refused (stale lease)" : "")
-                    + (w.stalls() > 0 ? " · " + w.stalls() + " chunk(s) handed back for no progress" : ""));
+    /** What needs the user's eye before anything else: missing rights, a safety stop, the server's last answer. */
+    private static void messages(FleetClient fc) {
+        if (fc.isConnected() && fc.mode().canEdit() && !fc.isEditorAllowed()) {
+            Widgets.wrapped(WARN, "This server does not let you change the fleet (operator level 2 or an entry under 'editors' is needed).");
         }
         if (fc.isSafetyHalted()) {
-            Widgets.wrapped(ERR, "SAFETY HALT: " + fc.safetyHaltReason());
-            if (Widgets.button("Clear Safety Halt & Resume##fleetClearHalt", 0)) {
+            Widgets.wrapped(ERR, "Stopped for safety: " + fc.safetyHaltReason());
+            if (Ui.button("Clear and go on##fleetClearHalt", Ui.NORMAL)) {
                 fc.clearSafetyHalt();
                 dev.manhattan.project.GameProjectRuntime.instance().clearSafetyHalt();
             }
         } else if (!fc.lastNotice().isBlank()) {
-            Widgets.wrapped(fc.lastNoticeError() ? ERR : ACCENT, fc.lastNotice());
+            Widgets.wrapped(fc.lastNoticeError() ? ERR : DIM, fc.lastNotice());
         }
     }
 
     // ------------------------------------------------------------------ queue
 
-    private static void drawQueue(FleetClient fc, FleetProtocol.FleetSnapshot snap, List<JobSummary> queue,
-                                  List<JobSummary> finished, float s) {
+    private static void drawQueue(FleetClient fc, FleetProtocol.FleetSnapshot snap, List<JobSummary> queue, float s) {
         boolean editor = fc.isEditorAllowed();
-        boolean oldServer = !snap.jobs.isEmpty() && snap.jobs.get(0).queueIndex == 0;
-        if (oldServer) {
-            Widgets.wrapped(WARN, "This fleet server is older than 0.3.0: it does not run the jobs in this order, keep"
-                    + " assigned bots on their job, or say why a bot is idle. Update manhattan-fleet-server.");
+        if (!snap.jobs.isEmpty() && snap.jobs.get(0).queueIndex == 0) {
+            Widgets.wrapped(WARN, "This fleet server is older than 0.3.0: it ignores this order, does not keep assigned bots on"
+                    + " their job, and cannot say why a bot is idle. Update manhattan-fleet-server.");
         }
-
-        if (editor) {
-            if (MubWidgets.termButton("+ ADD JOBS##fleetAddJobs", SemanticColor.CTA)) JobLibraryWindow.open();
-            if (ImGui.isItemHovered()) ImGui.setTooltip("Opens the Job Library: pick projects and send them to the end of the queue.");
-            if (!queue.isEmpty()) {
-                ImGui.sameLine(0f, 6f * s);
-                if (Widgets.button("Cancel all##fleetCancelAll", 2)) ImGui.openPopup("##fleetCancelAllConfirm");
-                if (ImGui.beginPopup("##fleetCancelAllConfirm")) {
-                    UiTheme.textColored(FG, "Cancel all " + queue.size() + " running or paused jobs?");
-                    if (Widgets.button("Yes, cancel all##fleetCancelAllYes", 2)) {
-                        fc.controlQueue("cancel_all");
-                        ImGui.closeCurrentPopup();
-                    }
-                    ImGui.sameLine();
-                    if (Widgets.button("No##fleetCancelAllNo", 0)) ImGui.closeCurrentPopup();
-                    ImGui.endPopup();
-                }
-            }
-        }
-        UiTheme.textColored(DIM, "Bots take work from the top. A job lower down only gets the bots the jobs above it"
-                + " cannot use." + (editor ? " Drag a job by its number to reorder." : ""));
-        ImGui.spacing();
+        Ui.note("Bots take work from the top; a lower job gets the bots the jobs above cannot use." + (editor ? " Drag a number to reorder." : ""));
+        Ui.gap(4f);
 
         if (queue.isEmpty()) {
-            UiTheme.textColored(DIM, "The queue is empty. Add projects with + ADD JOBS (or Projects -> Fleet Submit).");
+            UiTheme.textColored(DIM, "The queue is empty. Add a job at the top right.");
         }
         pendingDrop = null;
         for (int i = 0; i < queue.size(); i++) drawJobCard(fc, snap, queue, i, editor, s);
@@ -194,16 +156,6 @@ final class FleetPanel {
             ids.remove(dragFrom);
             ids.add(Math.max(0, Math.min(ids.size(), to)), dragFrom);
             fc.reorderJobs(ids);
-        }
-
-        if (!finished.isEmpty()) {
-            ImGui.spacing();
-            if (ImGui.collapsingHeader("Finished (" + finished.size() + ")###fleetFinished")) {
-                if (editor && Widgets.button("Clear finished##fleetClearDone", 0)) fc.controlQueue("clear_finished");
-                if (editor && ImGui.isItemHovered()) ImGui.setTooltip("Removes done and cancelled jobs. INCOMPLETE jobs stay"
-                        + " until their failed chunks are retried, or you cancel them.");
-                for (JobSummary j : finished) drawFinishedRow(fc, j, editor, s);
-            }
         }
     }
 
@@ -234,7 +186,7 @@ final class FleetPanel {
             if (ImGui.isItemHovered()) ImGui.setTooltip("Drag onto another job to move it there.");
             if (ImGui.beginDragDropSource()) {
                 ImGui.setDragDropPayload(JOB_DRAG_TYPE, job.jobId);
-                ImGui.text("Move " + job.jobId + " · " + job.projectName);
+                ImGui.text("Move " + job.jobId + ", " + job.projectName);
                 ImGui.endDragDropSource();
             }
             dropTarget(job);
@@ -247,14 +199,13 @@ final class FleetPanel {
         float titleMax = Math.max(60f * s, w - rightW - ImGui.calcTextSizeX("#" + place + "  PAUSED  ") - 50f * s);
         UiTheme.textColored(FG, Widgets.fit(title, titleMax));
         if (editor) dropTarget(job);
-        if (ImGui.isItemHovered()) ImGui.setTooltip(job.jobId + " · " + title
+        if (ImGui.isItemHovered()) ImGui.setTooltip(job.jobId + ", " + title
                 + (job.createdBy != null && !job.createdBy.isBlank() ? "\nsubmitted by " + job.createdBy : ""));
         ImGui.sameLine(0f, 6f * s);
-        MubWidgets.termBadge(paused ? "PAUSED" : working ? "WORKING" : "WAITING",
-                paused ? SemanticColor.WARN : working ? SemanticColor.CTA : SemanticColor.INK_MUTED);
+        Ui.badge(paused ? "Paused" : working ? "Running" : "Waiting", paused ? WARN : working ? ACCENT : DIM);
         if (job.waitForPrevious) {
             ImGui.sameLine(0f, 4f * s);
-            MubWidgets.termBadge("AFTER ABOVE", SemanticColor.FOCUS);
+            Ui.badge("After above", ACCENT);
             if (ImGui.isItemHovered()) ImGui.setTooltip("Starts only once every job above it is finished.");
         }
         if (editor) {
@@ -273,8 +224,8 @@ final class FleetPanel {
         ImGui.setCursorScreenPos(x0 + 8f * s, ImGui.getCursorScreenPosY());
         float frac = job.totalChunks > 0 ? (float) job.doneChunks / job.totalChunks : 1f;
         ImGui.pushStyleColor(ImGuiCol.PlotHistogram, u32(paused ? WARN : ACCENT));
-        ImGui.progressBar(frac, w - 8f * s, 14f * s, job.doneChunks + "/" + job.totalChunks + " chunks · "
-                + job.claimedChunks + " in work" + (job.failedChunks > 0 ? " · " + job.failedChunks + " failed" : ""));
+        ImGui.progressBar(frac, w - 8f * s, 14f * s, job.doneChunks + "/" + job.totalChunks + " sections, "
+                + job.claimedChunks + " in work" + (job.failedChunks > 0 ? ", " + job.failedChunks + " failed" : ""));
         ImGui.popStyleColor();
         if (editor) dropTarget(job);
 
@@ -298,12 +249,12 @@ final class FleetPanel {
             Widgets.wrapped(WARN, "No bot: " + job.waitingReason);
         }
         if (job.failedChunks > 0 && job.failReasons != null && !job.failReasons.isEmpty()) {
-            if (ImGui.treeNodeEx("##failed", ImGuiTreeNodeFlags.None, job.failedChunks + " chunk(s) failed - why")) {
+            if (ImGui.treeNodeEx("##failed", ImGuiTreeNodeFlags.None, job.failedChunks + " sections failed: why")) {
                 for (String r : job.failReasons) Widgets.wrapped(WARN, r);
-                if (editor && Widgets.button("Retry failed chunks##retryFailed", 0)) fc.controlJob(job.jobId, "retry_failed");
+                if (editor && Widgets.button("Retry failed sections##retryFailed", 0)) fc.controlJob(job.jobId, "retry_failed");
                 if (editor) {
                     ImGui.sameLine(0f, 6f * s);
-                    if (Widgets.button("Failure record##failRecord", 0)) fc.requestFailures(job.jobId);
+                    if (Widgets.button("Every attempt##failRecord", 0)) fc.requestFailures(job.jobId);
                     if (ImGui.isItemHovered()) ImGui.setTooltip("Every failed or handed-back chunk with its attempts:\n"
                             + "bot, time, outcome, where it was, its step and its last messages.");
                 }
@@ -358,7 +309,7 @@ final class FleetPanel {
 
     private static void drawJobMenu(FleetClient fc, FleetProtocol.FleetSnapshot snap, JobSummary job, float s) {
         if (!ImGui.beginPopup("##jobMore")) return;
-        UiTheme.textColored(DIM, job.jobId + " · " + job.projectName);
+        UiTheme.textColored(DIM, job.jobId + ", " + job.projectName);
         ImGui.separator();
         if (ImGui.menuItem("Move to top")) fc.moveJob(job.jobId, "top");
         if (ImGui.menuItem("Move to bottom")) fc.moveJob(job.jobId, "bottom");
@@ -401,7 +352,7 @@ final class FleetPanel {
         }
         ImGui.separator();
         ImGui.pushStyleColor(ImGuiCol.Text, u32(ERR));
-        boolean cancel = ImGui.menuItem("Cancel job");
+        boolean cancel = ImGui.menuItem("Stop job");
         ImGui.popStyleColor();
         if (cancel) fc.controlJob(job.jobId, "cancel");
         ImGui.endPopup();
@@ -428,7 +379,7 @@ final class FleetPanel {
             ImGui.endCombo();
         }
         if (ImGui.isItemHovered()) ImGui.setTooltip("The bot drops what it does now and works only on this job"
-                + " until the job ends (or you send it back to the queue in Workers).");
+                + " until the job ends (or you send it back to the queue under Bots).");
     }
 
     private static void drawRecordingLine(JobSummary job) {
@@ -466,11 +417,11 @@ final class FleetPanel {
         UiTheme.textColored(cancelled ? DIM : FG, job.projectName + "  ");
         ImGui.sameLine(0f, 0f);
         if (incomplete) {
-            UiTheme.textColored(WARN, "INCOMPLETE · " + job.doneChunks + "/" + job.totalChunks + " done, "
+            UiTheme.textColored(WARN, "Not finished: " + job.doneChunks + "/" + job.totalChunks + " done, "
                     + job.failedChunks + " failed");
         } else {
-            UiTheme.textColored(DIM, cancelled ? "cancelled · " + job.doneChunks + "/" + job.totalChunks
-                    : "done · " + job.totalChunks + " chunks");
+            UiTheme.textColored(DIM, cancelled ? "stopped, " + job.doneChunks + "/" + job.totalChunks
+                    : "done, " + job.totalChunks + " sections");
         }
         if (failed && job.failReasons != null && !job.failReasons.isEmpty() && ImGui.isItemHovered()) {
             ImGui.setTooltip(String.join("\n", job.failReasons));
@@ -532,12 +483,12 @@ final class FleetPanel {
         }
         for (var group : dev.manhattan.fleet.FailureReport.byCategory(log).entrySet()) {
             long failedHere = group.getValue().stream().filter(c -> "FAILED".equals(c.state)).count();
-            String head = group.getKey() + " · " + group.getValue().size() + " chunk(s)"
+            String head = group.getKey() + ", " + group.getValue().size() + " sections"
                     + (failedHere > 0 ? ", " + failedHere + " failed" : "");
             if (!ImGui.treeNodeEx("##cat_" + group.getKey(), ImGuiTreeNodeFlags.None, head)) continue;
             for (dev.manhattan.fleet.FleetProtocol.ChunkFailure c : group.getValue()) {
-                String line = c.chunkKey + " · " + c.state + " · " + c.tries + (c.tries == 1 ? " try" : " tries")
-                        + (c.reason == null || c.reason.isBlank() ? "" : " · " + c.reason);
+                String line = c.chunkKey + ", " + c.state + ", " + c.tries + (c.tries == 1 ? " try" : " tries")
+                        + (c.reason == null || c.reason.isBlank() ? "" : ", " + c.reason);
                 if (!ImGui.treeNodeEx("##ch_" + c.chunkKey, ImGuiTreeNodeFlags.None, line)) continue;
                 if (c.attempts == null || c.attempts.isEmpty()) {
                     UiTheme.textColored(DIM, "No attempts recorded (failed before the server kept them).");
@@ -577,7 +528,7 @@ final class FleetPanel {
             anyWorker = true;
             drawWorkerRow(fc, bot, queue, editor, s);
         }
-        if (!anyWorker) UiTheme.textColored(DIM, "No worker has connected yet. Switch a bot to Worker in Settings.");
+        if (!anyWorker) UiTheme.textColored(DIM, "No worker has connected yet. Set the role to Worker on the bot's own Fleet page.");
         if (!editors.isEmpty()) {
             ImGui.spacing();
             UiTheme.textColored(DIM, "Editors online: " + String.join(", ", editors));
@@ -595,23 +546,23 @@ final class FleetPanel {
         ImGui.sameLine(0f, 6f * s);
         UiTheme.textColored(bot.online ? FG : DIM, bot.name);
         ImGui.sameLine(0f, 6f * s);
-        String state = !bot.online ? "OFFLINE" : bot.held ? "HELD" : "DEAD".equals(bot.phase) ? "DEAD"
-                : working ? "WORKING" : "IDLE";
-        MubWidgets.termBadge(state, switch (state) {
-            case "WORKING" -> SemanticColor.CTA;
-            case "HELD", "IDLE" -> SemanticColor.WARN;
-            case "DEAD" -> SemanticColor.DANGER;
-            default -> SemanticColor.INK_MUTED;
+        String state = !bot.online ? "Offline" : bot.held ? "On hold" : "DEAD".equals(bot.phase) ? "Dead"
+                : working ? "Working" : "Idle";
+        Ui.badge(state, switch (state) {
+            case "Working" -> ACCENT;
+            case "On hold", "Idle" -> WARN;
+            case "Dead" -> ERR;
+            default -> DIM;
         });
         if (pinned) {
             ImGui.sameLine(0f, 4f * s);
-            MubWidgets.termBadge("ASSIGNED " + bot.pinnedJobId, SemanticColor.FOCUS);
+            Ui.badge("Assigned " + bot.pinnedJobId, ACCENT);
             if (ImGui.isItemHovered()) ImGui.setTooltip("Works only on " + bot.pinnedJobId + " until it ends.");
         }
         if (bot.hasFlashback) {
             ImGui.sameLine(0f, 4f * s);
             boolean rec = bot.recordingJobId != null && !bot.recordingJobId.isBlank();
-            MubWidgets.termBadge(rec ? "REC" : "FB", rec ? SemanticColor.DANGER : SemanticColor.INK_MUTED);
+            Ui.badge(rec ? "Recording" : "Can record", rec ? ERR : DIM);
         }
         if (bot.online) {
             ImGui.sameLine(0f, 8f * s);
@@ -622,8 +573,8 @@ final class FleetPanel {
         ImGui.indent(14f * s);
         if (working) {
             JobSummary j = find(queue, bot.activeJobId);
-            UiTheme.textColored(DIM, "On " + bot.activeJobId + (j != null ? " · " + j.projectName : "")
-                    + " · chunk " + bot.activeChunkKey);
+            UiTheme.textColored(DIM, "On " + bot.activeJobId + (j != null ? ", " + j.projectName : "")
+                    + ", section " + bot.activeChunkKey);
         }
         String doing = bot.step == null ? "" : bot.step;
         if (bot.online && !doing.isBlank()) Widgets.wrapped(FG, "Doing: " + doing);
@@ -636,7 +587,7 @@ final class FleetPanel {
             if (ImGui.beginCombo("##assign", preview)) {
                 if (ImGui.selectable("Queue (top job first)##asgQueue", !pinned)) fc.unpinWorker(bot.uuid);
                 for (JobSummary j : queue) {
-                    String lbl = "#" + (j.queueIndex > 0 ? j.queueIndex : queue.indexOf(j) + 1) + " " + j.jobId + " · " + j.projectName;
+                    String lbl = "#" + (j.queueIndex > 0 ? j.queueIndex : queue.indexOf(j) + 1) + " " + j.jobId + ", " + j.projectName;
                     if (ImGui.selectable(lbl + "##asg_" + j.jobId, j.jobId.equals(bot.pinnedJobId))) {
                         fc.pinWorker(bot.uuid, j.jobId);
                     }
@@ -653,7 +604,7 @@ final class FleetPanel {
                 if (ImGui.isItemHovered()) ImGui.setTooltip("Stops the bot and gives it no work until Resume.");
                 if (working) {
                     ImGui.sameLine(0f, 4f * s);
-                    if (Widgets.button("Release chunk##release", 3)) fc.controlWorker(bot.uuid, "release", null);
+                    if (Widgets.button("Give section back##release", 3)) fc.controlWorker(bot.uuid, "release", null);
                     if (ImGui.isItemHovered()) ImGui.setTooltip("Gives the chunk back to the queue; the bot claims again.");
                 }
             }
@@ -674,7 +625,14 @@ final class FleetPanel {
     // ------------------------------------------------------------------ settings
 
     private static void drawSettings(FleetClient fc, float s) {
-        Widgets.label("This client");
+        if (fc.isConnected() && fc.mode().canWork()) {
+            FleetWorker me = FleetWorker.instance();
+            int pending = fc.pendingReports();
+            Widgets.wrapped(pending > 0 ? WARN : DIM, "This bot: " + me.describe()
+                    + (pending > 0 ? ", " + pending + " reports waiting for the server" : "")
+                    + (fc.refusedReports() > 0 ? ", " + fc.refusedReports() + " refused" : "")
+                    + (me.stalls() > 0 ? ", " + me.stalls() + " sections handed back for no progress" : ""));
+        }
         FleetMode current = fc.mode();
         for (FleetMode m : FleetMode.values()) {
             if (ImGui.radioButton(m.label + "##fleetMode_" + m.name(), m == current)) {
@@ -693,7 +651,7 @@ final class FleetPanel {
 
         if (current.canWork()) {
             ImGui.spacing();
-            UiTheme.textColored(DIM, "Pool tags (comma-separated)");
+            UiTheme.textColored(DIM, "Tags, separated by commas (a job can ask for bots with a tag)");
             ImGui.setNextItemWidth(220f * s);
             ImGui.inputText("##fleetTags", tagsInput);
             ImGui.sameLine();
@@ -709,33 +667,17 @@ final class FleetPanel {
             }
             ImInt stall = new ImInt(cfg.fleetStallMinutes);
             ImGui.setNextItemWidth(90f * s);
-            if (ImGui.inputInt("Hand a chunk back after N min without progress (0 = never)##fleetStall", stall)) {
+            if (ImGui.inputInt("Minutes without progress before a section goes back (0: never)##fleetStall", stall)) {
                 cfg.fleetStallMinutes = Math.max(0, Math.min(240, stall.get()));
                 Config.save();
             }
         }
 
-        ImGui.spacing();
-        Widgets.label("3D overlay");
-        ImBoolean overlayOn = new ImBoolean(cfg.showWorldOverlay);
-        if (ImGui.checkbox("3D Overlay##fleetOverlay", overlayOn)) {
-            cfg.showWorldOverlay = overlayOn.get();
-            Config.save();
-        }
-        ImGui.sameLine(0f, 8f * s);
-        ImBoolean probOnly = new ImBoolean(cfg.showOverlayProblemsOnly);
-        if (ImGui.checkbox("Problems only##fleetProbOnly", probOnly)) {
-            cfg.showOverlayProblemsOnly = probOnly.get();
-            Config.save();
-        }
-        ImGui.sameLine(0f, 8f * s);
-        if (Widgets.button("Check base##fleetCheckBase", 0)) WorldOverlay.checkReport().forEach(Util::msg);
-        ProjectPanel.renderOverlayElementsSection("fleet", s);
     }
 
     // ------------------------------------------------------------------ helpers
 
-    private static boolean isWorker(BotInfo b) {
+    static boolean isWorker(BotInfo b) {
         return "WORKER".equalsIgnoreCase(b.mode) || "BOTH".equalsIgnoreCase(b.mode);
     }
 
@@ -752,10 +694,5 @@ final class FleetPanel {
         float h = ImGui.getTextLineHeight();
         ImGui.getWindowDrawList().addCircleFilled(x + r, y + h * 0.5f, r, u32(rgb));
         ImGui.dummy(r * 2f, h);
-    }
-
-    /** Opens the Queue tab (used by the Job Library after queueing projects). */
-    static void showQueue() {
-        requestedTab = Tab.QUEUE;
     }
 }

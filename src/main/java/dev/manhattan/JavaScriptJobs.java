@@ -23,15 +23,15 @@ final class JavaScriptJobs {
     static void draw(GameProjectRuntime runtime) {
         var current = net.minecraft.client.Minecraft.getInstance().level;
         if (level != current) { level = current; trust = null; preview = null; submitted = null; }
-        ImGui.textWrapped("Paste JavaScript from a trusted source. Compilation creates a local preview only.");
+        ImGui.textWrapped("Paste a script that describes the job. Reading it only shows its steps; nothing starts.");
         if (ImGui.inputTextMultiline("##jsJob",source,-1,185)) {
             trust = null; preview = null; submitted = null; message = "";
         }
         String text = source.get();
         String hash = ScriptCompiler.digest(text);
         if (!hash.equals(trust)) {
-            if (ImGui.button("Trust this source / "+hash.substring(0,12))) trust = hash;
-        } else if (future == null && ImGui.button("Compile preview")) {
+            if (Ui.button("I trust this script",Ui.NORMAL)) trust = hash;
+        } else if (future == null && Ui.button("Read it",Ui.NORMAL)) {
             preview = null;
             submitted = hash;
             message = "Compiling...";
@@ -46,7 +46,7 @@ final class JavaScriptJobs {
                     var json = JsonParser.parseString(future.join()).getAsJsonObject();
                     preview = parse(json);
                     run = json.get("run").getAsBoolean();
-                    message = preview.name+" / "+preview.tasks.size()+" tasks";
+                    message = preview.name+", "+preview.tasks.size()+" steps";
                 }
             } catch (RuntimeException e) {
                 preview = null;
@@ -56,7 +56,7 @@ final class JavaScriptJobs {
         ImGui.textWrapped(message);
         if (preview == null || !hash.equals(trust)) return;
         for (var t : preview.tasks) ImGui.text(t.label);
-        if (!runtime.running() && ImGui.button(run ? "Create folder and run locally" : "Create folder")) {
+        if (!runtime.running() && Ui.button(run ? "Create job and run here" : "Create job",Ui.PRIMARY)) {
             Project target = runtime.createProject(preview.id,preview.name);
             target.tasks = preview.tasks;
             target.places = preview.places;
@@ -66,12 +66,13 @@ final class JavaScriptJobs {
             String error = run ? runtime.startQueue() : null;
             message = error == null ? "Created "+target.name : error;
             preview = null;
+            JobsPage.openJob(target.id);
         }
     }
 
     private static Project parse(JsonObject root) {
         String name = root.get("name").getAsString();
-        if (name.isBlank() || name.length()>96) throw new IllegalArgumentException("Invalid folder name");
+        if (name.isBlank() || name.length()>96) throw new IllegalArgumentException("Invalid job name");
         String world = GameProjectRuntime.world();
         Project p = ProjectStore.createDefault(world,"js_"+UUID.randomUUID(),name);
         if (root.has("base")) {

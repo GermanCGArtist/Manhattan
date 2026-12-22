@@ -216,7 +216,7 @@ final class Widgets {
         float y0 = ImGui.getCursorPosY();
 
         ImGui.beginGroup();
-        label("Manhattan · " + activeSourceTitle());
+        label("Manhattan · " + sourceTitle());
         statusPill(snap, failing);
         ImGui.endGroup();
 
@@ -276,14 +276,15 @@ final class Widgets {
         }
     }
 
-    private static String activeSourceTitle() {
+    /** The name of what runs: a job, a quick task or the script tab. */
+    static String sourceTitle() {
         if (projectRunning()) {
             Project p = GameProjectRuntime.instance().activeProject();
             if (p != null) {
                 String name = (p.name != null && !p.name.isBlank()) ? p.name : p.id;
-                if (name != null && !name.isBlank()) return "Project: " + name;
+                if (name != null && !name.isBlank()) return name;
             }
-            return "Project Queue";
+            return "Job";
         }
         return DockedPanels.activeTabName();
     }
@@ -461,17 +462,11 @@ final class Widgets {
 
     private static long incidentCopiedAtMs = 0L;
 
-    static void alertsHeader() {
-        float s = s();
-        label("Alerts");
-        boolean hasIncident = IncidentBundle.lastIncidentJson() != null;
+    /** "Copy report": everything about the latest problem (or the state right now) as text for a bug report. */
+    static void incidentButton() {
         boolean justCopied = System.currentTimeMillis() - incidentCopiedAtMs < 2500L;
-        String btnText = justCopied ? "Copied!" : (hasIncident ? "Copy Incident" : "Snapshot");
-        float bw = ImGui.calcTextSizeX(btnText) + 2f * ImGui.getStyle().getFramePaddingX();
-        ImGui.sameLine(ImGui.getContentRegionMaxX() - bw);
-        ImGui.setCursorPosY(ImGui.getCursorPosY() - 4f * s);
-        if (button(btnText + "##copyIncident", 3)) {
-            if (!hasIncident) {
+        if (Ui.button((justCopied ? "Copied" : "Copy report") + "##copyIncident", Ui.GHOST)) {
+            if (IncidentBundle.lastIncidentJson() == null) {
                 IncidentBundle.captureAndWrite("manual_snapshot", "User requested snapshot from Monitor");
             }
             String json = IncidentBundle.lastIncidentJson();
@@ -483,8 +478,8 @@ final class Widgets {
         if (ImGui.isItemHovered()) {
             var path = IncidentBundle.lastIncidentPath();
             ImGui.setTooltip(path != null
-                    ? "Copy latest incident bundle JSON to clipboard\n(" + path.getFileName() + ")"
-                    : "Capture a diagnostic incident bundle JSON and copy to clipboard");
+                    ? "Copies the report of the latest problem\n(" + path.getFileName() + ")"
+                    : "Copies a report of what the bot is doing right now");
         }
     }
 
@@ -618,22 +613,17 @@ final class Widgets {
 
     /**
      * The log tile: newest first, scrollable. Click selects a line (Ctrl adds, Shift a range), Ctrl+C or Copy copies
-     * the selection (everything shown when nothing is selected), hover shows the whole line, Open goes to the Log drawer.
+     * the selection (everything shown when nothing is selected), hover shows the whole line.
      */
-    static void logTile() {
-        float s = s();
-        label("Log");
+    static void logButtons() {
         int sel = DockedPanels.selectedLogCount();
-        String copyLabel = sel > 0 ? "Copy " + sel + "##logTileCopy" : "Copy all##logTileCopy";
-        float bw = ImGui.calcTextSizeX(copyLabel.substring(0, copyLabel.indexOf('#'))) + ImGui.calcTextSizeX("Open")
-                + 4f * ImGui.getStyle().getFramePaddingX() + ImGui.getStyle().getItemSpacingX();
-        ImGui.sameLine(ImGui.getContentRegionMaxX() - bw);
-        float by = ImGui.getCursorPosY() - 4f * s, bx = ImGui.getCursorPosX();
-        ImGui.setCursorPosY(by);
-        if (button(copyLabel, 3)) DockedPanels.copySelectedLogs();
-        ImGui.setCursorPos(bx + ImGui.getItemRectSizeX() + ImGui.getStyle().getItemSpacingX(), by);
-        if (button("Open##logTileOpen", 3)) Shell.drawer = Shell.Drawer.LOG;
+        if (Ui.button((sel > 0 ? "Copy " + sel : "Copy all") + "##logTileCopy", Ui.GHOST)) DockedPanels.copySelectedLogs();
+        ImGui.sameLine(0f, 2f * s());
+        if (Ui.button("Open full log##logTileOpen", Ui.GHOST)) ImGuiManager.openShell(Shell.Page.LOG);
+    }
 
+    static void logList() {
+        float s = s();
         List<LogBuffer.Entry> all = LogBuffer.entries(LogBuffer.Filter.ALL);
         if (all.isEmpty()) {
             UiTheme.textColored(DIM, "No messages yet.");

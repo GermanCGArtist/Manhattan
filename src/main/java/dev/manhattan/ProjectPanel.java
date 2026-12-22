@@ -2,6 +2,8 @@ package dev.manhattan;
 
 import dev.manhattan.project.GameProjectRuntime;
 import dev.manhattan.project.PriorityScheduler;
+import dev.manhattan.project.CampProfile;
+import dev.manhattan.project.CampProfileStore;
 import dev.manhattan.project.Project;
 import dev.manhattan.project.ProjectLayerScheduler;
 import dev.manhattan.project.ProjectQueue;
@@ -25,47 +27,19 @@ import java.util.regex.Pattern;
 
 import static dev.manhattan.UiTheme.*;
 
-/**
- * Projects &amp; Task Queue drawer panel rendered inside {@link Shell} when {@link Shell.Drawer#PROJECTS} is open.
- */
+/** The forms of the Jobs page: run order, base and survival, and how a job goes to the fleet. */
 final class ProjectPanel {
     private ProjectPanel() {}
 
     private static final Pattern TASK_ID_NUM = Pattern.compile("^t_(\\d+)$");
 
     private static final String LAYER_DRAG_TYPE = "MANHATTAN_PROJ_LAYER_IDX";
-    private static final ImString newProjectInput = new ImString("", 64);
     private static String addLayerSelection = "";
-    private static boolean createRequested, fleetRequested, monitorRequested;
-    private static boolean baseRequested;
-    static void openBase() { baseRequested=true; }
-    static void openTasks() { focusTasksTab=true; }
-    static void openCreate() { createRequested=true; }
-    static void openMonitor() { monitorRequested=true; }
     static void fleetSetup(int workers,String tag) {
         fleetMaxBots.set(workers);
         fleetPoolTag.set(tag);
         fleetAssignMode=dev.manhattan.fleet.FleetProtocol.AssignmentMode.AUTO_POOL;
-        fleetRequested=true;
     }
-    private static boolean focusTasksTab = false;
-    private static String notice = "";
-    private static boolean noticeError = false;
-
-    // "+ Add Task" form state
-    private static ProjectTask.Kind addKind = ProjectTask.Kind.CLEAR_AREA;
-    private static final ImString addLabel = new ImString("", 64);
-    private static final ImString addArea = new ImString("", 64);
-    private static final ImString addPlacement = new ImString("", 64);
-    private static final ImString addScript = new ImString("", 64);
-    private static int addExpand = 0;
-    private static final ImInt addLayers = new ImInt(3);
-    private static final ImString addBlock = new ImString("dirt", 64);
-    private static final ImInt addTreeZoneDiameter = new ImInt(0);
-    private static final ImBoolean addDumpAfter = new ImBoolean(false);
-    private static ProjectTask.PartialPolicy addPartial = ProjectTask.PartialPolicy.WARN_CONTINUE;
-    private static ProjectTask.ErrorPolicy addError = ProjectTask.ErrorPolicy.STOP;
-
     // Base & Survival map entry inputs
     private static final ImString wantItemInput = new ImString("", 64);
     private static final ImInt wantCountInput = new ImInt(1);
@@ -87,248 +61,14 @@ final class ProjectPanel {
     private static final ImBoolean fleetRecordReplay = new ImBoolean(false);
     private static final ImInt fleetRecordSegmentMin = new ImInt(10);
 
-    static void render() {
-        float s = ImGuiManager.getUiScale();
-        GameProjectRuntime rt;
-        try {
-            rt = GameProjectRuntime.instance();
-        } catch (Throwable t) {
-            UiTheme.textColored(ERR, "Project runtime unavailable: " + t.getMessage());
-            return;
-        }
-        if (rt == null) {
-            UiTheme.textColored(DIM, "Project runtime not initialized.");
-            return;
-        }
-
-        Project active = rt.activeProject();
-        boolean compact=ImGui.getContentRegionAvailY()<530*s;
-        if (!compact || active==null || rt.running() ||
-                ImGui.collapsingHeader("Folder controls / "+active.name+"###folderActions"))
-            renderTopBar(rt, active, s);
-        renderStatusBanner(rt, s);
-
-        if (active == null) {
-            UiTheme.textColored(DIM, "No active project. Create one above.");
-            return;
-        }
-        active.ensureInitialized();
-        PhaseLocks.controls(active);
-
-        ImGui.separator();
-        if (ImGui.beginTabBar("##ProjectPanelTabs")) {
-            int monitorRequestedFlags=monitorRequested?ImGuiTabItemFlags.SetSelected:0;
-            monitorRequested=false;
-            if (ImGui.beginTabItem("Monitor",monitorRequestedFlags)) {
-                PhaseMonitor.draw(active,rt);
-                ImGui.endTabItem();
-            }
-            int createRequestedFlags=createRequested?ImGuiTabItemFlags.SetSelected:0;
-            createRequested=false;
-            if (ImGui.beginTabItem("Create job",createRequestedFlags)) {
-                PhaseEditor.draw(active,rt);
-                ImGui.endTabItem();
-            }
-            if (ImGui.beginTabItem("JavaScript")) {
-                JavaScriptJobs.draw(rt);
-                ImGui.endTabItem();
-            }
-            ProjectQueue pq = rt.projectQueue();
-            int layerCount = pq != null ? pq.snapshot().size() : 0;
-            String layersTabTitle = (layerCount > 0 ? "Layers (" + layerCount + ")" : "Layers") + "###ProjTabLayers";
-            if (ImGui.beginTabItem(layersTabTitle)) {
-                renderLayersTab(rt, active, s);
-                ImGui.endTabItem();
-            }
-            int taskTabFlags = focusTasksTab ? ImGuiTabItemFlags.SetSelected : 0;
-            focusTasksTab = false;
-            if (ImGui.beginTabItem("Tasks###ProjTabQueue", taskTabFlags)) {
-                renderQueueTab(rt, active, s);
-                ImGui.endTabItem();
-            }
-            int baseFlags=baseRequested?ImGuiTabItemFlags.SetSelected:0;
-            baseRequested=false;
-            if (ImGui.beginTabItem("Base & Survival###ProjTabBase",baseFlags)) {
-                renderBaseAndSurvivalTab(rt, active, s);
-                ImGui.endTabItem();
-            }
-            int fleetRequestedFlags=fleetRequested?ImGuiTabItemFlags.SetSelected:0;
-            fleetRequested=false;
-            if (ImGui.beginTabItem("Fleet Submit###ProjTabFleet",fleetRequestedFlags)) {
-                renderFleetSubmitTab(active, s);
-                ImGui.endTabItem();
-            }
-            ImGui.endTabBar();
-        }
-    }
-
-    // ------------------------------------------------------------------ Top Bar
-
-    private static void renderTopBar(GameProjectRuntime rt, Project active, float s) {
-        List<String> ids = rt.projectIds();
-        String preview = active == null
-                ? "(none)"
-                : (active.name != null && !active.name.isBlank() && !active.name.equals(active.id)
-                    ? active.name + " (" + active.id + ")"
-                    : active.id);
-
-        // Projects are picked in the Job Library (folders, archive, search) instead of a flat dropdown.
-        if (Widgets.button(Widgets.fit(preview, 150f * s) + " ...##ProjSelect", 0, 170f * s)) {
-            JobLibraryWindow.open();
-        }
-        if (ImGui.isItemHovered()) {
-            ImGui.setTooltip("Open the Job Library to pick, organise and archive projects (" + ids.size() + " saved).");
-        }
-
-        ImGui.sameLine(0f, 6f * s);
-        ImGui.setNextItemWidth(130f * s);
-        ImGui.inputTextWithHint("##ProjNewName", "New folder...", newProjectInput);
-        ImGui.sameLine(0f, 4f * s);
-        if (Widgets.button("Create##ProjCreate", 0)) {
-            String raw = newProjectInput.get().trim();
-            if (raw.isEmpty()) {
-                setNotice("Enter a project name first.", true);
-            } else {
-                String id = ProjectStore.sanitizeId(raw);
-                if (ids.stream().anyMatch(id::equalsIgnoreCase)) {
-                    setNotice("This folder already exists. Choose a different name.",true);
-                    return;
-                }
-                Project created = rt.createProject(id, raw);
-                newProjectInput.set("");
-                setNotice("Created project '" + (created != null ? created.id : id) + "'.", false);
-            }
-        }
-
-        ImGui.sameLine(0f, 6f * s);
-        if (Widgets.button("Import Capture##ProjImportCapture", 0)) {
-            String res = rt.importCaptureIntoActive();
-            String msg = (res == null || res.isBlank()) ? "Imported capture sheet." : res;
-            setNotice(msg, false);
-            Util.msg(msg);
-        }
-        if (ImGui.isItemHovered()) {
-            ImGui.setTooltip("Imports bed, tool/return/dump/scaffold/material chests and protected areas from Capture (K).");
-        }
-
-        if (ImGui.getContentRegionAvailX()>825f*s) ImGui.sameLine(0f, 8f*s);
-        boolean running = rt.running();
-        ProjectQueue pq = rt.projectQueue();
-        boolean hasLayers = pq != null && pq.enabledCount() > 0;
-        if (!running) {
-            if (hasLayers) {
-                if (Widgets.button("Run Layers##ProjRunLayers", 1)) {
-                    String err = rt.startLayerQueue();
-                    if (err != null && !err.isBlank()) {
-                        setNotice(err, true);
-                        Util.msg(err);
-                    } else {
-                        setNotice("Project layer queue started.", false);
-                    }
-                }
-                if (ImGui.isItemHovered()) {
-                    ImGui.setTooltip("Runs all enabled project layers in priority order (topmost layer gets bot capacity first).");
-                }
-                ImGui.sameLine(0f, 4f * s);
-                if (Widgets.button("Run Active##ProjRunQueue", 0)) {
-                    String err = rt.startQueue();
-                    if (err != null && !err.isBlank()) {
-                        setNotice(err, true);
-                        Util.msg(err);
-                    } else {
-                        setNotice("Active project queue started.", false);
-                    }
-                }
-            } else {
-                if (Widgets.button("Run folder##ProjRunQueue", 1)) {
-                    String err = rt.startQueue();
-                    if (err != null && !err.isBlank()) {
-                        setNotice(err, true);
-                        Util.msg(err);
-                    } else {
-                        setNotice("Project queue started.", false);
-                    }
-                }
-            }
-        } else {
-            if (Widgets.button("Stop##ProjStopQueue", 2)) {
-                rt.stopQueue("Stopped from Projects panel.");
-                setNotice("Project queue stopped.", false);
-            }
-            ImGui.sameLine(0f, 4f * s);
-            if (rt.scheduler().isPaused()) {
-                if (Widgets.button("Resume##ProjResume", 1)) {
-                    rt.scheduler().resume();
-                    setNotice("Resumed project queue.", false);
-                }
-            } else {
-                if (Widgets.button("Pause##ProjPause", 0)) {
-                    rt.scheduler().pause();
-                    setNotice("Paused project queue.", false);
-                }
-            }
-            ImGui.sameLine(0f, 4f * s);
-            if (Widgets.button("Skip##ProjSkipCurrent", 0)) {
-                rt.skipCurrent();
-                setNotice("Skipped current task.", false);
-            }
-        }
-    }
-
-    private static void renderStatusBanner(GameProjectRuntime rt, float s) {
-        if (rt.running()) {
-            PriorityScheduler.Telemetry t = rt.telemetry();
-            if (t != null) {
-                String layerPrefix = "";
-                if (rt.layerQueueRunning()) {
-                    ProjectLayerScheduler.LayerTelemetry lt = rt.layerTelemetry();
-                    int layerNum = lt.activeLayerIndex() >= 0 ? lt.activeLayerIndex() + 1 : 1;
-                    String pname = lt.activeProjectName() != null ? lt.activeProjectName() : String.valueOf(lt.activeProjectId());
-                    layerPrefix = "[Layer #" + layerNum + "/" + Math.max(1, lt.totalLayers()) + ": " + pname + "]  ";
-                }
-                String lane = formatLane(t);
-                String detail = (t.detail() != null && !t.detail().isBlank()) ? t.detail() : "";
-                String elapsed = Estimate.duration(t.elapsedMillis() / 50L);
-                UiTheme.textColored(ACCENT, layerPrefix + lane + (detail.isEmpty() ? "" : "  " + detail)
-                        + "   (" + t.doneTasks() + "/" + t.totalTasks() + " done, " + elapsed + ")");
-                if (t.lastError() != null && !t.lastError().isBlank()) {
-                    UiTheme.textColored(ERR, "Last error: " + Alerts.shorten(t.lastError(), 120));
-                }
-            }
-        } else {
-            PriorityScheduler.Telemetry t = rt.telemetry();
-            if (t != null && t.lastError() != null && !t.lastError().isBlank()) {
-                UiTheme.textColored(ERR, "Last error: " + Alerts.shorten(t.lastError(), 120));
-            }
-        }
-        if (!notice.isEmpty()) {
-            UiTheme.textColored(noticeError ? ERR : OK, Alerts.shorten(notice, 140));
-        }
-    }
-
-    private static String formatLane(PriorityScheduler.Telemetry t) {
-        if (t.lane() == null) return "[Project]";
-        return switch (t.lane()) {
-            case P0_EMERGENCY -> "[P0 Emergency]";
-            case P1_COMBAT -> "[P1 Combat]";
-            case P2_VITALS -> "[P2 Vitals]";
-            case P3_LOGISTICS -> "[P3 Base Trip]";
-            case P4_WORK -> {
-                int step = t.taskIndex() >= 0 ? (t.taskIndex() + 1) : Math.min(Math.max(1, t.totalTasks()), t.doneTasks() + 1);
-                yield "[P4 Task " + step + "/" + Math.max(1, t.totalTasks()) + "]";
-            }
-            case IDLE -> t.paused() ? "[Paused]" : "[Idle]";
-        };
-    }
-
     // ------------------------------------------------------------------ Layers Tab
 
-    private static void renderLayersTab(GameProjectRuntime rt, Project active, float s) {
+    static void renderLayersTab(GameProjectRuntime rt, Project active, float s) {
         ProjectQueue pq = rt.projectQueue();
         if (pq == null) return;
 
         UiTheme.push(UiTheme.small);
-        UiTheme.textColored(DIM, "Priority stack: topmost enabled layer gets bot capacity first. Drag rows or use Top / ^ / v to reprioritize live.");
+        UiTheme.textColored(DIM, "\"Run all\" runs the jobs of this list from the top. Drag rows to change the order.");
         ImGui.popFont();
         ImGui.spacing();
 
@@ -343,10 +83,10 @@ final class ProjectPanel {
         }
 
         ImGui.setNextItemWidth(175f * s);
-        String comboPreview = addLayerSelection.isEmpty() ? "(all projects queued)" : addLayerSelection;
+        String comboPreview = addLayerSelection.isEmpty() ? "(all jobs are in the list)" : addLayerSelection;
         if (ImGui.beginCombo("##AddLayerProj", comboPreview)) {
             if (available.isEmpty()) {
-                ImGui.textDisabled("All saved projects are already in the layer queue.");
+                ImGui.textDisabled("All jobs are in the list already.");
             } else {
                 for (String id : available) {
                     if (ImGui.selectable(id + "##addlayer_" + id, id.equals(addLayerSelection))) {
@@ -359,7 +99,7 @@ final class ProjectPanel {
         ImGui.sameLine(0f, 6f * s);
         boolean canAdd = !addLayerSelection.isEmpty();
         if (!canAdd) ImGui.beginDisabled();
-        if (Widgets.button("+ Add Layer##ProjAddLayer", 0)) {
+        if (Widgets.button("Add##ProjAddLayer", 0)) {
             if (rt.addProjectLayer(addLayerSelection)) {
                 setNotice("Queued project '" + addLayerSelection + "' as layer #" + pq.snapshot().size() + ".", false);
                 addLayerSelection = "";
@@ -369,7 +109,7 @@ final class ProjectPanel {
 
         if (active != null && active.id != null && !pq.contains(active.id)) {
             ImGui.sameLine(0f, 6f * s);
-            if (Widgets.button("+ Add Active##ProjAddActiveLayer", 0)) {
+            if (Widgets.button("Add the open job##ProjAddActiveLayer", 0)) {
                 if (rt.addProjectLayer(active.id)) {
                     setNotice("Queued active project '" + active.id + "'.", false);
                 }
@@ -378,7 +118,7 @@ final class ProjectPanel {
 
         // Queue-level policies
         ImBoolean stopOnErr = new ImBoolean(pq.stopOnProjectError);
-        if (ImGui.checkbox("Stop on project error##LayerStopOnErr", stopOnErr)) {
+        if (ImGui.checkbox("Stop when a job fails##LayerStopOnErr", stopOnErr)) {
             rt.setStopOnProjectError(stopOnErr.get());
         }
         ImGui.sameLine(0f, 12f * s);
@@ -391,7 +131,7 @@ final class ProjectPanel {
 
         List<ProjectQueue.Layer> layers = pq.snapshot();
         if (layers.isEmpty()) {
-            UiTheme.textColored(DIM, "No projects queued. Add one or more projects above to run them in priority order.");
+            UiTheme.textColored(DIM, "No jobs here yet. Add some above to run them one after another.");
             return;
         }
 
@@ -481,7 +221,7 @@ final class ProjectPanel {
             if (first) ImGui.beginDisabled();
             if (ImGui.smallButton("Top##top")) {
                 rt.moveProjectLayerToTop(layer.projectId);
-                setNotice("Promoted '" + title + "' to Layer 1.", false);
+                setNotice(title + " runs first now.", false);
             }
             ImGui.sameLine(0f, 3f * s);
             if (ImGui.smallButton("^##up")) rt.moveProjectLayer(i, i - 1);
@@ -494,15 +234,14 @@ final class ProjectPanel {
             ImGui.sameLine(0f, 8f * s);
 
             if (ImGui.smallButton("Edit##edit")) {
-                rt.selectProject(layer.projectId);
-                focusTasksTab = true;
+                JobsPage.openJob(layer.projectId);
             }
-            if (ImGui.isItemHovered()) ImGui.setTooltip("Open this project in the Tasks tab");
+            if (ImGui.isItemHovered()) ImGui.setTooltip("Shows the job and its steps");
             ImGui.sameLine(0f, 3f * s);
 
             if (ImGui.smallButton("Retry##retry")) {
                 rt.retryProjectLedger(layer.projectId);
-                setNotice("Retried failed/deferred tasks in '" + title + "'.", false);
+                setNotice("Trying the failed steps of " + title + " again.", false);
             }
             ImGui.sameLine(0f, 3f * s);
 
@@ -547,151 +286,7 @@ final class ProjectPanel {
 
     // ------------------------------------------------------------------ Queue Tab
 
-    private static void renderQueueTab(GameProjectRuntime rt, Project active, float s) {
-        List<ProjectTask> tasks = active.tasks;
-        if (tasks.isEmpty()) {
-            UiTheme.textColored(DIM, "No tasks queued. Use \"+ Add Task\" below or \"+ Queue\" from the Areas panel.");
-        } else {
-            for (int i = 0; i < tasks.size(); i++) {
-                ProjectTask t = tasks.get(i);
-                if (t == null) continue;
-                t.ensureInitialized();
-                String tid = t.id != null ? t.id : ("idx_" + i);
-                TaskQueue.TaskLedger.State st = t.id != null ? rt.taskState(t.id) : TaskQueue.TaskLedger.State.PENDING;
-                if (st == null) st = TaskQueue.TaskLedger.State.PENDING;
-
-                ImGui.pushID("taskRow_" + i + "_" + tid);
-                UiTheme.textColored(GUTTER, String.format("%2d.", i + 1));
-                ImGui.sameLine(0f, 4f * s);
-
-                ImBoolean en = new ImBoolean(t.enabled);
-                if (ImGui.checkbox("##en", en)) {
-                    t.enabled = en.get();
-                    rt.saveActive();
-                }
-                if (ImGui.isItemHovered()) ImGui.setTooltip("Enable/disable task");
-
-                ImGui.sameLine(0f, 6f * s);
-                drawStateBadge(st);
-
-                ImGui.sameLine(0f, 6f * s);
-                String summary = taskSummary(t);
-                int labelColor = !t.enabled ? DIM : (st == TaskQueue.TaskLedger.State.RUNNING ? ACCENT : FG);
-                ImGui.beginGroup();
-                UiTheme.textColored(labelColor, t.displayLabel());
-                if (!summary.isEmpty()) {
-                    ImGui.sameLine(0f, 6f * s);
-                    UiTheme.textColored(DIM, summary);
-                }
-                ImGui.endGroup();
-                if (ImGui.isItemHovered()) {
-                    ImGui.setTooltip(taskTooltip(t, st));
-                }
-
-                // Action buttons on next line or compactly aligned? Compact inline row keeps queue scannable
-                ImGui.indent(24f * s);
-                boolean first = (i == 0);
-                boolean last = (i == tasks.size() - 1);
-                if (first) ImGui.beginDisabled();
-                if (ImGui.smallButton("^##up")) rt.moveTask(i, i - 1);
-                if (first) ImGui.endDisabled();
-                ImGui.sameLine(0f, 3f * s);
-
-                if (last) ImGui.beginDisabled();
-                if (ImGui.smallButton("v##dn")) rt.moveTask(i, i + 1);
-                if (last) ImGui.endDisabled();
-                ImGui.sameLine(0f, 6f * s);
-
-                if (ImGui.smallButton("Skip##skip")) rt.skipTask(t.id);
-                ImGui.sameLine(0f, 3f * s);
-                if (ImGui.smallButton("Retry##retry")) rt.retryTask(t.id);
-                ImGui.sameLine(0f, 3f * s);
-                if (ImGui.smallButton("Reset##reset")) rt.resetQueue(t.id);
-                ImGui.sameLine(0f, 6f * s);
-
-                String depLabel = t.waitForPrevious == null ? "Auto"
-                        : (Boolean.TRUE.equals(t.waitForPrevious) ? "Barrier" : "Parallel");
-                int depCol = t.waitForPrevious == null ? DIM
-                        : (Boolean.TRUE.equals(t.waitForPrevious) ? WARN : OK);
-                ImGui.pushStyleColor(imgui.flag.ImGuiCol.Text, r(depCol), g(depCol), b(depCol), 1f);
-                if (ImGui.smallButton(depLabel + "##dep")) {
-                    if (t.waitForPrevious == null) t.waitForPrevious = Boolean.TRUE;
-                    else if (Boolean.TRUE.equals(t.waitForPrevious)) t.waitForPrevious = Boolean.FALSE;
-                    else t.waitForPrevious = null;
-                    rt.saveActive();
-                }
-                ImGui.popStyleColor();
-                if (ImGui.isItemHovered()) {
-                    ImGui.setTooltip("Fleet order: " + depLabel
-                            + "\nAuto: wait on phase change, parallel across same-kind tasks"
-                            + "\nBarrier: never start until all previous tasks finish"
-                            + "\nParallel: idle fleet bots may spill over into this task early"
-                            + "\nClick to cycle.");
-                }
-                ImGui.sameLine(0f, 6f * s);
-
-                ImGui.pushStyleColor(imgui.flag.ImGuiCol.Text, r(ERR), g(ERR), b(ERR), 1f);
-                boolean removed = ImGui.smallButton("x##del");
-                ImGui.popStyleColor();
-                ImGui.unindent(24f * s);
-
-                ImGui.popID();
-                if (removed) {
-                    rt.removeTask(t.id);
-                    setNotice("Removed task " + t.displayLabel() + ".", false);
-                    break;
-                }
-            }
-        }
-
-        ImGui.spacing();
-        if (ImGui.collapsingHeader("+ Add Task##ProjAddTaskHeader")) {
-            renderAddTaskForm(rt, active, s);
-        }
-
-        ImGui.separator();
-        if (Widgets.button("Reset All##ProjResetAll", 0)) {
-            rt.resetQueue(null);
-            setNotice("Reset progress for all tasks.", false);
-        }
-        ImGui.sameLine(0f, 6f * s);
-        if (Widgets.button("Retry Failed/Deferred##ProjRetryFailed", 0)) {
-            int count = 0;
-            for (ProjectTask t : active.tasks) {
-                if (t == null || t.id == null) continue;
-                TaskQueue.TaskLedger.State st = rt.taskState(t.id);
-                if (st == TaskQueue.TaskLedger.State.FAILED || st == TaskQueue.TaskLedger.State.DEFERRED) {
-                    rt.retryTask(t.id);
-                    count++;
-                }
-            }
-            setNotice("Retried " + count + " failed/deferred task" + (count == 1 ? "" : "s") + ".", false);
-        }
-        ProjectQueue pq = rt.projectQueue();
-        if (pq != null && active.id != null && !pq.contains(active.id)) {
-            ImGui.sameLine(0f, 6f * s);
-            if (Widgets.button("+ Add to Layers##ProjTasksAddLayer", 0)) {
-                if (rt.addProjectLayer(active.id)) {
-                    setNotice("Added '" + active.id + "' to priority layers.", false);
-                }
-            }
-        }
-    }
-
-    private static void drawStateBadge(TaskQueue.TaskLedger.State st) {
-        int col = switch (st) {
-            case DONE -> OK;
-            case RUNNING -> ACCENT;
-            case FAILED -> ERR;
-            case DEFERRED -> WARN;
-            case PENDING -> DIM;
-        };
-        UiTheme.push(UiTheme.small);
-        UiTheme.textColored(col, "[" + st.name() + "]");
-        ImGui.popFont();
-    }
-
-    private static String taskSummary(ProjectTask t) {
+    static String taskSummary(ProjectTask t) {
         List<String> parts = new ArrayList<>();
         parts.add(t.kind.name());
         if (t.areaName != null && !t.areaName.isBlank()) parts.add("area=" + t.areaName);
@@ -709,7 +304,7 @@ final class ProjectPanel {
         return "(" + String.join(", ", parts) + ")";
     }
 
-    private static String taskTooltip(ProjectTask t, TaskQueue.TaskLedger.State st) {
+    static String taskTooltip(ProjectTask t, TaskQueue.TaskLedger.State st) {
         return "ID: " + t.id
                 + "\nKind: " + t.kind
                 + "\nState: " + st
@@ -725,175 +320,7 @@ final class ProjectPanel {
                         : (Boolean.TRUE.equals(t.waitForPrevious) ? "Barrier" : "Parallel"));
     }
 
-    private static void renderAddTaskForm(GameProjectRuntime rt, Project active, float s) {
-        ImGui.indent(8f * s);
-
-        ImGui.setNextItemWidth(160f * s);
-        if (ImGui.beginCombo("Kind##AddTaskKind", addKind.name())) {
-            for (ProjectTask.Kind k : ProjectTask.Kind.values()) {
-                if (ImGui.selectable(k.name() + "##kind_" + k.name(), k == addKind)) {
-                    addKind = k;
-                }
-            }
-            ImGui.endCombo();
-        }
-        ImGui.sameLine(0f, 8f * s);
-        ImGui.setNextItemWidth(160f * s);
-        ImGui.inputTextWithHint("##AddTaskLabel", "Label (optional)", addLabel);
-
-        // Area picker + manual input
-        if (needsArea(addKind)) {
-            List<AreasView.AreaEntry> areas = AreasView.list();
-            ImGui.setNextItemWidth(160f * s);
-            String areaPreview = addArea.get().isBlank() ? "Pick saved area..." : addArea.get();
-            if (ImGui.beginCombo("##AddTaskAreaPick", areaPreview)) {
-                if (areas.isEmpty()) {
-                    ImGui.textDisabled("No saved areas.");
-                }
-                for (int i = 0; i < areas.size(); i++) {
-                    AreasView.AreaEntry a = areas.get(i);
-                    String lbl = a.name() + ("custom".equalsIgnoreCase(a.role()) ? "" : " [" + a.role() + "]");
-                    if (ImGui.selectable(lbl + "##addarea_" + i, a.name().equals(addArea.get()))) {
-                        addArea.set(a.name());
-                    }
-                }
-                ImGui.endCombo();
-            }
-            ImGui.sameLine(0f, 6f * s);
-            ImGui.setNextItemWidth(140f * s);
-            ImGui.inputTextWithHint("Area##AddTaskAreaText", "area name", addArea);
-        }
-
-        // Placement picker for SCHEM_BUILD
-        if (addKind == ProjectTask.Kind.SCHEM_BUILD) {
-            List<PlacesView.SchematicEntry> schems = PlacesView.schematics();
-            ImGui.setNextItemWidth(160f * s);
-            String schemPreview = addPlacement.get().isBlank() ? "Pick schematic..." : addPlacement.get();
-            if (ImGui.beginCombo("##AddTaskSchemPick", schemPreview)) {
-                if (ImGui.selectable("all (all enabled placements / assemblies)##addschem_all",
-                        "all".equalsIgnoreCase(addPlacement.get()))) {
-                    addPlacement.set("all");
-                }
-                if (schems.isEmpty()) {
-                    ImGui.textDisabled("No Litematica placements.");
-                }
-                for (int i = 0; i < schems.size(); i++) {
-                    PlacesView.SchematicEntry sc = schems.get(i);
-                    if (ImGui.selectable(sc.name() + "##addschem_" + i, sc.name().equals(addPlacement.get()))) {
-                        addPlacement.set(sc.name());
-                    }
-                }
-                ImGui.endCombo();
-            }
-            ImGui.sameLine(0f, 6f * s);
-            ImGui.setNextItemWidth(160f * s);
-            ImGui.inputTextWithHint("Placement##AddTaskSchemText", "name, prefix*, a,b, or all", addPlacement);
-        }
-
-        // Script tab picker for SCRIPT
-        if (addKind == ProjectTask.Kind.SCRIPT) {
-            int tabCount = DockedPanels.tabCount();
-            ImGui.setNextItemWidth(160f * s);
-            String tabPreview = addScript.get().isBlank() ? "Pick script tab..." : addScript.get();
-            if (ImGui.beginCombo("##AddTaskScriptPick", tabPreview)) {
-                for (int i = 0; i < tabCount; i++) {
-                    String tn = DockedPanels.tabName(i);
-                    if (ImGui.selectable(tn + "##addtab_" + i, tn.equals(addScript.get()))) {
-                        addScript.set(tn);
-                    }
-                }
-                ImGui.endCombo();
-            }
-            ImGui.sameLine(0f, 6f * s);
-            ImGui.setNextItemWidth(140f * s);
-            ImGui.inputTextWithHint("Script##AddTaskScriptText", "script tab/path", addScript);
-        }
-
-        // Expand (-1, 0, +1), layers, block
-        UiTheme.textColored(DIM, "Expand:");
-        ImGui.sameLine(0f, 4f * s);
-        for (int exp : new int[]{-1, 0, 1}) {
-            String lbl = (exp > 0 ? "+" : "") + exp + "##addExp_" + exp;
-            if (Widgets.button(lbl, addExpand == exp ? 1 : 0)) {
-                addExpand = exp;
-            }
-            ImGui.sameLine(0f, 4f * s);
-        }
-        ImGui.setNextItemWidth(85f * s);
-        ImGui.inputInt("Layers##AddTaskLayers", addLayers);
-        if (addLayers.get() < 1) addLayers.set(1);
-        ImGui.sameLine(0f, 8f * s);
-        ImGui.setNextItemWidth(110f * s);
-        ImGui.inputTextWithHint("Block##AddTaskBlock", "dirt", addBlock);
-
-        if (addKind == ProjectTask.Kind.CLEAR_TREES) {
-            ImGui.setNextItemWidth(90f * s);
-            if (ImGui.inputInt("Zone Diameter (0 = project default)##AddTaskTreeZoneDiam", addTreeZoneDiameter)) {
-                int v = addTreeZoneDiameter.get();
-                if (v < 0) addTreeZoneDiameter.set(0);
-                else if (v > 32) addTreeZoneDiameter.set(32);
-            }
-            if (ImGui.isItemDeactivatedAfterEdit()) {
-                int v = addTreeZoneDiameter.get();
-                if (v > 0 && v < 3) addTreeZoneDiameter.set(3);
-            }
-            ImGui.sameLine(0f, 8f * s);
-            ImGui.checkbox("Dump After##AddTaskDumpAfter", addDumpAfter);
-        }
-
-        // Policies
-        ImGui.setNextItemWidth(140f * s);
-        if (ImGui.beginCombo("Partial##AddTaskPartial", addPartial.name())) {
-            for (ProjectTask.PartialPolicy p : ProjectTask.PartialPolicy.values()) {
-                if (ImGui.selectable(p.name() + "##partial_" + p.name(), p == addPartial)) {
-                    addPartial = p;
-                }
-            }
-            ImGui.endCombo();
-        }
-        ImGui.sameLine(0f, 8f * s);
-        ImGui.setNextItemWidth(110f * s);
-        if (ImGui.beginCombo("On Error##AddTaskError", addError.name())) {
-            for (ProjectTask.ErrorPolicy ep : ProjectTask.ErrorPolicy.values()) {
-                if (ImGui.selectable(ep.name() + "##errpol_" + ep.name(), ep == addError)) {
-                    addError = ep;
-                }
-            }
-            ImGui.endCombo();
-        }
-
-        if (Widgets.button("Enqueue##ProjEnqueueTask", 1)) {
-            String lbl = addLabel.get().trim();
-            ProjectTask task = new ProjectTask(nextTaskId(active), lbl.isEmpty() ? null : lbl, addKind);
-            if (!addArea.get().isBlank()) task.areaName = addArea.get().trim();
-            if (!addPlacement.get().isBlank()) task.placement = addPlacement.get().trim();
-            if (!addScript.get().isBlank()) task.scriptPath = addScript.get().trim();
-            task.expand = addExpand;
-            task.layers = Math.max(1, addLayers.get());
-            if (!addBlock.get().isBlank()) task.block = addBlock.get().trim();
-            if (addKind == ProjectTask.Kind.CLEAR_TREES) {
-                int zd = addTreeZoneDiameter.get();
-                task.treeZoneDiameter = zd <= 0 ? null : Math.max(3, Math.min(32, zd));
-                task.dumpAfter = addDumpAfter.get();
-            }
-            task.partialPolicy = addPartial;
-            task.errorPolicy = addError;
-            rt.enqueueTask(task);
-            addLabel.set("");
-            setNotice("Enqueued " + task.displayLabel() + ".", false);
-        }
-
-        ImGui.unindent(8f * s);
-    }
-
-    private static boolean needsArea(ProjectTask.Kind kind) {
-        return kind != ProjectTask.Kind.SCHEM_BUILD
-                && kind != ProjectTask.Kind.DUMP
-                && kind != ProjectTask.Kind.RESTOCK
-                && kind != ProjectTask.Kind.SCRIPT;
-    }
-
-    private static String nextTaskId(Project active) {
+    static String nextTaskId(Project active) {
         int max = 0;
         if (active != null && active.tasks != null) {
             for (ProjectTask t : active.tasks) {
@@ -912,23 +339,24 @@ final class ProjectPanel {
 
     // ------------------------------------------------------------------ Base & Survival Tab
 
-    private static void renderBaseAndSurvivalTab(GameProjectRuntime rt, Project active, float s) {
+    static void renderBaseAndSurvivalTab(GameProjectRuntime rt, Project active, float s) {
         Project.BasePlaces places = active.places;
         Project.SurvivalPolicy surv = active.survival;
 
-        Widgets.label("Base Places");
+        campBar(rt, active, s);
+        Ui.heading("Beds and chests");
         renderPlaceRow(rt, "Bed", "bed", places.bed, p -> places.bed = p, WorldOverlay.Category.BED, s);
         renderPosListEditor(rt, "Backup Beds", "extraBeds", places.extraBeds, WorldOverlay.Category.BED, s);
         renderBedPoolEditor(rt, places, s);
-        renderPlaceRow(rt, "Tool Chest", "toolChest", places.toolChest, p -> places.toolChest = p, WorldOverlay.Category.CHEST, s);
-        renderPlaceRow(rt, "Return Chest", "returnChest", places.returnChest, p -> places.returnChest = p, WorldOverlay.Category.CHEST, s);
+        renderPlaceRow(rt, "Tool chest", "toolChest", places.toolChest, p -> places.toolChest = p, WorldOverlay.Category.CHEST, s);
+        renderPlaceRow(rt, "Return chest", "returnChest", places.returnChest, p -> places.returnChest = p, WorldOverlay.Category.CHEST, s);
         renderPosListEditor(rt, "Extra Return Chests", "extraReturnChests", places.extraReturnChests, WorldOverlay.Category.CHEST, s);
-        renderPlaceRow(rt, "Dump Chest", "dumpChest", places.dumpChest, p -> places.dumpChest = p, WorldOverlay.Category.CHEST, s);
+        renderPlaceRow(rt, "Dump chest", "dumpChest", places.dumpChest, p -> places.dumpChest = p, WorldOverlay.Category.CHEST, s);
         renderPosListEditor(rt, "Extra Dump Chests", "extraDumpChests", places.extraDumpChests, WorldOverlay.Category.CHEST, s);
-        renderPlaceRow(rt, "Scaffold Chest", "scaffoldChest", places.scaffoldChest, p -> places.scaffoldChest = p, WorldOverlay.Category.CHEST, s);
+        renderPlaceRow(rt, "Scaffold chest", "scaffoldChest", places.scaffoldChest, p -> places.scaffoldChest = p, WorldOverlay.Category.CHEST, s);
 
         ImGui.spacing();
-        Widgets.label("Storage Areas (auto-scan chests/barrels inside)");
+        Widgets.label("Storage areas: every chest and barrel inside is used");
         renderStorageAreaEditor(rt, "Supply Chest Areas", "supplyAreas", places.supplyAreas, s);
         renderStorageAreaEditor(rt, "Return Chest Areas", "returnAreas", places.returnAreas, s);
         renderStorageAreaEditor(rt, "Dump Chest Areas", "dumpAreas", places.dumpAreas, s);
@@ -948,65 +376,22 @@ final class ProjectPanel {
             setNotice("Checked base places (see chat).", false);
         }
 
-        ImGui.spacing();
-        Widgets.label("Bot Messages");
-        ImBoolean bc = new ImBoolean(Config.cfg.botChatSeparate);
-        if (ImGui.checkbox("Own chat box (bottom right)##botChat", bc)) { Config.cfg.botChatSeparate = bc.get(); Config.save(); }
-        if (ImGui.isItemHovered()) {
-            ImGui.setTooltip("Show the bot's messages in a second chat box instead of the normal chat. Also: /queue botchat on|off|clear");
+        if (!places.protectedAreas.isEmpty()) {
+            Ui.heading("Protected areas");
+            String remove = null;
+            for (var e : places.protectedAreas.entrySet()) {
+                UiTheme.textColored(DIM, e.getKey() + ", " + e.getValue().size() + (e.getValue().size() == 1 ? " box" : " boxes"));
+                Ui.sameLine();
+                if (ImGui.smallButton("Remove##prot_" + e.getKey())) remove = e.getKey();
+            }
+            if (remove != null) {
+                places.protectedAreas.remove(remove);
+                rt.saveActive();
+            }
         }
-
-        ImGui.spacing();
-        Widgets.label("3D World Overlay");
-        ImBoolean ov = new ImBoolean();
-        ov.set(Config.cfg.showWorldOverlay);
-        if (ImGui.checkbox("Enabled##ovMaster", ov)) { Config.cfg.showWorldOverlay = ov.get(); Config.save(); }
-        ImGui.sameLine(0f, 10f * s);
-        ov.set(Config.cfg.showOverlayProblemsOnly);
-        if (ImGui.checkbox("Problems Only##ovProbOnly", ov)) { Config.cfg.showOverlayProblemsOnly = ov.get(); Config.save(); }
-        if (ImGui.isItemHovered()) {
-            ImGui.setTooltip("Hide all OK markers & areas; only show MISSING/WRONG/BLOCKED beds and chests.");
-        }
-        ImGui.sameLine(0f, 10f * s);
-        ov.set(Config.cfg.showOverlayAreaFill);
-        if (ImGui.checkbox("Area Fill##ovFill", ov)) { Config.cfg.showOverlayAreaFill = ov.get(); Config.save(); }
-        if (ImGui.isItemHovered()) {
-            ImGui.setTooltip("Off = clean wireframes only (recommended). On = light translucent fill.");
-        }
-
-        ov.set(Config.cfg.showOverlayBeds);
-        if (ImGui.checkbox("Beds##ovBeds", ov)) { Config.cfg.showOverlayBeds = ov.get(); Config.save(); }
-        ImGui.sameLine(0f, 10f * s);
-        ov.set(Config.cfg.showOverlayChests);
-        if (ImGui.checkbox("Chests##ovChests", ov)) { Config.cfg.showOverlayChests = ov.get(); Config.save(); }
-        ImGui.sameLine(0f, 10f * s);
-        ov.set(Config.cfg.showOverlaySafeAreas);
-        if (ImGui.checkbox("Safe Areas##ovSafe", ov)) { Config.cfg.showOverlaySafeAreas = ov.get(); Config.save(); }
-
-        ov.set(Config.cfg.showOverlayTaskAreas);
-        if (ImGui.checkbox("Task Areas##ovTask", ov)) { Config.cfg.showOverlayTaskAreas = ov.get(); Config.save(); }
-        ImGui.sameLine(0f, 10f * s);
-        ov.set(Config.cfg.showOverlayLabels);
-        if (ImGui.checkbox("Labels##ovLabels", ov)) { Config.cfg.showOverlayLabels = ov.get(); Config.save(); }
-        ImGui.sameLine(0f, 10f * s);
-        ov.set(Config.cfg.showOverlayThroughWalls);
-        if (ImGui.checkbox("Through Walls##ovXray", ov)) { Config.cfg.showOverlayThroughWalls = ov.get(); Config.save(); }
-
-        ov.set(Config.cfg.overlayAllSavedAreas);
-        if (ImGui.checkbox("All Saved Areas##ovAllSaved", ov)) {
-            Config.cfg.overlayAllSavedAreas = ov.get();
-            Config.save();
-            WorldOverlay.markAreasDirty();
-        }
-        if (ImGui.isItemHovered()) {
-            ImGui.setTooltip("Off = a saved area (e.g. a Heavymatic) shows only while a running job or script uses it,"
-                    + " or while you capture areas. On = every saved area, always (slow with large Heavymatics).");
-        }
-
-        renderOverlayElementsSection("proj", s);
 
         ImGui.separator();
-        Widgets.label("Survival Policy");
+        Widgets.label("Survival");
 
         ImBoolean b = new ImBoolean();
         if (checkbox("Defend enabled", "defendEnabled", surv.defendEnabled, b)) surv.defendEnabled = b.get();
@@ -1036,6 +421,14 @@ final class ProjectPanel {
         if (checkbox("Logoff on error", "logoffOnError", surv.logoffOnError, b)) surv.logoffOnError = b.get();
         ImGui.sameLine(190f * s);
         if (checkbox("Show Tree Zones", "showTreeZones", surv.showTreeZones, b)) surv.showTreeZones = b.get();
+
+        if (checkbox("Log off when the bed is missing", "logoffNoBed", surv.logoffOnMissingBed, b)) surv.logoffOnMissingBed = b.get();
+        ImGui.setNextItemWidth(90f * s);
+        numIntBuf.set(surv.bedLeadSeconds);
+        if (ImGui.inputInt("Seconds before dusk to go to bed##bedLead", numIntBuf)) surv.bedLeadSeconds = Math.max(0, numIntBuf.get());
+        ImGui.setNextItemWidth(90f * s);
+        numIntBuf.set(surv.maxDeaths);
+        if (ImGui.inputInt("Deaths in 10 minutes that stop the job (0: never)##maxDeaths", numIntBuf)) surv.maxDeaths = Math.max(0, numIntBuf.get());
 
         ImGui.spacing();
         ImGui.setNextItemWidth(90f * s);
@@ -1076,10 +469,95 @@ final class ProjectPanel {
         renderItemCountMap(rt, "keep", "Keep (Do Not Dump)", surv.keep, keepItemInput, keepCountInput, s);
 
         ImGui.separator();
-        if (Widgets.button("Save Project##ProjSaveAll", 1)) {
+        if (Widgets.button("Save##ProjSaveAll", 1)) {
             rt.saveActive();
             setNotice("Saved project '" + active.id + "'.", false);
         }
+    }
+
+    private static CampProfileStore camps;
+    private static String campsWorld = "";
+    private static final ImString campName = new ImString(80);
+
+    static CampProfileStore camps() {
+        String world = GameProjectRuntime.world();
+        if (camps == null || !world.equals(campsWorld)) {
+            camps = CampProfileStore.load(GameProjectRuntime.projectsRoot(), world);
+            campsWorld = world;
+        }
+        return camps;
+    }
+
+    private static void saveCamps(String done) {
+        try {
+            camps().save();
+            setNotice(done, false);
+        } catch (java.io.IOException e) {
+            setNotice("Could not save the base camps: " + e.getMessage(), true);
+        }
+    }
+
+    /** Base camps: one set of beds, chests and survival settings shared by several jobs. */
+    private static void campBar(GameProjectRuntime rt, Project active, float s) {
+        Ui.heading("Base camp");
+        CampProfile cur = active.campProfileId == null ? null : camps().byId(active.campProfileId);
+        ImGui.setNextItemWidth(260f * s);
+        if (ImGui.beginCombo("##campPick", cur == null ? "This job's own settings" : cur.name)) {
+            for (CampProfile c : camps().all()) {
+                if (ImGui.selectable(c.name + ", " + c.summary() + "##camp_" + c.id, c == cur)) {
+                    c.applyTo(active, false);
+                    active.campProfileId = c.id;
+                    rt.saveActive();
+                    setNotice("Took over the base camp " + c.name + ".", false);
+                }
+            }
+            if (camps().all().isEmpty()) ImGui.textDisabled("No base camp saved yet.");
+            ImGui.endCombo();
+        }
+        Ui.sameLine();
+        if (Ui.button("Save as new camp##campNew", Ui.NORMAL)) {
+            campName.set(active.name + " camp");
+            ImGui.openPopup("##campNewPop");
+        }
+        Ui.tooltip("Keeps these beds, chests and survival settings so that other jobs can use them.");
+        if (ImGui.beginPopup("##campNewPop")) {
+            ImGui.setNextItemWidth(220f * s);
+            ImGui.inputText("##campName", campName);
+            if (Ui.button("Save##campSave", Ui.PRIMARY) && !campName.get().isBlank()) {
+                String label = campName.get().trim();
+                CampProfile made = CampProfile.captureFrom(active, camps().uniqueId(label), label);
+                camps().upsert(made);
+                active.campProfileId = made.id;
+                rt.saveActive();
+                saveCamps("Saved the base camp " + label + ".");
+                ImGui.closeCurrentPopup();
+            }
+            ImGui.endPopup();
+        }
+        if (cur != null) {
+            Ui.sameLine();
+            if (Ui.button("Update##campUpd", Ui.NORMAL)) {
+                camps().upsert(CampProfile.captureFrom(active, cur.id, cur.name));
+                saveCamps("Updated the base camp " + cur.name + ".");
+            }
+            Ui.tooltip("Writes this job's settings into the camp. Other jobs keep what they have until you choose the camp there again.");
+            Ui.sameLine();
+            if (Ui.button("Delete camp##campDel", Ui.DANGER)) ImGui.openPopup("##campDelPop");
+            if (ImGui.beginPopup("##campDelPop")) {
+                ImGui.textUnformatted("Delete the base camp \"" + cur.name + "\"? Jobs keep their settings.");
+                if (Ui.button("Delete##campDelYes", Ui.DANGER)) {
+                    camps().delete(cur.id);
+                    active.campProfileId = null;
+                    rt.saveActive();
+                    saveCamps("Deleted the base camp " + cur.name + ".");
+                    ImGui.closeCurrentPopup();
+                }
+                Ui.sameLine();
+                if (Ui.button("Keep it##campDelNo", Ui.NORMAL)) ImGui.closeCurrentPopup();
+                ImGui.endPopup();
+            }
+        }
+        Ui.gap(6f);
     }
 
     private static boolean checkbox(String label, String id, boolean current, ImBoolean buf) {
@@ -1109,7 +587,15 @@ final class ProjectPanel {
             }
         }
         ImGui.sameLine(0f, 6f * s);
-        if (ImGui.smallButton("Looked-at##look")) {
+        if (ImGui.smallButton("Pick##pick")) {
+            PresetWorldBridge.startAimBlock(label, ref -> {
+                if (ref == null || !ref.set) return;
+                setter.accept(new int[]{ref.x, ref.y, ref.z});
+                rt.saveActive();
+            });
+        }
+        ImGui.sameLine(0f, 4f * s);
+        if (ImGui.smallButton("In front##look")) {
             Places.Target t = Places.target();
             if (t == null) {
                 setNotice("Look at a block in-game first.", true);
@@ -1426,24 +912,24 @@ final class ProjectPanel {
         }
     }
 
-    private static void renderFleetSubmitTab(Project active, float s) {
+    static void renderFleetSubmitTab(Project active, float s) {
         dev.manhattan.fleet.FleetClient fc = dev.manhattan.fleet.FleetClient.instance();
         if (!fc.isConnected()) {
-            UiTheme.textColored(DIM, "Not connected to a Fleet Server. Open the Fleet drawer to configure your mode.");
+            UiTheme.textColored(DIM, "No fleet server here: the job can only run on this computer.");
             return;
         }
         if (!fc.isEditorAllowed()) {
-            UiTheme.textColored(WARN, "Switch to Editor or Editor+Worker mode in the Fleet drawer (and ensure server authorization).");
+            UiTheme.textColored(WARN, "Set this client's role to Editor on the Fleet page (the server must allow it).");
             return;
         }
 
-        Widgets.label("Bot Assignment Policy");
-        if (ImGui.radioButton("Auto / Pool##fleetModeAuto",
+        Widgets.label("Which bots");
+        if (ImGui.radioButton("Any free bot##fleetModeAuto",
                 fleetAssignMode == dev.manhattan.fleet.FleetProtocol.AssignmentMode.AUTO_POOL)) {
             fleetAssignMode = dev.manhattan.fleet.FleetProtocol.AssignmentMode.AUTO_POOL;
         }
         ImGui.sameLine();
-        if (ImGui.radioButton("Specific Bots##fleetModeExplicit",
+        if (ImGui.radioButton("These bots##fleetModeExplicit",
                 fleetAssignMode == dev.manhattan.fleet.FleetProtocol.AssignmentMode.EXPLICIT)) {
             fleetAssignMode = dev.manhattan.fleet.FleetProtocol.AssignmentMode.EXPLICIT;
         }
@@ -1457,7 +943,7 @@ final class ProjectPanel {
                 for (dev.manhattan.fleet.FleetProtocol.BotInfo bot : snap.bots) {
                     if ("EDITOR".equals(bot.mode) || "LOCAL".equals(bot.mode)) continue;
                     cb.set(fleetSelectedBots.contains(bot.name));
-                    String label = bot.name + (bot.online ? " [ON]" : " [OFF]") + "##pickBot_" + bot.name;
+                    String label = bot.name + (bot.online ? "" : " (offline)") + "##pickBot_" + bot.name;
                     if (ImGui.checkbox(label, cb)) {
                         if (cb.get()) fleetSelectedBots.add(bot.name);
                         else fleetSelectedBots.remove(bot.name);
@@ -1466,18 +952,18 @@ final class ProjectPanel {
             }
         } else {
             ImGui.setNextItemWidth(160f * s);
-            ImGui.inputText("Pool Tag (optional)##fleetPoolTag", fleetPoolTag);
+            ImGui.inputText("Only bots with this tag##fleetPoolTag", fleetPoolTag);
             ImGui.setNextItemWidth(90f * s);
-            ImGui.inputInt("Max Bots##fleetMaxBots", fleetMaxBots);
+            ImGui.inputInt("Bots at most##fleetMaxBots", fleetMaxBots);
             if (fleetMaxBots.get() < 1) fleetMaxBots.set(1);
             ImGui.setNextItemWidth(110f * s);
-            ImGui.inputInt("Max Distance (0=any)##fleetMaxDist", fleetMaxDist);
+            ImGui.inputInt("Farthest bot in blocks (0: any)##fleetMaxDist", fleetMaxDist);
             if (fleetMaxDist.get() < 0) fleetMaxDist.set(0);
         }
 
         ImInt chunkSizeBox = new ImInt(active.chunkSize > 0 ? active.chunkSize : Config.cfg.chunkSize);
         ImGui.setNextItemWidth(90f * s);
-        if (ImGui.inputInt("Chunk Size##fleetChunkSize", chunkSizeBox)) {
+        if (ImGui.inputInt("Blocks per chunk side##fleetChunkSize", chunkSizeBox)) {
             active.chunkSize = Math.max(8, Math.min(128, chunkSizeBox.get()));
             GameProjectRuntime.instance().saveActive();
         }
@@ -1486,11 +972,11 @@ final class ProjectPanel {
         }
 
         ImGui.spacing();
-        ImGui.checkbox("Record Flashback Replay##fleetRecEnabled", fleetRecordReplay);
+        ImGui.checkbox("Record replays (Flashback)##fleetRecEnabled", fleetRecordReplay);
         if (fleetRecordReplay.get()) {
             ImGui.sameLine(0f, 12f * s);
             ImGui.setNextItemWidth(76f * s);
-            if (ImGui.inputInt("Segment (min)##fleetRecSegMin", fleetRecordSegmentMin)) {
+            if (ImGui.inputInt("Minutes per recording##fleetRecSegMin", fleetRecordSegmentMin)) {
                 if (fleetRecordSegmentMin.get() < 1) fleetRecordSegmentMin.set(1);
                 if (fleetRecordSegmentMin.get() > 60) fleetRecordSegmentMin.set(60);
             }
@@ -1526,7 +1012,7 @@ final class ProjectPanel {
             String err = submitToFleet(active);
             setNotice(err != null ? err : "Queued '" + active.name + "' on the fleet (" + chunks.size() + " chunks).", err != null);
         }
-        if (ImGui.isItemHovered()) ImGui.setTooltip("Bots work the queue from the top; reorder it in the Fleet drawer.");
+        if (ImGui.isItemHovered()) ImGui.setTooltip("Bots work the queue from the top; change the order on the Fleet page.");
     }
 
     /**
@@ -1577,7 +1063,8 @@ final class ProjectPanel {
     }
 
     private static void setNotice(String msg, boolean error) {
-        notice = msg == null ? "" : msg;
-        noticeError = error;
+        if (msg != null && !msg.isBlank()) {
+            dev.liskov.ui.theme.MubWidgets.ToastHost.push(msg, error ? dev.liskov.core.SemanticColor.DANGER : dev.liskov.core.SemanticColor.MR);
+        }
     }
 }

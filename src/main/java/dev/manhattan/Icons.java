@@ -3,7 +3,7 @@ package dev.manhattan;
 import imgui.ImDrawList;
 import imgui.ImVec2;
 
-/** Line icons for the activity bar, drawn with the draw list (no icon font needed). {@code r} is half the icon size. */
+/** Line icons for the menu, drawn with the draw list (no icon font needed). {@code r} is half the icon size. */
 final class Icons {
     private Icons() {}
 
@@ -67,6 +67,25 @@ final class Icons {
                 dl.addCircleFilled(leftX, botY, t * 1.5f, col);
                 dl.addCircleFilled(rightX, botY, t * 1.5f, col);
             }
+            case "QUICK" -> {   // lightning bolt
+                poly(dl, col, t, cx + r * 0.3f, y0, x0 + r * 0.35f, cy + r * 0.15f, cx, cy + r * 0.15f, cx - r * 0.3f, y1,
+                        x1 - r * 0.35f, cy - r * 0.15f, cx, cy - r * 0.15f, cx + r * 0.3f, y0);
+            }
+            case "PLACES" -> {   // map pin
+                dl.addCircle(cx, cy - r * 0.3f, r * 0.65f, col, 0, t);
+                dl.addCircleFilled(cx, cy - r * 0.3f, t * 1.1f, col);
+                dl.addLine(cx - r * 0.45f, cy + r * 0.18f, cx, y1, col, t);
+                dl.addLine(cx + r * 0.45f, cy + r * 0.18f, cx, y1, col, t);
+            }
+            case "SETTINGS" -> {   // sliders
+                float[] ys = {y0 + r * 0.35f, cy, y1 - r * 0.35f}, knob = {0.4f, -0.4f, 0.15f};
+                for (int i = 0; i < 3; i++) {
+                    dl.addLine(x0, ys[i], x1, ys[i], col, t);
+                    dl.addCircleFilled(cx + r * knob[i], ys[i], t * 1.7f, col);
+                }
+            }
+            case "FILES" -> poly(dl, col, t, x0, y1 - r * 0.25f, x0, y0 + r * 0.3f, x0 + r * 0.7f, y0 + r * 0.3f,
+                    x0 + r * 0.95f, y0 + r * 0.6f, x1, y0 + r * 0.6f, x1, y1 - r * 0.25f, x0, y1 - r * 0.25f);
             default -> dl.addCircle(cx, cy, r * 0.6f, col, 0, t);
         }
     }

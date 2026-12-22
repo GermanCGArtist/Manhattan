@@ -108,16 +108,16 @@ def reset_area(t, gamemode="survival"):
 # ------------------------------------------------------------------ tests
 
 def test_smoke(t):
-    """The script language runs, and the workspace opens in the Edit layout."""
+    """The script language runs, and the workspace opens on the Scripts page."""
     t.run("smoke.txt")
     t.wait_chat("TEST smoke n=3 names=2", 15)
     t.script_done(10)
     t.b("editor")
-    st = t.b.wait(lambda: (lambda s: s if s["shellOpen"] and s["mode"] == "edit" else None)(t.b("imgui")), 5, what="the workspace")
+    st = t.b.wait(lambda: (lambda s: s if s["shellOpen"] and s["page"] == "scripts" else None)(t.b("imgui")), 5, what="the workspace")
     if t.state()["screen"] != "":
         raise Fail("the editor opened a vanilla screen: %s" % t.state()["screen"])
     t.b("imgui close")
-    return "script printed, workspace opened (%s)" % st["mode"]
+    return "script printed, workspace opened (%s)" % st["page"]
 
 
 def ui_reset(t):
@@ -131,9 +131,9 @@ def test_phase_protection(t):
     reset_area(t)
     ui_reset(t)
     t.b("imgui phasecheck")
-    t.b("imgui open monitor")
+    t.b("imgui open jobs")
     try:
-        t.b.wait(lambda: t.b("imgui")["drawer"] == "PROJECTS", 5, what="Jobs page on open")
+        t.b.wait(lambda: t.b("imgui")["page"] == "jobs", 5, what="Jobs page on open")
         time.sleep(2)
         out = os.path.join(mc.REPO, "tmp", "ingame", "screens")
         os.makedirs(out, exist_ok=True)
@@ -142,8 +142,8 @@ def test_phase_protection(t):
         t.b("imgui phasepreview")
         time.sleep(1)
         state = t.b("imgui")
-        if state["phaseStep"] != 2:
-            raise Fail("Expected Sections before click, got step %d" % state["phaseStep"])
+        if state["page"] != "new_job" or state["phaseStep"] != 0:
+            raise Fail("Expected the New job page before the click: %s" % state)
         point = "%.1f %.1f" % (state["phaseX"], state["phaseZ"])
         t.b("imgui move " + point)
         time.sleep(0.2)
@@ -162,7 +162,7 @@ def test_phase_protection(t):
 
 def test_workspace(t):
     """J opens and closes the workspace; keys do not leak to the game while the panels have them; Ctrl+P palette;
-    Edit/Monitor switch; overlay while closed; resize; the Stop button stops the script."""
+    page switches; overlay while closed; resize; the Stop button stops the script."""
     ui_reset(t)
     t.run("imgui-spike.txt")
     t.wait_chat("TEST imgui started", 15)
@@ -174,7 +174,7 @@ def test_workspace(t):
     if st["shellOpen"] or st["focused"] or not st["gameFocused"]:
         raise Fail("closed workspace must not take input: %s" % st)
 
-    # J opens it (in the last layout)
+    # J opens it (on the last page)
     t.b("imgui key 13 1 0")
     t.b("imgui key 13 0 0")
     st = t.b.wait(lambda: (lambda s: s if s["shellOpen"] else None)(t.b("imgui")), 5, step=0.2, what="J to open the workspace")
@@ -196,16 +196,15 @@ def test_workspace(t):
     t.b("imgui key 41 0 0")
     t.b.wait(lambda: not t.b("imgui")["paletteOpen"], 5, step=0.2, what="Esc to close the command palette")
 
-    # palette commands: Monitor layout, a drawer
-    t.b("imgui palette monitor layout")
-    st = t.b.wait(lambda: (lambda s: s if s["mode"] == "monitor" else None)(t.b("imgui")), 5, step=0.2, what="palette: Monitor layout")
-    if st["uiLastMode"] != "monitor":
-        raise Fail("the layout J opens was not remembered: %s" % st)
+    # palette commands: pages
+    t.b("imgui palette open monitor")
+    st = t.b.wait(lambda: (lambda s: s if s["page"] == "monitor" else None)(t.b("imgui")), 5, step=0.2, what="palette: Open Monitor")
+    if st["uiLastPage"] != "monitor":
+        raise Fail("the page J opens was not remembered: %s" % st)
     t.b("imgui palette open log")
-    t.b.wait(lambda: t.b("imgui")["drawer"] == "LOG", 5, step=0.2, what="palette: Open Log drawer")
-    t.b("imgui drawer NONE")
-    t.b("imgui palette edit layout")
-    t.b.wait(lambda: t.b("imgui")["mode"] == "edit", 5, step=0.2, what="palette: Edit layout")
+    t.b.wait(lambda: t.b("imgui")["page"] == "log", 5, step=0.2, what="palette: Open Log")
+    t.b("imgui palette open scripts")
+    t.b.wait(lambda: t.b("imgui")["page"] == "scripts", 5, step=0.2, what="palette: Open Scripts")
 
     # resize while the workspace renders
     w0, h0 = st["displayW"], st["displayH"]
@@ -225,7 +224,8 @@ def test_workspace(t):
     t.b("imgui scale 1.0")
     time.sleep(0.5)
 
-    # the Stop button in the Now running card
+    # the Stop button on the Monitor page
+    t.b("imgui open monitor")
     st = t.b.wait(lambda: (lambda s: s if s["stopW"] > 0 else None)(t.b("imgui")), 5, step=0.2, what="Stop button rect")
     sx, sy = st["stopX"] + st["stopW"] / 2.0, st["stopY"] + st["stopH"] / 2.0
     t.b("imgui move %.1f %.1f" % (sx, sy))
@@ -237,27 +237,27 @@ def test_workspace(t):
     t.wait_chat("Script stopped", 30)
 
     # J (panels have the keyboard, no text field) closes it again
-    t.b("imgui click 24 %d 0" % (h0 - 40))
+    t.b("imgui click 420 12 0")   # the page header: nothing there takes the click
     t.b("imgui key 13 1 0")
     t.b("imgui key 13 0 0")
     st = t.b.wait(lambda: (lambda s: s if not s["shellOpen"] else None)(t.b("imgui")), 5, step=0.2, what="J to close the workspace")
     if st["vpX"] != 0.0 or st["vpW"] != float(w0):
         raise Fail("closed workspace should give the game the whole window: %s" % st)
-    return "J open/close, no key leaks, Ctrl+Shift+P palette (layouts, drawers), resize, scale 125%, Stop button ok"
+    return "J open/close, no key leaks, Ctrl+Shift+P palette (pages), resize, scale 125%, Stop button ok"
 
 
 def test_viewport(t):
     """The game inside the workspace: letterboxed game area, focus gating, walking, Midtown, Pick block, chest clicks, resize."""
     reset_area(t)
     ui_reset(t)
-    t.b("imgui open edit")
+    t.b("imgui open scripts")
     st = t.b.wait(lambda: (lambda s: s if s["dockedActive"] and s["framesRendered"] > 0 else None)(t.b("imgui")),
                   10, step=0.2, what="the workspace to render")
     dw, dh = st["displayW"], st["displayH"]
 
-    # 1. Edit layout: the game sits top right; the fitted image keeps the window's aspect ratio
-    if not (st["vpX"] > dw * 0.45 and st["vpY"] == 0.0 and abs(st["vpX"] + st["vpW"] - dw) < 1.0):
-        raise Fail("unexpected game area in the Edit layout: %s" % st)
+    # 1. Scripts page: the game sits at the right, under the header; the fitted image keeps the window's aspect ratio
+    if not (st["vpX"] > dw * 0.45 and st["vpY"] > 0 and st["vpX"] + st["vpW"] <= dw + 0.5):
+        raise Fail("unexpected game area on the Scripts page: %s" % st)
     if abs(st["fitW"] / st["fitH"] - dw / float(dh)) > 0.02:
         raise Fail("the game image is stretched: fit %sx%s for a %sx%s window" % (st["fitW"], st["fitH"], dw, dh))
 
@@ -340,10 +340,10 @@ def test_viewport(t):
     t.b("screen close")
     t.b.wait(lambda: t.count("diamond") == 16, 5, step=0.2, what="16 diamonds moved from the chest by clicks through the game view")
 
-    # 7. resize, GUI scale, Monitor layout, closed
+    # 7. resize, GUI scale, Monitor page, closed
     t.b("imgui resize 1024 600")
     st = t.b.wait(lambda: (lambda s: s if s["displayW"] == 1024 and s["displayH"] == 600 else None)(t.b("imgui")), 5, step=0.2, what="window resize 1024x600")
-    if abs(st["vpX"] + st["vpW"] - 1024) > 1.0:
+    if st["vpX"] + st["vpW"] > 1024.5 or st["vpX"] + st["vpW"] < 940:
         raise Fail("game area did not follow the 1024x600 resize: %s" % st)
     t.b("imgui guiscale 1")
     t.b.wait(lambda: t.b("imgui")["guiScale"] == 1, 5, step=0.2, what="guiScale=1")
@@ -351,27 +351,27 @@ def test_viewport(t):
     t.b("imgui resize %d %d" % (dw, dh))
     t.b.wait(lambda: t.b("imgui")["displayW"] == dw and t.b("imgui")["displayH"] == dh, 5, step=0.2, what="window resize restore")
     t.b("imgui open monitor")
-    st = t.b.wait(lambda: (lambda s: s if s["mode"] == "monitor" else None)(t.b("imgui")), 5, step=0.2, what="Monitor layout")
+    st = t.b.wait(lambda: (lambda s: s if s["page"] == "monitor" else None)(t.b("imgui")), 5, step=0.2, what="Monitor page")
     if not (st["vpY"] > 0 and st["vpX"] > 0 and st["vpX"] + st["vpW"] < dw):
-        raise Fail("Monitor layout should put the game in the middle: %s" % st)
+        raise Fail("the Monitor page should have margins around the game: %s" % st)
     t.b("imgui close")
     st = t.b.wait(lambda: (lambda s: s if not s["shellOpen"] else None)(t.b("imgui")), 5, step=0.2, what="workspace closed")
     if (st["vpX"], st["vpY"], st["vpW"], st["vpH"]) != (0.0, 0.0, float(dw), float(dh)):
         raise Fail("closed workspace should give the game the whole window: %s" % st)
-    t.b("imgui open edit")
+    t.b("imgui open scripts")
     t.b("imgui close")
-    return "Edit game area %.0fx%.0f (fitted, not stretched), focus gating, walking, Midtown, Pick block at cursor, chest clicks, resize, Monitor, closed ok" % (st["vpW"], st["vpH"])
+    return "Scripts game area %.0fx%.0f (fitted, not stretched), focus gating, walking, Midtown, Pick block at cursor, chest clicks, resize, Monitor, closed ok" % (st["vpW"], st["vpH"])
 
 
 def test_monitor(t):
-    """Monitor layout while a multi-step script with an on-block runs: steps, handlers, telemetry; Stop in the top strip."""
+    """Monitor page while a multi-step script with an on-block runs: steps, handlers, telemetry; Stop in the page header."""
     reset_area(t)
     ui_reset(t)
     t.b("imgui open monitor")
     time.sleep(0.3)
     st = t.b("imgui")
-    if not st["shellOpen"] or st["mode"] != "monitor":
-        raise Fail("Monitor layout not open: %s" % st)
+    if not st["shellOpen"] or st["page"] != "monitor":
+        raise Fail("Monitor page not open: %s" % st)
 
     t.run("docked-shell.txt")
     t.wait_chat("TEST docked_shell started", 10)
@@ -394,10 +394,10 @@ def test_monitor(t):
 
 def test_panels(t):
     """Editor (tabs, completion at the cursor, Ctrl+/, live check / Test, Pick block, Run),
-    Chests, Areas & Capture (Fetch looked-at, Aim in world closes and J brings the workspace back), Log."""
+    Places: finding items and the capture sheet (Fetch looked-at, Aim in world closes and J brings the workspace back), Log."""
     reset_area(t)
     ui_reset(t)
-    t.b("imgui open edit")
+    t.b("imgui open scripts")
     time.sleep(0.3)
 
     # 1. editor
@@ -464,7 +464,7 @@ def test_panels(t):
     t.b("panels selecttab 0")
 
     # 2. Chests
-    t.b("imgui drawer CHESTS")
+    t.b("imgui places FIND")
     t.b("panels clearchests")
     t.b("panels indexchest 102 -60 100 dirt:128,diamond_pickaxe:1,bread:8")
     p = t.b("panels chestsort COUNT false")
@@ -490,7 +490,7 @@ def test_panels(t):
     t.cmd("/setblock 106 -60 100 air", "/tp @s 100.5 -60 100.5 0 25")
 
     # 3. Capture: Fetch looked-at; Aim in world closes the workspace, J captures and brings it back
-    t.b("imgui drawer CAPTURE")
+    t.b("imgui places SHEET")
     t.cmd("/setblock 100 -60 102 chest")
     time.sleep(0.3)
     p0 = t.b("panels capturerole dump")
@@ -506,13 +506,13 @@ def test_panels(t):
     t.b("imgui key 13 1 0")
     t.b("imgui key 13 0 0")
     t.b.wait(lambda: (lambda s: s if not s["captureAiming"] else None)(t.b("panels")), 5, step=0.2, what="J to capture and end aiming")
-    st_im = t.b.wait(lambda: (lambda s: s if s["shellOpen"] and s["drawer"] == "CAPTURE" else None)(t.b("imgui")), 5, step=0.2,
-                     what="the workspace to come back on the Capture drawer")
+    st_im = t.b.wait(lambda: (lambda s: s if s["shellOpen"] and s["page"] == "places" and s["placesTab"] == "SHEET" else None)(t.b("imgui")), 5, step=0.2,
+                     what="the workspace to come back on the capture sheet")
     if t.state()["screen"] != "":
         raise Fail("Capture aiming opened a vanilla screen: %s" % t.state()["screen"])
 
     # 4. Log
-    t.b("imgui drawer LOG")
+    t.b("imgui open log")
     p_log = t.b("panels logfilter ALL")
     if p_log["logTotal"] < 3 or p_log["logErrors"] < 1 or p_log["logMidtown"] < 1:
         raise Fail("expected LogBuffer to have INFO, ERROR, and MIDTOWN entries: %s" % p_log)
@@ -533,13 +533,12 @@ def test_panels(t):
     if p_clr["logTotal"] != 0:
         raise Fail("LogBuffer clear did not empty the ring buffer: %s" % p_clr)
     t.b("panels logfilter ALL")
-    t.b("imgui drawer NONE")
     t.b("imgui close")
     return "Editor (tabs, completion at cursor, Ctrl+/, Test, Pick, Run) ok, Chests ok, Capture aim/J/back ok, Log ok"
 
 
 def test_ui_screens(t):
-    """PNGs of the Edit, Monitor and closed layouts at 1920x1080 while a script runs (tmp/ingame/screens), to look at."""
+    """PNGs of every page and the closed workspace at 1920x1080 while a script runs (tmp/ingame/screens), to look at."""
     reset_area(t)
     ui_reset(t)
     out = os.path.join(mc.REPO, "tmp", "ingame", "screens")
@@ -556,11 +555,20 @@ def test_ui_screens(t):
     t.wait_chat("TEST ui screens started", 15)
     time.sleep(4)
     shots = []
-    for name, cmds in (("edit", ["imgui open edit"]),
+    for name, cmds in (("scripts", ["imgui open scripts"]),
                        ("monitor", ["imgui open monitor"]),
                        ("monitor-chunks", ["imgui maplayer on"]),
-                       ("drawer-areas", ["imgui maplayer off", "imgui drawer AREAS"]),
-                       ("closed", ["imgui drawer NONE", "imgui close"])):
+                       ("log", ["imgui maplayer off", "imgui open log"]),
+                       ("jobs", ["imgui open jobs"]),
+                       ("new-job", ["imgui open new_job"]),
+                       ("fleet", ["imgui open fleet"]),
+                       ("quick-tasks", ["imgui open quick"]),
+                       ("places", ["imgui places ALL"]),
+                       ("places-find", ["imgui places FIND"]),
+                       ("roads", ["imgui places ROADS"]),
+                       ("capture-sheet", ["imgui places SHEET"]),
+                       ("settings", ["imgui open settings"]),
+                       ("closed", ["imgui close"])):
         for cmd in cmds:
             t.b(cmd)
         time.sleep(1.5)

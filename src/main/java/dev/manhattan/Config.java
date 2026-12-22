@@ -67,8 +67,11 @@ final class Config {
     boolean captureRapid = false;
     String captureType = "dump";
 
-    /** Workspace layout J opens: "edit" (script editor first) or "monitor" (run telemetry first). */
-    String uiLastMode = "edit";
+    /** The page of the workspace that J opens, see {@link Shell.Page} (lower case). */
+    String uiLastPage = "jobs";
+    /** Quick tasks kept at the top of the list, and the ones run last (newest first); "drive/id". */
+    List<String> pinnedQuickTasks = new ArrayList<>();
+    List<String> recentQuickTasks = new ArrayList<>();
 
     /** UI scale: 1.0f, 1.25f, 1.5f. */
     float uiScale = 1.0f;
@@ -135,7 +138,9 @@ final class Config {
                     if (cfg.captureDir == null) cfg.captureDir = "";
                     if (cfg.captureSet == null || cfg.captureSet.isBlank()) cfg.captureSet = "main";
                     if (cfg.captureType == null) cfg.captureType = "dump";
-                    if (!"monitor".equals(cfg.uiLastMode)) cfg.uiLastMode = "edit";
+                    if (cfg.pinnedQuickTasks == null) cfg.pinnedQuickTasks = new ArrayList<>();
+                    if (cfg.recentQuickTasks == null) cfg.recentQuickTasks = new ArrayList<>();
+                    cfg.uiLastPage = Shell.Page.byName(cfg.uiLastPage).name().toLowerCase(java.util.Locale.ROOT);
                     if (cfg.uiScale <= 0.5f || cfg.uiScale > 2.5f) cfg.uiScale = 1.0f;
                     if (cfg.chunkSize < 8 || cfg.chunkSize > 128) {
                         cfg.chunkSize = cfg.chunkSize <= 0 ? 16 : Math.max(8, Math.min(128, cfg.chunkSize));
