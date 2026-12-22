@@ -46,7 +46,8 @@ class Proc:
 
 
 class Server:
-    def __init__(self, root, name, **props):
+    def __init__(self, root, name, ram="2G", **props):
+        self.ram = ram
         self.dir = os.path.join(root, name)
         os.makedirs(os.path.join(self.dir, "config"))
         self.port = sr.free_port()
@@ -54,7 +55,7 @@ class Server:
         path = os.path.join(self.dir, "server.properties")
         text = "".join(l for l in open(path) if not l.startswith("manhattan-suite-batch"))
         for k, v in dict({"online-mode": "true"}, **props).items():
-            text = re.sub(r"(?m)^%s=.*$" % re.escape(k), "%s=%s" % (k, v), text)
+            text = re.sub(r"(?m)^%s=.*\n?" % re.escape(k), "", text) + "%s=%s\n" % (k, v)
         open(path, "w").write(text)
         json.dump({"editors": ["+bot001"]}, open(os.path.join(self.dir, "config", "manhattan-fleet.json"), "w"))
         self.java = sr.find_java(None)
@@ -66,7 +67,7 @@ class Server:
 
     def start(self):
         tmp = self.env["TMP"]
-        self.p = Proc([self.java, "-Xmx2G", "-Djdk.net.unixdomain.tmpdir=" + tmp, "-Djava.io.tmpdir=" + tmp, "-jar",
+        self.p = Proc([self.java, "-Xmx" + self.ram, "-Djdk.net.unixdomain.tmpdir=" + tmp, "-Djava.io.tmpdir=" + tmp, "-jar",
                        "server.jar", "nogui"], self.dir, os.path.join(self.dir, "console.log"), self.env)
         if not self.p.wait_for(r"Done \(", 240):
             self.stop()

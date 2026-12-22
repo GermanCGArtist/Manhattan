@@ -4,7 +4,7 @@
 
 Same needs as bot_login_check.py. The launcher runs with its own MUB_HOME, so no real account is touched.
 """
-import os, re, subprocess, sys
+import os, re, subprocess, sys, time
 
 from bot_login_check import Proc, Server, check, run_parts
 
@@ -15,12 +15,13 @@ NAMES = ["+bot%03d" % i for i in range(1, 5)]
 class Launcher:
     """One server and one launcher home of its own."""
 
-    def __init__(self, root, name):
+    def __init__(self, root, name, mub=None, **props):
+        self.mub = mub or MUB
         self.root, self.runs = os.path.join(root, name), []
         self.home = os.path.join(root, name + "-mub")
         os.makedirs(self.home)
         self.env = dict(os.environ, MUB_HOME=self.home)
-        self.s = Server(root, name, **{"max-players": "0", "white-list": "true", "enforce-whitelist": "true"})
+        self.s = Server(root, name, **dict({"max-players": "0", "white-list": "true", "enforce-whitelist": "true"}, **props))
         self.addr = "127.0.0.1:%d" % self.s.port
 
     def __enter__(self):
@@ -34,12 +35,12 @@ class Launcher:
 
     def imp(self):
         pairing = os.path.join(self.s.dir, "config", "manhattan-fleet-bots-pairing.json")
-        r = subprocess.run([MUB, "account", "import-fleet-bots", pairing, "--server", self.addr], env=self.env, cwd=self.home,
+        r = subprocess.run([self.mub, "account", "import-fleet-bots", pairing, "--server", self.addr], env=self.env, cwd=self.home,
                            capture_output=True, text=True, encoding="utf-8", timeout=30)
         return r.stdout + r.stderr
 
     def run(self, *who, server=None):
-        p = Proc([MUB, "manhattan", "run", "--server", server or self.addr, *who], self.home, self.root + "-launcher.log", self.env)
+        p = Proc([self.mub, "manhattan", "run", "--server", server or self.addr, *who], self.home, self.root + "-launcher.log", self.env)
         self.runs.append(p)
         return p
 
@@ -62,13 +63,11 @@ def check_logins(root):
               p.wait_for(r"Error: The server does not know \+bot001 as a Fleet bot", 40), p.lines[-3:])
 
         s.cmd("fleet bots enable", r"Bot login is on")
-        t = len(s.p.lines)
         bots = l.run("--all-bots")
+        started = [bots.wait_for(r"started %s " % re.escape(n), 20) and time.time() for n in (NAMES[0], NAMES[-1])]
+        check("the launcher starts them 1.5 s apart", all(started) and 4.3 < started[1] - started[0] < 6.5, started)
         ok = [n for n in NAMES if welcomed(bots, n)]
         check("all four join a full, whitelisted server and get the Fleet welcome", ok == NAMES, (ok, bots.lines[-6:]))
-        joined = [x for x in s.p.lines[t:] if "joined the game" in x]
-        secs = [sum(int(v) * f for v, f in zip(re.search(r"(\d+):(\d+):(\d+)", x).groups(), (3600, 60, 1))) for x in joined]
-        check("they come in one after another", len(secs) == 4 and 4 <= (secs[-1] - secs[0]) % 86400 <= 9, joined)
         p = l.run(NAMES[0], server="localhost:%d" % s.port)
         check("a Fleet bot does not start against another address", p.wait_for(r"can only join that server", 20), p.lines[-3:])
 
