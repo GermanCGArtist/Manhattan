@@ -34,9 +34,11 @@ import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -815,9 +817,22 @@ public final class SuiteServerBridge {
     // ---- suite:surface setup helper (matches SuiteCase.java) ----
 
     static void surface(MinecraftServer s, ServerPlayer p, String[] a) {
+        BlockPos best = findSurface(s, a);
+        p.teleportTo(s.overworld(), best.getX() + 0.5, best.getY(), best.getZ() + 0.5, Set.of(), p.getYRot(), p.getXRot(), true);
+    }
+
+    /** Spots found so far, by the command's arguments: SlotSuiteBridge looks them all up before the bots join. */
+    private static final Map<String, BlockPos> SURFACES = new HashMap<>();
+
+    /** The dry spot nearest to x z; its surroundings (the third argument's radius) are force-loaded. */
+    static BlockPos findSurface(MinecraftServer s, String[] a) {
+        BlockPos known = SURFACES.get(String.join(" ", a));
+        if (known != null) return known;
         int x0 = Integer.parseInt(a[0]), z0 = Integer.parseInt(a[1]);
         ServerLevel level = s.overworld();
         int dry = a.length > 3 ? Integer.parseInt(a[3]) : 0;
+        var gen = level.getChunkSource().getGenerator();
+        var random = level.getChunkSource().randomState();
         BlockPos best = null;
         // out to 512 (every 16 blocks past 256): on an ocean seed no dry patch lay within 256 and the case
         // failed in setup
@@ -826,6 +841,12 @@ public final class SuiteServerBridge {
                 for (int dz = -r; dz <= r && best == null; dz += r <= 256 ? 8 : 16) {
                     if (Math.max(Math.abs(dx), Math.abs(dz)) != r) continue;
                     int x = x0 + dx, z = z0 + dz;
+                    // a floor under sea level is under water: known from the noise, without generating the chunk
+                    // (an ocean search generated thousands and held the server for minutes)
+                    // (not in a frozen ocean, whose ice counts as ground)
+                    if (gen.getBaseHeight(x, z, Heightmap.Types.OCEAN_FLOOR_WG, level, random) < gen.getSeaLevel()
+                            && !level.getUncachedNoiseBiome(x >> 2, gen.getSeaLevel() >> 2, z >> 2)
+                                    .getRegisteredName().contains("frozen")) continue;
                     level.getChunk(x >> 4, z >> 4);
                     int y = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
                     if (y <= level.getMinY() + 1) continue;
@@ -840,12 +861,13 @@ public final class SuiteServerBridge {
             }
         }
         if (best == null) throw new IllegalStateException("suite:surface: no dry ground within 512 blocks of " + x0 + " " + z0);
-        p.teleportTo(level, best.getX() + 0.5, best.getY(), best.getZ() + 0.5, Set.of(), p.getYRot(), p.getXRot(), true);
         if (a.length > 2) {
             int r = Integer.parseInt(a[2]);
             runQuiet(s, String.format(Locale.ROOT, "forceload add %d %d %d %d",
                     best.getX() - r, best.getZ() - r, best.getX() + r, best.getZ() + r));
         }
+        SURFACES.put(String.join(" ", a), best);
+        return best;
     }
 
     private static boolean dryAround(ServerLevel level, BlockPos at, int d) {

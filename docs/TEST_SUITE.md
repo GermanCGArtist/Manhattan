@@ -1,5 +1,9 @@
 # Manhattan test suite (design)
 
+> **Status note (2026-12-21).** This page keeps the design and the first measurements. The suite has since grown to
+> 32 families and 3,384 cases (fixed plus a fresh random sample per batch). The newest pass counts, failures and
+> real-job results are in [VALIDATION.md](VALIDATION.md); open problems are in [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
+
 Status: **design agreed 2026-11-26; first version built the same night; first full run 2026-11-27** (25 families,
 generator, checker, runner and report in `tests/suite/`; fleet cases and the endurance suite are not built yet).
 Results of the first run: [First run](#first-run-2026-11-27). This is the plan for a large generated test suite run through
@@ -301,6 +305,84 @@ parameters for clear_wet, combo_clear and defend_work. The case pool is 2910 cas
 
 `tests/suite/baseline/` is still the first run's; the next full run on 2.16.12 should replace it.
 
+## Rust Engine on servers: every case passes (2026-12-21)
+
+All 3076 cases pass in one run on Engine commit d8422c7, with no reruns (28 minutes, 8 servers of 32 slots at a
+time, up to 256 bots). The first run that day had 116 failures. 17 servers with 496 bots at once also work when
+nothing else needs the CPU.
+
+    python tests/suite/server_run.py --cases <cases> --engine <exe> --servers 8 --slots 32 --parallel 8
+    python tests/suite/server_run.py ... --replay RUN_DIR        # its failed cases, in the slots they had
+    python tests/suite/server_run.py ... --rerun-infra RUN_DIR   # only cases it could not judge
+
+- A terrain case depends on its slot: only `--replay` repeats it.
+- The servers run below normal priority. When something else fills the CPU they stop for up to a minute and the
+  bots time out ("went offline mid-case"). That is not an Engine failure: use `--rerun-infra`.
+- `MANHATTAN_TRACE_CLICKS=1` logs every placement, the server's answer and every dig, cheap enough for a full run.
+
+Faults that came up more than once in the Engine:
+
+- **A target chosen again every tick.** Two about as far off took turns, the bot stood between them, and each turn
+  restarted the give-up count (drops, logs). The one it is going to has to stay the target.
+- **Work undone by its own step.** A bridge block in the area to clear was the nearest block to mine.
+- **Counting ahead of the server.** A refused placement gave its block back although the server's own count had
+  already replaced the local one; the bot then built with a block it did not have.
+- **Tick counts against a slow server.** Wait for the acknowledgement, not for 15 ticks.
+
+## Job checks: one small real job of every kind (`tests/suite/job_check.py`)
+
+    python tests/suite/job_check.py --run NAME [--only REGEX] [--servers 15] [--engine EXE]
+
+The suite drives the bots step by step and never sends them a real Fleet job. The job checks do: 36 small jobs through
+the Fleet server, two bots per flat world, and a block-by-block check after each. They cover digging with locks,
+`preserve` and `protectedAreas`, chest trips, fill, drain, flood, dump, restock, mine, schematic builds (four rotations,
+three modes) and jobs a worker must refuse. With 15 servers they take under 3 minutes. Results are in
+`tmp/suite/job-checks/NAME/`.
+
+What they found in the Engine (2026-12-22):
+
+- **A wall it may not dig.** The bot kept starting to dig a locked wall; it now pillars over it.
+- **A build that closed round the bot.** It digs its way out through the build and puts the blocks back from outside.
+- **Water in the wrong cell.** The server aims from the position of the last tick's packet, so a bucket used while
+  falling or walking pours elsewhere, and a line of sight that grazes an edge pours onto the edge. Pour standing still,
+  with 0.08 blocks to spare around the line.
+- **Clicks a stalled server never answered** counted a chest as full (also `dump_chest` in the suite).
+
+- **A finished bot in its neighbour's wall.** Idle bots now move out of cells another bot of the same Engine wants.
+- **A hole in the neighbour's section.** A bot that digs its way out of a build also closes what it opened there.
+
+## Merged Engine: full runs (2026-12-22)
+
+`suite/rust-merged` joins `suite/rust-server`, `sim/dryrun` and `feat/port-old-jar-to-rust`.
+
+| Engine | passed | failed |
+|---|---|---|
+| ba23ed6, right after the merge | 3072 | 4 |
+| 1dd033d | 3074 | 2 |
+| 44ff9a4, with the flood fix | 2983, then 93 of 93 in a rerun | 0 |
+
+29 of 29 job checks pass on 1dd033d, and the 48 trench job ends with 0 blocks left (16 bots, 1005 s).
+
+Two checks came later: `clear_then_flood` and `clear_then_build` make sure the audit leaves finished work in a cleared
+area alone. The Fleet server before that fix fails both; with it 31 of 31 pass.
+
+At 44ff9a4 36 of 36 job checks and `dryrun_kinds.py` pass, and the 48 trench job ends with 0 blocks left (16 bots,
+1235 s). In that full run several servers froze together for up to 47 s, cause unknown; three lost all their bots, which
+failed the 93 cases going on there. They passed when rerun with `--replay` and `--parallel 3`.
+
+Still open:
+
+- `terrain_nav/d8f338f4e1` bridges a ravine with 64 blocks of dirt and runs out 8 short of the target in some runs. The
+  bot has no way to go back for more blocks.
+- `defend_work/7306a70eea` (five husks, no armor) is lost in some runs. Backing off between swings was tried: more hits
+  taken (260-310 a run against 224-240), so it is not in.
+
+Fixed on the way: no path from the water up a bank that is out of reach; a pillar is ridden down over a deeper drop; a
+`goto` ends only when the server has confirmed the last steps; no bites between two suite cases (one cost the next
+case a block).
+
+Do not compile or run other checks beside a full run: servers fell up to 50 s behind and three cases failed for that.
+
 ## Real job: the autobahn trench (2026-12-19 to 20)
 
 Two real dig jobs on a copy of a real world, Rust Engine bots on one server per run, with
@@ -330,7 +412,9 @@ What it took, in the order the runs found it:
 - Lava: a lease clear plugs fluid in and beside its boxes once no dry block is left, and never breaks a
   block that touches fluid on a side or the top (the plug, then the dig).
 - The server audits a finished job: every section with blocks left, done or failed, is opened again with
-  fresh retries, up to `auditRounds` (4) times.
+  fresh retries, up to `auditRounds` (4) times. A `CLEAR_AREA` section where a later task of the job builds
+  (`SCHEM_BUILD`, its whole columns) or floods (`FLOOD`, its boxes) is not counted or opened again: the bots would dig
+  that work out. Blocks the dig missed there are not found by the audit.
 - The reach walk: a target out of reach walks (or pillars, up to 12) to the nearest cell whose eye
   reaches a block of the section, and that block is the next target; the bot climbs at once there.
 - Watchdogs: no movement for 10 s drops the path; 3 minutes of travel without getting 8 closer hands the
@@ -363,3 +447,61 @@ watchdog on net movement; a bot with 9 others in its cell steps aside (7 bots di
 path from spawn); a swimming bot plugs water in reach, or steps out of a water pit on a block it places;
 travel to a far section with work goes to its next block; 5 minutes of work with no block mined hands the
 section back; no pillar ride-down with the target above.
+
+## Dry runs: a job on a copy of the server's world (`/manhattan-dryrun`)
+
+Before a job runs on the real server, `tests/suite/dryrun.py` runs it locally: the **whole** server world (a zip,
+unpacked once into `F:/workflow/dryruns/_worlds/`, or a folder), a Fabric 26.3 server with the real-job bridge,
+the real server's Fabric mods (Bukkit plugins, client mods and other Minecraft versions are listed and left out),
+the world's own difficulty, keepInventory and block-drops rules, and N Rust Engine bots that **start with
+nothing** (`--kit none`): they take tools, food and blocks from the project's chests as on the real server.
+
+    python tests/suite/dryrun.py --world F:/backups/world.zip --job job.mproj --bots 16 --start "x y z" \
+        [--mods F:/server/mods] [--minutes 120] --detach
+
+CLEAR_AREA, CLEAR_TREES, FILL_WATER, DRAIN, FLOOD, MINE and SCHEM_BUILD tasks run. Others (DUMP, RESTOCK, SCRIPT), a
+task whose area has no boxes and a build whose schematic is not in the project are logged as `REAL_SKIP` with the
+reason. A run ends when the Fleet job ends (and leaves that decay by themselves are gone) or at the `--minutes` cap. It passes when no cell is left:
+
+| kind | a cell is left when it |
+|---|---|
+| `CLEAR_AREA` | holds anything but air or bedrock (fluids and plants too) |
+| `CLEAR_TREES` | holds a log or leaves |
+| `MINE` | holds one of the task's `mineBlocks` |
+| `FILL_WATER`, `DRAIN` | holds a fluid (a waterlogged block too) |
+| `FLOOD` | has no solid block and is not source water |
+| `SCHEM_BUILD` | does not hold the schematic's block (`exact` mode: or holds a block where it has air) |
+
+- **Areas that tasks share.** The last task that has a say about a cell decides: a pit that is cleared and then flooded
+  is not left for being full of water.
+- **Builds.** What neighbours or use set (fence sides, stair shapes, open doors) is no difference. Two sorts of cells do
+  not count as left but make the verdict "partial go": in `add` mode, cells that held another block before the job and
+  that no earlier task clears (`foreign`), and cells no bot can place, such as fluids (`unbuildable`).
+- **MINE without block names, or with an unknown one,** cannot pass (`REAL_INVALID`).
+
+The log has a `REAL_TASK` line per task (start, left, foreign, unbuildable, pass) before `REAL_RESULT`. The end check
+reads schematics with its own code (`SchemPlan.java`, and `schem_plan.py` for the census), not the Engine's.
+
+    python tests/suite/dryrun_kinds.py --run NAME [--engine EXE]
+
+checks the dry run itself in a few minutes: one job with every kind that must pass, one with each kind made
+impossible that must fail on the right tasks, and one that floods and builds in areas it cleared, which must pass. It also compares the bridge's counts with the census of the saved world.
+
+Fixed 2026-12-22: a job that cleared an area and then built or flooded in it could lose that work. The Fleet server's
+audit (`SectionAuditor`, `auditRounds`) counted the new blocks and water as left by the `CLEAR_AREA` task and opened its
+sections again, and the bots dug them out. Now neither the audit nor a dig that disturbs its columns opens a dig section
+again once a later `FLOOD` or `SCHEM_BUILD` task has worked in it (`FleetManager.holdsLaterWork`). The price: blocks a
+dig left in such a section are not dug by the server's own second look. The server does not know a schematic's cells, so
+for builds that holds for the whole height of the build's sections. The dry run still counts such blocks as left.
+
+Per run, in `F:/workflow/dryruns/<job id>/<run>/`: `preflight.json` (tasks, mods, rules, census of the work),
+`status.json` (every 15 s), `summary.json`, `real-audit.jsonl` (chest contents at start and end, each bot's item
+stats every minute, `stall` lines: no tool / no food / no blocks / not moving for 3 minutes), `census-end.json`
+(what is left, read from the region files), logs and the world. The skill's `scripts/analyze.py` turns that into
+`facts.json` and `setup.xlsx` (Summary, Chest stock, Chests, Tools & food, Materials, Tasks, Prep work, Problem
+spots, Runs); the skill writes `report.md` with the verdict (go / partial go / no-go) and what to change.
+
+`tests/suite/mca.py` reads 26.3 saves (`dimensions/minecraft/overworld/region`, palettes that mix plain ids,
+`{"": id}` and `{id, properties}` entries; game rules in `data/minecraft/game_rules.dat`), and
+`tests/suite/job_census.py WORLD JOB.mproj` counts a project's work without a server (it matches the bridge's
+REAL_CENSUS: 2483 for the 48 trench job on `world-base-1218`).

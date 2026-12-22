@@ -30,7 +30,7 @@ max-players=500
 enforce-secure-profile=false
 pause-when-empty-seconds=0
 max-tick-time=-1
-difficulty=normal
+difficulty=%(difficulty)s
 gamemode=survival
 white-list=false
 enforce-whitelist=false
@@ -43,12 +43,121 @@ manhattan-real-retries=%(retries)d
 manhattan-real-drops=%(drops)s
 manhattan-real-raid=%(raid)d
 manhattan-real-kit=%(kit)s
+manhattan-real-keep-inventory=%(keep)s
 entity-broadcast-range-percentage=%(entity_range)d
 """
 
 
 def esc(path):
     return path.replace("\\", "/").replace(":", "\\:")
+
+
+def run_job(run_dir, world, project, bots, start, minutes, engine=None, java=None, retries=3, drops=True,
+            raid=0, kit="full", entity_range=100, view=8, sim=6, server_ram_mb=8192, difficulty="normal",
+            keep_inventory=True, extra_mods=(), status=None, clean=True):
+    """One real-job run in run_dir (created fresh): a copy of world, a server with the bridge, an Engine with
+    bots workers. extra_mods: jar paths copied into the server's mods. status(dict) is called every loop with
+    the run's state (phase, last REAL_PROGRESS line, result). clean=False keeps files already in run_dir.
+    Returns the summary dict, also in summary.json."""
+    if clean and os.path.exists(run_dir):
+        shutil.rmtree(run_dir)
+    os.makedirs(run_dir, exist_ok=True)
+    report = status or (lambda d: None)
+    report({"phase": "copying world"})
+    java, template, engine = server_run.find_java(java), server_run.find_template(), server_run.engine_binary(engine)
+    shutil.copy2(engine, os.path.join(run_dir, "manhattan-engine.exe"))
+    engine_src = engine
+    engine = os.path.join(run_dir, "manhattan-engine.exe")
+    shutil.copytree(world, os.path.join(run_dir, "world"))
+    for pat in ("manhattan-fleet", "manhattan-roads"):
+        for root, _, files in os.walk(os.path.join(run_dir, "world")):
+            for f in files:
+                if f.startswith(pat):
+                    os.remove(os.path.join(root, f))
+    for f in ("session.lock",):
+        q = os.path.join(run_dir, "world", f)
+        if os.path.isfile(q):
+            os.remove(q)
+    port = server_run.free_port()
+    # mods, libraries and launcher as for the suite servers; then our own properties
+    server_run.prepare_server(run_dir, template, port, os.path.join(run_dir, "none.json"))
+    for m in extra_mods:
+        shutil.copy(m, os.path.join(run_dir, "mods"))
+    open(os.path.join(run_dir, "server.properties"), "w").write(PROPERTIES % {
+        "port": port, "view": view, "sim": sim, "project": esc(os.path.abspath(project)), "bots": bots,
+        "start": start, "timeout": minutes * 60, "retries": retries, "drops": "true" if drops else "false",
+        "entity_range": entity_range, "raid": raid, "kit": kit, "difficulty": difficulty,
+        "keep": "true" if keep_inventory else "false"})
+    tmp = os.path.join(REPO, "tmp", "jt")
+    os.makedirs(tmp, exist_ok=True)
+    senv = dict(os.environ, TMP=tmp, TEMP=tmp)
+    log = open(os.path.join(run_dir, "server-stdout.log"), "w")
+    t0 = time.time()
+    sp = subprocess.Popen([java, "-Xmx%dM" % server_ram_mb, "-Djdk.net.unixdomain.tmpdir=" + tmp,
+                           "-Djava.io.tmpdir=" + tmp, "-jar", "server.jar", "nogui"], cwd=run_dir, env=senv,
+                          stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT, text=True)
+    names = ["T%02d" % i for i in range(bots)]
+    ep = None
+    restarts = 0
+    latest = os.path.join(run_dir, "logs", "latest.log")
+    result = None
+    end_reason = None
+    deadline = t0 + minutes * 60 + 900
+    print("server on port %d, %d bots -> %s" % (port, bots, run_dir), flush=True)
+    last = ""
+    phase = "starting server"
+    while time.time() < deadline:
+        text = open(latest, encoding="utf-8", errors="replace").read() if os.path.isfile(latest) else ""
+        if ep is None and "Done (" in text:
+            env = dict(os.environ, MANHATTAN_WORKER_TIMEOUT_SECS=str(minutes * 60 + 1800))
+            ep = subprocess.Popen([engine, "worker", str(port)] + names, cwd=run_dir, env=env,
+                                  stdout=open(os.path.join(run_dir, "engine.log"), "a"), stderr=subprocess.STDOUT)
+            phase = "bots joining"
+            print("server up after %.0f s, Engine started" % (time.time() - t0), flush=True)
+        elif ep is not None and ep.poll() is not None and "REAL_RESULT" not in text and "REAL_SETTLE" not in text and restarts < 10:
+            restarts += 1
+            print("Engine exited (%s), restart %d" % (ep.returncode, restarts), flush=True)
+            ep = None
+        if "REAL_START" in text:
+            phase = "running"
+        prog = re.findall(r"REAL_PROGRESS .*", text)
+        if prog and prog[-1] != last:
+            last = prog[-1]
+            print(time.strftime("%H:%M:%S"), last, flush=True)
+        report({"phase": phase, "progress": last, "wall_s": round(time.time() - t0), "engine_restarts": restarts})
+        m = re.search(r"REAL_RESULT .*", text)
+        if m:
+            result = m.group(0)
+            print(result, flush=True)
+            break
+        if sp.poll() is not None:
+            end_reason = "server exited"
+            print("server exited", flush=True)
+            break
+        time.sleep(15)
+    else:
+        end_reason = "harness deadline"
+    if ep and ep.poll() is None:
+        ep.kill()
+    if sp.poll() is None:
+        try:
+            sp.stdin.write("stop\n")
+            sp.stdin.flush()
+            sp.wait(120)
+        except Exception:
+            sp.kill()
+    summary = {"bots": bots, "minutes": minutes, "kit": kit, "result": result, "end_reason": end_reason,
+               "wall_s": round(time.time() - t0), "engine_restarts": restarts, "engine": engine_src,
+               "engine_mtime": time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(engine_src))),
+               "git": subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=REPO, capture_output=True,
+                                     text=True).stdout.strip()}
+    if result:
+        summary.update({k: v for k, v in re.findall(r"(\w+)=(\S+)", result)})
+    json.dump(summary, open(os.path.join(run_dir, "summary.json"), "w"), indent=1)
+    report({"phase": "finished", "progress": last, "result": result, "end_reason": end_reason,
+            "wall_s": summary["wall_s"]})
+    print(json.dumps(summary), flush=True)
+    return summary
 
 
 def main():
@@ -67,8 +176,8 @@ def main():
                     help="dug blocks drop nothing (gamerule): thousands of item entities slow the server with many bots")
     ap.add_argument("--raid", type=int, default=0,
                     help="every N seconds a skeleton or pillager appears near a working bot (tests the defence)")
-    ap.add_argument("--kit", default="full", choices=["full", "bare"],
-                    help="bare: armour only, the bots fetch tools, food and dirt from the project's chests")
+    ap.add_argument("--kit", default="full", choices=["full", "bare", "none"],
+                    help="bare: armour only, the bots fetch tools, food and dirt from the project's chests; none: nothing at all")
     ap.add_argument("--view", type=int, default=8)
     ap.add_argument("--sim", type=int, default=6)
     ap.add_argument("--server-ram-mb", type=int, default=8192)
@@ -76,83 +185,9 @@ def main():
     ap.add_argument("--engine", help="Engine exe (default: the release build); the run uses a copy")
     a = ap.parse_args()
 
-    run_dir = os.path.join(REPO, "tmp", "suite", "real-runs", a.run)
-    if os.path.exists(run_dir):
-        shutil.rmtree(run_dir)
-    os.makedirs(run_dir)
-    java, template, engine = server_run.find_java(a.java), server_run.find_template(), server_run.engine_binary(a.engine)
-    shutil.copy2(engine, os.path.join(run_dir, "manhattan-engine.exe"))
-    engine = os.path.join(run_dir, "manhattan-engine.exe")
-    shutil.copytree(a.world, os.path.join(run_dir, "world"))
-    for pat in ("manhattan-fleet", "manhattan-roads"):
-        for root, _, files in os.walk(os.path.join(run_dir, "world")):
-            for f in files:
-                if f.startswith(pat):
-                    os.remove(os.path.join(root, f))
-    port = server_run.free_port()
-    # mods, libraries and launcher as for the suite servers; then our own properties
-    server_run.prepare_server(run_dir, template, port, os.path.join(run_dir, "none.json"))
-    open(os.path.join(run_dir, "server.properties"), "w").write(PROPERTIES % {
-        "port": port, "view": a.view, "sim": a.sim, "project": esc(os.path.abspath(a.project)), "bots": a.bots,
-        "start": a.start, "timeout": a.minutes * 60, "retries": a.retries, "drops": "false" if a.no_drops else "true",
-        "entity_range": a.entity_range, "raid": a.raid, "kit": a.kit})
-    tmp = os.path.join(REPO, "tmp", "jt")
-    os.makedirs(tmp, exist_ok=True)
-    senv = dict(os.environ, TMP=tmp, TEMP=tmp)
-    log = open(os.path.join(run_dir, "server-stdout.log"), "w")
-    t0 = time.time()
-    sp = subprocess.Popen([java, "-Xmx%dM" % a.server_ram_mb, "-Djdk.net.unixdomain.tmpdir=" + tmp,
-                           "-Djava.io.tmpdir=" + tmp, "-jar", "server.jar", "nogui"], cwd=run_dir, env=senv,
-                          stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT, text=True)
-    names = ["T%02d" % i for i in range(a.bots)]
-    ep = None
-    restarts = 0
-    latest = os.path.join(run_dir, "logs", "latest.log")
-    result = None
-    deadline = t0 + a.minutes * 60 + 900
-    print("server on port %d, %d bots -> %s" % (port, a.bots, run_dir), flush=True)
-    last = ""
-    while time.time() < deadline:
-        text = open(latest, encoding="utf-8", errors="replace").read() if os.path.isfile(latest) else ""
-        if ep is None and "Done (" in text:
-            env = dict(os.environ, MANHATTAN_WORKER_TIMEOUT_SECS=str(a.minutes * 60 + 1800))
-            ep = subprocess.Popen([engine, "worker", str(port)] + names, cwd=run_dir, env=env,
-                                  stdout=open(os.path.join(run_dir, "engine.log"), "a"), stderr=subprocess.STDOUT)
-            print("server up after %.0f s, Engine started" % (time.time() - t0), flush=True)
-        elif ep is not None and ep.poll() is not None and "REAL_RESULT" not in text and restarts < 10:
-            restarts += 1
-            print("Engine exited (%s), restart %d" % (ep.returncode, restarts), flush=True)
-            ep = None
-        prog = re.findall(r"REAL_PROGRESS .*", text)
-        if prog and prog[-1] != last:
-            last = prog[-1]
-            print(time.strftime("%H:%M:%S"), last, flush=True)
-        m = re.search(r"REAL_RESULT .*", text)
-        if m:
-            result = m.group(0)
-            print(result, flush=True)
-            break
-        if sp.poll() is not None:
-            print("server exited", flush=True)
-            break
-        time.sleep(15)
-    if ep and ep.poll() is None:
-        ep.kill()
-    if sp.poll() is None:
-        try:
-            sp.stdin.write("stop\n")
-            sp.stdin.flush()
-            sp.wait(120)
-        except Exception:
-            sp.kill()
-    summary = {"bots": a.bots, "minutes": a.minutes, "result": result, "wall_s": round(time.time() - t0),
-               "engine_restarts": restarts,
-               "git": subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=REPO, capture_output=True,
-                                     text=True).stdout.strip()}
-    if result:
-        summary.update({k: v for k, v in re.findall(r"(\w+)=(\S+)", result)})
-    json.dump(summary, open(os.path.join(run_dir, "summary.json"), "w"), indent=1)
-    print(json.dumps(summary), flush=True)
+    run_job(os.path.join(REPO, "tmp", "suite", "real-runs", a.run), a.world, a.project, a.bots, a.start, a.minutes,
+            engine=a.engine, java=a.java, retries=a.retries, drops=not a.no_drops, raid=a.raid, kit=a.kit,
+            entity_range=a.entity_range, view=a.view, sim=a.sim, server_ram_mb=a.server_ram_mb)
 
 
 if __name__ == "__main__":

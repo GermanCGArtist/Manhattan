@@ -1,7 +1,8 @@
 # Manhattan 3 preview
 
-This branch is for isolated testing. Keep backups and avoid deploying it to a production world.
-The previous release remains on main. No automatic save conversion is required.
+The 3.0 rewrite was merged into `main` with release 3.1.0 (the current release is 3.1.1). It is still young: keep backups
+and test on a copy of a world before using it on a production one. No automatic save conversion is required.
+See [KNOWN_ISSUES.md](KNOWN_ISSUES.md) for what is not verified yet.
 
 ## Run a job
 
@@ -53,7 +54,7 @@ job.run();
 Use Java 25 and publish Liskov 034462f4c13ba4f6bf8dfc9b37c91aea0e18187b to Maven Local first.
 The workflow performs this step on clean machines. Run ./gradlew build once online to populate the caches.
 Install the root client artifact and the fleet-server artifact separately. Both contain common.
-The release pair is 3.0.0/1.0.0 with protocol 5. Mismatched clients may play without worker authorization.
+The client is 3.1.1 and the bundled fleet server is 1.0.0, both on Fleet protocol 5. Mismatched clients may play without worker authorization.
 The exact release check is a compatibility handshake, not client attestation.
 
 For inexpensive iteration use ./gradlew --offline :common:workTest :projectQueueTest :fleet-server:fleetTest.

@@ -1,6 +1,6 @@
 # Manhattan
 
-> **3.0 development branch** – Start with the [Jobs, Fleet, protection and JavaScript guide](docs/MANHATTAN3.md). See [verification and known gaps](docs/REWRITE.md) before testing.
+> **Version 3.2.0.** Start with the [Jobs, Fleet, protection and JavaScript guide](docs/MANHATTAN3.md), the [architecture overview](docs/ARCHITECTURE.md) and the [known issues](docs/KNOWN_ISSUES.md).
 
 A script language and project automation suite for Minecraft 26.3 (Fabric client mod, mod id `manhattan`), built on [Liskov](https://github.com/GermanCGArtist/Liskov).
 
@@ -48,8 +48,9 @@ tasks, **K** for places.
 | [Options](docs/OPTIONS.md) | `option()`, `set()`, config files |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | symptoms, causes, fixes |
 | [Changelog](docs/CHANGELOG.md) | changes per version |
+| [Known issues](docs/KNOWN_ISSUES.md) | open bugs, unverified areas, missing features, doc and setup defects |
 
-For developers: [how the code is built](docs/DESIGN.md), [testing](docs/TESTING.md),
+For developers: [architecture overview](docs/ARCHITECTURE.md), [the Rust workspace](docs/RUST.md), [branches](docs/BRANCHES.md), [contributing](CONTRIBUTING.md), [how the code is built](docs/DESIGN.md), [testing](docs/TESTING.md),
 [Heavymatica API](docs/HEAVYMATICA_API.md), [Midtown roadmap](docs/MIDTOWN_ROADMAP.md),
 [Deming benchmarks](docs/DEMING_BENCHMARKS.md).
 
