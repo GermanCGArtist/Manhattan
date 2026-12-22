@@ -319,7 +319,7 @@ def collect(run_dir, by_id, unsupported=None):
             c = by_id[cid]
             seen.add(cid)
             out.write(json.dumps({"id": cid, "pass": False, "script_pass": False, "checks": "none", "elapsed_ms": -1,
-                                  "blocks_moved": -1, "stuck_count": -1, "interrupts_handled": -1, "deaths": 0,
+                                  "blocks_moved": -1, "stuck_count": None, "interrupts_handled": None, "deaths": 0,
                                   "reason": why, "problems": [], "family": c["family"], "area": c["area"],
                                   "params": c["params"], "seed": c["seed"], "attempt": 1, "game_dir": "",
                                   "case_file": c["_path"], "est_s": c["est_s"], "limit_s": c["limit_s"]}) + "\n")
@@ -330,7 +330,7 @@ def collect(run_dir, by_id, unsupported=None):
                 if not c or r["id"] in seen:
                     continue
                 seen.add(r["id"])
-                r.update({"blocks_moved": r.get("blocks_moved", -1), "stuck_count": -1, "interrupts_handled": -1, "problems": [],
+                r.update({"blocks_moved": r.get("blocks_moved", -1), "stuck_count": None, "interrupts_handled": None, "problems": [],
                           "family": c["family"], "area": c["area"], "params": c["params"], "seed": c["seed"],
                           "attempt": 1, "game_dir": os.path.dirname(f), "case_file": c["_path"], "est_s": c["est_s"],
                           "limit_s": c["limit_s"]})
@@ -338,7 +338,7 @@ def collect(run_dir, by_id, unsupported=None):
         for cid, c in by_id.items():
             if cid not in seen:
                 out.write(json.dumps({"id": cid, "pass": False, "script_pass": False, "checks": "none", "elapsed_ms": -1,
-                                      "blocks_moved": -1, "stuck_count": -1, "interrupts_handled": -1, "deaths": -1,
+                                      "blocks_moved": -1, "stuck_count": None, "interrupts_handled": None, "deaths": -1,
                                       "reason": "no SUITE_RESULT (server never reached the case)", "problems": [],
                                       "family": c["family"], "area": c["area"], "params": c["params"], "seed": c["seed"],
                                       "attempt": 1, "game_dir": "", "case_file": c["_path"], "est_s": c["est_s"],

@@ -1,0 +1,67 @@
+# Experiments: measuring Manhattan
+
+`tests/suite/experiments.py` runs small real Fleet jobs with Engine workers and measures them. The suite
+([TEST_SUITE.md](TEST_SUITE.md)) answers "does it still work"; this answers "how fast, how safe, and what does it cost".
+Combat has to be tested here: a suite case switches off the bots' bow and their flight.
+
+```
+python tests/suite/experiments.py list
+python tests/suite/experiments.py run --run NAME --category speed,combat [--reps N] [--servers 3]
+python tests/suite/experiments.py run --run NAME --category speed --engine old.exe --engine-b new.exe
+python tests/suite/experiments.py report NAME
+python tests/suite/experiments.py compare NAME_A NAME_B
+python tests/suite/experiments.py accuracy DRYRUN_FOLDER real.json
+```
+
+Build the Engine and `:fleet-server:build` first. Results: `tmp/suite/experiments/<run>/results.json` and `report.md`;
+every result also becomes a line of `tmp/suite/experiments/history.jsonl` with the commit, the Engine's hash and the
+machine's load. Do not run it beside a full suite or a timed real run: each disturbs the other's times.
+
+## Categories
+
+| category | question | cases |
+|---|---|---|
+| speed | blocks per bot-minute, the last 100 blocks, the way, a chest trip, filling water, building | `dig_open` `dig_tail` `travel` `restock` `fill_water` `build_hut` |
+| crowding | what 4, 16 and 64 bots gain on one dig and at one chest, and the server's tick time | `scale_*` `one_chest_*` |
+| combat | does a working bot live, what does it cost | `duel_*` `zombies_*` `skeleton_*` `creeper_at_chest` `wave` `wave_calm` |
+| recovery | Engine or server restart, everyone kicked: is work lost or done twice | `engine_restart` `server_restart` `all_kicked` |
+| damage | does anything outside the job change | `beside_house` `tower` `gravel_on_farm` |
+| supplies | late, worn, missing or full | `chest_filled_late` `pickaxe_breaks` `bed_missing` `dump_chest_full` |
+| conditions | a server at 8 ticks a second, a ping of 100 and 300 ms | `server_8_tps` `ping_100` `ping_300` |
+| endurance | does the tenth job take as long as the first, does the Engine's memory grow | `same_job_again` |
+
+Dry-run accuracy is the `accuracy` command: it needs the real job's numbers in a json file, such as
+`{"minutes": 95, "deaths": 2}`.
+
+## Reading a report
+
+- **Combat has no pass mark.** "no death" is a rate with its 95 % interval; 20 of 20 still means only "84 % or more".
+- **An interval needs five runs.** Below that `compare` says "too few runs". It says "faster" or "slower" only when the
+  whole interval is on one side.
+- **`--engine-b`** runs every repeat as a pair on fresh servers in the order A B, B A. Use it for a speed claim, with
+  `--servers 1` for the steadiest times. `compare` of two separate runs also contains what changed on the machine.
+- **breaks per block** over 1.0: work was done twice. **outside changed**: blocks outside the job that are another kind
+  now, within 12 blocks of it (20 to the north).
+- Times are server ticks / 20. In `server_8_tps` they are therefore not wall time.
+- After `server_restart` the world compare starts at the restart, and deaths before it are not counted.
+
+## Event format
+
+One JSON object a line. The Engine writes to its standard output, the server to its log after `DEMING_METRIC `. Every
+Engine event has `ts_ms`, and one of a worker on a section `job` and `section`. A value that was not measured is null.
+
+```
+{"v":1,"event":"ledger","worker":"T01","ts_ms":0,"job":"j","section":"s","span_ms":5000,"ticks":{"dig":70,"walk":30}}
+{"v":1,"event":"metric","name":"mspt","value":12.5,"unit":"ms","ts_ms":0}
+{"v":1,"event":"fight","worker":"T01","ts_ms":0,"mob":"skeleton","outcome":"killed","health_lost":4.0,"ticks":90}
+{"v":1,"event":"death","worker":"T01","ts_ms":0,"cause":"arrow","killer":"skeleton"}
+```
+
+- **ledger**: every tick of a bot counts for exactly one state: `join` `dead` `escape` (lava, water) `eat` `flee`
+  `fight` `bed` `restock_walk` `restock` `dig` `place` `walk` `stall` (on a section, doing none of these)
+  `wait_section` `idle`. `span_ms` well over 50 a tick means the Engine missed ticks. Waiting for the server to confirm
+  a block counts as `dig` or `place`.
+- **fight**: `outcome` is `killed` (gone within three seconds of being hurt), `gone`, `left` (another target or none),
+  `gave_up` (out of reach) or `died` (the bot). `health_lost` is all the bot lost meanwhile, whoever did it.
+- **death** with `v` comes from the server and has the real damage source. The Engine's own `death` has no `v` and only
+  names who hurt the bot last. The Engine's `fight` without `v` marks a fight's start.

@@ -87,7 +87,7 @@ def main():
                     seen[m[2]].setdefault(m[1], now)
                     if m[1] == victim and m[2] == "job" and victim not in seen["back"] and now - killed_at > 10:
                         seen["back"][victim] = now - killed_at
-                m = re.search(r"(\+bot\d+) starts with nothing at (.*)", x)
+                m = re.search(r"equipped (\+bot\d+) \(no kit\) at (.*)", x)
                 if m:
                     seen["joined"][m[1]] = m[2]
                 m = re.search(r"REAL_PROGRESS .*", x)

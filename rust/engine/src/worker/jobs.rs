@@ -429,7 +429,7 @@ impl WorkerState {
         self.set_sneak(tx, false).await?;
         self.chase = None;
         self.job_need.clear();
-        println!("{}", json!({"event":"job_end","worker":self.name,"outcome":outcome,"reason":reason}));
+        crate::ledger::emit(json!({"event":"job_end","worker":self.name,"outcome":outcome,"reason":reason}));
         let lease = self.active_lease.take().unwrap();
         self.report_lease(tx, lease, outcome.to_owned(), reason).await
     }
@@ -533,9 +533,7 @@ impl WorkerState {
         if self.tick_num % 200 == 0 && self.tick_num > quiet + 400 {
             // 20 s without progress: what it is at
             let j = &self.active_lease.as_ref().unwrap().job;
-            println!(
-                "{}",
-                json!({"event":"job_waits","worker":self.name,"kind":kind,"left":j.left,"pos":self.pose.xyz,
+            crate::ledger::emit(json!({"event":"job_waits","worker":self.name,"kind":kind,"left":j.left,"pos":self.pose.xyz,
                     "path_target":self.path_target,"has_path":self.stepper.has_path(),"clicked":format!("{:?}", j.clicked),
                     "climb":format!("{:?}", j.climb),"wait_until":j.wait_until,"later":j.later.len(),"skipped":j.skipped.len(),
                     "own_placed":self.own_placed.iter().take(8).collect::<Vec<_>>(),"pending_places":self.pending_places.len(),
@@ -982,7 +980,7 @@ impl WorkerState {
         self.pose.angles = [yaw, pitch];
         self.block_seq += 1;
         if self.trace_clicks {
-            println!("{}", json!({"event":"bucket_click","worker":self.name,"full":self.inv.count_item_named("water_bucket"),"aim":aim,"pos":self.pose.xyz}));
+            crate::ledger::emit(json!({"event":"bucket_click","worker":self.name,"full":self.inv.count_item_named("water_bucket"),"aim":aim,"pos":self.pose.xyz}));
         }
         tx.send(SB_USE_ITEM, &encode_use_item(0, self.block_seq, yaw, pitch)).await?;
         // the answer (the water and the changed bucket) comes within a few ticks
@@ -1086,7 +1084,7 @@ impl WorkerState {
                     plan.cells.iter().filter(|(p, _)| in_any_box(&l.boxes, p.0, p.1, p.2)).map(|(p, s)| (*p, *s)).collect();
                 cells.sort_unstable_by_key(|(p, _)| (p.1, p.2, p.0));
                 if !plan.notes.is_empty() {
-                    println!("{}", json!({"event":"schem_notes","worker":self.name,"notes":plan.notes}));
+                    crate::ledger::emit(json!({"event":"schem_notes","worker":self.name,"notes":plan.notes}));
                 }
                 self.world.built = Some(plan);
                 let cells = Arc::new(cells);

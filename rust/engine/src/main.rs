@@ -5,6 +5,7 @@ mod entities;
 mod fasthash;
 mod harlem;
 mod inventory;
+mod ledger;
 mod movement;
 mod prof;
 mod protocol;
@@ -116,7 +117,7 @@ async fn probe(name: &str, port: u16, require_fleet: bool, require_lease: bool) 
         if positioned && chunk && joined && !loaded {
             io.send(SB_PLAYER_LOADED, &[]).await?;
             loaded = true;
-            println!("{}", json!({"event":"ready","worker":name,"chunk":true}));
+            crate::ledger::emit(json!({"event":"ready","worker":name,"chunk":true}));
         }
         if require_lease
             && welcome
@@ -140,9 +141,7 @@ async fn probe(name: &str, port: u16, require_fleet: bool, require_lease: bool) 
             break;
         }
     }
-    println!(
-        "{}",
-        json!({"event":"probe_passed","worker":name,"fleet":welcome,"lease":lease})
+    crate::ledger::emit(json!({"event":"probe_passed","worker":name,"fleet":welcome,"lease":lease})
     );
     Ok(())
 }
@@ -209,7 +208,13 @@ async fn main() -> Result<()> {
                     Mode::Worker => {
                         let mut failures = 0u32;
                         loop {
-                            match worker::run_worker(&name, port).await {
+                            let began = tokio::time::Instant::now();
+                            let ended = worker::run_worker(&name, port).await;
+                            // (20 kicks over a long job ended the bot for good)
+                            if began.elapsed() >= Duration::from_secs(30) {
+                                failures = 0;
+                            }
+                            match ended {
                                 Ok(()) => break Ok(()),
                                 Err(e) if failures < 20 => {
                                     failures += 1;
