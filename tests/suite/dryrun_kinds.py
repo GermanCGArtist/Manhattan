@@ -27,6 +27,8 @@ import job_check  # noqa: E402
 import server_run  # noqa: E402
 
 G = job_check.G  # the first free layer
+# not the default distance=7: a leaf saved like that can decay before the game has worked out its real distance
+LEAVES = "oak_leaves[distance=1]"
 STOCK = {(0, -9): ["diamond_pickaxe"] * 6 + ["diamond_shovel"] * 5 + ["diamond_axe"] * 5 + ["cooked_beef 64"] * 5 + ["water_bucket"] * 6,
          (2, -9): ["dirt 64"] * 27, (4, -9): job_check.STOCK * 2}
 STOCK[6, -9] = STOCK[0, -9][:-6]  # the bad job's tool chest: no buckets
@@ -71,7 +73,7 @@ def layout(tmp):
     cmds.append(fill(b, "stone"))
     task(good, "clear", "CLEAR_AREA", b)
     b = box(20, (0, 0, 0), (6, 7, 6))
-    cmds += [fill(box(20, (1, 3, 1), (5, 4, 5)), "oak_leaves"), fill(box(20, (2, 5, 2), (4, 5, 4)), "oak_leaves"),
+    cmds += [fill(box(20, (1, 3, 1), (5, 4, 5)), LEAVES), fill(box(20, (2, 5, 2), (4, 5, 4)), LEAVES),
              fill(box(20, (3, 0, 3), (3, 4, 3)), "oak_log")]
     task(good, "trees", "CLEAR_TREES", b)
     for x, tid in ((40, "fill"), (60, "drain")):
