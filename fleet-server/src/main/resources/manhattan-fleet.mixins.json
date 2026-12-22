@@ -4,8 +4,13 @@
   "compatibilityLevel": "JAVA_25",
   "mixins": [
     "CraftingQuickMoveMixin",
+    "PlayerListMixin",
+    "ServerLoginPacketListenerMixin",
     "ShapedRecipeAccessor",
     "ShapelessRecipeAccessor"
+  ],
+  "server": [
+    "DedicatedPlayerListMixin"
   ],
   "injectors": {
     "defaultRequire": 1

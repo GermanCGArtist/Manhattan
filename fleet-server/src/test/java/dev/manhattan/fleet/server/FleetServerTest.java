@@ -40,6 +40,7 @@ public final class FleetServerTest {
         passed += WestsideTest.runAll();
         passed += RoadCoordinatorTest.runAll();
         passed += FleetDesyncTest.runAll();
+        passed += BotLoginTest.runAll();
         System.out.println("FleetServerTest: ALL " + passed + " tests passed.");
     }
 
