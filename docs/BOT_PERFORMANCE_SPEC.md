@@ -2,6 +2,55 @@
 
 Status: proposed, nothing built yet. Written 2026-12-23 against `main` (05ecae4) and the Engine on `speed/512`.
 
+## For the agent who builds this
+
+This file is meant to be enough on its own. Read it all, then `CONTRIBUTING.md` and `docs/FLEET.md`.
+
+**Scope.** Build step 1 of "Order of work", report its numbers, and stop. Step 2 (A3) needs the user's yes first, see
+"Decision needed". Steps 3 and 4 are separate changes.
+
+**Where.** Branch `feat/bot-performance`, worktree `F:\workflow\Manhattan\.worktrees\bot-performance`. It holds `main`
+(05ecae4) plus this file. Do not work in the main checkout. `speed/512` contains all of `main` plus 32 Engine commits and
+may be in use by another session: read it, never commit to it. Step 1 needs only a few lines of Rust, so it can start
+from `main`.
+
+**Rules from the user**
+- One commit per change, pushed to this branch. Never push to `main`, and open no pull request unless asked.
+- Never close or kill Minecraft. Stop only processes you started. Install no jars.
+- TNT, carpet and rail dupers must keep working. That matters more than any speed gain.
+- Keep commands short: run independent checks side by side, and long ones in the background. Skip no tests. Timed runs
+  are the exception: they run alone, or the numbers are worthless.
+- Report failures and skipped checks plainly. Percentages below are upper bounds, not promises.
+
+**Where the code is** (Java paths under `fleet-server/src/main/java/dev/manhattan/fleet/`)
+
+| What | Where |
+|---|---|
+| Handling of `hello`, `acceptedPeers`, disconnect | `server/FleetServerMod.java`, `case FleetWire.HELLO` |
+| Snapshot and other broadcasts | `server/FleetServerMod.java`, `broadcastSnapshot`, `broadcastToConnected` |
+| `/fleet` commands, reload | `server/FleetServerMod.java`, `registerCommands` |
+| Settings | `server/FleetConfig.java` |
+| Leases, `eligibleTasks`, `snapshot()` | `server/FleetManager.java` |
+| Mixins | `mixin/` and `fleet-server/src/main/resources/manhattan-fleet.mixins.json` |
+| Wire contract, twice | `FleetWire.java` in `common/` and `rust/core/src/fleet.rs` (`hello_msg`) |
+| What the Engine reads | `rust/engine/src/worker.rs` (`handle_server_packet`, `update_snapshot_active`), `entities.rs` |
+| Tick-time metrics | `fleet-server/src/benchmark/java/dev/manhattan/fleet/bench/Metrics.java` |
+
+**Commands**, from the worktree. The build needs JDK 25; the portable one is `F:\workflow\Manhattan\tools\jdk-25.0.5+8`.
+
+```
+./gradlew :common:workTest :fleet-server:fleetTest
+./gradlew :fleet-server:build
+cargo test --locked --manifest-path rust/Cargo.toml --workspace
+cargo build --release --locked --manifest-path rust/Cargo.toml -p manhattan-engine
+python tests/suite/job_check.py --run perf1
+python tests/suite/experiments.py run --run perf1 --only "scale_(16|64)" --reps 5 --servers 1
+python tests/suite/experiments.py report perf1
+```
+
+F: is nearly full: set `CARGO_TARGET_DIR` to a folder on C:. Before a timed run, check that no other suite, dry run or
+experiment is running.
+
 ## Goal
 
 Run 256 bots on one server at 20 ticks a second, without changing the game for real players or for farms.
@@ -52,17 +101,18 @@ one `tr1` run. Path searches were 73-94 % of the bots' tick time there.
 
 ### A1. Recognise Engine bots
 
-The Engine adds `"client": "engine"` to its `hello`. The server remembers it for that connection and forgets it on
+The Engine adds `"client": "engine"` to the body of its `hello` (`hello_msg` in `rust/core/src/fleet.rs`). The server remembers it for that connection and forgets it on
 disconnect. `BotLogin.isBot` is not enough: it only covers `+bot` accounts on online-mode servers.
 
 - A Java client running the Manhattan mod is **not** an Engine bot. A person may be watching its screen.
+- The field is optional, so the protocol version stays the same. Document it in `FleetWire.java` too.
 - Without the field, everything stays as it is today, so older Engines keep working.
 - A player who fakes the field only hides things from themselves. A3 needs more than this field, see there.
 
 ### A2. Send bots only the entities they use
 
 Inject into `Entity.broadcastToPlayer(ServerPlayer)` and `ServerPlayer.broadcastToPlayer(ServerPlayer)` (it has its own
-override). For an Engine bot, return false unless the entity is an item, a hostile mob or a falling block.
+override, which handles spectators and must keep doing so). For an Engine bot, return false unless the entity is an item, a hostile mob or a falling block.
 
 - Vanilla's `TrackedEntity.updatePlayer` calls this method. VMP calls `updatePlayer`, so one hook covers both.
 - Entities the bot already sees before `hello` must be re-checked once, or they stay visible until something moves.
@@ -72,9 +122,9 @@ override). For an Engine bot, return false unless the entity is an item, a hosti
 
 Upper bound: the 27-32 % tracking share. The real gain is smaller, because items and hostile mobs stay tracked.
 
-**A2b, second step: only nearby items.** Hide items further than 48 blocks from the bot. Vanilla re-checks visibility
-only when the entity or the player enters another 16-block section, so the limit needs that much slack. First confirm
-the longest distance at which the Engine goes for a drop.
+**A2b, second step: only nearby items.** Hide items further than 48 blocks from the bot. The Engine goes for drops up to
+28 blocks away. Vanilla re-checks visibility only when the entity or the player enters another 16-block section, so the
+limit needs that much slack on top. Refuse values from 1 to 47.
 
 ### A3. Put bot drops straight into the bot's inventory
 
@@ -83,9 +133,12 @@ Whatever does not fit drops on the ground as usual.
 
 - Hook the `dropResources` call inside `Block.playerDestroy`, for this one player and position only. Never hook
   `popResource`: pistons, explosions, farms and dupers use it.
+- `dropResources` also triggers the block's after-break effects, such as ore experience. Keep those.
+- Some blocks override `playerDestroy`. If an override does not reach the hook, that block just drops as today.
 - Use `Block.getDrops` with the bot's real tool, so Fortune, Silk Touch and loot tables stay correct.
 - Tool wear, hunger, statistics and experience stay vanilla.
 - Requires all three: an Engine bot, mode `WORKER`, and a live lease that contains the block.
+- Check that the Engine's `Pickup` step ends at once when no item appears, instead of waiting for one.
 - Blocks that pop off by themselves (torches, falling sand) still drop on the ground.
 
 This is **not vanilla for bots**: they collect without walking to the item. So it has its own switch, off by default.
@@ -118,7 +171,7 @@ In `config/manhattan-fleet.json`, applied by `/fleet reload`:
 ```
 
 `botItemRange: 0` means no limit. `/fleet perf` shows the number of Engine bots, tick time, item count and which
-switches are on. Turning a switch off must restore today's behaviour without a restart.
+switches are on. It is for operators and Fleet editors, like the other `/fleet` commands. Turning a switch off must restore today's behaviour without a restart.
 
 ## Part B: Rust Engine
 
@@ -157,8 +210,8 @@ their section was never loaded.
 
 | Step | Content | Continue when |
 |---|---|---|
-| 1 | A1, A2, A4 and `/fleet perf` | tests pass and the tracking share has dropped |
-| 2 | A3 behind its switch | `scale_64` is at 15 ms or less with it on |
+| 1 | A1, A2, A4 and `/fleet perf` | tests pass and the tracking share has dropped; then report and stop |
+| 2 | A3 behind its switch, **after the user's yes** | `scale_64` is at 15 ms or less with it on |
 | 3 | B1 step 1, B2 | no bot tick is held up by another bot's search |
 | 4 | A2b, B1 step 2, B3, B4 | each only if a new profile shows it is worth it |
 
@@ -181,7 +234,16 @@ Part B should start from `speed/512`, or from `main` once that is merged. That b
 - Record tick time (mean and 95th percentile), blocks per minute, item count, packets per second and Engine memory.
 - Do not run it beside a suite or another dry run.
 
+## Done, for step 1
+
+- All tests of the changed parts pass, and `job_check.py` passes as before.
+- With all three switches off, `scale_64` is the same as on `main` within the run-to-run spread. That spread is wide
+  (32-87 ms in old runs), so compare fresh runs from the same day.
+- A table with each switch on and off: mean tick, 95th percentile, and the tracking share from a flight recording.
+- Dupers and the "normal player beside 16 bots" case checked, or listed plainly as not checked.
+- `docs/CHANGELOG.md`, `docs/FLEET.md` and `docs/COMMANDS.md` updated, and the status line of this file.
+
 ## Decision needed
 
-May bots receive their drops directly (A3)? It is the largest expected gain, but bots then no longer collect items the
+**Not decided yet (2026-12-23). Ask the user before building A3.** May bots receive their drops directly (A3)? It is the largest expected gain, but bots then no longer collect items the
 vanilla way. Real players and dupers are not affected.
