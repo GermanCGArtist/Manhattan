@@ -458,6 +458,8 @@ struct ActiveSuiteRun {
     no_blocks_since: Option<u64>,
     /// a goto stands at its target: the sequence number the server has to answer, sent at the tick
     arrived: Option<(i32, u64)>,
+    /// since when the bot is within a goto's radius
+    inside_since: Option<u64>,
     last_dump_slot: Option<(i16, u64)>,
     take_start_count: Option<u32>,
     /// dumpable items when the dump step started: a dump that put nothing away fails, one that filled the chest does not
@@ -904,6 +906,7 @@ impl WorkerState {
                     last_dump_slot: None,
                     no_blocks_since: None,
                     arrived: None,
+                    inside_since: None,
                     take_start_count: None,
                     dump_start_count: None,
                     scaffolds_placed: Vec::new(),
@@ -4495,6 +4498,15 @@ impl WorkerState {
                 let standing = self.sent_flags.map_or(false, |f| f.0) || self.stepper.in_water;
                 if dist <= radius
                     && (ignore_y || ((self.pose.xyz[1] - f64::from(target[1])).abs() <= 1.2 && standing))
+                    // (at the edge of the circle a knock or a step back from a mob ended it outside, terrain_nav: walk
+                    // on into it as long as the path goes on, two seconds at most)
+                    && !(dist > radius * 0.5
+                        && self.stepper.has_path()
+                        && self.active_suite.as_ref().unwrap().arrived.is_none()
+                        && {
+                            let now = self.tick_num;
+                            now < *self.active_suite.as_mut().unwrap().inside_since.get_or_insert(now) + 40
+                        })
                 {
                     self.stepper.clear_path();
                     self.set_sneak(tx_wire, false).await?;
@@ -5048,6 +5060,7 @@ impl WorkerState {
                 s.last_dump_slot = None;
                 s.no_blocks_since = None;
                 s.arrived = None;
+                s.inside_since = None;
                 s.take_start_count = None;
                 s.scaffolds_placed.clear();
                 s.skip_retried = false;
