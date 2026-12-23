@@ -580,9 +580,11 @@ def eat_work(p, rng):
         setup.append("item replace entity @p weapon.offhand with bread %d" % p["food_count"])
     else:
         setup += give(p["food"], p["food_count"])
-    # strong hunger drains the bar below 14 early in every task; the script then runs at least 60 s more. Level 20 only
-    # takes about 13 points in 25 s, which left the bar at 14 or more when the player started with some saturation.
-    setup.append("effect give @p hunger %d %d true" % (40 if p["hunger"] <= 20 else 25, p["hunger"]))
+    # strong hunger drains the bar below 14 early in every task. The player may come from another case with 20 food and
+    # 20 saturation: that is 27 points to take, and the shortest task is over after 37 s. Level 20 takes 21 in 40 s, so
+    # the bar never got there; those cases get level 40, which takes the 27 in 26 s.
+    level = max(p["hunger"], 40)
+    setup.append("effect give @p hunger %d %d true" % (30 if level == 40 else 25, level))
     script = ["on food < 14", "  eat()", "end"]
     checks = [ALIVE]
     if p["task"] == "clear":

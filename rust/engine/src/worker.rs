@@ -438,6 +438,8 @@ struct ActiveSuiteRun {
     /// skipped blocks get one more try once nothing else is left (the bot stands elsewhere by then)
     skip_retried: bool,
     plugged_fluids: HashSet<(i32, i32, i32)>,
+    /// how often the end of a sealing clear was put off for fluid still in or at the area
+    seal_rounds: u8,
     wait_until_tick: u64,
     step_started_tick: u64,
     start_pos: [f64; 3],
@@ -903,6 +905,7 @@ impl WorkerState {
                     clear_empty_since: None,
                     skip_retried: false,
                     plugged_fluids: HashSet::new(),
+                    seal_rounds: 0,
                     wait_until_tick: 0,
                     step_started_tick: self.tick_num,
                     start_pos: self.pose.xyz,
@@ -4932,12 +4935,15 @@ impl WorkerState {
                         } else if self.tick_num >= self.settle_until_tick
                             && !self.entities.falling_block_near(self.pose.xyz, 48.0)
                             && {
-                                // the same second look as below: this end is the one clear_area() takes
+                                // the same second look as below: this end is the one clear_area() takes. Lava near by
+                                // takes 30 ticks a block, so the look is a longer one
+                                let look = if lava_near(&self.world, &boxes) { 100 } else { 30 };
                                 let now = self.tick_num;
                                 let s = self.active_suite.as_mut().unwrap();
                                 let since = *s.clear_empty_since.get_or_insert(now);
-                                now >= since + 30
+                                now >= since + look
                             }
+                            && !self.seal_again(&boxes, &excluded)
                             && !self.retry_skipped_once()
                         {
                             // Every reachable fluid cell beside the area is plugged: the blocks that were wet
@@ -5576,6 +5582,31 @@ impl WorkerState {
         }
         let goal = nearest_standable(&self.world, (xyz[0].floor() as i32, xyz[1].floor() as i32, xyz[2].floor() as i32));
         let _ = self.walk_toward_exact(goal);
+        true
+    }
+
+    /// Fluid in the area, or blocks of it still beside some, when every plug has been set: what runs off takes its time,
+    /// and a plug may have missed. Every plug may be tried again then, 8 times. (A bot that digs a box in seconds was
+    /// done before the water had drained and left the blocks it had touched: clear_seal.)
+    fn seal_again(&mut self, boxes: &[Box3], excluded: &[Box3]) -> bool {
+        let world = &self.world;
+        let left = boxes.iter().any(|b| {
+            (b.y..=b.top).any(|y| {
+                (b.z..=b.south).any(|z| {
+                    (b.x..=b.east).any(|x| {
+                        !in_any_box(excluded, x, y, z)
+                            && (world.is_fluid(x, y, z) || world.is_solid(x, y, z) && world.touches_fluid_side_or_top(x, y, z))
+                    })
+                })
+            })
+        });
+        let Some(s) = self.active_suite.as_mut() else { return false };
+        if !left || s.seal_rounds >= 8 {
+            return false;
+        }
+        s.seal_rounds += 1;
+        s.plugged_fluids.clear();
+        s.clear_empty_since = None;
         true
     }
 
@@ -6683,6 +6714,13 @@ fn find_reach_spot_path(
     let k = goal_k(end.0, end.1, end.2)?;
     let cand = *reach.get(&(end.0, end.1 + k, end.2))?;
     Some((p, cand))
+}
+
+/// Lava within 4 blocks beside or over the boxes: it may yet run into them.
+fn lava_near(world: &World, boxes: &[Box3]) -> bool {
+    boxes.iter().any(|b| {
+        (b.y..=b.top + 2).any(|y| (b.z - 4..=b.south + 4).any(|z| (b.x - 4..=b.east + 4).any(|x| world.is_lava(x, y, z))))
+    })
 }
 
 fn pick_seal_plug_cell(
