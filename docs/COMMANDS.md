@@ -8,6 +8,7 @@ Everything a script does can also be done by hand with chat commands. Any of the
 - [/survival: eat, sleep, fight, restock, death and reconnect](#survival)
 - [/buildtools: water, scaffolding, safe areas](#buildtools)
 - [/loadchest: emptying the inventory, picking up drops](#loadchest)
+- [/fleet perf: what the bots cost the server](#fleet-perf-fleet-server)
 
 ## /queue
 
