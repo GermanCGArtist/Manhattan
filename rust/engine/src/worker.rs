@@ -3792,7 +3792,26 @@ impl WorkerState {
         Ok(())
     }
 
-    async fn step_defend_mob(&mut self, tx_wire: &mut WireWriter, mob: TrackedEntity) -> Result<()> {
+    async fn step_defend_mob(&mut self, tx_wire: &mut WireWriter, mut mob: TrackedEntity) -> Result<()> {
+        // Several slow walkers at once: finish the one that is being fought while it is in reach (the nearest changes
+        // every few ticks, and the hits went to all five of them), and step back while the weapon recharges. A bot
+        // without armor that stood still among five husks sometimes died (defend_work).
+        let walkers: Vec<TrackedEntity> = self
+            .entities
+            .hostiles_near(self.pose.xyz, 6.0)
+            .into_iter()
+            .filter(|e| matches!(e.name, "zombie" | "husk" | "zombie_villager" | "drowned"))
+            .cloned()
+            .collect();
+        let crowd = walkers.len() >= 2 && walkers.iter().any(|e| e.id == mob.id);
+        if crowd {
+            let eye = [self.pose.xyz[0], self.pose.xyz[1] + 0.72, self.pose.xyz[2]];
+            if let Some(same) = self.fight.and_then(|f| walkers.iter().find(|e| e.id == f.0)) {
+                if (0..3).map(|i| (same.xyz[i] - eye[i]).powi(2)).sum::<f64>().sqrt() <= 3.0 {
+                    mob = same.clone();
+                }
+            }
+        }
         if let Some(pb) = self.pending_break.take() {
             self.maybe_abort_break(tx_wire, pb.pos).await?;
         }
@@ -3870,6 +3889,17 @@ impl WorkerState {
             return Ok(());
         }
 
+        if crowd && dist <= 3.15 && self.tick_num < last_atk + 13 {
+            // (a husk hits from about 1.5 away)
+            let too_close = walkers.iter().any(|e| (e.xyz[0] - ex).hypot(e.xyz[2] - ez) < 2.6);
+            if too_close && (!self.stepper.has_path() || self.tick_num % 5 == 0) {
+                if let Some(way) = way_back(&self.world, &self.pose, &walkers) {
+                    self.stepper.set_path(way);
+                    self.path_target = None;
+                }
+            }
+            return Ok(());
+        }
         if dist <= 3.15 {
             if self.tick_num >= last_atk + 13 {
                 tx_wire.send(SB_ATTACK, &encode_attack(mob.id)).await?;
@@ -6672,6 +6702,34 @@ fn pick_tree_log_target(
         }
     }
     best
+}
+
+/// The cells to step back over from a group of mobs: up to three in a line on the level, to where the nearest of
+/// them is farthest. None in a corner.
+fn way_back(world: &World, pose: &Pose, mobs: &[TrackedEntity]) -> Option<Vec<(i32, i32, i32)>> {
+    let f = pose.block_pos();
+    let gap = |x: f64, z: f64| mobs.iter().map(|m| (m.xyz[0] - x).hypot(m.xyz[2] - z)).fold(f64::MAX, f64::min);
+    let mut best = (gap(pose.xyz[0], pose.xyz[2]) + 0.5, None);
+    for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
+        let mut way = Vec::new();
+        for k in 1..=3 {
+            let c = (f.0 + dx * k, f.1, f.2 + dz * k);
+            let open = |x: i32, z: i32| movement::is_open_for_body(world, x, f.1, z) && movement::is_open_for_body(world, x, f.1 + 1, z);
+            if !world.is_solid(c.0, c.1 - 1, c.2) || !open(c.0, c.2) || !open(c.0 - dx, c.2) || !open(c.0, c.2 - dz) {
+                break;
+            }
+            let (x, z) = (f64::from(c.0) + 0.5, f64::from(c.2) + 0.5);
+            // not past a mob
+            if gap(x, z) < 1.4 {
+                break;
+            }
+            way.push(c);
+            if gap(x, z) > best.0 {
+                best = (gap(x, z), Some(way.clone()));
+            }
+        }
+    }
+    best.1
 }
 
 /// Whether a block the bot placed during a build has to go: solid, and not the block the plan has in that cell.
