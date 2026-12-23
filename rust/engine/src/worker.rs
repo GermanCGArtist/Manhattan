@@ -337,6 +337,9 @@ enum SuiteStep {
         boxes: Vec<Box3>,
         #[serde(default)]
         excluded: Vec<Box3>,
+        /// The script's protect() boxes: no dig of any kind goes there, the ways to a target included.
+        #[serde(default)]
+        kept: Vec<Box3>,
         #[serde(default)]
         seal: bool,
     },
@@ -631,6 +634,9 @@ struct WorkerState {
     /// the tick of the last packet from the server
     heard_tick: u64,
     acked_tick: u64,
+    /// The use that began the bite under way, and when the server answered it.
+    eat_seq: i32,
+    eat_acked: Option<u64>,
     /// placements the server has not acknowledged yet (see settle_placements)
     pending_places: Vec<PendingPlace>,
     settle_until_tick: u64,
@@ -766,6 +772,8 @@ impl WorkerState {
             acked_seq: 0,
             heard_tick: 0,
             acked_tick: 0,
+            eat_seq: 0,
+            eat_acked: None,
             pending_places: Vec::new(),
             settle_until_tick: 0,
             sneaking: false,
@@ -1142,6 +1150,9 @@ impl WorkerState {
                 let seq = num(&mut b)? as i32;
                 self.acked_seq = self.acked_seq.max(seq);
                 self.acked_tick = self.tick_num;
+                if seq >= self.eat_seq {
+                    self.eat_acked.get_or_insert(self.tick_num);
+                }
                 self.settle_placements(seq);
             }
             CB_BLOCK_UPDATE => {
@@ -2238,9 +2249,8 @@ impl WorkerState {
         if self.lease_eat_until > 0 {
             // (the server's word that the bite began may take seconds: at 5 server ticks a second bots let go
             // after 8 of their own ticks, over and over, and starved with bread in hand)
-            let not_started = self.tick_num + LEASE_EAT_TICKS - 60 >= self.lease_eat_until
-                && self.living_flags & 1 == 0
-                && self.food <= self.lease_eat_start;
+            let not_started = self.bite_refused(self.lease_eat_start);
+            self.lease_eat_until = self.bite_until(self.lease_eat_until);
             if self.food > self.lease_eat_start || self.tick_num >= self.lease_eat_until || not_started {
                 self.block_seq += 1;
                 tx_wire
@@ -3226,6 +3236,18 @@ impl WorkerState {
         Ok(())
     }
 
+    /// The server has answered the use half a second ago and the bot is not eating. Counted from the answer: on a
+    /// server 30 s behind, two bites given up after 8 of the bot's own ticks each put eating off for 30 s, and a bot
+    /// starved with food in hand (eat_work).
+    fn bite_refused(&self, start_food: i32) -> bool {
+        self.eat_acked.is_some_and(|t| self.tick_num >= t + 10) && self.living_flags & 1 == 0 && self.food <= start_food
+    }
+
+    /// When a bite ends at the latest: LEASE_EAT_TICKS after the server's answer.
+    fn bite_until(&self, until: u64) -> u64 {
+        self.eat_acked.map_or(until, |t| until.min(t + LEASE_EAT_TICKS))
+    }
+
     async fn start_eating(&mut self, tx_wire: &mut WireWriter) -> Result<bool> {
         let Some((choice, offhand)) = self.inv.find_food(self.health) else {
             return Ok(false);
@@ -3248,11 +3270,13 @@ impl WorkerState {
             .await?;
         if let Some(s) = &mut self.active_suite {
             s.eating_start_food = self.food;
-            s.eating_until_tick = self.tick_num + 38;
+            s.eating_until_tick = self.tick_num + ACTION_ACK_TICKS;
         } else {
             self.lease_eat_start = self.food;
-            self.lease_eat_until = self.tick_num + LEASE_EAT_TICKS;
+            self.lease_eat_until = self.tick_num + ACTION_ACK_TICKS;
         }
+        self.eat_seq = self.block_seq;
+        self.eat_acked = None;
         crate::ledger::emit(json!({"event":"eat","worker":self.name,"food":self.food,"fails":self.eat_fail,"choice":format!("{choice:?}"),"offhand":offhand,
                 "caseId":self.active_suite.as_ref().map(|s| s.case_id.clone())})
         );
@@ -3997,11 +4021,9 @@ impl WorkerState {
         // the server ignored the use (the bot is not eating 8 ticks in; seen after a first bread under a strong
         // hunger effect, the bot then stood re-trying for the rest of the run): resend the held slot, try once
         // more, then leave eating for 30 s so the work goes on
-        let not_started = eating_until > 0
-            && self.tick_num + 30 >= eating_until
-            && self.living_flags & 1 == 0
-            && self.food <= eating_start_food;
+        let not_started = eating_until > 0 && self.bite_refused(eating_start_food);
         if eating_until > 0 {
+            let eating_until = self.bite_until(eating_until);
             if self.food > eating_start_food || self.tick_num >= eating_until || not_started {
                 self.block_seq += 1;
                 tx_wire
@@ -4543,8 +4565,12 @@ impl WorkerState {
             SuiteStep::ClearArea {
                 boxes,
                 excluded,
+                kept,
                 seal,
             } => {
+                if self.world.kept_boxes.is_empty() {
+                    self.world.kept_boxes = kept;
+                }
                 let loaded = boxes.iter().all(|b| self.world.is_box_loaded(b));
                 if !loaded {
                     let b0 = boxes[0];
@@ -5335,7 +5361,7 @@ impl WorkerState {
                     .all(|&(x, z)| !self.world.is_solid(x, here.1 - 1, z))
         };
         // a wall it may not dig (locked land, a build): over it, on a pillar beside it
-        if self.active_lease.is_some() {
+        if self.active_lease.is_some() || !self.world.kept_boxes.is_empty() {
             let (dx, dz) = (target[0] - here.0, target[2] - here.2);
             let (sx, sz) = if dx.abs() >= dz.abs() { (dx.signum(), 0) } else { (0, dz.signum()) };
             let ahead = (here.0 + sx, here.1, here.2 + sz);
