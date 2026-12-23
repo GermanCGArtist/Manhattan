@@ -2276,7 +2276,9 @@ impl WorkerState {
                 started_tick: self.tick_num,
                 expected_ticks: expected,
                 last_swing_tick: self.tick_num,
-                stop_sent: expected <= 1,
+                // (an instant break needs no stop; a hurried dig of one tick does: without it every hasted dirt block
+                // waited for the retry, and a 16x10x5 box took 17 minutes)
+                stop_sent: at_once,
                 seq: self.block_seq,
                 retries: 0,
                 had_falling_above: self.world.has_falling_above(bx, by, bz),
