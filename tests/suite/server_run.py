@@ -267,6 +267,8 @@ def run(a):
             if len(running) >= parallel:
                 break
             if p["server"] is None and not p["done"]:
+                if a.max_bots and running and sum(len(r["bots"]) for r in running) + len(p["bots"]) > a.max_bots:
+                    continue
                 start_server(p)
                 running.append(p)
         for p in running:
@@ -351,6 +353,7 @@ def main():
     ap.add_argument("--servers", type=int, default=1)
     ap.add_argument("--slots", type=int, default=32, help="bots (cases at once) per server")
     ap.add_argument("--parallel", type=int, help="servers running at once (default all); the rest wait their turn")
+    ap.add_argument("--max-bots", type=int, help="bots at once over all servers: a server waits until its bots fit")
     ap.add_argument("--server-ram-mb", type=int, help="heap per server (default 2048, 3072 for terrain worlds)")
     ap.add_argument("--total", type=int, help="only this many cases, spread over the families")
     ap.add_argument("--family", help="only these families (comma separated)")

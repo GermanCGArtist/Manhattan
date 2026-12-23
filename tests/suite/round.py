@@ -1,6 +1,6 @@
 """One qualifying round: the full suite, then the job checks, on one Engine build. Keeps the record and the clean streak.
 
-    python tests/suite/round.py --run NAME [--engine EXE]     # 512 bots: 8 servers at a time, 64 bots each
+    python tests/suite/round.py --run NAME [--engine EXE]     # up to 512 bots at once, up to 64 on a server
     python tests/suite/round.py --status                      # every round, the bot-hours and the streak
 
 A round is clean when every suite case and every job check passes on its first try. Rounds count toward one streak only
@@ -72,7 +72,7 @@ def main():
     ap.add_argument("--engine", default=os.path.join(REPO, "rust", "target", "release", "manhattan-engine.exe"))
     ap.add_argument("--servers", type=int, default=7, help="flat servers for the day cases; the night cases get one more")
     ap.add_argument("--slots", type=int, default=64)
-    ap.add_argument("--parallel", type=int, default=8)
+    ap.add_argument("--max-bots", type=int, default=512)
     a = ap.parse_args()
     if a.status:
         return status()
@@ -80,10 +80,10 @@ def main():
         ap.error("--run NAME")
     os.makedirs(os.path.join(SUITE, "logs"), exist_ok=True)
     git = lambda *x: subprocess.run(["git"] + list(x), cwd=REPO, capture_output=True, text=True).stdout.strip()
-    rec = {"run": a.run, "started": time.strftime("%Y-%m-%d %H:%M"), "build": build(a.engine), "max_bots": a.parallel * a.slots,
+    rec = {"run": a.run, "started": time.strftime("%Y-%m-%d %H:%M"), "build": build(a.engine), "max_bots": a.max_bots,
            "git": git("rev-parse", "--short", "HEAD") + ("+" if git("status", "--porcelain", "--untracked-files=no") else "")}
     log = lambda part: os.path.join(SUITE, "logs", "%s-%s.log" % (a.run, part))
-    code, t1, text = call(["tests/suite/server_run.py", "--run", a.run, "--servers", str(a.servers), "--slots", str(a.slots), "--parallel", str(a.parallel),
+    code, t1, text = call(["tests/suite/server_run.py", "--run", a.run, "--servers", str(a.servers), "--slots", str(a.slots), "--max-bots", str(a.max_bots),
                            "--engine", a.engine], log("suite"))
     path = os.path.join(SUITE, "server-runs", a.run, "results.jsonl")
     results = [json.loads(l) for l in open(path, encoding="utf-8")] if os.path.isfile(path) else []
