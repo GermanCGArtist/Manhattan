@@ -992,6 +992,11 @@ public final class FleetServerMod implements ModInitializer {
                             false);
                     return 1;
                 }))
+                .then(Commands.literal("perf").executes(ctx -> {
+                    String text = perf(ctx.getSource().getServer());
+                    ctx.getSource().sendSuccess(() -> Component.literal("[Fleet] " + text), false);
+                    return 1;
+                }))
                 .then(Commands.literal("pause")
                         .then(Commands.argument("jobId", StringArgumentType.word()).executes(ctx -> {
                             String id = StringArgumentType.getString(ctx, "jobId");
@@ -1225,6 +1230,20 @@ public final class FleetServerMod implements ModInitializer {
                     return 1;
                 }))
         );
+    }
+
+    /** The /fleet perf line: Engine bots, tick time over the last 100 ticks, item entities, and the bot switches. */
+    private String perf(MinecraftServer server) {
+        long[] ticks = server.getTickTimesNanos().clone();
+        java.util.Arrays.sort(ticks);
+        int items = 0;
+        for (var level : server.getAllLevels()) {
+            for (var e : level.getAllEntities()) if (e instanceof net.minecraft.world.entity.item.ItemEntity) items++;
+        }
+        return String.format(java.util.Locale.ROOT, "%d Engine bots of %d players; tick %.1f ms, 95th percentile %.1f ms; %d items; "
+                        + "botEntityFilter %s, botLeanSnapshots %s",
+                engineBots.size(), server.getPlayerCount(), java.util.Arrays.stream(ticks).average().orElse(0) / 1e6,
+                ticks[ticks.length * 95 / 100] / 1e6, items, BotView.on() ? "on" : "off", config.botLeanSnapshots ? "on" : "off");
     }
 
     /** One change to the bot roster; the text it returns is the answer. */
