@@ -655,6 +655,7 @@ struct WorkerState {
     acked_seq: i32,
     /// the tick of the last packet from the server
     heard_tick: u64,
+    lead: Lead,
     acked_tick: u64,
     /// The use that began the bite under way, and when the server answered it.
     eat_seq: i32,
@@ -796,6 +797,7 @@ impl WorkerState {
             lava_exit: None,
             acked_seq: 0,
             heard_tick: 0,
+            lead: Lead::default(),
             acked_tick: 0,
             eat_seq: 0,
             eat_acked: None,
@@ -1177,6 +1179,7 @@ impl WorkerState {
                 let seq = num(&mut b)? as i32;
                 self.acked_seq = self.acked_seq.max(seq);
                 self.acked_tick = self.tick_num;
+                self.lead.answered(seq);
                 for g in self.gone_ahead.iter_mut().filter(|g| g.seq <= seq) {
                     g.acked.get_or_insert(self.tick_num);
                 }
@@ -1305,6 +1308,7 @@ impl WorkerState {
                 self.positioned = true;
                 self.teleports += 1;
                 self.sent_pos = None;
+                self.lead = Lead::default();
                 self.stepper.reset();
                 self.stepper.careful = 20;
                 self.pending_break = None;
@@ -1660,6 +1664,13 @@ impl WorkerState {
                 tx_wire.send(SB_PLAYER_COMMAND, &encode_player_command(self.entity_id, action)).await?;
             }
         }
+        if stride() > 0.0 && self.lead.blocks() > MAX_LEAD && (self.stepper.on_ground || self.stepper.in_water) && self.pending_break.is_none() {
+            if self.lead.oldest().is_none_or(|t| self.tick_num > t + 100 && !self.server_quiet()) {
+                self.mark_position(tx_wire).await?;
+            }
+            tx_wire.send(SB_CLIENT_TICK_END, &[]).await?;
+            return Ok(());
+        }
         let (on_ground, h_coll) = self.stepper.tick(&mut self.pose, &self.world);
         if on_ground || self.stepper.in_water {
             self.ground_y = self.pose.block_pos().1;
@@ -1689,6 +1700,13 @@ impl WorkerState {
             tx_wire.send(SB_MOVE_PLAYER_STATUS_ONLY, &encode_move_status(on_ground, h_coll)).await?;
         }
         if moved {
+            let step = self.sent_pos.map_or(0.0, |p| {
+                ((p[0] - self.pose.xyz[0]).powi(2) + (p[1] - self.pose.xyz[1]).powi(2) + (p[2] - self.pose.xyz[2]).powi(2)).sqrt()
+            });
+            self.lead.gone += step;
+            if step > 0.05 && stride() > 0.0 && self.pending_break.is_none() {
+                self.mark_position(tx_wire).await?;
+            }
             self.sent_pos = Some(self.pose.xyz);
             self.pos_reminder = 0;
         } else {
@@ -1699,6 +1717,16 @@ impl WorkerState {
         }
         self.sent_flags = Some((on_ground, h_coll));
         Ok(())
+    }
+
+    /// Asks the server to say when it has handled the moves so far: the abort of a dig far out of reach, which it
+    /// answers and otherwise ignores (it would end a dig under way: never during one).
+    async fn mark_position(&mut self, tx_wire: &mut WireWriter) -> Result<()> {
+        self.block_seq += 1;
+        self.lead.marked(self.block_seq, self.tick_num);
+        let f = self.pose.block_pos();
+        let mark = encode_player_action(PlayerActionKind::AbortDestroyBlock, f.0, f.1 + 64, f.2, Direction::Down, self.block_seq);
+        tx_wire.send(SB_PLAYER_ACTION, &mark).await
     }
 
     async fn select_slot_choice(&mut self, tx_wire: &mut WireWriter, choice: SlotChoice) -> Result<u8> {
@@ -6113,6 +6141,46 @@ impl WorkerState {
     }
 }
 
+/// The server takes 10 blocks between two of its ticks, however long those are, then it puts the bot back.
+const MAX_LEAD: f64 = 8.2;
+
+/// How far the bot is ahead of what the server has handled. In each tick the server first answers the last block
+/// action and then measures from where the bot is, so the answer to a mark sent after a move starts a new 10 blocks.
+#[derive(Debug, Default)]
+struct Lead {
+    /// blocks moved in all
+    gone: f64,
+    /// of those, the ones the server has answered for
+    handled: f64,
+    /// marks not answered yet: sequence, blocks moved by then, tick
+    marks: VecDeque<(i32, f64, u64)>,
+}
+
+impl Lead {
+    fn blocks(&self) -> f64 {
+        self.gone - self.handled
+    }
+
+    fn oldest(&self) -> Option<u64> {
+        self.marks.front().map(|m| m.2)
+    }
+
+    /// (a mark 100 ticks old is lost, with all before it)
+    fn marked(&mut self, seq: i32, tick: u64) {
+        while self.marks.front().is_some_and(|m| tick > m.2 + 100) {
+            self.marks.pop_front();
+        }
+        self.marks.push_back((seq, self.gone, tick));
+    }
+
+    fn answered(&mut self, seq: i32) {
+        while let Some(m) = self.marks.front().filter(|m| m.0 <= seq) {
+            self.handled = m.1;
+            self.marks.pop_front();
+        }
+    }
+}
+
 /// The job's base for restock and dump trips: chests and areas by use, and the survival settings.
 #[derive(Debug, Default)]
 struct BasePlan {
@@ -7225,6 +7293,21 @@ fn dig_down_safe(world: &World, feet: (i32, i32, i32)) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn counts_only_the_moves_the_server_has_not_answered() {
+        let mut l = Lead::default();
+        for i in 1..=9 {
+            l.gone += 1.0;
+            l.marked(i, i as u64);
+        }
+        assert!(l.blocks() > MAX_LEAD);
+        l.answered(6);
+        assert_eq!(l.blocks(), 3.0);
+        l.answered(20);
+        assert_eq!(l.blocks(), 0.0);
+        assert!(l.oldest().is_none());
+    }
+
     #[test]
     fn hurried_digs_stop_when_the_server_takes_them() {
         // (ticks passed + 1) * progress >= 0.7, and not a tick earlier
