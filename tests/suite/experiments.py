@@ -139,6 +139,25 @@ def _(g):
     g.case["build"] = "hut"
 
 
+@exp("speed", "mine_ore", bots=2, seconds=300)
+def _(g):
+    """60 single iron ores in 32 x 3 x 32 of stone."""
+    rnd = random.Random(2)
+    ores = [(p, p) for p in rnd.sample([(x, y, z) for x in range(1, 31) for y in range(3) for z in range(1, 31)], 60)]
+    g.job({"kind": "MINE", "mineBlocks": ["iron_ore"]}, [g.fill((0, 0, 0), (31, 2, 31), "stone")] + [g.fill(*o, "iron_ore") for o in ores], ores,
+          places={"areas": {"a": [g.box((0, 0, 0), (31, 2, 31))]}}, sections=[(cx + g.x // 16, cz) for cx in (0, 1) for cz in (0, 1)])
+
+
+@exp("speed", "fell_trees", bots=2, seconds=300)
+def _(g):
+    """25 oaks, 6 logs high."""
+    at = [(x, z) for x in range(3, 30, 6) for z in range(3, 30, 6)]
+    trunks = [((x, 0, z), (x, 5, z)) for x, z in at]
+    leaves = [g.fill((x - 2, 4, z - 2), (x + 2, 6, z + 2), "oak_leaves[persistent=true]") for x, z in at]
+    g.job({"kind": "CLEAR_TREES"}, leaves + [g.fill(*t, "oak_log") for t in trunks], trunks,
+          places={"areas": {"a": [g.box((0, 0, 0), (31, 7, 31))]}}, sections=[(cx + g.x // 16, cz) for cx in (0, 1) for cz in (0, 1)])
+
+
 # ---- crowding and server load: the same dig, and one chest, with more bots ---------------------------------------------
 
 @exp("crowding", "scale_4", bots=4, seconds=1800)

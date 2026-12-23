@@ -435,6 +435,8 @@ struct ActiveSuiteRun {
     mine_target: Option<(i32, i32, i32)>,
     /// tick when the clear step first found nothing left; it ends only if nothing turned up 30 ticks later
     clear_empty_since: Option<u64>,
+    /// the server's tick count at that time
+    clear_empty_game: i64,
     /// nothing left to dig since, whatever the end of the clear still waits for
     clear_idle_since: Option<u64>,
     /// skipped blocks get one more try once nothing else is left (the bot stands elsewhere by then)
@@ -663,6 +665,8 @@ struct WorkerState {
     acked_seq: i32,
     /// the tick of the last packet from the server
     heard_tick: u64,
+    /// the server's own tick count, as it last said (every 20 of its ticks)
+    game_time: i64,
     lead: Lead,
     acked_tick: u64,
     /// The use that began the bite under way, and when the server answered it.
@@ -805,6 +809,7 @@ impl WorkerState {
             lava_exit: None,
             acked_seq: 0,
             heard_tick: 0,
+            game_time: 0,
             lead: Lead::default(),
             acked_tick: 0,
             eat_seq: 0,
@@ -909,6 +914,7 @@ impl WorkerState {
                     skipped: HashSet::new(),
                     mine_target: None,
                     clear_empty_since: None,
+                    clear_empty_game: 0,
                     clear_idle_since: None,
                     skip_retried: false,
                     plugged_fluids: HashSet::new(),
@@ -1413,6 +1419,7 @@ impl WorkerState {
                 // game time (long), then the clocks: a count, and per clock its registry id, total ticks
                 // (VarLong), partial tick and rate (floats); the overworld's is the first
                 if b.len() > 8 {
+                    self.game_time = i64::from_be_bytes(b[..8].try_into().unwrap());
                     let mut c = &b[8..];
                     if let Ok(n) = num(&mut c) {
                         if n > 0 {
@@ -1990,13 +1997,14 @@ impl WorkerState {
 
     /// Whether a dig of this block may end at 70 % and count as gone at once. The server takes a stop at 70 % of the
     /// dig as finished and breaks any number of blocks a tick that one tick of digging breaks. MANHATTAN_FAST=0 keeps
-    /// the bots to what the normal client does (a server with an anti-cheat). Clearing only: the other kinds of work
-    /// finish on what the world says and do not wait for the server's word. A block it refused once is dug normally.
+    /// the bots to what the normal client does (a server with an anti-cheat). Clearing, trees and
+    /// ores only: the other kinds of work finish on what the world says and do not wait for the server's word. A block
+    /// it refused once is dug normally.
     fn hurried(&self, target: (i32, i32, i32)) -> bool {
         fast()
             && !self.break_failures.contains_key(&target)
-            && (self.active_lease.as_ref().is_some_and(|l| l.kind == "CLEAR_AREA")
-                || self.active_suite.as_ref().is_some_and(|s| matches!(s.steps.front(), Some(SuiteStep::ClearArea { .. }))))
+            && (self.active_lease.as_ref().is_some_and(|l| matches!(l.kind.as_str(), "CLEAR_AREA" | "CLEAR_TREES" | "MINE"))
+                || self.active_suite.as_ref().is_some_and(|s| matches!(s.steps.front(), Some(SuiteStep::ClearArea { .. } | SuiteStep::ClearTrees { .. }))))
     }
 
     /// The dig of `pos` is through as far as the bot is concerned; the server's word comes later.
@@ -3084,6 +3092,7 @@ impl WorkerState {
                         &lease.mine_blocks,
                         &lease.skipped,
                         &self.pose,
+                        self.chase.map(|c| c.0),
                     ),
                     // a break under way goes on: two blocks at the edge of reach with near-equal scores
                     // swapped every tick, each swap restarted the break, and a 64-bot trench bot stood
@@ -4996,10 +5005,14 @@ impl WorkerState {
                                 // the same second look as below: this end is the one clear_area() takes. Lava near by
                                 // takes 30 ticks a block, so the look is a longer one
                                 let look = if lava_near(&self.world, &boxes) { 100 } else { 30 };
-                                let now = self.tick_num;
+                                // (in the server's ticks: at 5 a second lava came in long after the bot's 100)
+                                let (now, game) = (self.tick_num, self.game_time);
                                 let s = self.active_suite.as_mut().unwrap();
+                                if s.clear_empty_since.is_none() {
+                                    s.clear_empty_game = game;
+                                }
                                 let since = *s.clear_empty_since.get_or_insert(now);
-                                now >= since + look
+                                now >= since + look && (game >= s.clear_empty_game + look as i64 || now >= since + 10 * look)
                             }
                             && !self.seal_again(&boxes, &excluded)
                             && !self.retry_skipped_once()
@@ -5135,6 +5148,7 @@ impl WorkerState {
                         &names,
                         &self.active_suite.as_ref().unwrap().skipped,
                         &self.pose,
+                        None, // (kept above)
                     )
                 });
                 self.active_suite.as_mut().unwrap().mine_target = found;
@@ -6971,6 +6985,7 @@ fn pick_mine_target(
     names: &[String],
     skipped: &HashSet<(i32, i32, i32)>,
     pose: &Pose,
+    stick: Option<(i32, i32, i32)>,
 ) -> Option<(i32, i32, i32)> {
     let px = pose.xyz[0];
     let py = pose.xyz[1] + 1.62;
@@ -6979,6 +6994,20 @@ fn pick_mine_target(
         .iter()
         .map(|s| s.strip_prefix("minecraft:").unwrap_or(s.as_str()))
         .collect();
+
+    // The target being walked to stays the target: with the nearest one picked anew at every step, a step toward one
+    // made another the nearest, whose way led back, and a bot went to and fro until the job's time ran out (mine_ore).
+    let stick = stick.filter(|&(x, y, z)| {
+        !skipped.contains(&(x, y, z))
+            && !world.is_kept(x, y, z)
+            && is_exposed(world, x, y, z)
+            && boxes.iter().any(|b| (b.x..=b.east).contains(&x) && (b.y..=b.top).contains(&y) && (b.z..=b.south).contains(&z))
+    });
+    if let Some((x, y, z)) = stick {
+        if world.block_name(x, y, z).is_some_and(|n| wanted.contains(&n)) {
+            return stick;
+        }
+    }
 
     let mut best_direct_score = f64::MAX;
     let mut best_direct = None;
@@ -7018,6 +7047,11 @@ fn pick_mine_target(
     }
 
     if let Some(&(ox, oy, oz)) = hidden_targets.first() {
+        if let Some((x, y, z)) = stick {
+            if world.is_solid(x, y, z) && !world.is_unbreakable(x, y, z) && !world.touches_fluid(x, y, z) {
+                return stick;
+            }
+        }
         let mut best_blocker_score = f64::MAX;
         let mut best_blocker = None;
         for b in boxes {
