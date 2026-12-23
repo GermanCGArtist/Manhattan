@@ -47,6 +47,15 @@ impl Drop for Guard {
 
 /// Packets from the server by id: how many, and how many bytes unpacked.
 static IN: [Slot; 256] = [const { Slot::new() }; 256];
+/// The same for the packets to the server.
+static OUT: [Slot; 256] = [const { Slot::new() }; 256];
+
+pub fn packet_out(id: usize, bytes: usize) {
+    if let Some(slot) = OUT.get(id) {
+        slot.ns.fetch_add(bytes as u64, Ordering::Relaxed);
+        slot.n.fetch_add(1, Ordering::Relaxed);
+    }
+}
 
 pub fn packet_in(id: usize, bytes: usize) {
     if let Some(slot) = IN.get(id) {
@@ -55,13 +64,18 @@ pub fn packet_in(id: usize, bytes: usize) {
     }
 }
 
-/// Prints which packets the server sent since the last time, the most bytes first.
+/// Prints which packets went each way since the last time, the most bytes first.
 pub fn report_packets() {
-    let mut all: Vec<(usize, u64, u64)> = IN.iter().enumerate().map(|(id, s)| (id, s.take())).map(|(id, (b, n))| (id, n, b)).collect();
+    report_way("packets_in", &IN);
+    report_way("packets_out", &OUT);
+}
+
+fn report_way(event: &str, way: &[Slot]) {
+    let mut all: Vec<(usize, u64, u64)> = way.iter().enumerate().map(|(id, s)| (id, s.take())).map(|(id, (b, n))| (id, n, b)).collect();
     all.retain(|p| p.1 > 0);
     all.sort_by_key(|p| std::cmp::Reverse(p.2));
     let parts: Vec<String> = all.iter().take(12).map(|(id, n, b)| format!("[{id},{n},{b}]")).collect();
-    println!("{{\"event\":\"packets_in\",\"id_count_bytes\":[{}]}}", parts.join(","));
+    println!("{{\"event\":\"{event}\",\"id_count_bytes\":[{}]}}", parts.join(","));
 }
 
 /// Prints the last minute's totals (ms of CPU and calls) and starts over.

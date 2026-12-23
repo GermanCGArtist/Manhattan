@@ -1381,8 +1381,8 @@ impl WorkerState {
                 self.teleports += 1;
                 self.lead = Lead::default();
                 // a move refused: on only when the server has ended the tick. It measures every move of a tick from
-                // where the tick began, so off again at once is refused again, and it ends a tick only when no packet
-                // is left: 64 bots kept a slow server in one tick for 13 minutes that way.
+                // where the tick began, so off again at once is refused again: 64 bots on a server with ticks of
+                // seconds were refused 1500 moves in 10 s and took 13 minutes for a job of one.
                 if self.sent_pos.is_some() && stride() > 0.0 {
                     self.lead.gone = MAX_LEAD + 1.0;
                     self.mark_position(tx_wire).await?;
@@ -1667,6 +1667,9 @@ impl WorkerState {
         self.check_gone_ahead();
         if self.active_suite.is_some() {
             for _ in 0..acts_a_tick() {
+                if self.far_ahead() {
+                    break;
+                }
                 self.acted_now = false;
                 self.step_suite(tx_wire).await?;
                 if !self.acted_now || self.active_suite.is_none() {
@@ -2111,6 +2114,12 @@ impl WorkerState {
         self.pending_break = None;
         self.last_dig_tick = self.tick_num;
         self.acted_now = true;
+    }
+
+    /// Too many digs the server has not answered: wait for it. It answers at the end of a tick and handles every packet it
+    /// has before that, so without a limit the digs of 64 bots make a slow tick longer still.
+    fn far_ahead(&self) -> bool {
+        self.gone_ahead.len() >= digs_ahead() && self.gone_ahead.iter().filter(|g| g.acked.is_none()).count() >= digs_ahead()
     }
 
     /// Puts back the blocks the server did not break, and holds the end of the work until it has answered for all.
@@ -2558,6 +2567,12 @@ impl WorkerState {
             return Ok(());
         }
         for _ in 0..acts_a_tick() {
+            if self.far_ahead() {
+                if let Some(l) = &mut self.active_lease {
+                    l.progress_tick = self.tick_num;
+                }
+                break;
+            }
             self.acted_now = false;
             self.step_lease_work(tx_wire).await?;
             if !self.acted_now || self.active_lease.is_none() {
@@ -7464,6 +7479,12 @@ fn pick_schem_scaffold_cell(
 /// stalls; a minute without it means the action got lost.
 const ACTION_ACK_TICKS: u64 = 1200;
 
+/// Digs a bot may have under way without the server's answer (a tick's work and the way there and back).
+fn digs_ahead() -> usize {
+    static AHEAD: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *AHEAD.get_or_init(|| std::env::var("MANHATTAN_AHEAD").ok().and_then(|v| v.parse().ok()).unwrap_or(64).max(1))
+}
+
 /// Blocks a bot may dig or place in one tick.
 fn acts_a_tick() -> usize {
     static ACTS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
@@ -7520,6 +7541,7 @@ struct WireWriter {
 impl WireWriter {
     async fn send(&mut self, id: usize, data: &[u8]) -> Result<()> {
         use tokio::io::AsyncWriteExt;
+        crate::prof::packet_out(id as usize, data.len());
         let frame = encode_packet(id, data, self.compression)?;
         self.tx.write_all(&frame).await?;
         Ok(())
