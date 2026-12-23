@@ -1215,7 +1215,9 @@ impl WorkerState {
         self.heard_tick = self.tick_num;
         let _t = crate::prof::PACKET.time();
         let mut b = packet.as_slice();
-        match num(&mut b)? {
+        let id = num(&mut b)?;
+        crate::prof::packet_in(id as usize, packet.len());
+        match id {
             CB_CHUNK_BATCH_FINISHED => {
                 self.chunk_batches += 1;
                 tx_wire.send(SB_CHUNK_BATCH_RECEIVED, &8f32.to_be_bytes()).await?;

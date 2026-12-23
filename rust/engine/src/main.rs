@@ -159,11 +159,14 @@ enum Mode {
 #[tokio::main]
 async fn main() -> Result<()> {
     tokio::spawn(async {
-        let mut every = tokio::time::interval(std::time::Duration::from_secs(60));
+        let mut every = tokio::time::interval(std::time::Duration::from_secs(10));
         every.tick().await;
-        loop {
+        for n in 1u64.. {
             every.tick().await;
-            prof::report();
+            prof::report_packets();
+            if n % 6 == 0 {
+                prof::report();
+            }
         }
     });
     let mut args = std::env::args().skip(1);
