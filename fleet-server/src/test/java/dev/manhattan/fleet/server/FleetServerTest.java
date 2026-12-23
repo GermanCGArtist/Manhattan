@@ -41,6 +41,7 @@ public final class FleetServerTest {
         passed += RoadCoordinatorTest.runAll();
         passed += FleetDesyncTest.runAll();
         passed += BotLoginTest.runAll();
+        passed += BotPerformanceTest.runAll();
         System.out.println("FleetServerTest: ALL " + passed + " tests passed.");
     }
 
