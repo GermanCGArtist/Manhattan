@@ -7153,7 +7153,7 @@ fn stride() -> f64 {
     static STRIDE: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
     *STRIDE.get_or_init(|| {
         let set = std::env::var("MANHATTAN_STRIDE").ok().and_then(|v| v.parse::<f64>().ok());
-        if fast() { set.unwrap_or(1.0).clamp(0.0, 8.0) } else { 0.0 }
+        if fast() { set.unwrap_or(4.0).clamp(0.0, 8.0) } else { 0.0 }
     })
 }
 

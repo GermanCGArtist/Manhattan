@@ -427,8 +427,7 @@ impl Stepper {
             let len = ((c[0] - from[0]).powi(2) + (c[2] - from[2]).powi(2)).sqrt();
             if len > self.stride
                 || (c[1] - from[1]).abs() > 4.0
-                || world.is_water(wx, wy, wz)
-                || !world.is_solid(wx, wy - 1, wz)
+                || !(world.is_solid(wx, wy - 1, wz) || world.is_water(wx, wy, wz))
                 || (c[1] < from[1] && (c[0] != from[0] || c[2] != from[2]))
                 || !move_is_clear(world, from, c)
             {
@@ -439,9 +438,6 @@ impl Stepper {
         let (to, reached) = match (to, self.waypoints.front()) {
             (Some(t), _) => t,
             (None, Some(&(wx, wy, wz))) => {
-                if world.is_water(wx, wy, wz) || world.is_water(wx, wy - 1, wz) {
-                    return false;
-                }
                 let (dx, dz) = (f64::from(wx) + 0.5 - from[0], f64::from(wz) + 0.5 - from[2]);
                 let len = (dx * dx + dz * dz).sqrt();
                 // up: only from within a stride of it. Down: over the edge at this height first
@@ -522,8 +518,9 @@ impl Stepper {
         if self.careful > 0 {
             self.careful -= 1;
         } else if self.stride > 0.0
-            && !self.in_water
-            && self.vy == 0.0
+            // (in water too: at swimming speed a bot ran short of air halfway down its own 30 high waterfall and
+            // turned back up, over and over)
+            && (self.in_water || self.vy == 0.0)
             && !self.waypoints.is_empty()
             && !in_lava(world, pose.xyz[0], pose.xyz[1], pose.xyz[2])
             && self.stride(pose, world)
@@ -1058,6 +1055,23 @@ mod tests {
         }
         assert_eq!(pose.block_pos(), goal);
         assert!(stepper.on_ground && ticks < 20, "{ticks} ticks");
+    }
+
+    #[test]
+    fn strides_down_through_water() {
+        let mut world = flat_test_world();
+        let water = crate::registry::find_block_by_name("water").unwrap().start_id;
+        for y in -60..-30 {
+            world.set_block(5, y, 5, water);
+        }
+        let mut pose = Pose { xyz: [5.5, -30.4, 5.5], angles: [0.0, 0.0] };
+        let mut stepper = Stepper { stride: 4.0, ..Default::default() };
+        stepper.set_path((-60..=-31).rev().map(|y| (5, y, 5)).collect());
+        for _ in 0..8 {
+            stepper.tick(&mut pose, &world);
+        }
+        assert_eq!(pose.xyz[1], -60.0);
+        assert!(!stepper.has_path());
     }
 
     #[test]
