@@ -278,7 +278,7 @@ impl World {
         Ok(((x, y, z), state))
     }
 
-    pub fn apply_section_blocks_update(&mut self, mut data: &[u8]) -> Result<usize> {
+    pub fn apply_section_blocks_update(&mut self, mut data: &[u8]) -> Result<Vec<(i32, i32, i32)>> {
         ensure!(data.len() >= 8, "short SectionBlocksUpdate");
         let raw_sec = i64::from_be_bytes(read_bytes(&mut data, 8)?.try_into()?);
         let (sx, sy, sz) = unpack_section_pos(raw_sec);
@@ -286,6 +286,7 @@ impl World {
         let base_x = sx * 16;
         let base_y = sy * 16;
         let base_z = sz * 16;
+        let mut cells = Vec::with_capacity(count.min(4096));
         for _ in 0..count {
             let entry = read_varlong_u64(&mut data)?;
             let state = (entry >> 12) as u32;
@@ -295,8 +296,9 @@ impl World {
             let ly = i32::from(local & 15);
             watch_log("section", base_x + lx, base_y + ly, base_z + lz, state);
             self.set_block(base_x + lx, base_y + ly, base_z + lz, state);
+            cells.push((base_x + lx, base_y + ly, base_z + lz));
         }
-        Ok(count)
+        Ok(cells)
     }
 
     pub fn apply_forget_chunk(&mut self, mut data: &[u8]) -> Result<(i32, i32)> {

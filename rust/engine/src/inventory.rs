@@ -249,6 +249,27 @@ impl Inventory {
         Ok(())
     }
 
+    /// best_tool_for's choice and the share of the block one tick with it takes.
+    pub fn best_progress_for(&self, block_state: u32, on_ground: bool, in_water: bool) -> (Option<SlotChoice>, f32) {
+        let choice = self.best_tool_for(block_state, on_ground, in_water).0;
+        let slot = match &choice {
+            Some(SlotChoice::Hotbar(h)) => Some(36 + usize::from(*h)),
+            Some(SlotChoice::SwapFromInv { inv_slot, .. }) => Some(usize::from(*inv_slot)),
+            None => None,
+        };
+        let item = slot.and_then(|s| self.slots[s].as_ref());
+        let p = crate::registry::break_progress(
+            block_state,
+            item.map(|i| i.item_id),
+            item.map_or(0, |i| i.efficiency),
+            self.haste_amp,
+            self.fatigue_amp,
+            on_ground,
+            in_water,
+        );
+        (choice, p)
+    }
+
     pub fn best_tool_for(
         &self,
         block_state: u32,

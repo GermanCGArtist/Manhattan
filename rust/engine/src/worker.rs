@@ -300,6 +300,8 @@ struct PendingReport {
 }
 
 struct PendingBreak {
+    /// ends at 70 % and counts as gone at once (Worker::hurried)
+    hurried: bool,
     pos: (i32, i32, i32),
     started_tick: u64,
     expected_ticks: u64,
@@ -309,6 +311,17 @@ struct PendingBreak {
     seq: i32,
     retries: u8,
     had_falling_above: bool,
+}
+
+/// A dig the server has not confirmed yet: its cell already reads as air here.
+struct GoneAhead {
+    pos: (i32, i32, i32),
+    state: u32,
+    seq: i32,
+    sent_tick: u64,
+    acked: Option<u64>,
+    /// ticks a full dig takes: one stopped too early goes on by itself on the server until then
+    full: u64,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -622,6 +635,9 @@ struct WorkerState {
     pending_claim: Option<String>,
     pending_report: Option<PendingReport>,
     pending_break: Option<PendingBreak>,
+    gone_ahead: Vec<GoneAhead>,
+    /// A dig ended this tick: there is time for the next one in it.
+    dug_now: bool,
     path_target: Option<(i32, i32, i32)>,
     repath_cooldown_until: u64,
     /// the last walk search toward this target fell short: the next gets WIDE_NODES
@@ -764,6 +780,8 @@ impl WorkerState {
             pending_claim: None,
             pending_report: None,
             pending_break: None,
+            gone_ahead: Vec::new(),
+            dug_now: false,
             path_target: None,
             walk_short: None,
             repath_cooldown_until: 0,
@@ -1150,6 +1168,9 @@ impl WorkerState {
                 let seq = num(&mut b)? as i32;
                 self.acked_seq = self.acked_seq.max(seq);
                 self.acked_tick = self.tick_num;
+                for g in self.gone_ahead.iter_mut().filter(|g| g.seq <= seq) {
+                    g.acked.get_or_insert(self.tick_num);
+                }
                 if seq >= self.eat_seq {
                     self.eat_acked.get_or_insert(self.tick_num);
                 }
@@ -1157,6 +1178,7 @@ impl WorkerState {
             }
             CB_BLOCK_UPDATE => {
                 let (pos, state) = self.world.apply_block_update(b)?;
+                self.gone_ahead.retain(|g| g.pos != pos);
                 if registry::block_info(state).is_air()
                     && self.pending_break.as_ref().is_some_and(|pb| pb.pos == pos)
                 {
@@ -1175,7 +1197,8 @@ impl WorkerState {
                 }
             }
             CB_SECTION_BLOCKS_UPDATE => {
-                self.world.apply_section_blocks_update(b)?;
+                let updated = self.world.apply_section_blocks_update(b)?;
+                self.gone_ahead.retain(|g| !updated.contains(&g.pos));
                 if self
                     .pending_break
                     .as_ref()
@@ -1538,8 +1561,15 @@ impl WorkerState {
         }
 
         self.ask_if_quiet(tx_wire).await?;
+        self.check_gone_ahead();
         if self.active_suite.is_some() {
-            self.step_suite(tx_wire).await?;
+            for _ in 0..DIGS_A_TICK {
+                self.dug_now = false;
+                self.step_suite(tx_wire).await?;
+                if !self.dug_now || self.active_suite.is_none() {
+                    break;
+                }
+            }
         } else {
             if self.active_lease.is_none()
                 && self.pending_report.is_none()
@@ -1877,6 +1907,53 @@ impl WorkerState {
         Ok(PlaceOutcome::Placed)
     }
 
+    /// Whether a dig of this block may end at 70 % and count as gone at once. The server takes a stop at 70 % of the
+    /// dig as finished and breaks any number of blocks a tick that one tick of digging breaks. MANHATTAN_FAST=0 keeps
+    /// the bots to what the normal client does (a server with an anti-cheat). Clearing only: the other kinds of work
+    /// finish on what the world says and do not wait for the server's word. A block it refused once is dug normally.
+    fn hurried(&self, target: (i32, i32, i32)) -> bool {
+        fast()
+            && !self.break_failures.contains_key(&target)
+            && (self.active_lease.as_ref().is_some_and(|l| l.kind == "CLEAR_AREA")
+                || self.active_suite.as_ref().is_some_and(|s| matches!(s.steps.front(), Some(SuiteStep::ClearArea { .. }))))
+    }
+
+    /// The dig of `pos` is through as far as the bot is concerned; the server's word comes later.
+    fn go_ahead(&mut self, pos: (i32, i32, i32), state: u32, full: u64) {
+        if self.world.has_falling_above(pos.0, pos.1, pos.2) || registry::block_info(state).is_falling() {
+            self.settle_until_tick = self.settle_until_tick.max(self.tick_num + 25);
+        }
+        self.gone_ahead.push(GoneAhead { pos, state, seq: self.block_seq, sent_tick: self.tick_num, acked: None, full });
+        self.world.set_block(pos.0, pos.1, pos.2, 0);
+        self.pending_break = None;
+        self.last_dig_tick = self.tick_num;
+        self.dug_now = true;
+    }
+
+    /// Puts back the blocks the server did not break, and holds the end of the work until it has answered for all.
+    fn check_gone_ahead(&mut self) {
+        let now = self.tick_num;
+        let mut i = 0;
+        while i < self.gone_ahead.len() {
+            let g = &self.gone_ahead[i];
+            let refused = g.acked.is_some_and(|t| now > t + 4 && now > g.sent_tick + g.full + 6) || now > g.sent_tick + ACTION_ACK_TICKS;
+            if !refused {
+                i += 1;
+                continue;
+            }
+            let g = self.gone_ahead.swap_remove(i);
+            if self.world.is_air(g.pos.0, g.pos.1, g.pos.2) {
+                self.world.set_block(g.pos.0, g.pos.1, g.pos.2, g.state);
+                self.break_failures.entry(g.pos).or_insert(0);
+                crate::ledger::emit(json!({"event":"dig_refused","worker":self.name,"target":g.pos,"full":g.full,
+                    "waited":now - g.sent_tick,"pos":self.pose.xyz}));
+            }
+        }
+        if !self.gone_ahead.is_empty() {
+            self.settle_until_tick = self.settle_until_tick.max(now + 2);
+        }
+    }
+
     async fn drive_break(&mut self, tx_wire: &mut WireWriter, target: (i32, i32, i32)) -> Result<DigResult> {
         let (bx, by, bz) = target;
         let state = self.world.get_block(bx, by, bz).unwrap_or(0);
@@ -1928,7 +2005,7 @@ impl WorkerState {
         // Start within the client's 4.5, keep a break going within 5.2: a bot that jumps to pillar would
         // otherwise start it at the top of the jump and abort it on landing, forever
         let breaking_this = self.pending_break.as_ref().is_some_and(|pb| pb.pos == target);
-        let reach = if breaking_this { 5.2 } else { 4.5 };
+        let reach = if breaking_this { dig_reach().max(5.2) } else { dig_reach() };
         if dist_to_block(ex, ey, ez, bx, by, bz) > reach {
             // keep a break of another block that is in reach: the fallbacks that get us closer (dig down,
             // carve steps, mine overhead) started it, and they run right after this
@@ -1960,14 +2037,20 @@ impl WorkerState {
         let need_now = if self.pending_break.as_ref().is_some_and(|pb| pb.pos == target && pb.expected_ticks > 1)
             && (!self.stepper.on_ground || self.stepper.in_water)
         {
-            Some(self.inv.best_tool_for(state, self.stepper.on_ground, self.stepper.in_water).1)
+            let (_, p) = self.inv.best_progress_for(state, self.stepper.on_ground, self.stepper.in_water);
+            Some(if self.pending_break.as_ref().is_some_and(|pb| pb.hurried) {
+                hurried_ticks(p)
+            } else {
+                self.inv.best_tool_for(state, self.stepper.on_ground, self.stepper.in_water).1
+            })
         } else {
             None
         };
+        let full = self.inv.best_tool_for(state, self.stepper.on_ground, self.stepper.in_water).1;
         if let Some(pb) = &mut self.pending_break {
             let elapsed = self.tick_num - pb.started_tick;
             let expected_now = need_now.map_or(pb.expected_ticks, |n| n.max(pb.expected_ticks));
-            if pb.expected_ticks <= 1 {
+            if pb.expected_ticks <= 1 && !pb.hurried {
                 if elapsed >= 5 {
                     pb.expected_ticks = 6;
                 }
@@ -1991,6 +2074,9 @@ impl WorkerState {
                 tx_wire.send(SB_PUNCH, &[]).await?;
                 pb.stop_sent = true;
                 pb.seq = self.block_seq;
+                if pb.hurried {
+                    self.go_ahead(target, state, full);
+                }
             } else if elapsed >= expected_now + 16
                 && elapsed < expected_now + ACTION_ACK_TICKS
                 && (self.acked_seq < pb.seq || self.tick_num < self.acked_tick + 16)
@@ -2048,6 +2134,7 @@ impl WorkerState {
                     .await?;
                 tx_wire.send(SB_PUNCH, &[]).await?;
                 self.pending_break = Some(PendingBreak {
+                    hurried: false,
                     pos: target,
                     started_tick: self.tick_num,
                     expected_ticks: expected.max(1) + u64::from(retries) * 4,
@@ -2079,6 +2166,14 @@ impl WorkerState {
             // Finish it like a normal dig instead: STOP two ticks later.
             let switched = swapped || self.held_slot != held_before;
             let expected = if expected <= 1 && switched { 2 } else { expected };
+            let hurried = self.hurried(target);
+            let (at_once, full) = (expected <= 1, expected);
+            let expected = if hurried && !at_once {
+                let p = self.inv.best_progress_for(state, self.stepper.on_ground, self.stepper.in_water).1;
+                hurried_ticks(p).max(u64::from(switched))
+            } else {
+                expected
+            };
             self.block_seq += 1;
             if self.trace_clicks {
                 crate::ledger::emit(json!({"event":"dig_start","worker":self.name,"seq":self.block_seq,"target":target,
@@ -2098,7 +2193,17 @@ impl WorkerState {
                 )
                 .await?;
             tx_wire.send(SB_PUNCH, &[]).await?;
+            if hurried && expected == 0 {
+                self.block_seq += 1;
+                let stop = encode_player_action(PlayerActionKind::StopDestroyBlock, bx, by, bz, face, self.block_seq);
+                tx_wire.send(SB_PLAYER_ACTION, &stop).await?;
+            }
+            if hurried && (at_once || expected == 0) {
+                self.go_ahead(target, state, full);
+                return Ok(DigResult::Breaking);
+            }
             self.pending_break = Some(PendingBreak {
+                hurried,
                 pos: target,
                 started_tick: self.tick_num,
                 expected_ticks: expected,
@@ -2233,7 +2338,14 @@ impl WorkerState {
             }
             return Ok(());
         }
-        self.step_lease_work(tx_wire).await
+        for _ in 0..DIGS_A_TICK {
+            self.dug_now = false;
+            self.step_lease_work(tx_wire).await?;
+            if !self.dug_now || self.active_lease.is_none() {
+                break;
+            }
+        }
+        Ok(())
     }
 
     /// Drown guard, eating and defence, for lease work and for a bot waiting for work. Returns true when
@@ -6263,7 +6375,7 @@ fn pick_from_candidates(
         } else {
             0.0
         };
-        let in_reach = dist_to_block(px, py, pz, x, y, z) <= 4.5;
+        let in_reach = dist_to_block(px, py, pz, x, y, z) <= dig_reach();
         let reach_bonus = if in_reach { -100.0 } else { 0.0 };
         if stick == Some((x, y, z)) {
             stick_ok = true;
@@ -6272,7 +6384,7 @@ fn pick_from_candidates(
         // mined first, which ends out of reach; take the one on top first. (A tower taller than
         // reach is mined from below.)
         let covered = world.is_solid(x, y + 1, z)
-            && dist_to_block(px, py, pz, x, y + 1, z) <= 4.4
+            && dist_to_block(px, py, pz, x, y + 1, z) <= dig_reach() - 0.1
             && in_any_box(boxes, x, y + 1, z)
             && !in_any_box(excluded, x, y + 1, z);
         let cover_penalty = if covered { 200.0 } else { 0.0 };
@@ -6779,6 +6891,28 @@ fn pick_schem_scaffold_cell(
 /// stalls; a minute without it means the action got lost.
 const ACTION_ACK_TICKS: u64 = 1200;
 
+/// Blocks a bot may finish in one tick.
+const DIGS_A_TICK: usize = 6;
+
+/// Whether the bots may do what the server accepts beyond the normal client: MANHATTAN_FAST=0 turns it off.
+fn fast() -> bool {
+    static FAST: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FAST.get_or_init(|| std::env::var("MANHATTAN_FAST").map_or(true, |v| v != "0"))
+}
+
+/// How far from the eye to the block's nearest point a dig may start: the client's 4.5, or just inside the server's 5.5.
+fn dig_reach() -> f64 {
+    if fast() { 5.3 } else { 4.5 }
+}
+
+/// Ticks after the start at which the server takes the stop: it wants (ticks passed + 1) * progress of 0.7 or more.
+fn hurried_ticks(progress: f32) -> u64 {
+    if progress <= 0.0 {
+        return u64::MAX;
+    }
+    ((0.7 / progress - 1.0e-4).ceil() as u64).saturating_sub(1)
+}
+
 /// A block placement the server has not acknowledged yet.
 struct PendingPlace {
     seq: i32,
@@ -6902,6 +7036,18 @@ fn dig_down_safe(world: &World, feet: (i32, i32, i32)) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn hurried_digs_stop_when_the_server_takes_them() {
+        // (ticks passed + 1) * progress >= 0.7, and not a tick earlier
+        for p in [0.95f32, 0.755, 0.7, 0.69, 0.35, 0.1778, 0.05, 0.004] {
+            let t = hurried_ticks(p);
+            assert!((t + 1) as f32 * p >= 0.6999, "{p}: {t}");
+            assert!(t == 0 || (t as f32) * p < 0.7001, "{p}: {t}");
+        }
+        assert_eq!(hurried_ticks(0.755), 0);
+        assert_eq!(hurried_ticks(0.1778), 3);
+    }
+
     #[test]
     fn near_segment_sees_a_bot_in_the_line_of_fire() {
         assert!(super::near_segment([0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [5.0, 1.0, 0.0], 1.3));
