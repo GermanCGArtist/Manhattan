@@ -48,6 +48,8 @@ public final class FleetConfig {
     public boolean westsideEnabled = true;
     /** Sends Engine bots only the entities the Engine uses: items, hostile mobs and falling blocks. */
     public boolean botEntityFilter = true;
+    /** Sends Engine bots only the job states, when they change, in place of the full snapshot and the shared records. */
+    public boolean botLeanSnapshots = true;
 
     public void ensureInitialized() {
         if (editors == null) editors = new ArrayList<>();
