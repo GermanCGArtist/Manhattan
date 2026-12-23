@@ -459,6 +459,10 @@ struct ActiveSuiteRun {
     /// goto's closest distance so far and the tick it was reached: no progress for 10 s forces a fallback
     goto_best: f64,
     goto_best_tick: u64,
+    /// walking a whole way found by the wide search of find_detour, how many it has found, and when to look again
+    detour: bool,
+    detours: u8,
+    detour_after: u64,
     eating_until_tick: u64,
     eating_start_food: i32,
     eating_cooldown_until: u64,
@@ -921,6 +925,9 @@ impl WorkerState {
                     tried_water: false,
                     goto_best: f64::MAX,
                     goto_best_tick: 0,
+                    detour: false,
+                    detours: 0,
+                    detour_after: 0,
                     water_wait_until: 0,
                     eating_until_tick: 0,
                     eating_start_food: 20,
@@ -4784,7 +4791,13 @@ impl WorkerState {
                     let water_wait = self.active_suite.as_ref().map_or(0, |s| s.water_wait_until);
                     let stalled = {
                         let tick = self.tick_num;
+                        let on_way = self.stepper.has_path();
                         let s = self.active_suite.as_mut().unwrap();
+                        // (a way round leads away from the goal first)
+                        s.detour &= on_way;
+                        if s.detour {
+                            s.goto_best_tick = tick;
+                        }
                         if dist < s.goto_best - 0.5 || s.goto_best_tick == 0 {
                             s.goto_best = dist.min(s.goto_best);
                             s.goto_best_tick = tick;
@@ -4822,7 +4835,14 @@ impl WorkerState {
                                 "around_dy-1..2_rows_z-1..1_cols_x-1..1":around})
                         );
                     }
-                    if !reached && !self.stepper.has_path() && self.tick_num >= water_wait {
+                    if !reached
+                        && !self.stepper.has_path()
+                        && self.tick_num >= water_wait
+                        && (stalled || ignore_y && self.level_target(target)[1] < self.grounded_block_pos().1)
+                        && self.find_detour(goal, ignore_y)
+                    {
+                        self.set_sneak(tx_wire, false).await?;
+                    } else if !reached && !self.stepper.has_path() && self.tick_num >= water_wait {
                         let toward = if ignore_y { self.level_target(target) } else { target };
                         self.unstick_toward(tx_wire, toward, allow_pillar, allow_bridge).await?;
                     } else {
@@ -4857,7 +4877,17 @@ impl WorkerState {
                             self.tick_num < until && !skipped.contains(t)
                         })
                         .filter(|t| self.world.is_solid(t.0, t.1, t.2));
-                    let next_dry = pillar_for.or_else(|| {
+                    // a dig under way goes on: floating in water the bot's pick swapped between two blocks every tick, each
+                    // swap began the dig anew, and neither was ever through (clear_wet, 10 minutes)
+                    let under_way = self.pending_break.as_ref().filter(|pb| {
+                        self.tick_num < pb.started_tick + pb.expected_ticks * 3 + 60
+                            && self.world.is_solid(pb.pos.0, pb.pos.1, pb.pos.2)
+                            && in_any_box(&boxes, pb.pos.0, pb.pos.1, pb.pos.2)
+                            && !in_any_box(&excluded, pb.pos.0, pb.pos.1, pb.pos.2)
+                            && !skipped.contains(&pb.pos)
+                            && !self.world.touches_fluid_side_or_top(pb.pos.0, pb.pos.1, pb.pos.2)
+                    });
+                    let next_dry = pillar_for.or_else(|| under_way.map(|pb| pb.pos)).or_else(|| {
                         pick_clear_target(
                             &self.world,
                             &boxes,
@@ -4929,6 +4959,12 @@ impl WorkerState {
                                         .unwrap()
                                         .plugged_fluids
                                         .insert(cell);
+                                }
+                                // swimming in the cell to plug: out of it, there is no jump to wait for (a bot stood
+                                // 15 minutes in the pool it was to seal)
+                                PlaceOutcome::NeedJumpWait if self.stepper.in_water => {
+                                    let b = &boxes[0];
+                                    self.walk_toward(((b.x + b.east) / 2, b.y, (b.z + b.south) / 2));
                                 }
                                 PlaceOutcome::Cooldown | PlaceOutcome::NeedJumpWait => {}
                             }
@@ -5311,6 +5347,9 @@ impl WorkerState {
                 s.steps.pop_front();
                 s.goto_best = f64::MAX;
                 s.goto_best_tick = 0;
+                s.detour = false;
+                s.detours = 0;
+                s.detour_after = 0;
                 s.dump_start_count = None;
                 s.wait_until_tick = 0;
                 s.step_started_tick = self.tick_num;
@@ -6138,6 +6177,29 @@ impl WorkerState {
             return [target[0], here.1 - 6, target[2]];
         }
         [target[0], here.1 + i32::from(step), target[2]]
+    }
+
+    /// No way on toward a goto's goal: before it digs or climbs down, one wide search for a whole way on foot, back over
+    /// its own bridge and round a valley if need be. Four at most per goto, 10 s apart.
+    fn find_detour(&mut self, goal: (i32, i32, i32), any_y: bool) -> bool {
+        let now = self.tick_num;
+        let start = nearest_standable(&self.world, self.pose.block_pos());
+        let Some(s) = self.active_suite.as_mut() else { return false };
+        if s.detours >= 4 || now < s.detour_after {
+            return false;
+        }
+        s.detour_after = now + 200;
+        s.detours += 1;
+        let there = |x: i32, y: i32, z: i32| (x, z) == (goal.0, goal.2) && (any_y || y == goal.1);
+        let far = |x: i32, y: i32, z: i32| ((x - goal.0).abs() + (z - goal.2).abs()) * 10 + if any_y { 0 } else { (y - goal.1).abs() * 10 };
+        let way = movement::find_path(&self.world, start, there, far, DETOUR_NODES)
+            .filter(|p| p.last().is_some_and(|c| there(c.0, c.1, c.2)));
+        crate::ledger::emit(json!({"event":"detour","worker":self.name,"from":start,"to":goal,"steps":way.as_ref().map(Vec::len)}));
+        let Some(p) = way else { return false };
+        self.stepper.set_path(p);
+        self.path_target = Some(goal);
+        self.active_suite.as_mut().unwrap().detour = true;
+        true
     }
 
     fn walk_toward_exact(&mut self, goal: (i32, i32, i32)) -> bool {
@@ -7309,6 +7371,8 @@ pub async fn run_worker(name: &str, port: u16) -> Result<()> {
 const TRAVEL_NODES: usize = 20_000;
 /// a repeat search toward a target the last one fell short of
 const WIDE_NODES: usize = 60_000;
+/// find_detour's: every cell a bot can stand on within some 200 blocks
+const DETOUR_NODES: usize = 300_000;
 
 /// A* node budget for a walk: 400 nodes a block of the way (at least 3000), up to `cap`. Searches toward a
 /// dig target a few blocks off that cannot be reached spent the full 20 000 nodes, 6-12 ms each, and were
