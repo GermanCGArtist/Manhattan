@@ -636,8 +636,8 @@ struct WorkerState {
     pending_report: Option<PendingReport>,
     pending_break: Option<PendingBreak>,
     gone_ahead: Vec<GoneAhead>,
-    /// A dig ended this tick: there is time for the next one in it.
-    dug_now: bool,
+    /// A dig ended or a block was placed this tick: there is time for the next one in it.
+    acted_now: bool,
     path_target: Option<(i32, i32, i32)>,
     repath_cooldown_until: u64,
     /// the last walk search toward this target fell short: the next gets WIDE_NODES
@@ -781,7 +781,7 @@ impl WorkerState {
             pending_report: None,
             pending_break: None,
             gone_ahead: Vec::new(),
-            dug_now: false,
+            acted_now: false,
             path_target: None,
             walk_short: None,
             repath_cooldown_until: 0,
@@ -1179,6 +1179,7 @@ impl WorkerState {
             CB_BLOCK_UPDATE => {
                 let (pos, state) = self.world.apply_block_update(b)?;
                 self.gone_ahead.retain(|g| g.pos != pos);
+                self.pending_places.iter_mut().filter(|p| p.target == pos).for_each(|p| p.ahead_of = None);
                 if registry::block_info(state).is_air()
                     && self.pending_break.as_ref().is_some_and(|pb| pb.pos == pos)
                 {
@@ -1199,6 +1200,7 @@ impl WorkerState {
             CB_SECTION_BLOCKS_UPDATE => {
                 let updated = self.world.apply_section_blocks_update(b)?;
                 self.gone_ahead.retain(|g| !updated.contains(&g.pos));
+                self.pending_places.iter_mut().filter(|p| updated.contains(&p.target)).for_each(|p| p.ahead_of = None);
                 if self
                     .pending_break
                     .as_ref()
@@ -1564,10 +1566,10 @@ impl WorkerState {
         self.ask_if_quiet(tx_wire).await?;
         self.check_gone_ahead();
         if self.active_suite.is_some() {
-            for _ in 0..DIGS_A_TICK {
-                self.dug_now = false;
+            for _ in 0..ACTS_A_TICK {
+                self.acted_now = false;
                 self.step_suite(tx_wire).await?;
-                if !self.dug_now || self.active_suite.is_none() {
+                if !self.acted_now || self.active_suite.is_none() {
                     break;
                 }
             }
@@ -1747,6 +1749,10 @@ impl WorkerState {
         let (done, open): (Vec<_>, Vec<_>) = self.pending_places.drain(..).partition(|p| p.seq <= seq);
         self.pending_places = open;
         for p in done {
+            // counted as placed when it was sent, and the server never said what is there now: refused
+            if let Some(before) = p.ahead_of {
+                self.world.set_block(p.target.0, p.target.1, p.target.2, before);
+            }
             let accepted = self.world.is_solid(p.target.0, p.target.1, p.target.2);
             if self.trace_clicks {
                 crate::ledger::emit(json!({"event":"place_settled","worker":self.name,"seq":p.seq,"target":p.target,"accepted":accepted}));
@@ -1776,10 +1782,18 @@ impl WorkerState {
         if self.tick_num < self.place_cooldown_until {
             return Ok(PlaceOutcome::Cooldown);
         }
+        let now = self.tick_num;
+        if self.pending_places.iter().any(|p| now >= p.sent_tick + ACTION_ACK_TICKS) {
+            for p in self.pending_places.iter().filter(|p| now >= p.sent_tick + ACTION_ACK_TICKS) {
+                if let Some(before) = p.ahead_of {
+                    self.world.set_block(p.target.0, p.target.1, p.target.2, before);
+                }
+            }
+            self.pending_places.retain(|p| now < p.sent_tick + ACTION_ACK_TICKS);
+        }
         if self.world.is_solid(target.0, target.1, target.2) {
             return Ok(PlaceOutcome::Placed);
         }
-        self.pending_places.retain(|p| self.tick_num < p.sent_tick + ACTION_ACK_TICKS);
         if self.pending_places.iter().any(|p| p.target == target) {
             // a second click on a cell whose first one is still on its way is refused by the server
             return Ok(PlaceOutcome::Cooldown);
@@ -1883,17 +1897,29 @@ impl WorkerState {
             crate::ledger::emit(json!({"event":"place_click","worker":self.name,"seq":self.block_seq,"target":target,"support":sup,
                 "pos":self.pose.xyz,"hotbar":hb,"held":self.inv.slots[36 + usize::from(hb)].as_ref().map(|i| i.count)}));
         }
+        let mut ahead_of = None;
         if let Some(item) = self.inv.consume_one_hotbar(hb) {
             self.last_place_tick = self.tick_num;
+            // the cell counts as built at once: the next block may stand on it in the same tick (the server works
+            // through the clicks in order and has no limit on them)
+            if fast() {
+                let block = registry::item_info(item.0.item_id).and_then(|i| registry::find_block_by_name(i.name));
+                if let (Some(b), Some(before)) = (block, self.world.get_block(target.0, target.1, target.2)) {
+                    self.world.set_block(target.0, target.1, target.2, b.start_id);
+                    ahead_of = Some(before);
+                    self.acted_now = true;
+                }
+            }
             self.pending_places.push(PendingPlace {
                 seq: self.block_seq,
                 target,
                 hotbar: hb,
                 item,
                 sent_tick: self.tick_num,
+                ahead_of,
             });
         }
-        self.place_cooldown_until = self.tick_num + 3;
+        self.place_cooldown_until = if ahead_of.is_some() { self.tick_num } else { self.tick_num + 3 };
         if self.pillar_jump_until > self.tick_num {
             self.pillar_next_until = self.tick_num + 20;
         }
@@ -1932,7 +1958,7 @@ impl WorkerState {
         self.world.set_block(pos.0, pos.1, pos.2, 0);
         self.pending_break = None;
         self.last_dig_tick = self.tick_num;
-        self.dug_now = true;
+        self.acted_now = true;
     }
 
     /// Puts back the blocks the server did not break, and holds the end of the work until it has answered for all.
@@ -1954,7 +1980,7 @@ impl WorkerState {
                     "waited":now - g.sent_tick,"pos":self.pose.xyz}));
             }
         }
-        if !self.gone_ahead.is_empty() {
+        if !self.gone_ahead.is_empty() || self.pending_places.iter().any(|p| p.ahead_of.is_some()) {
             self.settle_until_tick = self.settle_until_tick.max(now + 2);
         }
     }
@@ -2343,10 +2369,10 @@ impl WorkerState {
             }
             return Ok(());
         }
-        for _ in 0..DIGS_A_TICK {
-            self.dug_now = false;
+        for _ in 0..ACTS_A_TICK {
+            self.acted_now = false;
             self.step_lease_work(tx_wire).await?;
-            if !self.dug_now || self.active_lease.is_none() {
+            if !self.acted_now || self.active_lease.is_none() {
                 break;
             }
         }
@@ -6912,8 +6938,8 @@ fn pick_schem_scaffold_cell(
 /// stalls; a minute without it means the action got lost.
 const ACTION_ACK_TICKS: u64 = 1200;
 
-/// Blocks a bot may finish in one tick.
-const DIGS_A_TICK: usize = 6;
+/// Blocks a bot may dig or place in one tick.
+const ACTS_A_TICK: usize = 6;
 
 /// Whether the bots may do what the server accepts beyond the normal client: MANHATTAN_FAST=0 turns it off.
 fn fast() -> bool {
@@ -6950,6 +6976,8 @@ struct PendingPlace {
     hotbar: u8,
     item: (crate::inventory::SlotItem, u32),
     sent_tick: u64,
+    /// What was in the cell, while the world here shows the block and the server has not said what is there.
+    ahead_of: Option<u32>,
 }
 
 struct WireWriter {
