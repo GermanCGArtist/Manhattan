@@ -435,6 +435,8 @@ struct ActiveSuiteRun {
     mine_target: Option<(i32, i32, i32)>,
     /// tick when the clear step first found nothing left; it ends only if nothing turned up 30 ticks later
     clear_empty_since: Option<u64>,
+    /// nothing left to dig since, whatever the end of the clear still waits for
+    clear_idle_since: Option<u64>,
     /// skipped blocks get one more try once nothing else is left (the bot stands elsewhere by then)
     skip_retried: bool,
     plugged_fluids: HashSet<(i32, i32, i32)>,
@@ -907,6 +909,7 @@ impl WorkerState {
                     skipped: HashSet::new(),
                     mine_target: None,
                     clear_empty_since: None,
+                    clear_idle_since: None,
                     skip_retried: false,
                     plugged_fluids: HashSet::new(),
                     seal_rounds: 0,
@@ -1589,7 +1592,7 @@ impl WorkerState {
         self.ask_if_quiet(tx_wire).await?;
         self.check_gone_ahead();
         if self.active_suite.is_some() {
-            for _ in 0..ACTS_A_TICK {
+            for _ in 0..acts_a_tick() {
                 self.acted_now = false;
                 self.step_suite(tx_wire).await?;
                 if !self.acted_now || self.active_suite.is_none() {
@@ -2448,7 +2451,7 @@ impl WorkerState {
             }
             return Ok(());
         }
-        for _ in 0..ACTS_A_TICK {
+        for _ in 0..acts_a_tick() {
             self.acted_now = false;
             self.step_lease_work(tx_wire).await?;
             if !self.acted_now || self.active_lease.is_none() {
@@ -4900,7 +4903,26 @@ impl WorkerState {
                         )
                     });
                     if next_dry.is_some() {
-                        self.active_suite.as_mut().unwrap().clear_empty_since = None;
+                        let s = self.active_suite.as_mut().unwrap();
+                        s.clear_empty_since = None;
+                        s.clear_idle_since = None;
+                    } else if !seal {
+                        // whatever it waits for is not coming: say what it was and go on (nav_descend stood 6 minutes
+                        // at the foot of the shaft it had dug)
+                        let now = self.tick_num;
+                        let since = *self.active_suite.as_mut().unwrap().clear_idle_since.get_or_insert(now);
+                        if now > since + 600 {
+                            let falling: Vec<_> = self.entities.by_id.iter().filter(|(_, e)| e.name == "falling_block").map(|(i, e)| (*i, e.xyz)).collect();
+                            crate::ledger::emit(json!({"event":"clear_waits","worker":self.name,"pos":self.pose.xyz,"tick":now,
+                                "settle":self.settle_until_tick,"acked_seq":self.acked_seq,"block_seq":self.block_seq,"falling":falling,
+                                "gone_ahead":self.gone_ahead.iter().map(|g| json!([g.pos, g.seq, g.sent_tick, g.acked])).collect::<Vec<_>>(),
+                                "places":self.pending_places.iter().map(|p| json!([p.target, p.seq, p.sent_tick, p.ahead_of])).collect::<Vec<_>>()}));
+                            self.settle_until_tick = now;
+                            self.gone_ahead.clear();
+                            self.pending_places.clear();
+                            self.entities.by_id.retain(|_, e| e.name != "falling_block");
+                            self.active_suite.as_mut().unwrap().clear_idle_since = None;
+                        }
                     }
                     if let Some(target) = next_dry {
                         let result = self.drive_break(tx_wire, target).await?;
@@ -7245,7 +7267,10 @@ fn pick_schem_scaffold_cell(
 const ACTION_ACK_TICKS: u64 = 1200;
 
 /// Blocks a bot may dig or place in one tick.
-const ACTS_A_TICK: usize = 6;
+fn acts_a_tick() -> usize {
+    static ACTS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *ACTS.get_or_init(|| std::env::var("MANHATTAN_ACTS").ok().and_then(|v| v.parse().ok()).unwrap_or(24).clamp(1, 64))
+}
 
 /// Whether the bots may do what the server accepts beyond the normal client: MANHATTAN_FAST=0 turns it off.
 fn fast() -> bool {
