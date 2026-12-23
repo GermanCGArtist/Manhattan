@@ -96,6 +96,7 @@ public final class FleetServerMod implements ModInitializer {
         manager = new FleetManager(config, System::currentTimeMillis);
         WestsideState.setEnabled(config.westsideEnabled);
         BotLogin.init(configPath.getParent());
+        BotView.use(engineBots, config.botEntityFilter);
 
         PayloadTypeRegistry.serverboundPlay().register(FleetPayload.TYPE, FleetPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(FleetPayload.TYPE, FleetPayload.CODEC);
@@ -315,13 +316,13 @@ public final class FleetServerMod implements ModInitializer {
                 String release = getStr(body, "release", "unknown");
                 if (!FleetWire.matches(release, getStr(body, "policy", ""), schema)) {
                     if (acceptedPeers.remove(uuid)) manager.disconnectBot(uuid);
-                    engineBots.forget(player.getUUID());
+                    if (engineBots.forget(player.getUUID())) BotView.recheck(player);
                     sendError(player, "Client only. Installed " + release + ", Fleet requires "
                             + FleetWire.RELEASE + " and policy " + FleetWire.POLICY);
                     return;
                 }
                 acceptedPeers.add(uuid);
-                engineBots.hello(player.getUUID(), getStr(body, "client", ""));
+                if (engineBots.hello(player.getUUID(), getStr(body, "client", ""))) BotView.recheck(player);
                 manager.registerBot(uuid, name, mode, tags, localBed, dim,
                         player.getBlockX(), player.getBlockY(), player.getBlockZ(),
                         hasFlashback, flashbackVersion, recordingJobId, recordingSlotId, recordingElapsedSec);
@@ -1184,6 +1185,12 @@ public final class FleetServerMod implements ModInitializer {
                     config = FleetConfig.loadOrCreate(configPath);
                     manager.updateConfig(config);
                     WestsideState.setEnabled(config.westsideEnabled);
+                    if (BotView.on() != config.botEntityFilter) {
+                        BotView.use(engineBots, config.botEntityFilter);
+                        for (ServerPlayer p : ctx.getSource().getServer().getPlayerList().getPlayers()) {
+                            if (engineBots.contains(p.getUUID())) BotView.recheck(p);
+                        }
+                    }
                     BotLogin.reload();
                     BotLogin.kickStale(ctx.getSource().getServer(), "the bot list was reloaded");
                     ctx.getSource().sendSuccess(() -> Component.literal("[Fleet] Reloaded config/manhattan-fleet.json"), false);

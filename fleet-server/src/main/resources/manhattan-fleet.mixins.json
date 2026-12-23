@@ -3,11 +3,14 @@
   "package": "dev.manhattan.fleet.mixin",
   "compatibilityLevel": "JAVA_25",
   "mixins": [
+    "BotViewMixin",
+    "ChunkMapAccessor",
     "CraftingQuickMoveMixin",
     "PlayerListMixin",
     "ServerLoginPacketListenerMixin",
     "ShapedRecipeAccessor",
-    "ShapelessRecipeAccessor"
+    "ShapelessRecipeAccessor",
+    "TrackedEntityInvoker"
   ],
   "server": [
     "DedicatedPlayerListMixin"

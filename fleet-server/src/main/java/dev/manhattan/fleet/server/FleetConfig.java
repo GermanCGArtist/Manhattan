@@ -46,6 +46,8 @@ public final class FleetConfig {
     public int auditRounds = 4;
     /** Offers the optional Westside companion (shift-to-grid, recipe list) to Manhattan clients. */
     public boolean westsideEnabled = true;
+    /** Sends Engine bots only the entities the Engine uses: items, hostile mobs and falling blocks. */
+    public boolean botEntityFilter = true;
 
     public void ensureInitialized() {
         if (editors == null) editors = new ArrayList<>();
