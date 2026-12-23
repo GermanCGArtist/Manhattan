@@ -270,6 +270,15 @@ impl Inventory {
         (choice, p)
     }
 
+    /// No other tool here digs the block faster than what is in the hand.
+    pub fn held_is_best(&self, block_state: u32) -> bool {
+        match self.best_tool_for(block_state, true, false).0 {
+            Some(SlotChoice::Hotbar(hb)) => hb == self.held_hotbar.min(8),
+            Some(SlotChoice::SwapFromInv { .. }) => false,
+            None => true,
+        }
+    }
+
     pub fn best_tool_for(
         &self,
         block_state: u32,

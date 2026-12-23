@@ -135,7 +135,7 @@ fn next_fluid(
                     }
                     let Some((sup, _)) = world.find_place_support(x, y, z) else { continue };
                     stick_ok |= stick == Some(c);
-                    let near = dist_to_block(eye[0], eye[1], eye[2], sup.0, sup.1, sup.2) <= 4.5;
+                    let near = dist_to_block(eye[0], eye[1], eye[2], sup.0, sup.1, sup.2) <= dig_reach();
                     let score = (f64::from(x) + 0.5 - eye[0]).powi(2) + (f64::from(z) + 0.5 - eye[2]).powi(2) + f64::from(y - b.y) * 4.0
                         - if source { 20.0 } else { 0.0 };
                     if best.is_none_or(|b| score < b.0) {

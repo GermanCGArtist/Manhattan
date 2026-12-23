@@ -1888,7 +1888,7 @@ impl WorkerState {
         let ez = self.pose.xyz[2];
         // the server measures from the eye to the clicked block's nearest point (4.5 plus a 1.0 buffer);
         // to its centre, a cell at a pool's floor was out of reach from the surface
-        if dist_to_block(ex, ey, ez, sup.0, sup.1, sup.2) > 4.5 {
+        if dist_to_block(ex, ey, ez, sup.0, sup.1, sup.2) > dig_reach() {
             return Ok(PlaceOutcome::TooFar);
         }
 
@@ -2720,7 +2720,11 @@ impl WorkerState {
             )
         };
         let start = nearest_standable(&self.world, self.pose.block_pos());
-        let flat = find_reach_spot_path(&self.world, start, &cands, 3000, 0);
+        // (the layer being dug first)
+        let layer = layer_floor(&cands, feet);
+        let upper: Vec<_> = cands.iter().copied().filter(|c| c.1 >= layer).collect();
+        let flat = find_reach_spot_path(&self.world, start, &upper, 3000, 0)
+            .or_else(|| (upper.len() < cands.len()).then(|| find_reach_spot_path(&self.world, start, &cands, 3000, 0)).flatten());
         if let Some((p, c)) = &flat {
             if p.is_empty() {
                 // in reach of a candidate already: that one next (the pick's own may be out of reach)
@@ -3161,6 +3165,7 @@ impl WorkerState {
                         &self.pose,
                         false,
                         self.chase.map(|c| c.0),
+                        &|state| self.inv.held_is_best(state),
                     ),
                 }
             } else {
@@ -4649,6 +4654,11 @@ impl WorkerState {
                                 PlaceOutcome::Placed => {
                                     self.settle_until_tick = self.tick_num + 1;
                                 }
+                                // on the finished roof over a gap in the wall, with no way down (combo_build stood
+                                // there until the time ran out)
+                                PlaceOutcome::TooFar if target.1 < feet.1 - 1 => {
+                                    let _ = self.chase_out_of_reach(tx_wire, target).await?;
+                                }
                                 PlaceOutcome::TooFar => {
                                     let reached = self.walk_toward(target);
                                     let pcell = self.pillar_target_cell(feet.0, feet.2);
@@ -4921,6 +4931,7 @@ impl WorkerState {
                             &self.pose,
                             false,
                             self.chase.map(|c| c.0),
+                            &|state| self.inv.held_is_best(state),
                         )
                     });
                     if next_dry.is_some() {
@@ -6621,6 +6632,7 @@ fn pick_clear_target(
     pose: &Pose,
     allow_wet_adjacent: bool,
     stick: Option<(i32, i32, i32)>,
+    held_ok: &dyn Fn(u32) -> bool,
 ) -> Option<(i32, i32, i32)> {
     let _t = crate::prof::PICK.time();
     let px = pose.xyz[0];
@@ -6628,7 +6640,7 @@ fn pick_clear_target(
     let pz = pose.xyz[2];
     let feet = pose.block_pos();
     let cands = clear_candidates(world, boxes, excluded, lease_guard, skipped, allow_wet_adjacent);
-    pick_from_candidates(world, boxes, excluded, &cands, pose, stick, px, py, pz, feet)
+    pick_from_candidates(world, boxes, excluded, &cands, pose, stick, px, py, pz, feet, held_ok)
         .map(|(pos, in_reach, stick_ok)| if stick_ok && !in_reach { stick.unwrap() } else { pos })
 }
 
@@ -6691,6 +6703,22 @@ fn clear_candidates(
     cands
 }
 
+/// How deep the clear may dig now: three layers at a time from the highest block left within 16, also from beside
+/// it (up first, then down). Digging all in reach,
+/// a bot sank into its own crater within a tick or two, and what was left stood over it, to be dug from jumps at a
+/// fifth of the speed (32 x 3 x 32 took 4 s, 32 x 8 x 32 took 134 s and now 16). MANHATTAN_LAYERS=0 digs as before, 1 lets a
+/// bot at the foot dig from there.
+fn layer_floor(cands: &[(i32, i32, i32, i32)], feet: (i32, i32, i32)) -> i32 {
+    static MODE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    let mode = *MODE.get_or_init(|| std::env::var("MANHATTAN_LAYERS").ok().and_then(|v| v.parse().ok()).unwrap_or(2));
+    let high = cands.iter().filter(|c| (c.0 - feet.0).abs() <= 16 && (c.2 - feet.2).abs() <= 16).map(|c| c.1).max();
+    match (mode, high) {
+        (1, Some(h)) => (h - 2).min(feet.1),
+        (2, Some(h)) => h - 2,
+        _ => i32::MIN,
+    }
+}
+
 /// The best of the candidates, whether it is in reach, and whether `stick` was among them.
 #[allow(clippy::too_many_arguments)]
 fn pick_from_candidates(
@@ -6704,7 +6732,11 @@ fn pick_from_candidates(
     py: f64,
     pz: f64,
     feet: (i32, i32, i32),
+    held_ok: &dyn Fn(u32) -> bool,
 ) -> Option<((i32, i32, i32), bool, bool)> {
+    // blocks for the tool in the hand first: the server applies another one only a tick later, and in mixed ground the
+    // bot changed between pickaxe and shovel at every other block (4 times as slow as plain stone)
+    let mut known: Vec<(u32, bool)> = Vec::new();
     let mut best_score = f64::MAX;
     let mut best_pos = None;
     let mut best_in_reach = false;
@@ -6718,6 +6750,7 @@ fn pick_from_candidates(
         .map(|c| c.1)
         .max();
     let rim_above = rim.is_some_and(|r| r >= feet.1 + 3);
+    let layer = layer_floor(cands, feet);
     for &(x, y, z, b_y) in cands {
         let d2 = (f64::from(x) + 0.5 - px).powi(2)
             + (f64::from(y) + 0.5 - py).powi(2)
@@ -6733,6 +6766,16 @@ fn pick_from_candidates(
         };
         let in_reach = dist_to_block(px, py, pz, x, y, z) <= dig_reach();
         let reach_bonus = if in_reach { -100.0 } else { 0.0 };
+        let tool_penalty = match world.get_block(x, y, z) {
+            Some(state) if in_reach => {
+                let ok = known.iter().find(|k| k.0 == state).map(|k| k.1).unwrap_or_else(|| {
+                    known.push((state, held_ok(state)));
+                    known[known.len() - 1].1
+                });
+                if ok { 0.0 } else { 45.0 }
+            }
+            _ => 0.0,
+        };
         if stick == Some((x, y, z)) {
             stick_ok = true;
         }
@@ -6744,9 +6787,15 @@ fn pick_from_candidates(
             && in_any_box(boxes, x, y + 1, z)
             && !in_any_box(excluded, x, y + 1, z);
         let cover_penalty = if covered { 200.0 } else { 0.0 };
-        let sink_penalty = if rim_above && y < feet.1 { 150.0 } else { 0.0 };
+        let sink_penalty = if y < layer {
+            600.0
+        } else if rim_above && y < feet.1 {
+            150.0
+        } else {
+            0.0
+        };
         let score =
-            d2 + feet_penalty + reach_bonus + cover_penalty + sink_penalty - f64::from(y - b_y) * 3.5;
+            d2 + feet_penalty + reach_bonus + tool_penalty + cover_penalty + sink_penalty - f64::from(y - b_y) * 3.5;
         if score < best_score - 1e-6
             || ((score - best_score).abs() <= 1e-6 && Some((x, y, z)) < best_pos)
         {
@@ -6968,7 +7017,7 @@ fn pick_fill_fluid_cell(
                     if stick == Some((x, y, z)) {
                         stick_ok = true;
                     }
-                    let in_reach = dist_to_block(eye[0], eye[1], eye[2], sup.0, sup.1, sup.2) <= 4.5;
+                    let in_reach = dist_to_block(eye[0], eye[1], eye[2], sup.0, sup.1, sup.2) <= dig_reach();
                     let d2 = (f64::from(x) + 0.5 - px).powi(2)
                         + (f64::from(z) + 0.5 - pz).powi(2);
                     let src_bonus = if world.is_fluid_source(x, y, z) {
@@ -7317,7 +7366,10 @@ const ACTION_ACK_TICKS: u64 = 1200;
 /// Blocks a bot may dig or place in one tick.
 fn acts_a_tick() -> usize {
     static ACTS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *ACTS.get_or_init(|| std::env::var("MANHATTAN_ACTS").ok().and_then(|v| v.parse().ok()).unwrap_or(24).clamp(1, 64))
+    *ACTS.get_or_init(|| {
+        let set = std::env::var("MANHATTAN_ACTS").ok().and_then(|v| v.parse().ok());
+        if fast() { set.unwrap_or(24).clamp(1, 64) } else { 1 }
+    })
 }
 
 /// Whether the bots may do what the server accepts beyond the normal client: MANHATTAN_FAST=0 turns it off.
@@ -7335,7 +7387,7 @@ fn stride() -> f64 {
     })
 }
 
-/// How far from the eye to the block's nearest point a dig may start: the client's 4.5, or just inside the server's 5.5.
+/// How far from the eye to the block's nearest point a dig may start, or a block be placed against: the client's 4.5, or just inside the server's 5.5.
 fn dig_reach() -> f64 {
     if fast() { 5.3 } else { 4.5 }
 }
@@ -7592,13 +7644,13 @@ mod tests {
             angles: [0.0, 0.0],
         };
         let skipped = HashSet::new();
-        let t1 = pick_clear_target(&world, &boxes, &[], None, &skipped, &pose, false, None);
+        let t1 = pick_clear_target(&world, &boxes, &[], None, &skipped, &pose, false, None, &|_| true);
         assert_ne!(t1, Some((6, -60, 4)));
 
         world.set_block(4, -60, 4, 0);
         world.set_block(5, -60, 4, 0);
         assert_eq!(
-            pick_clear_target(&world, &boxes, &[], None, &skipped, &pose, false, None),
+            pick_clear_target(&world, &boxes, &[], None, &skipped, &pose, false, None, &|_| true),
             None
         );
         assert_eq!(

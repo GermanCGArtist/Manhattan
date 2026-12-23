@@ -97,6 +97,26 @@ def _(g):
     g.dig(32, 3, 32)
 
 
+@exp("speed", "dig_deep", bots=4, seconds=600)
+def _(g):
+    """32 x 8 x 32 of stone."""
+    g.dig(32, 8, 32)
+
+
+@exp("speed", "dig_top", bots=4, seconds=600)
+def _(g):
+    """The same from its top, as a trench is dug."""
+    g.dig(32, 8, 32, start=(8, 9, 8))
+
+
+@exp("speed", "dig_mixed", bots=4, seconds=600)
+def _(g):
+    """The same, half of it dirt (a pickaxe and a shovel take turns) in blobs of 2 x 2 x 2."""
+    rnd = random.Random(3)
+    blobs = [(x, y, z) for x in range(0, 32, 2) for y in range(0, 8, 2) for z in range(0, 32, 2) if rnd.random() < 0.5]
+    g.dig(32, 8, 32, setup=[g.fill((x, y, z), (x + 1, y + 1, z + 1), "dirt") for x, y, z in blobs])
+
+
 @exp("speed", "dig_tail", bots=2, seconds=300)
 def _(g):
     """The last blocks of a job: 100 strewn over an emptied floor."""
