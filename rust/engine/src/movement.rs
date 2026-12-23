@@ -359,6 +359,8 @@ pub struct Stepper {
     pub stride: f64,
     /// Ticks to walk normally after the server set the player back.
     pub careful: u32,
+    /// Why the last stride was none (for the log).
+    pub short: Option<([f64; 3], &'static str)>,
 }
 
 /// Whether the server lets the player's box through a move it is sent in one packet: its Entity.move collides the
@@ -419,6 +421,7 @@ impl Stepper {
     /// the edge first and straight down in the tick after. False when only normal walking helps.
     fn stride(&mut self, pose: &mut Pose, world: &World) -> bool {
         let from = pose.xyz;
+        self.short = None;
         let feet = from[1].floor();
         let mut to = None;
         for (i, &(wx, wy, wz)) in self.waypoints.iter().enumerate() {
@@ -442,11 +445,13 @@ impl Stepper {
                 let len = (dx * dx + dz * dz).sqrt();
                 // up: only from within a stride of it. Down: over the edge at this height first
                 if f64::from(wy) > feet || len < 1e-6 {
+                    self.short = Some((from, "up or down"));
                     return false;
                 }
                 let part = (self.stride / len).min(1.0);
                 let c = [from[0] + dx * part, from[1], from[2] + dz * part];
                 if !move_is_clear(world, from, c) {
+                    self.short = Some((c, "blocked"));
                     return false;
                 }
                 (c, 0)
@@ -721,7 +726,7 @@ fn under_ceiling(y: f64, vy: f64) -> Option<f64> {
     (vy > 0.0 && top > y).then_some(top)
 }
 
-fn has_floor_support(world: &World, x: f64, feet_y: f64, z: f64) -> bool {
+pub fn has_floor_support(world: &World, x: f64, feet_y: f64, z: f64) -> bool {
     let min_x = (x - PLAYER_HALF_W).floor() as i32;
     let max_x = (x + PLAYER_HALF_W).floor() as i32;
     let min_z = (z - PLAYER_HALF_W).floor() as i32;
