@@ -1898,9 +1898,10 @@ impl WorkerState {
             self.own_placed.insert(target);
         }
         // every block placed while felling trees is scaffolding to take down at the end (the fallbacks
-        // place pillar blocks and steps the step itself never sees)
+        // place pillar blocks and steps the step itself never sees). In a build the ones that are not what
+        // the plan wants there are taken out again.
         if let Some(s) = &mut self.active_suite {
-            if matches!(s.steps.front(), Some(SuiteStep::ClearTrees { .. })) && !s.scaffolds_placed.contains(&target) {
+            if matches!(s.steps.front(), Some(SuiteStep::ClearTrees { .. } | SuiteStep::SchemBuild { .. })) && !s.scaffolds_placed.contains(&target) {
                 s.scaffolds_placed.push(target);
             }
         }
@@ -4534,10 +4535,14 @@ impl WorkerState {
                             s.scaffolds_placed
                                 .iter()
                                 .copied()
-                                .filter(|pos| !schem_set.contains(pos) && self.world.is_solid(pos.0, pos.1, pos.2))
+                                .filter(|&pos| not_as_planned(&self.world, &blocks, pos))
                                 .max_by_key(|pos| pos.1)
                         };
                         if let Some(scaf) = next_scaf {
+                            if schem_set.contains(&scaf) && self.pending_break.as_ref().is_none_or(|pb| pb.pos != scaf) {
+                                let got = self.world.get_block(scaf.0, scaf.1, scaf.2).map(|b| registry::block_info(b).name);
+                                crate::ledger::emit(json!({"event":"wrong_block","worker":self.name,"target":scaf,"got":got,"pos":self.pose.xyz}));
+                            }
                             if let DigResult::OutOfReach = self.drive_break(tx_wire, scaf).await? {
                                 self.walk_toward(scaf);
                             }
@@ -6768,6 +6773,18 @@ fn pick_tree_log_target(
     best
 }
 
+/// Whether a block the bot placed during a build has to go: solid, and not the block the plan has in that cell.
+fn not_as_planned(world: &World, blocks: &[SchemCell], pos: (i32, i32, i32)) -> bool {
+    if !world.is_solid(pos.0, pos.1, pos.2) {
+        return false;
+    }
+    let got = world.get_block(pos.0, pos.1, pos.2).map(|s| registry::block_info(s).name);
+    blocks
+        .iter()
+        .find(|c| (c.x, c.y, c.z) == pos)
+        .is_none_or(|c| got != Some(c.block.strip_prefix("minecraft:").unwrap_or(&c.block)))
+}
+
 fn pick_schem_fix_target(
     world: &World,
     blocks: &[SchemCell],
@@ -7213,5 +7230,22 @@ mod tests {
         let (cell2, has_sup2) = pick_schem_place_target(&world, &blocks, &inv, &pose, true).unwrap();
         assert!(has_sup2);
         assert_eq!((cell2.x, cell2.y, cell2.z), (5, -59, 5));
+    }
+
+    #[test]
+    fn a_wrong_block_of_a_build_goes_and_a_right_one_stays() {
+        let mut world = world_with_floor();
+        let id = |n: &str| registry::find_block_by_name(n).unwrap().start_id;
+        let blocks = vec![
+            SchemCell { x: 5, y: -60, z: 5, block: "minecraft:oak_log".into() },
+            SchemCell { x: 6, y: -60, z: 5, block: "stone".into() },
+        ];
+        assert!(!not_as_planned(&world, &blocks, (5, -60, 5)));
+        world.set_block(5, -60, 5, id("stone"));
+        world.set_block(6, -60, 5, id("stone"));
+        world.set_block(7, -60, 5, id("stone"));
+        assert!(not_as_planned(&world, &blocks, (5, -60, 5)));
+        assert!(!not_as_planned(&world, &blocks, (6, -60, 5)));
+        assert!(not_as_planned(&world, &blocks, (7, -60, 5)));
     }
 }
