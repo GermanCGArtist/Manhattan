@@ -48,6 +48,18 @@ python tests/suite/experiments.py run --run perf1 --only "scale_(16|64)" --reps 
 python tests/suite/experiments.py report perf1
 ```
 
+In Git Bash, set this first. Without the short temp path Gradle fails with "Unable to establish loopback connection":
+
+```
+mkdir -p tmp/jt
+export JAVA_HOME="F:/workflow/Manhattan/tools/jdk-25.0.5+8" W="$(pwd -W)/tmp/jt"
+export TMP="$W" TEMP="$W" JAVA_TOOL_OPTIONS="-Djdk.net.unixdomain.tmpdir=$W"
+```
+
+Baseline on 2026-12-23, before any change: the Fleet and shared-code tests pass (12 s), and so do the 69 Rust tests of
+`core` and `engine`. The error line about an unreadable road database is part of a test. `job_check.py` and the timed
+experiments were not run for this baseline.
+
 F: is nearly full: set `CARGO_TARGET_DIR` to a folder on C:. Before a timed run, check that no other suite, dry run or
 experiment is running.
 
