@@ -3889,9 +3889,19 @@ impl WorkerState {
             return Ok(());
         }
 
-        if crowd && dist <= 3.15 && self.tick_num < last_atk + 13 {
+        // hit whatever comes into reach (3 to the box, 0.3 before its middle), on the way back too, and never walk into
+        // the group: they come by themselves. Only one that has not come closer for 3 s is gone after.
+        if crowd && (dist <= 3.25 || now < closer + 60) {
+            if dist <= 3.25 && self.tick_num >= last_atk + 13 {
+                tx_wire.send(SB_ATTACK, &encode_attack(mob.id)).await?;
+                tx_wire.send(SB_PUNCH, &[]).await?;
+                self.lease_attack_tick = self.tick_num;
+                if let Some(s) = &mut self.active_suite {
+                    s.last_attack_tick = self.tick_num;
+                }
+            }
             // (a husk hits from about 1.5 away)
-            let too_close = walkers.iter().any(|e| (e.xyz[0] - ex).hypot(e.xyz[2] - ez) < 2.6);
+            let too_close = walkers.iter().any(|e| (e.xyz[0] - ex).hypot(e.xyz[2] - ez) < 2.8);
             if too_close && (!self.stepper.has_path() || self.tick_num % 5 == 0) {
                 if let Some(way) = way_back(&self.world, &self.pose, &walkers) {
                     self.stepper.set_path(way);
