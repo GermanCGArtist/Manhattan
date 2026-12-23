@@ -1,4 +1,6 @@
 //! Private Deming connection probe & autonomous Fleet v5 worker.
+// a packet name that is not imported matches every packet
+#![deny(unreachable_patterns)]
 
 mod buildtools;
 mod entities;
