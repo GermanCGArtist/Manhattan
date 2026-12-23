@@ -219,6 +219,11 @@ impl EntityTracker {
         })
     }
 
+    pub fn hostiles_near(&self, xyz: [f64; 3], max_dist: f64) -> Vec<&TrackedEntity> {
+        let near = |e: &TrackedEntity| (0..3).map(|i| (e.xyz[i] - xyz[i]).powi(2)).sum::<f64>() <= max_dist * max_dist;
+        self.by_id.values().filter(|e| e.is_hostile && near(e)).collect()
+    }
+
     pub fn nearest_hostile(&self, xyz: [f64; 3], max_dist: f64) -> Option<TrackedEntity> {
         let max_d2 = max_dist * max_dist;
         self.by_id

@@ -120,6 +120,10 @@ where
 
     let mut best_partial = start;
     let mut best_partial_h = start_h;
+    // the nearest cell under water, taken only when no dry one is nearer than the start: half a route that ends in a
+    // flooded cave drowned a bot (terrain_nav/4baf0039e0)
+    let mut best_wet = start;
+    let mut best_wet_h = start_h;
     let mut expanded = 0usize;
 
     while let Some(Node { g, pos: cur, .. }) = open.pop() {
@@ -138,7 +142,12 @@ where
 
         let (x, y, z) = cur;
         let cur_h = heuristic(x, y, z);
-        if cur != start && cur_h < best_partial_h {
+        if world.is_water(x, y + 1, z) {
+            if cur_h < best_wet_h {
+                best_wet_h = cur_h;
+                best_wet = cur;
+            }
+        } else if cur != start && cur_h < best_partial_h {
             best_partial_h = cur_h;
             best_partial = cur;
         }
@@ -282,11 +291,21 @@ where
         }
     }
 
+    if best_partial == start {
+        best_partial = best_wet;
+    }
     if best_partial != start {
         Some(reconstruct(&nodes, best_partial, start))
     } else {
         None
     }
+}
+
+/// The way from a cell under water to the nearest one where the head is out of it.
+pub fn path_to_air(world: &World, from: (i32, i32, i32)) -> Option<Vec<(i32, i32, i32)>> {
+    let airy = |x: i32, y: i32, z: i32| !world.is_water(x, y + 1, z);
+    let path = find_path(world, from, airy, |_, _, _| 0, 6000)?;
+    path.last().is_none_or(|&(x, y, z)| airy(x, y, z)).then_some(path)
 }
 
 fn push_neighbor<H: Fn(i32, i32, i32) -> i32>(
@@ -606,6 +625,9 @@ impl Stepper {
             let next_y = pose.xyz[1] + self.vy;
             if clear(pose.xyz[0], next_y, pose.xyz[2]) {
                 pose.xyz[1] = next_y;
+            } else if let Some(y) = under_ceiling(pose.xyz[1], self.vy).filter(|&y| clear(pose.xyz[0], y, pose.xyz[2])) {
+                pose.xyz[1] = y;
+                self.vy = 0.0;
             } else if self.vy < 0.0
                 // land on the top of the block the box would enter: next_y.ceil(). floor() put a bot sinking
                 // from -60.0 to -60.02 at -61, inside the block, and the server set it back every tick (a
@@ -638,6 +660,9 @@ impl Stepper {
                 pose.xyz[1] = next_y;
                 self.vy = (self.vy - 0.08) * 0.98;
             } else {
+                if let Some(y) = under_ceiling(pose.xyz[1], self.vy).filter(|&y| clear(pose.xyz[0], y, pose.xyz[2])) {
+                    pose.xyz[1] = y;
+                }
                 self.vy = 0.0;
             }
         }
@@ -676,6 +701,13 @@ impl Stepper {
 
         (self.on_ground, h_coll)
     }
+}
+
+/// Where a rise that would end in a block stops: with the head at that block's underside, like the client. Giving
+/// the whole step up left a bot in a 1 deep pool 0.014 below the bank for good (terrain_nav, a ceiling 2.2 over it).
+fn under_ceiling(y: f64, vy: f64) -> Option<f64> {
+    let top = (y + vy + PLAYER_H).floor() - PLAYER_H - 1e-9;
+    (vy > 0.0 && top > y).then_some(top)
 }
 
 fn has_floor_support(world: &World, x: f64, feet_y: f64, z: f64) -> bool {
@@ -858,6 +890,55 @@ mod tests {
         .unwrap();
         assert_eq!(p.last(), Some(&(14, -60, 0)));
         assert!(p.iter().all(|c| !world.is_water(c.0, c.1 + 1, c.2)), "{p:?}");
+    }
+
+    #[test]
+    fn finds_the_way_to_air_round_a_ceiling() {
+        let mut world = flat_test_world();
+        let water = crate::registry::find_block_by_name("water").unwrap().start_id;
+        for x in -1..=16 {
+            for z in -1..=16 {
+                let rim = x == -1 || x == 16 || z == -1 || z == 16;
+                for y in -60..-54 {
+                    world.set_block(x, y, z, if rim { 1 } else { water });
+                }
+                if x < 9 {
+                    world.set_block(x, -57, z, 1);
+                }
+            }
+        }
+        let path = path_to_air(&world, (3, -60, 8)).unwrap();
+        let end = *path.last().unwrap();
+        assert!(end.0 >= 9 && end.1 == -55, "{path:?}");
+        for x in 9..16 {
+            for z in 0..16 {
+                world.set_block(x, -57, z, 1);
+            }
+        }
+        assert_eq!(path_to_air(&world, (3, -60, 8)), None);
+    }
+
+    #[test]
+    fn leaves_a_shallow_pool_under_a_low_ceiling() {
+        let mut world = flat_test_world();
+        let water = crate::registry::find_block_by_name("water").unwrap().start_id;
+        for x in 0..16 {
+            for z in 0..16 {
+                world.set_block(x, -60, z, if x <= 5 { water } else { 1 });
+                world.set_block(x, -57, z, 1);
+            }
+        }
+        for start_y in [-60.0, -59.014] {
+            let mut pose = Pose { xyz: [5.61, start_y, 5.5], angles: [0.0, 0.0] };
+            let mut stepper = Stepper::default();
+            stepper.set_path(vec![(6, -59, 5), (7, -59, 5)]);
+            let mut ticks = 0;
+            while stepper.has_path() && ticks < 80 {
+                stepper.tick(&mut pose, &world);
+                ticks += 1;
+            }
+            assert_eq!(pose.block_pos(), (7, -59, 5), "from {start_y} after {ticks} ticks at {:?}", pose.xyz);
+        }
     }
 
     #[test]

@@ -471,6 +471,8 @@ struct ActiveSuiteRun {
     no_blocks_since: Option<u64>,
     /// a goto stands at its target: the sequence number the server has to answer, sent at the tick
     arrived: Option<(i32, u64)>,
+    /// since when the bot is within a goto's radius
+    inside_since: Option<u64>,
     last_dump_slot: Option<(i16, u64)>,
     take_start_count: Option<u32>,
     /// dumpable items when the dump step started: a dump that put nothing away fails, one that filled the chest does not
@@ -638,6 +640,8 @@ struct WorkerState {
     gone_ahead: Vec<GoneAhead>,
     /// A dig ended or a block was placed this tick: there is time for the next one in it.
     acted_now: bool,
+    /// following the way to air (drown_guard)
+    to_air: bool,
     path_target: Option<(i32, i32, i32)>,
     repath_cooldown_until: u64,
     /// the last walk search toward this target fell short: the next gets WIDE_NODES
@@ -782,6 +786,7 @@ impl WorkerState {
             pending_break: None,
             gone_ahead: Vec::new(),
             acted_now: false,
+            to_air: false,
             path_target: None,
             walk_short: None,
             repath_cooldown_until: 0,
@@ -922,6 +927,7 @@ impl WorkerState {
                     last_dump_slot: None,
                     no_blocks_since: None,
                     arrived: None,
+                    inside_since: None,
                     take_start_count: None,
                     dump_start_count: None,
                     scaffolds_placed: Vec::new(),
@@ -2294,6 +2300,36 @@ impl WorkerState {
             self.surfacing = true;
         } else if self.air_supply >= 240 {
             self.surfacing = false;
+        }
+        // Head under water: know the way to air, and turn back while the air lasts for it (about 10 ticks a block).
+        // Straight up is rock in a flooded cave, and digging through it takes 25 times as long under water.
+        if self.stepper.in_water && self.world.is_water(feet.0, feet.1 + 1, feet.2) {
+            if self.tick_num % 10 == 0 && !self.surfacing {
+                if let Some(way) = movement::path_to_air(&self.world, feet) {
+                    if i64::from(self.air_supply) < way.len() as i64 * 10 + 60 {
+                        self.surfacing = true;
+                    }
+                }
+            }
+            if self.surfacing {
+                if !self.to_air || !self.stepper.has_path() {
+                    self.to_air = false;
+                    if let Some(way) = movement::path_to_air(&self.world, feet).filter(|w| !w.is_empty()) {
+                        if let Some(pb) = self.pending_break.take() {
+                            self.maybe_abort_break(tx_wire, pb.pos).await?;
+                        }
+                        self.stepper.set_path(way);
+                        self.path_target = None;
+                        self.to_air = true;
+                    }
+                }
+                if self.to_air {
+                    self.stepper.swim_up = false;
+                    return Ok(true);
+                }
+            }
+        } else {
+            self.to_air = false;
         }
         let diving = !self.surfacing
             && self.stepper.waypoints.front().is_some_and(|w| self.world.is_water(w.0, w.1 + 1, w.2));
@@ -3931,7 +3967,26 @@ impl WorkerState {
         Ok(())
     }
 
-    async fn step_defend_mob(&mut self, tx_wire: &mut WireWriter, mob: TrackedEntity) -> Result<()> {
+    async fn step_defend_mob(&mut self, tx_wire: &mut WireWriter, mut mob: TrackedEntity) -> Result<()> {
+        // Several slow walkers at once: finish the one that is being fought while it is in reach (the nearest changes
+        // every few ticks, and the hits went to all five of them), and step back while the weapon recharges. A bot
+        // without armor that stood still among five husks sometimes died (defend_work).
+        let walkers: Vec<TrackedEntity> = self
+            .entities
+            .hostiles_near(self.pose.xyz, 6.0)
+            .into_iter()
+            .filter(|e| matches!(e.name, "zombie" | "husk" | "zombie_villager" | "drowned"))
+            .cloned()
+            .collect();
+        let crowd = walkers.len() >= 2 && walkers.iter().any(|e| e.id == mob.id);
+        if crowd {
+            let eye = [self.pose.xyz[0], self.pose.xyz[1] + 0.72, self.pose.xyz[2]];
+            if let Some(same) = self.fight.and_then(|f| walkers.iter().find(|e| e.id == f.0)) {
+                if (0..3).map(|i| (same.xyz[i] - eye[i]).powi(2)).sum::<f64>().sqrt() <= 3.0 {
+                    mob = same.clone();
+                }
+            }
+        }
         if let Some(pb) = self.pending_break.take() {
             self.maybe_abort_break(tx_wire, pb.pos).await?;
         }
@@ -4009,6 +4064,27 @@ impl WorkerState {
             return Ok(());
         }
 
+        // hit whatever comes into reach (3 to the box, 0.3 before its middle), on the way back too, and never walk into
+        // the group: they come by themselves. Only one that has not come closer for 3 s is gone after.
+        if crowd && (dist <= 3.25 || now < closer + 60) {
+            if dist <= 3.25 && self.tick_num >= last_atk + 13 {
+                tx_wire.send(SB_ATTACK, &encode_attack(mob.id)).await?;
+                tx_wire.send(SB_PUNCH, &[]).await?;
+                self.lease_attack_tick = self.tick_num;
+                if let Some(s) = &mut self.active_suite {
+                    s.last_attack_tick = self.tick_num;
+                }
+            }
+            // (a husk hits from about 1.5 away)
+            let too_close = walkers.iter().any(|e| (e.xyz[0] - ex).hypot(e.xyz[2] - ez) < 2.8);
+            if too_close && (!self.stepper.has_path() || self.tick_num % 5 == 0) {
+                if let Some(way) = way_back(&self.world, &self.pose, &walkers) {
+                    self.stepper.set_path(way);
+                    self.path_target = None;
+                }
+            }
+            return Ok(());
+        }
         if dist <= 3.15 {
             if self.tick_num >= last_atk + 13 {
                 tx_wire.send(SB_ATTACK, &encode_attack(mob.id)).await?;
@@ -4637,6 +4713,15 @@ impl WorkerState {
                 let standing = self.sent_flags.map_or(false, |f| f.0) || self.stepper.in_water;
                 if dist <= radius
                     && (ignore_y || ((self.pose.xyz[1] - f64::from(target[1])).abs() <= 1.2 && standing))
+                    // (at the edge of the circle a knock or a step back from a mob ended it outside, terrain_nav: walk
+                    // on into it as long as the path goes on, two seconds at most)
+                    && !(dist > radius * 0.5
+                        && self.stepper.has_path()
+                        && self.active_suite.as_ref().unwrap().arrived.is_none()
+                        && {
+                            let now = self.tick_num;
+                            now < *self.active_suite.as_mut().unwrap().inside_since.get_or_insert(now) + 40
+                        })
                 {
                     self.stepper.clear_path();
                     self.set_sneak(tx_wire, false).await?;
@@ -5190,6 +5275,7 @@ impl WorkerState {
                 s.last_dump_slot = None;
                 s.no_blocks_since = None;
                 s.arrived = None;
+                s.inside_since = None;
                 s.take_start_count = None;
                 s.scaffolds_placed.clear();
                 s.skip_retried = false;
@@ -6801,6 +6887,34 @@ fn pick_tree_log_target(
         }
     }
     best
+}
+
+/// The cells to step back over from a group of mobs: up to three in a line on the level, to where the nearest of
+/// them is farthest. None in a corner.
+fn way_back(world: &World, pose: &Pose, mobs: &[TrackedEntity]) -> Option<Vec<(i32, i32, i32)>> {
+    let f = pose.block_pos();
+    let gap = |x: f64, z: f64| mobs.iter().map(|m| (m.xyz[0] - x).hypot(m.xyz[2] - z)).fold(f64::MAX, f64::min);
+    let mut best = (gap(pose.xyz[0], pose.xyz[2]) + 0.5, None);
+    for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
+        let mut way = Vec::new();
+        for k in 1..=3 {
+            let c = (f.0 + dx * k, f.1, f.2 + dz * k);
+            let open = |x: i32, z: i32| movement::is_open_for_body(world, x, f.1, z) && movement::is_open_for_body(world, x, f.1 + 1, z);
+            if !world.is_solid(c.0, c.1 - 1, c.2) || !open(c.0, c.2) || !open(c.0 - dx, c.2) || !open(c.0, c.2 - dz) {
+                break;
+            }
+            let (x, z) = (f64::from(c.0) + 0.5, f64::from(c.2) + 0.5);
+            // not past a mob
+            if gap(x, z) < 1.4 {
+                break;
+            }
+            way.push(c);
+            if gap(x, z) > best.0 {
+                best = (gap(x, z), Some(way.clone()));
+            }
+        }
+    }
+    best.1
 }
 
 /// Whether a block the bot placed during a build has to go: solid, and not the block the plan has in that cell.

@@ -118,7 +118,10 @@ def prepare_server(sdir, template, port, batch_path, seed=None):
 
 
 def terrain_cache(batch):
-    """Where the generated world of a terrain batch is kept: the seed and the spots its cases look for ground at."""
+    """Where the generated world of a terrain batch is kept: the seed and the spots its cases look for ground at.
+    A replay of some of a run's cases uses that run's world."""
+    if batch.get("terrain"):
+        return batch["terrain"]
     spots = sorted(e for s in batch["slots"] for c in s["cases"] for e in c["setup"] if e.startswith("suite:surface "))
     key = hashlib.sha256(json.dumps([batch["seed"], spots, PROPERTIES]).encode()).hexdigest()[:16]
     return os.path.join(REPO, "tmp", "suite", "terrain", key)
@@ -132,7 +135,7 @@ def generate_terrain(batches, java, template, tmp, at_once=4):
     while todo or running:
         while todo and len(running) < at_once:
             b, cache = todo.pop(0)
-            d = cache + ".part"
+            d = "%s.%d.part" % (cache, os.getpid())  # (two runs may generate the same world at once)
             shutil.rmtree(d, ignore_errors=True)
             os.makedirs(d)
             json.dump(b, open(os.path.join(d, "batch.json"), "w"))
@@ -153,9 +156,15 @@ def generate_terrain(batches, java, template, tmp, at_once=4):
                 if p.poll() != 0 or not told:
                     p.kill()
                     sys.exit("terrain world of seed %s was not generated, see %s" % (seed, d))
-                os.makedirs(cache + ".new", exist_ok=True)
-                shutil.move(os.path.join(d, "world"), os.path.join(cache + ".new", "world"))
-                os.rename(cache + ".new", cache)
+                new = d[:-5] + ".new"
+                os.makedirs(new)
+                shutil.move(os.path.join(d, "world"), os.path.join(new, "world"))
+                try:
+                    os.rename(new, cache)
+                except OSError:
+                    if not os.path.isdir(cache):
+                        raise
+                    shutil.rmtree(new, ignore_errors=True)  # another run was first
                 shutil.rmtree(d, ignore_errors=True)
                 print("terrain of seed %s generated in %.0f s" % (seed, time.time() - t0), flush=True)
         time.sleep(1)
@@ -200,6 +209,8 @@ def replay_plan(run_dir, ids):
     out = []
     for f in sorted(glob.glob(os.path.join(run_dir, "servers", "*", "batch.json"))):
         b = json.load(open(f, encoding="utf-8"))
+        if b["seed"] is not None:
+            b["terrain"] = terrain_cache(b)
         b["slots"] = [dict(s, cases=[c for c in s["cases"] if c["id"] in ids]) for s in b["slots"]]
         b["slots"] = [s for s in b["slots"] if s["cases"]]
         if b["slots"]:
