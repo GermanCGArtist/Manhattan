@@ -579,6 +579,8 @@ def run(a):
     meta = {"run": a.run, "started": time.strftime("%Y-%m-%d %H:%M:%S"), "commit": git("rev-parse", "--short", "HEAD"),
             "changed": bool(git("status", "--porcelain", "-uno")), "engines": {k: sha(v) for k, v in engines.items()},
             "servers": a.servers, "machine": machine(), "cases": {n: {k: CASES[n][k] for k in ("category", "bots", "delay", "seconds")} for n in names}}
+    settings = {k: dict(x.split("=", 1) for x in v or []) for k, v in (("A", a.env_a), ("B", a.env_b))}
+    meta["settings"] = settings
     plan = sessions(names, lambda n: a.reps or CASES[n]["reps"], list(engines))
     print("%d cases, %d runs of a case on %d servers, %d at a time" % (len(names), sum(len(t) for _, t in plan), len(plan), a.servers), flush=True)
     results, problems, lock, queue = [], [], threading.Lock(), collections.deque(enumerate(plan))
@@ -590,7 +592,7 @@ def run(a):
                     return
                 i, (arm, todo) = queue.popleft()
             try:
-                s = Session(root, i, arm, engines[arm], todo, java, template, env)
+                s = Session(root, i, arm, engines[arm], todo, java, template, dict(env, **settings[arm]))
                 s.run()
                 found, bad = s.results, s.problems
             except Exception as e:  # one server's trouble must not take the others' results
@@ -815,6 +817,8 @@ def main():
     r.add_argument("--servers", type=int, default=3, help="servers at a time; 1 for the steadiest times")
     r.add_argument("--engine")
     r.add_argument("--engine-b", help="a second Engine to compare with the first, in alternating order")
+    r.add_argument("--env-a", action="append", metavar="NAME=VALUE", help="an environment setting for the first Engine only")
+    r.add_argument("--env-b", action="append", metavar="NAME=VALUE", help="and for the second")
     r.add_argument("--java")
     sub.add_parser("report").add_argument("name")
     for n in ("compare", "accuracy"):

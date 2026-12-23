@@ -336,6 +336,29 @@ pub struct Stepper {
     pub wp_ticks: u32,
     /// Sprinting (the worker told the server so): walks at SPRINT_SPEED.
     pub sprint: bool,
+    /// How far one tick may take the player along its path (0: walks like the normal client). See `stride`.
+    pub stride: f64,
+    /// Ticks to walk normally after the server set the player back.
+    pub careful: u32,
+}
+
+/// Whether the server lets the player's box through a move it is sent in one packet: its Entity.move collides the
+/// whole way up or down first, then along the longer horizontal axis, then the other.
+fn move_is_clear(world: &World, from: [f64; 3], to: [f64; 3]) -> bool {
+    let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+    let order = if d[0].abs() >= d[2].abs() { [1, 0, 2] } else { [1, 2, 0] };
+    let mut at = from;
+    for axis in order {
+        // boxes at most a block apart along the way, and the one at its end
+        let n = (d[axis].abs() / 0.6).ceil() as i32;
+        for i in 1..=n {
+            at[axis] = if i == n { to[axis] } else { from[axis] + d[axis] * f64::from(i) / f64::from(n) };
+            if !aabb_clear(world, at[0], at[1], at[2]) {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 impl Stepper {
@@ -372,6 +395,66 @@ impl Stepper {
         }
     }
 
+    /// One straight move to the farthest path cell within `stride`, or part of the way to the next one. The server
+    /// takes a move of up to 10 blocks a packet if nothing is in its way; steps up need no jump, a drop goes over
+    /// the edge first and straight down in the tick after. False when only normal walking helps.
+    fn stride(&mut self, pose: &mut Pose, world: &World) -> bool {
+        let from = pose.xyz;
+        let feet = from[1].floor();
+        let mut to = None;
+        for (i, &(wx, wy, wz)) in self.waypoints.iter().enumerate() {
+            let c = [f64::from(wx) + 0.5, f64::from(wy), f64::from(wz) + 0.5];
+            // (steps up and drops come on top: the path drops 3 at most)
+            let len = ((c[0] - from[0]).powi(2) + (c[2] - from[2]).powi(2)).sqrt();
+            if len > self.stride
+                || (c[1] - from[1]).abs() > 4.0
+                || world.is_water(wx, wy, wz)
+                || !world.is_solid(wx, wy - 1, wz)
+                || (c[1] < from[1] && (c[0] != from[0] || c[2] != from[2]))
+                || !move_is_clear(world, from, c)
+            {
+                break;
+            }
+            to = Some((c, i + 1));
+        }
+        let (to, reached) = match (to, self.waypoints.front()) {
+            (Some(t), _) => t,
+            (None, Some(&(wx, wy, wz))) => {
+                if world.is_water(wx, wy, wz) || world.is_water(wx, wy - 1, wz) {
+                    return false;
+                }
+                let (dx, dz) = (f64::from(wx) + 0.5 - from[0], f64::from(wz) + 0.5 - from[2]);
+                let len = (dx * dx + dz * dz).sqrt();
+                // up: only from within a stride of it. Down: over the edge at this height first
+                if f64::from(wy) > feet || len < 1e-6 {
+                    return false;
+                }
+                let part = (self.stride / len).min(1.0);
+                let c = [from[0] + dx * part, from[1], from[2] + dz * part];
+                if !move_is_clear(world, from, c) {
+                    return false;
+                }
+                (c, 0)
+            }
+            (None, None) => return false,
+        };
+        if to[0] != from[0] || to[2] != from[2] {
+            pose.angles[0] = look_at(from[0], from[1], from[2], to[0], from[1], to[2]).0;
+        }
+        pose.xyz = to;
+        for _ in 0..reached {
+            self.last_wp = self.waypoints.pop_front();
+        }
+        self.vy = 0.0;
+        self.stuck_ticks = 0;
+        self.wp_ticks = if reached > 0 { 0 } else { self.wp_ticks + 1 };
+        if self.wp_ticks >= 100 {
+            self.clear_path();
+        }
+        self.on_ground = has_floor_support(world, to[0], to[1], to[2]);
+        true
+    }
+
     /// Steps physics & movement by one 50 ms tick. Returns `(on_ground, horizontal_collision)`.
     pub fn tick(&mut self, pose: &mut Pose, world: &World) -> (bool, bool) {
         let bx = pose.xyz[0].floor() as i32;
@@ -401,6 +484,18 @@ impl Stepper {
             }
         } else {
             self.on_ground = false;
+        }
+
+        if self.careful > 0 {
+            self.careful -= 1;
+        } else if self.stride > 0.0
+            && !self.in_water
+            && self.vy == 0.0
+            && !self.waypoints.is_empty()
+            && !in_lava(world, pose.xyz[0], pose.xyz[1], pose.xyz[2])
+            && self.stride(pose, world)
+        {
+            return (self.on_ground, false);
         }
 
         // Lava is a wall to keep out of, but no wall to a bot it has already run onto: with every move 'blocked'
@@ -832,6 +927,42 @@ mod tests {
         .unwrap();
         assert_eq!(path.last().copied(), Some((3, -60, 0)));
         assert!(!path.contains(&(1, -60, 0)));
+    }
+
+    #[test]
+    fn strides_reach_the_goal_in_moves_the_server_takes() {
+        let mut world = flat_test_world();
+        // a wall to go round, a step up and down again on the way
+        for z in 2..9 {
+            world.set_block(6, -60, z, 1);
+            world.set_block(6, -59, z, 1);
+        }
+        for z in 0..16 {
+            world.set_block(9, -60, z, 1);
+        }
+        let mut pose = Pose { xyz: [2.5, -60.0, 5.5], angles: [0.0, 0.0] };
+        let goal = (12, -60, 5);
+        let path = find_path(
+            &world,
+            pose.block_pos(),
+            |x, y, z| (x, y, z) == goal,
+            |x, _, z| ((x - goal.0).abs() + (z - goal.2).abs()) * 10,
+            4000,
+        )
+        .unwrap();
+        let mut stepper = Stepper { on_ground: true, stride: 1.5, ..Default::default() };
+        stepper.set_path(path);
+        let mut ticks = 0;
+        while stepper.has_path() && ticks < 60 {
+            let before = pose.xyz;
+            stepper.tick(&mut pose, &world);
+            ticks += 1;
+            let d = ((pose.xyz[0] - before[0]).powi(2) + (pose.xyz[2] - before[2]).powi(2)).sqrt();
+            assert!(d <= 1.5 + 1e-9, "{before:?} -> {:?}", pose.xyz);
+            assert!(move_is_clear(&world, before, pose.xyz), "{before:?} -> {:?}", pose.xyz);
+        }
+        assert_eq!(pose.block_pos(), goal);
+        assert!(stepper.on_ground && ticks < 20, "{ticks} ticks");
     }
 
     #[test]

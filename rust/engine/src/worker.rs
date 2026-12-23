@@ -1295,6 +1295,7 @@ impl WorkerState {
                 self.teleports += 1;
                 self.sent_pos = None;
                 self.stepper.reset();
+                self.stepper.careful = 20;
                 self.pending_break = None;
                 self.path_target = None;
                 self.last_pos = Some(self.pose.xyz);
@@ -1632,7 +1633,10 @@ impl WorkerState {
         // food over 6 (vanilla's rule); the flag is changed only on the ground, a jump keeps it
         if self.stepper.on_ground || self.stepper.in_water {
             let eating = self.active_suite.as_ref().is_some_and(|s| s.eating_until_tick > 0);
+            // (a bot that strides does not sprint: the server charges food for sprinted metres only)
+            self.stepper.stride = if self.sneaking || eating { 0.0 } else { stride() };
             let want = self.stepper.waypoints.len() >= 3
+                && (self.stepper.stride == 0.0 || self.stepper.careful > 0)
                 && !self.stepper.in_water
                 && !self.sneaking
                 && !eating
@@ -6915,6 +6919,15 @@ const DIGS_A_TICK: usize = 6;
 fn fast() -> bool {
     static FAST: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *FAST.get_or_init(|| std::env::var("MANHATTAN_FAST").map_or(true, |v| v != "0"))
+}
+
+/// Blocks a bot moves in a tick along its path; 0 walks and sprints like the normal client.
+fn stride() -> f64 {
+    static STRIDE: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    *STRIDE.get_or_init(|| {
+        let set = std::env::var("MANHATTAN_STRIDE").ok().and_then(|v| v.parse::<f64>().ok());
+        if fast() { set.unwrap_or(1.0).clamp(0.0, 8.0) } else { 0.0 }
+    })
 }
 
 /// How far from the eye to the block's nearest point a dig may start: the client's 4.5, or just inside the server's 5.5.
