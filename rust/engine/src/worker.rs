@@ -680,6 +680,9 @@ struct WorkerState {
     sneak_tick: u64,
     /// the cell the last way out of a crowd led from, and how often in a row
     uncrowd_from: ((i32, i32, i32), u32),
+    /// the tick of the last teleport answered, and the answer to one that came in the same tick
+    accept_tick: Option<u64>,
+    late_accept: Option<Vec<u8>>,
     /// ticks in a row spent waiting for the server to catch up with the moves
     held_ticks: u64,
     /// the last tick with a path to walk or a block being dug
@@ -831,6 +834,8 @@ impl WorkerState {
             game_time: 0,
             busy_tick: 0,
             held_ticks: 0,
+            accept_tick: None,
+            late_accept: None,
             layers_off_until: 0,
             sneak_tick: 0,
             uncrowd_from: ((0, 0, 0), 0),
@@ -1358,9 +1363,15 @@ impl WorkerState {
             CB_PING => tx_wire.send(SB_PONG, b).await?,
             CB_PLAYER_POSITION => {
                 let before = self.pose.xyz;
-                tx_wire
-                    .send(SB_ACCEPT_TELEPORTATION, &self.pose.teleport(b)?)
-                    .await?;
+                // one a tick: at a join the server refused the answer itself and teleported again, at once, 3487 times a bot
+                // within a second (it waits for the newest one only)
+                let accept = self.pose.teleport(b)?;
+                if self.accept_tick == Some(self.tick_num) {
+                    self.late_accept = Some(accept);
+                } else {
+                    self.accept_tick = Some(self.tick_num);
+                    tx_wire.send(SB_ACCEPT_TELEPORTATION, &accept).await?;
+                }
                 if self.trace && self.teleports % 50 == 5 {
                     crate::ledger::emit(json!({"event":"teleport","worker":self.name,"before":before,"after":self.pose.xyz,
                             "sent":self.sent_pos,"n":self.teleports})
@@ -1368,8 +1379,15 @@ impl WorkerState {
                 }
                 self.positioned = true;
                 self.teleports += 1;
-                self.sent_pos = None;
                 self.lead = Lead::default();
+                // a move refused: on only when the server has ended the tick. It measures every move of a tick from
+                // where the tick began, so off again at once is refused again, and it ends a tick only when no packet
+                // is left: 64 bots kept a slow server in one tick for 13 minutes that way.
+                if self.sent_pos.is_some() && stride() > 0.0 {
+                    self.lead.gone = MAX_LEAD + 1.0;
+                    self.mark_position(tx_wire).await?;
+                }
+                self.sent_pos = None;
                 self.stepper.reset();
                 self.stepper.careful = 20;
                 self.pending_break = None;
@@ -1574,6 +1592,10 @@ impl WorkerState {
             return Ok(());
         }
         self.tick_num += 1;
+        if let Some(accept) = self.late_accept.take() {
+            self.accept_tick = Some(self.tick_num);
+            tx_wire.send(SB_ACCEPT_TELEPORTATION, &accept).await?;
+        }
         let now = Instant::now();
 
         if let Some(prev) = self.last_pos {
