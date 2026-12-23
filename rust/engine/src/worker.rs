@@ -665,6 +665,8 @@ struct WorkerState {
     acked_seq: i32,
     /// the tick of the last packet from the server
     heard_tick: u64,
+    /// the last tick with a path to walk or a block being dug
+    busy_tick: u64,
     /// the server's own tick count, as it last said (every 20 of its ticks)
     game_time: i64,
     lead: Lead,
@@ -810,6 +812,7 @@ impl WorkerState {
             acked_seq: 0,
             heard_tick: 0,
             game_time: 0,
+            busy_tick: 0,
             lead: Lead::default(),
             acked_tick: 0,
             eat_seq: 0,
@@ -1690,6 +1693,9 @@ impl WorkerState {
             }
             tx_wire.send(SB_CLIENT_TICK_END, &[]).await?;
             return Ok(());
+        }
+        if self.stepper.has_path() || self.pending_break.is_some() {
+            self.busy_tick = self.tick_num;
         }
         let (on_ground, h_coll) = self.stepper.tick(&mut self.pose, &self.world);
         if on_ground || self.stepper.in_water {
@@ -6149,7 +6155,9 @@ impl WorkerState {
                 return Ok(false);
             }
         }
-        if stalled > 100 || pillar_on || bridging.is_some() {
+        // (standing with no way to walk, 15 ticks are enough: a tunnel to an ore took 5 s of standing per block)
+        let no_way = stalled > 15 && self.stepper.on_ground && self.tick_num > self.busy_tick + 15;
+        if stalled > 100 || no_way || pillar_on || bridging.is_some() {
             // a path the fallbacks set (path_target None) is walked out; a walk path that got no closer is dropped
             if self.stepper.has_path() && self.path_target.is_none() {
                 return Ok(false);
