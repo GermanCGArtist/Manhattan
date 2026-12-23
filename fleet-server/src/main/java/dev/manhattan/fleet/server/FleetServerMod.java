@@ -96,6 +96,7 @@ public final class FleetServerMod implements ModInitializer {
         manager = new FleetManager(config, System::currentTimeMillis);
         WestsideState.setEnabled(config.westsideEnabled);
         BotLogin.init(configPath.getParent());
+        BotPackets.use(config.botPacketFilter ? engineBots : null);
 
         PayloadTypeRegistry.serverboundPlay().register(FleetPayload.TYPE, FleetPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(FleetPayload.TYPE, FleetPayload.CODEC);
@@ -1184,6 +1185,7 @@ public final class FleetServerMod implements ModInitializer {
                     config = FleetConfig.loadOrCreate(configPath);
                     manager.updateConfig(config);
                     WestsideState.setEnabled(config.westsideEnabled);
+                    BotPackets.use(config.botPacketFilter ? engineBots : null);
                     BotLogin.reload();
                     BotLogin.kickStale(ctx.getSource().getServer(), "the bot list was reloaded");
                     ctx.getSource().sendSuccess(() -> Component.literal("[Fleet] Reloaded config/manhattan-fleet.json"), false);

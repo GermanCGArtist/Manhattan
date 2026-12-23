@@ -46,6 +46,8 @@ public final class FleetConfig {
     public int auditRounds = 4;
     /** Offers the optional Westside companion (shift-to-grid, recipe list) to Manhattan clients. */
     public boolean westsideEnabled = true;
+    /** Does not send Engine bots the packets that are only something to see or hear, see {@link BotPackets}. */
+    public boolean botPacketFilter = true;
 
     public void ensureInitialized() {
         if (editors == null) editors = new ArrayList<>();
