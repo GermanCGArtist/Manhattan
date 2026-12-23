@@ -505,6 +505,20 @@ impl Stepper {
             self.on_ground = false;
         }
 
+        // The world changed under the plan: another bot dug the block the next step up stands on (this one jumped in
+        // place under it for 5 s, at every section border), or something fills its cell. Plan again.
+        if self.on_ground || self.in_water {
+            if let Some(&(wx, wy, wz)) = self.waypoints.front() {
+                let nothing_there = wy > pose.xyz[1].floor() as i32
+                    && !world.is_solid(wx, wy - 1, wz)
+                    && !world.is_water(wx, wy, wz)
+                    && !world.is_water(wx, wy - 1, wz);
+                if nothing_there || !is_open_for_body(world, wx, wy, wz) {
+                    self.clear_path();
+                }
+            }
+        }
+
         if self.careful > 0 {
             self.careful -= 1;
         } else if self.stride > 0.0
@@ -1044,6 +1058,23 @@ mod tests {
         }
         assert_eq!(pose.block_pos(), goal);
         assert!(stepper.on_ground && ticks < 20, "{ticks} ticks");
+    }
+
+    #[test]
+    fn drops_a_path_whose_step_was_dug_away() {
+        let mut world = flat_test_world();
+        world.set_block(6, -60, 5, 1);
+        for stride in [0.0, 1.0] {
+            let mut pose = Pose { xyz: [5.5, -60.0, 5.5], angles: [0.0, 0.0] };
+            let mut stepper = Stepper { on_ground: true, stride, ..Default::default() };
+            stepper.set_path(vec![(6, -59, 5), (7, -60, 5)]);
+            world.set_block(6, -60, 5, 0);
+            for _ in 0..3 {
+                stepper.tick(&mut pose, &world);
+            }
+            assert!(!stepper.has_path());
+            world.set_block(6, -60, 5, 1);
+        }
     }
 
     #[test]
