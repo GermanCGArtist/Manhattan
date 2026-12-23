@@ -97,6 +97,7 @@ public final class FleetServerMod implements ModInitializer {
         WestsideState.setEnabled(config.westsideEnabled);
         BotLogin.init(configPath.getParent());
         BotPackets.use(config.botPacketFilter ? engineBots : null);
+        BotTracking.use(engineBots, config.botTrackingTicks);
 
         PayloadTypeRegistry.serverboundPlay().register(FleetPayload.TYPE, FleetPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(FleetPayload.TYPE, FleetPayload.CODEC);
@@ -162,6 +163,7 @@ public final class FleetServerMod implements ModInitializer {
             String uuid = player.getUUID().toString();
             acceptedPeers.remove(uuid);
             engineBots.forget(player.getUUID());
+            BotTracking.forget(player.getUUID());
             if (waiting.remove(uuid) && waiting.isEmpty()) broadcastLocks(server);
             intentRate.remove(uuid);
             packetReassembler.clearSender(uuid);
@@ -317,6 +319,7 @@ public final class FleetServerMod implements ModInitializer {
                 if (!FleetWire.matches(release, getStr(body, "policy", ""), schema)) {
                     if (acceptedPeers.remove(uuid)) manager.disconnectBot(uuid);
                     engineBots.forget(player.getUUID());
+                    BotTracking.forget(player.getUUID());
                     sendError(player, "Client only. Installed " + release + ", Fleet requires "
                             + FleetWire.RELEASE + " and policy " + FleetWire.POLICY);
                     return;
@@ -1186,6 +1189,7 @@ public final class FleetServerMod implements ModInitializer {
                     manager.updateConfig(config);
                     WestsideState.setEnabled(config.westsideEnabled);
                     BotPackets.use(config.botPacketFilter ? engineBots : null);
+        BotTracking.use(engineBots, config.botTrackingTicks);
                     BotLogin.reload();
                     BotLogin.kickStale(ctx.getSource().getServer(), "the bot list was reloaded");
                     ctx.getSource().sendSuccess(() -> Component.literal("[Fleet] Reloaded config/manhattan-fleet.json"), false);
