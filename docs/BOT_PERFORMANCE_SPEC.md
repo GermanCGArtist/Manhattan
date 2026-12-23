@@ -1,6 +1,7 @@
 # Spec: more bots per server
 
-Status: proposed, nothing built yet. Written 2026-12-23 against `main` (05ecae4) and the Engine on `speed/512`.
+Status: step 1 (A1, A2, A4, `/fleet perf`) is built and tested, its timed `scale_64` comparison is still open; A3 waits for
+the user's decision, the rest is not built. Written 2026-12-23 against `main` (05ecae4) and the Engine on `speed/512`.
 
 ## For the agent who builds this
 
