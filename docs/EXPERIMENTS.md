@@ -8,6 +8,7 @@ Combat has to be tested here: a suite case switches off the bots' bow and their 
 python tests/suite/experiments.py list
 python tests/suite/experiments.py run --run NAME --category speed,combat [--reps N] [--servers 3]
 python tests/suite/experiments.py run --run NAME --category speed --engine old.exe --engine-b new.exe
+python tests/suite/experiments.py run --run NAME --only "^scale_64$" --servers 1 --profile --arm on --arm off:botEntityFilter=false
 python tests/suite/experiments.py report NAME
 python tests/suite/experiments.py compare NAME_A NAME_B
 python tests/suite/experiments.py accuracy DRYRUN_FOLDER real.json
@@ -43,6 +44,11 @@ Dry-run accuracy is the `accuracy` command: it needs the real job's numbers in a
   whole interval is on one side.
 - **`--engine-b`** runs every repeat as a pair on fresh servers in the order A B, B A. Use it for a speed claim, with
   `--servers 1` for the steadiest times. `compare` of two separate runs also contains what changed on the machine.
+- **`--arm NAME:setting=value,...`** (repeatable) compares Fleet server settings (`config/manhattan-fleet.json`) the same
+  way, each repeat starting with the next arm. `libs=FOLDER` takes the server and bridge jars from there.
+- **Server load** (with `--arm` or `--profile`): tick ms and its 95th percentile are taken from every single tick; the
+  older **mspt** is the server's own average over 100 ticks. `--profile` makes a flight recording of each server and
+  gives the share of server-thread samples with entity tracking, items or the Fleet mod on the stack.
 - **breaks per block** over 1.0: work was done twice. **outside changed**: blocks outside the job that are another kind
   now, within 12 blocks of it (20 to the north).
 - Times are wall time. **ticks a second** well under 20 means the server was overloaded and held the bots up.

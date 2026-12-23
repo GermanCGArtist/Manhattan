@@ -93,7 +93,7 @@ def engine_binary(path=None):
     sys.exit("build the Engine first: cargo build --release --manifest-path rust/Cargo.toml -p manhattan-engine")
 
 
-def prepare_server(sdir, template, port, batch_path, seed=None):
+def prepare_server(sdir, template, port, batch_path, seed=None, libs=None):
     os.makedirs(os.path.join(sdir, "mods"), exist_ok=True)
     for sub in ("libraries", "versions"):
         if not os.path.isdir(os.path.join(sdir, sub)):
@@ -102,7 +102,7 @@ def prepare_server(sdir, template, port, batch_path, seed=None):
         shutil.copytree(os.path.join(template, ".fabric", "server"), os.path.join(sdir, ".fabric", "server"))
     for m in glob.glob(os.path.join(template, "mods", "fabric-api-*.jar")):
         shutil.copy(m, os.path.join(sdir, "mods"))
-    libs = os.path.join(REPO, "fleet-server", "build", "libs")
+    libs = libs or os.path.join(REPO, "fleet-server", "build", "libs")
     for name in ("manhattan-fleet-server-*.jar", "manhattan-fleet-benchbridge-*.jar"):
         jars = [j for j in glob.glob(os.path.join(libs, name)) if not j.endswith("-sources.jar")]
         if not jars:

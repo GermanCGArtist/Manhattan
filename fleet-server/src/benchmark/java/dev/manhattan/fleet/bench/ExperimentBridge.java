@@ -68,6 +68,9 @@ public final class ExperimentBridge implements ModInitializer {
     private final Map<String, Integer> mobDeaths = new TreeMap<>();
     private final List<JsonObject> deaths = new ArrayList<>();
     private final List<Double> mspt = new ArrayList<>();
+    /** Each tick by itself; mspt is the server's own average over 100 ticks, which hides the slow ones. */
+    private final List<Double> tickMs = new ArrayList<>();
+    private long itemsSeen, itemLooks;
     private final List<String> failedCommands = new ArrayList<>();
     private int brokenInside, brokenOutside, friendlyHits;
     private int[] watch;
@@ -220,6 +223,12 @@ public final class ExperimentBridge implements ModInitializer {
         }
         caseTicks++;
         mspt.add(server.getAverageTickTimeNanos() / 1e6);
+        long[] times = server.getTickTimesNanos();
+        tickMs.add(times[Math.floorMod(server.getTickCount() - 1, times.length)] / 1e6);
+        if (caseTicks % 100 == 0) {
+            itemLooks++;
+            for (var e : server.overworld().getAllEntities()) if (e instanceof net.minecraft.world.entity.item.ItemEntity) itemsSeen++;
+        }
         if (caseTicks % 10 != 0) return;
         int left = left(server);
         for (int pct : new int[]{50, 90, 99, 100}) {
@@ -377,6 +386,10 @@ public final class ExperimentBridge implements ModInitializer {
         List<Double> sorted = mspt.stream().sorted().toList();
         r.addProperty("mspt_mean", round(mspt.stream().mapToDouble(v -> v).average().orElse(0)));
         r.addProperty("mspt_p95", sorted.isEmpty() ? null : round(sorted.get((int) (sorted.size() * 0.95))));
+        List<Double> single = tickMs.stream().sorted().toList();
+        r.addProperty("tick_mean", round(tickMs.stream().mapToDouble(v -> v).average().orElse(0)));
+        r.addProperty("tick_p95", single.isEmpty() ? null : round(single.get((int) (single.size() * 0.95))));
+        r.addProperty("items_mean", itemLooks == 0 ? 0 : itemsSeen / itemLooks);
         JsonArray f = new JsonArray();
         failedCommands.forEach(f::add);
         r.add("failed_commands", f);
@@ -398,6 +411,8 @@ public final class ExperimentBridge implements ModInitializer {
         mobDeaths.clear();
         deaths.clear();
         mspt.clear();
+        tickMs.clear();
+        itemsSeen = itemLooks = 0;
         failedCommands.clear();
     }
 

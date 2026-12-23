@@ -3,6 +3,7 @@
     python tests/suite/experiments.py list
     python tests/suite/experiments.py run --run NAME [--category speed,combat] [--only REGEX] [--reps N]
                                           [--engine A.exe [--engine-b B.exe]] [--servers 3]
+                                          [--arm NAME[:setting=value,...] ...] [--profile]
     python tests/suite/experiments.py report NAME
     python tests/suite/experiments.py compare NAME_A NAME_B        (or one run made with --engine-b)
     python tests/suite/experiments.py accuracy PREDICTED ACTUAL    (dry-run folder or json, json of the real job)
@@ -398,7 +399,7 @@ def sha(path):
 class Session:
     """One server and one Engine that run a list of (case name, repeat) one after the other."""
 
-    def __init__(self, root, number, arm, engine, todo, java, template, env):
+    def __init__(self, root, number, arm, engine, todo, java, template, env, settings=None, libs=None, profile=False):
         first = CASES[todo[0][0]]
         self.bots, self.delay, self.arm, self.engine, self.java, self.env = first["bots"], first["delay"], arm, engine, java, env
         self.todo, self.dir = todo, os.path.join(root, "s%02d" % number)
@@ -409,7 +410,11 @@ class Session:
             g = Ground(name, slot, c["bots"], c["seconds"])
             c["f"](g, **c["args"])
             self.spec.append(dict(g.case, rep=rep))
-        server_run.prepare_server(self.dir, template, self.port, os.path.join(self.dir, "none.json"))
+        server_run.prepare_server(self.dir, template, self.port, os.path.join(self.dir, "none.json"), libs=libs)
+        if settings:
+            os.makedirs(os.path.join(self.dir, "config"), exist_ok=True)
+            json.dump(settings, open(os.path.join(self.dir, "config", "manhattan-fleet.json"), "w"))
+        self.profile = profile
         path = os.path.join(self.dir, "experiment.json")
         json.dump({"bots": self.bots, "cases": self.spec}, open(path, "w"))
         with open(os.path.join(self.dir, "server.properties"), "a") as f:
@@ -418,6 +423,8 @@ class Session:
         self.problems = []
         # (an Engine whose runner was killed goes away by itself)
         self.env = dict(env, MANHATTAN_WORKER_TIMEOUT_SECS=str(self.limit + 120))
+        if profile:
+            self.env["JDK_JAVA_OPTIONS"] = "-XX:StartFlightRecording=filename=server.jfr,dumponexit=true -XX:FlightRecorderOptions=stackdepth=128"
 
     def start_server(self):
         self.server = subprocess.Popen([self.java, "-Xmx3G", "-Djdk.net.unixdomain.tmpdir=" + self.env["TMP"], "-Djava.io.tmpdir=" + self.env["TMP"],
@@ -521,6 +528,38 @@ class Session:
             r["fights"] = fights
             mem = [m for t, m in self.memory if a <= t <= b and m is not None]
             r["engine_mb"] = mem[-1] if mem else None
+        if self.profile and self.results:
+            for r, share in zip(self.results, tick_shares(self.java, os.path.join(self.dir, "server.jfr"), self.results)):
+                r["shares"] = share
+
+
+SHARES = {"tracking": ("ChunkMap$TrackedEntity.", "ChunkMap.tick()", "ServerEntity."), "items": ("ItemEntity.tick()",),
+          "fleet": ("dev.manhattan.fleet.",)}
+
+
+def tick_shares(java, path, results):
+    """For each result the share of the server thread's samples whose stack holds a frame of each kind (a sample can
+    count for two kinds: they do not add up to 100 %)."""
+    jfr = os.path.join(os.path.dirname(java), "jfr" + os.path.splitext(java)[1])
+    p = subprocess.Popen([jfr, "print", "--events", "jdk.ExecutionSample", "--stack-depth", "128", path], stdout=subprocess.PIPE,
+                         text=True, encoding="utf-8", errors="replace")
+    counts, event = [collections.Counter() for _ in results], []
+    for line in p.stdout:
+        event.append(line)
+        if line.rstrip() != "}":
+            continue
+        text, event = "".join(event), []
+        at = re.search(r"startTime = (\d+):(\d+):(\d+)\.(\d+) \((\d+)-(\d+)-(\d+)\)", text)
+        if not at or not re.search(r'sampledThread = "Server thread"', text):
+            continue
+        h, mi, s, ms, y, mo, d = map(int, at.groups())
+        ms += 1000 * time.mktime((y, mo, d, h, mi, s, 0, 0, -1))
+        for r, c in zip(results, counts):
+            if r["start_ms"] <= ms <= r["end_ms"]:
+                c["samples"] += 1
+                c.update(k for k, frames in SHARES.items() if any(f in text for f in frames))
+    p.wait()
+    return [dict({k: round(100 * c[k] / max(1, c["samples"]), 1) for k in SHARES}, samples=c["samples"]) for c in counts]
 
 
 def machine():
@@ -535,20 +574,21 @@ def machine():
 
 
 def sessions(names, reps, arms):
-    """[(arm, [(case, repeat), ...])]. A session has one number of bots and one line. With two Engines each repeat is a
-    pair on two fresh servers, in the order A B, B A, A B...: what drifts during the run falls on both alike."""
+    """[(arm, [(case, repeat), ...])]. A session has one number of bots and one line. With several arms each repeat runs all
+    of them on fresh servers, each time starting with the next one (A B, B A, A B...): what drifts falls on all alike."""
     groups = collections.OrderedDict()
     for n in names:
         c = CASES[n]
         key = (c["bots"], c["delay"], n if c["category"] in ("endurance", "recovery", "supplies") else "")
         groups.setdefault(key, []).append(n)
     out = []
-    if len(arms) == 2:
+    if len(arms) > 1:
         for i in range(max(reps(n) for n in names)):
             for g in groups.values():
                 todo = [(n, i) for n in g if i < reps(n)]
                 if todo:
-                    out += [(arm, todo) for arm in (arms if i % 2 == 0 else arms[::-1])]
+                    k = i % len(arms)
+                    out += [(arm, todo) for arm in arms[k:] + arms[:k]]
         return out
     for g in groups.values():
         todo = [(n, i) for i in range(max(reps(n) for n in g)) for n in g if i < reps(n)]
@@ -571,6 +611,12 @@ def run(a):
         if path:
             engines[arm] = os.path.join(root, "engine-%s.exe" % arm)
             shutil.copy2(path, engines[arm])
+    how = {arm: {} for arm in engines}
+    if a.arm:
+        if a.engine_b:
+            sys.exit("--arm compares server settings, --engine-b Engines: one at a time")
+        how = collections.OrderedDict(map(parse_arm, a.arm))
+        engines = {arm: engines["A"] for arm in how}
     java, template = server_run.find_java(a.java), server_run.find_template()
     tmp = os.path.join(REPO, "tmp", "jt")
     os.makedirs(tmp, exist_ok=True)
@@ -578,7 +624,7 @@ def run(a):
     git = lambda *x: subprocess.run(["git", "-C", REPO] + list(x), capture_output=True, text=True).stdout.strip()
     meta = {"run": a.run, "started": time.strftime("%Y-%m-%d %H:%M:%S"), "commit": git("rev-parse", "--short", "HEAD"),
             "changed": bool(git("status", "--porcelain", "-uno")), "engines": {k: sha(v) for k, v in engines.items()},
-            "servers": a.servers, "machine": machine(), "cases": {n: {k: CASES[n][k] for k in ("category", "bots", "delay", "seconds")} for n in names}}
+            "servers": a.servers, "arms": how, "machine": machine(), "cases": {n: {k: CASES[n][k] for k in ("category", "bots", "delay", "seconds")} for n in names}}
     plan = sessions(names, lambda n: a.reps or CASES[n]["reps"], list(engines))
     print("%d cases, %d runs of a case on %d servers, %d at a time" % (len(names), sum(len(t) for _, t in plan), len(plan), a.servers), flush=True)
     results, problems, lock, queue = [], [], threading.Lock(), collections.deque(enumerate(plan))
@@ -590,7 +636,7 @@ def run(a):
                     return
                 i, (arm, todo) = queue.popleft()
             try:
-                s = Session(root, i, arm, engines[arm], todo, java, template, env)
+                s = Session(root, i, arm, engines[arm], todo, java, template, env, profile=a.profile, **how[arm])
                 s.run()
                 found, bad = s.results, s.problems
             except Exception as e:  # one server's trouble must not take the others' results
@@ -614,12 +660,47 @@ def run(a):
             f.write(json.dumps(dict(r, run=a.run, commit=meta["commit"], changed=meta["changed"], engine=meta["engines"][r["arm"]],
                                     machine=meta["machine"], category=CASES[r["case"]]["category"])) + "\n")
     print(report(a.run))
-    if len(engines) == 2:
-        print(compare([r for r in results if r["arm"] == "A"], [r for r in results if r["arm"] == "B"], "A", "B"))
+    names = list(engines)
+    for b in names[1:]:
+        print(compare([r for r in results if r["arm"] == names[0]], [r for r in results if r["arm"] == b], names[0], b))
+    if a.arm or a.profile:
+        print(server_load(results, names))
     sys.exit(bool(problems))
 
 
 # ==== reports =========================================================================================================
+
+def parse_arm(text):
+    """"off:botEntityFilter=false" -> the arm's name and its Fleet settings; "libs=FOLDER" takes the server jars from there"""
+    name, _, rest = text.partition(":")
+    out = {"settings": {}}
+    for part in filter(None, rest.split(",")):
+        k, v = part.split("=", 1)
+        if k == "libs":
+            out["libs"] = os.path.abspath(v)
+        else:
+            out["settings"][k] = json.loads(v)
+    return name, out
+
+
+def server_load(results, arms):
+    """What each arm cost the server: medians over the runs, with the lowest and the highest."""
+    L = ["", "## Server load", "", "| case | arm | runs | tick ms | 95th percentile ms | tracking | items | Fleet mod | items lying about | job s |",
+         "|---|---|---|---|---|---|---|---|---|---|"]
+
+    def cell(rs, f, form="%.1f"):
+        v = [x for x in map(f, rs) if x is not None]
+        return (form + " (" + form + "-" + form + ")") % (statistics.median(v), min(v), max(v)) if v else "-"
+    for n, rs in by_case(results).items():
+        for arm in arms:
+            mine = [r for r in rs if r["arm"] == arm]
+            if mine:
+                share = lambda k: cell(mine, lambda r: r.get("shares", {}).get(k), "%.0f") + (" %" if "shares" in mine[0] else "")
+                L.append("| %s | %s | %d | %s | %s | %s | %s | %s | %s | %s |" % (n, arm, len(mine), cell(mine, lambda r: r.get("tick_mean")),
+                         cell(mine, lambda r: r.get("tick_p95")), share("tracking"), share("items"), share("fleet"),
+                         cell(mine, lambda r: r.get("items_mean"), "%.0f"), cell(mine, seconds, "%.0f")))
+    return "\n".join(L)
+
 
 def load(name):
     p = name if os.path.isfile(name) else os.path.join(ROOT, name, "results.json")
@@ -815,6 +896,9 @@ def main():
     r.add_argument("--servers", type=int, default=3, help="servers at a time; 1 for the steadiest times")
     r.add_argument("--engine")
     r.add_argument("--engine-b", help="a second Engine to compare with the first, in alternating order")
+    r.add_argument("--arm", action="append", metavar="NAME[:setting=value,...]", help="one set of Fleet server settings; several are "
+                   "compared in alternating order. libs=FOLDER takes the server jars from there")
+    r.add_argument("--profile", action="store_true", help="a flight recording of each server: the share of tracking, items and the Fleet mod")
     r.add_argument("--java")
     sub.add_parser("report").add_argument("name")
     for n in ("compare", "accuracy"):
