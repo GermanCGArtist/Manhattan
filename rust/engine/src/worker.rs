@@ -460,6 +460,8 @@ struct ActiveSuiteRun {
     arrived: Option<(i32, u64)>,
     /// since when the bot is within a goto's radius
     inside_since: Option<u64>,
+    /// drops tracked during a pickup, and when that number changed last
+    pickup_items_left: Option<(usize, u64)>,
     last_dump_slot: Option<(i16, u64)>,
     take_start_count: Option<u32>,
     /// dumpable items when the dump step started: a dump that put nothing away fails, one that filled the chest does not
@@ -910,6 +912,7 @@ impl WorkerState {
                     no_blocks_since: None,
                     arrived: None,
                     inside_since: None,
+                    pickup_items_left: None,
                     take_start_count: None,
                     dump_start_count: None,
                     scaffolds_placed: Vec::new(),
@@ -4957,6 +4960,15 @@ impl WorkerState {
                             "has_path":self.stepper.has_path()})
                     );
                 }
+                let last_pickup = {
+                    let n = self.entities.by_id.values().filter(|e| e.is_item).count();
+                    let now = self.tick_num;
+                    let s = self.active_suite.as_mut().unwrap();
+                    if s.pickup_items_left.is_none_or(|(left, _)| n != left) {
+                        s.pickup_items_left = Some((n, now));
+                    }
+                    s.pickup_items_left.map_or(now, |(_, t)| t)
+                };
                 let nearest = {
                     let ignored = &self.active_suite.as_ref().unwrap().ignored_items;
                     // the drop it is on its way to stays the target, unless another lies right beside the way:
@@ -4964,6 +4976,10 @@ impl WorkerState {
                     // both despawned (mine_ores)
                     let going_to = self.active_suite.as_ref().unwrap().pickup_item;
                     let p = self.pose.xyz;
+                    // 10 s without a pickup: only the drop it is on its way to, whatever lies beside the way. Two of
+                    // those took turns too, each turn restarted the stall count, and the bot paced on one spot until
+                    // the drops despawned (mine_ores/3d890639bf)
+                    let beside = if self.tick_num > last_pickup + 200 { 0.0 } else { 2.5 * 2.5 };
                     self.entities
                         .by_id
                         .values()
@@ -4971,7 +4987,7 @@ impl WorkerState {
                         .map(|e| ((e.xyz[0] - p[0]).powi(2) + (e.xyz[1] - p[1]).powi(2) + (e.xyz[2] - p[2]).powi(2), e))
                         .filter(|(d2, _)| *d2 <= 28.0 * 28.0)
                         .min_by(|a, b| {
-                            let rank = |(d2, e): &(f64, &crate::entities::TrackedEntity)| (*d2 > 2.5 * 2.5 && going_to != Some(e.id), *d2);
+                            let rank = |(d2, e): &(f64, &crate::entities::TrackedEntity)| (*d2 > beside && going_to != Some(e.id), *d2);
                             rank(a).partial_cmp(&rank(b)).unwrap_or(std::cmp::Ordering::Equal)
                         })
                         .map(|(d2, e)| (d2.sqrt(), e.id, e.xyz))
@@ -5134,6 +5150,7 @@ impl WorkerState {
                 s.no_blocks_since = None;
                 s.arrived = None;
                 s.inside_since = None;
+                s.pickup_items_left = None;
                 s.take_start_count = None;
                 s.scaffolds_placed.clear();
                 s.skip_retried = false;
