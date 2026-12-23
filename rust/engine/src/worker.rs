@@ -6101,6 +6101,11 @@ impl WorkerState {
         let ahead = (here.0 + (target[0] - here.0).signum(), here.2 + (target[2] - here.2).signum());
         let solid = |y: i32| self.world.is_solid(ahead.0, y, ahead.1);
         let step = solid(here.1) && !solid(here.1 + 1) && !solid(here.1 + 2);
+        // over a gap the blocks do not span: down here instead of out on a bridge that ends in the air (a cliff over a
+        // valley, 62 blocks out and the last one placed: terrain_nav stood there until the time ran out)
+        if !step && blocks_to_cross(&self.world, here, target).is_some_and(|n| n > self.inv.count_placeable()) {
+            return [target[0], here.1 - 6, target[2]];
+        }
         [target[0], here.1 + i32::from(step), target[2]]
     }
 
@@ -7275,6 +7280,22 @@ fn path_budget(from: (i32, i32, i32), to: (i32, i32, i32), cap: usize) -> usize 
     (d as usize * 400).clamp(3_000, cap)
 }
 
+/// Blocks a bridge from `here` toward the target takes to the next ground or wall at its height, or to the target; None
+/// when the way is not all loaded. A diagonal step takes two.
+fn blocks_to_cross(world: &World, here: (i32, i32, i32), target: [i32; 3]) -> Option<u32> {
+    let (mut x, mut z, mut n) = (here.0, here.2, 0);
+    while (x, z) != (target[0], target[2]) {
+        let (sx, sz) = ((target[0] - x).signum(), (target[2] - z).signum());
+        (x, z) = (x + sx, z + sz);
+        world.get_block(x, here.1 - 1, z)?;
+        if (-1..=1).any(|dy| world.is_solid(x, here.1 + dy, z)) {
+            break;
+        }
+        n += if sx != 0 && sz != 0 { 2 } else { 1 };
+    }
+    Some(n)
+}
+
 fn dig_down_safe(world: &World, feet: (i32, i32, i32)) -> bool {
     let (x, y, z) = feet;
     let below = y - 1;
@@ -7339,6 +7360,18 @@ mod tests {
         let below = super::bow_pitch(6.0, -6.0).unwrap();
         assert!(below > 30.0, "{below}");
         assert!(super::bow_pitch(200.0, 30.0).is_none());
+    }
+
+    #[test]
+    fn counts_the_blocks_a_bridge_takes() {
+        let mut world = world_with_floor();
+        world.set_block(2, -50, 5, 1);
+        assert_eq!(blocks_to_cross(&world, (2, -49, 5), [20, -49, 5]), Some(18));
+        assert_eq!(blocks_to_cross(&world, (2, -49, 5), [5, -49, 8]), Some(6));
+        world.set_block(9, -50, 5, 1);
+        assert_eq!(blocks_to_cross(&world, (2, -49, 5), [20, -49, 5]), Some(6));
+        assert_eq!(blocks_to_cross(&world, (2, -49, 5), [2, -49, 60]), None);
+        assert_eq!(blocks_to_cross(&world, (2, -60, 5), [20, -60, 5]), Some(0));
     }
 
     use super::*;

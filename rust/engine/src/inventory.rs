@@ -665,6 +665,15 @@ impl Inventory {
         self.find_placeable_block(preferred).is_some()
     }
 
+    /// Blocks to pillar and bridge with, all kinds together.
+    pub fn count_placeable(&self) -> u32 {
+        (9..=44)
+            .filter_map(|i| self.slots.get(i).and_then(|s| s.as_ref()))
+            .filter(|st| item_info(st.item_id).is_some_and(|i| i.is_solid_placeable))
+            .map(|st| st.count)
+            .sum()
+    }
+
     pub fn count_item_named(&self, name: &str) -> u32 {
         let target = name.strip_prefix("minecraft:").unwrap_or(name);
         (9..=45)
