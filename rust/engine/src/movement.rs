@@ -120,6 +120,10 @@ where
 
     let mut best_partial = start;
     let mut best_partial_h = start_h;
+    // the nearest cell under water, taken only when no dry one is nearer than the start: half a route that ends in a
+    // flooded cave drowned a bot (terrain_nav/4baf0039e0)
+    let mut best_wet = start;
+    let mut best_wet_h = start_h;
     let mut expanded = 0usize;
 
     while let Some(Node { g, pos: cur, .. }) = open.pop() {
@@ -138,7 +142,12 @@ where
 
         let (x, y, z) = cur;
         let cur_h = heuristic(x, y, z);
-        if cur != start && cur_h < best_partial_h {
+        if world.is_water(x, y + 1, z) {
+            if cur_h < best_wet_h {
+                best_wet_h = cur_h;
+                best_wet = cur;
+            }
+        } else if cur != start && cur_h < best_partial_h {
             best_partial_h = cur_h;
             best_partial = cur;
         }
@@ -282,11 +291,21 @@ where
         }
     }
 
+    if best_partial == start {
+        best_partial = best_wet;
+    }
     if best_partial != start {
         Some(reconstruct(&nodes, best_partial, start))
     } else {
         None
     }
+}
+
+/// The way from a cell under water to the nearest one where the head is out of it.
+pub fn path_to_air(world: &World, from: (i32, i32, i32)) -> Option<Vec<(i32, i32, i32)>> {
+    let airy = |x: i32, y: i32, z: i32| !world.is_water(x, y + 1, z);
+    let path = find_path(world, from, airy, |_, _, _| 0, 6000)?;
+    path.last().is_none_or(|&(x, y, z)| airy(x, y, z)).then_some(path)
 }
 
 fn push_neighbor<H: Fn(i32, i32, i32) -> i32>(
@@ -776,6 +795,32 @@ mod tests {
         .unwrap();
         assert_eq!(p.last(), Some(&(14, -60, 0)));
         assert!(p.iter().all(|c| !world.is_water(c.0, c.1 + 1, c.2)), "{p:?}");
+    }
+
+    #[test]
+    fn finds_the_way_to_air_round_a_ceiling() {
+        let mut world = flat_test_world();
+        let water = crate::registry::find_block_by_name("water").unwrap().start_id;
+        for x in -1..=16 {
+            for z in -1..=16 {
+                let rim = x == -1 || x == 16 || z == -1 || z == 16;
+                for y in -60..-54 {
+                    world.set_block(x, y, z, if rim { 1 } else { water });
+                }
+                if x < 9 {
+                    world.set_block(x, -57, z, 1);
+                }
+            }
+        }
+        let path = path_to_air(&world, (3, -60, 8)).unwrap();
+        let end = *path.last().unwrap();
+        assert!(end.0 >= 9 && end.1 == -55, "{path:?}");
+        for x in 9..16 {
+            for z in 0..16 {
+                world.set_block(x, -57, z, 1);
+            }
+        }
+        assert_eq!(path_to_air(&world, (3, -60, 8)), None);
     }
 
     #[test]

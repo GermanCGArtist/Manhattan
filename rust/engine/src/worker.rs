@@ -624,6 +624,8 @@ struct WorkerState {
     pending_claim: Option<String>,
     pending_report: Option<PendingReport>,
     pending_break: Option<PendingBreak>,
+    /// following the way to air (drown_guard)
+    to_air: bool,
     path_target: Option<(i32, i32, i32)>,
     repath_cooldown_until: u64,
     /// the last walk search toward this target fell short: the next gets WIDE_NODES
@@ -766,6 +768,7 @@ impl WorkerState {
             pending_claim: None,
             pending_report: None,
             pending_break: None,
+            to_air: false,
             path_target: None,
             walk_short: None,
             repath_cooldown_until: 0,
@@ -2162,6 +2165,36 @@ impl WorkerState {
             self.surfacing = true;
         } else if self.air_supply >= 240 {
             self.surfacing = false;
+        }
+        // Head under water: know the way to air, and turn back while the air lasts for it (about 10 ticks a block).
+        // Straight up is rock in a flooded cave, and digging through it takes 25 times as long under water.
+        if self.stepper.in_water && self.world.is_water(feet.0, feet.1 + 1, feet.2) {
+            if self.tick_num % 10 == 0 && !self.surfacing {
+                if let Some(way) = movement::path_to_air(&self.world, feet) {
+                    if i64::from(self.air_supply) < way.len() as i64 * 10 + 60 {
+                        self.surfacing = true;
+                    }
+                }
+            }
+            if self.surfacing {
+                if !self.to_air || !self.stepper.has_path() {
+                    self.to_air = false;
+                    if let Some(way) = movement::path_to_air(&self.world, feet).filter(|w| !w.is_empty()) {
+                        if let Some(pb) = self.pending_break.take() {
+                            self.maybe_abort_break(tx_wire, pb.pos).await?;
+                        }
+                        self.stepper.set_path(way);
+                        self.path_target = None;
+                        self.to_air = true;
+                    }
+                }
+                if self.to_air {
+                    self.stepper.swim_up = false;
+                    return Ok(true);
+                }
+            }
+        } else {
+            self.to_air = false;
         }
         let diving = !self.surfacing
             && self.stepper.waypoints.front().is_some_and(|w| self.world.is_water(w.0, w.1 + 1, w.2));
