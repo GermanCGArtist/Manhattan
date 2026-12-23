@@ -54,6 +54,26 @@ have leaked, run `/fleet bots rotate`.
 Checks: `python tests/suite/bot_login_check.py`, `bot_login_launcher_check.py` (the launcher's bots) and
 `bot_walk_check.py` (16 bots with nothing walk from world spawn and do a real job).
 
+## Many bots on one server
+
+An Engine says in its hello that it is one, and the Fleet server then leaves out what an Engine would throw away. Every
+other client is treated as before, also a Java client that works for the fleet and an Engine older than this. Two
+switches in `config/manhattan-fleet.json`, both on by default:
+
+| Switch | On |
+|---|---|
+| `botEntityFilter` | Engine bots are sent only items, hostile mobs and falling blocks: no players, animals, arrows or minecarts. |
+| `botLeanSnapshots` | Engine bots get the job states when they change (and every 10 s), not the full snapshot, chests, stock, roads and hazards. |
+
+After an edit run `/fleet reload`; a restart is not needed, and off is what the server did before. `/fleet perf` shows
+the number of Engine bots, the tick time over the last 100 ticks, the items lying about and both switches.
+
+Only what is sent to an Engine bot changes. The world, the mobs, the items and redstone do not, so dupers work as before.
+
+Check: `python tests/suite/bot_view_check.py --old-engine EXE [--mods FOLDER]` (what 16 bots and a normal client are
+sent, with the switches on and off; TNT, carpet and rail dupers both ways). Load: `experiments.py --arm`, see
+[EXPERIMENTS.md](EXPERIMENTS.md).
+
 ## The queue (fleet server 0.3.0+, Manhattan 2.23.0+)
 
 Jobs run **in order, top first**. The top job takes every bot it can use (up to its *max bots*, and only as long
