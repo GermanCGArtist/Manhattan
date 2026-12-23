@@ -17,7 +17,7 @@ Needs: fleet-server built (gradlew :fleet-server:assemble), the Engine built (ca
 manhattan-engine), and one Deming-provisioned 26.3 Fabric server under %LOCALAPPDATA%/deming/servers (its
 libraries and server jar are copied, so nothing is downloaded).
 """
-import argparse, glob, json, math, os, shutil, socket, subprocess, sys, time
+import argparse, glob, hashlib, json, math, os, shutil, socket, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -115,6 +115,50 @@ def prepare_server(sdir, template, port, batch_path, seed=None):
                       "level_type": "minecraft\\:normal" if seed is not None else "minecraft\\:flat",
                       "seed": "" if seed is None else seed, "view": 6 if seed is not None else 4,
                       "structures": "true" if seed is not None else "false"})
+
+
+def terrain_cache(batch):
+    """Where the generated world of a terrain batch is kept: the seed and the spots its cases look for ground at."""
+    spots = sorted(e for s in batch["slots"] for c in s["cases"] for e in c["setup"] if e.startswith("suite:surface "))
+    key = hashlib.sha256(json.dumps([batch["seed"], spots, PROPERTIES]).encode()).hexdigest()[:16]
+    return os.path.join(REPO, "tmp", "suite", "terrain", key)
+
+
+def generate_terrain(batches, java, template, tmp, at_once=4):
+    """Generates the terrain worlds that are not kept yet, before any bot plays. Generated beside running cases they
+    took the whole CPU and the other servers fell 38 s behind. A kept world is the untouched one: no bot was in it."""
+    todo = [(b, terrain_cache(b)) for b in batches if b["seed"] is not None]
+    todo, running = [(b, c) for b, c in todo if not os.path.isdir(c)], []
+    while todo or running:
+        while todo and len(running) < at_once:
+            b, cache = todo.pop(0)
+            d = cache + ".part"
+            shutil.rmtree(d, ignore_errors=True)
+            os.makedirs(d)
+            json.dump(b, open(os.path.join(d, "batch.json"), "w"))
+            prepare_server(d, template, free_port(), os.path.join(d, "batch.json"), b["seed"])
+            p = subprocess.Popen([java, "-Xmx3G", "-Djdk.net.unixdomain.tmpdir=" + tmp, "-Djava.io.tmpdir=" + tmp, "-jar", "server.jar", "nogui"],
+                                 cwd=d, env=dict(os.environ, TMP=tmp, TEMP=tmp), stdin=subprocess.PIPE, text=True,
+                                 stdout=open(os.path.join(d, "server-stdout.log"), "w"), stderr=subprocess.STDOUT)
+            running.append([p, d, cache, b["seed"], time.time(), False])
+        for r in list(running):
+            p, d, cache, seed, t0, told = r
+            log = os.path.join(d, "logs", "latest.log")
+            if not told and os.path.isfile(log) and "[Suite] world set up" in open(log, encoding="utf-8", errors="replace").read():
+                p.stdin.write("stop\n")
+                p.stdin.flush()
+                r[5] = told = True
+            if p.poll() is not None or time.time() - t0 > 900:
+                running.remove(r)
+                if p.poll() != 0 or not told:
+                    p.kill()
+                    sys.exit("terrain world of seed %s was not generated, see %s" % (seed, d))
+                os.makedirs(cache + ".new", exist_ok=True)
+                shutil.move(os.path.join(d, "world"), os.path.join(cache + ".new", "world"))
+                os.rename(cache + ".new", cache)
+                shutil.rmtree(d, ignore_errors=True)
+                print("terrain of seed %s generated in %.0f s" % (seed, time.time() - t0), flush=True)
+        time.sleep(1)
 
 
 def plan(cases, servers, slots):
@@ -230,8 +274,12 @@ def run(a):
     tmp = os.path.join(REPO, "tmp", "jt")
     os.makedirs(tmp, exist_ok=True)
 
+    generate_terrain(batches, java, template, tmp)
+
     def start_server(p):
         b = p["batch"]
+        if b["seed"] is not None and not os.path.isdir(os.path.join(p["dir"], "world")):
+            shutil.copytree(os.path.join(terrain_cache(b), "world"), os.path.join(p["dir"], "world"))
         p["port"] = free_port()
         prepare_server(p["dir"], template, p["port"], p["batch_path"], b["seed"])
         log = open(os.path.join(p["dir"], "server-stdout.log"), "w")
