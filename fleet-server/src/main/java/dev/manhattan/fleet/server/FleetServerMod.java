@@ -75,6 +75,7 @@ public final class FleetServerMod implements ModInitializer {
     }
 
     private final java.util.Set<String> acceptedPeers = new java.util.HashSet<>();
+    private final EngineBots engineBots = new EngineBots();
     private final Map<String, long[]> intentRate = new HashMap<>();
     private final FleetWire.PacketReassembler packetReassembler = new FleetWire.PacketReassembler();
 
@@ -123,6 +124,7 @@ public final class FleetServerMod implements ModInitializer {
             manager.setSectionAudit(new SectionAuditor(server));
             Path statePath = server.getWorldPath(LevelResource.ROOT).resolve("data").resolve("manhattan-fleet.json");
             acceptedPeers.clear();
+            engineBots.clear();
             waiting.clear();
             lockFile = statePath.resolveSibling("manhattan-phase-locks.json");
             locks = null;
@@ -158,6 +160,7 @@ public final class FleetServerMod implements ModInitializer {
             ServerPlayer player = handler.getPlayer();
             String uuid = player.getUUID().toString();
             acceptedPeers.remove(uuid);
+            engineBots.forget(player.getUUID());
             if (waiting.remove(uuid) && waiting.isEmpty()) broadcastLocks(server);
             intentRate.remove(uuid);
             packetReassembler.clearSender(uuid);
@@ -312,11 +315,13 @@ public final class FleetServerMod implements ModInitializer {
                 String release = getStr(body, "release", "unknown");
                 if (!FleetWire.matches(release, getStr(body, "policy", ""), schema)) {
                     if (acceptedPeers.remove(uuid)) manager.disconnectBot(uuid);
+                    engineBots.forget(player.getUUID());
                     sendError(player, "Client only. Installed " + release + ", Fleet requires "
                             + FleetWire.RELEASE + " and policy " + FleetWire.POLICY);
                     return;
                 }
                 acceptedPeers.add(uuid);
+                engineBots.hello(player.getUUID(), getStr(body, "client", ""));
                 manager.registerBot(uuid, name, mode, tags, localBed, dim,
                         player.getBlockX(), player.getBlockY(), player.getBlockZ(),
                         hasFlashback, flashbackVersion, recordingJobId, recordingSlotId, recordingElapsedSec);

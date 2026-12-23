@@ -23,6 +23,8 @@ pub const CHANNEL: &str = concat!(
 );
 pub const MSG_HELLO: &str = env!("FLEET_HELLO");
 pub const MSG_WELCOME: &str = env!("FLEET_WELCOME");
+/// Tells the server that nobody watches this client's screen (see FleetWire.java).
+pub const CLIENT_ENGINE: &str = env!("FLEET_CLIENT_ENGINE");
 pub const PACKET_CHUNK: &str = "packet_chunk";
 
 pub const MAX_JSON_BYTES: usize = 512 * 1024;
@@ -296,6 +298,7 @@ pub fn hello_msg(mode: &str, tags: &[&str]) -> Value {
         "body": {
             "mode": mode,
             "tags": tags,
+            "client": CLIENT_ENGINE,
             "schema": SCHEMA,
             "release": RELEASE,
             "policy": POLICY,
@@ -429,6 +432,11 @@ mod tests {
             assert_eq!(base64_encode(raw), enc);
             assert_eq!(base64_decode(enc).unwrap(), raw);
         }
+    }
+
+    #[test]
+    fn hello_says_it_is_an_engine() {
+        assert_eq!(hello_msg("WORKER", &[])["body"]["client"], "engine");
     }
 
     #[test]
