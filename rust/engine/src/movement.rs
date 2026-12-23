@@ -511,6 +511,9 @@ impl Stepper {
             let next_y = pose.xyz[1] + self.vy;
             if clear(pose.xyz[0], next_y, pose.xyz[2]) {
                 pose.xyz[1] = next_y;
+            } else if let Some(y) = under_ceiling(pose.xyz[1], self.vy).filter(|&y| clear(pose.xyz[0], y, pose.xyz[2])) {
+                pose.xyz[1] = y;
+                self.vy = 0.0;
             } else if self.vy < 0.0
                 // land on the top of the block the box would enter: next_y.ceil(). floor() put a bot sinking
                 // from -60.0 to -60.02 at -61, inside the block, and the server set it back every tick (a
@@ -543,6 +546,9 @@ impl Stepper {
                 pose.xyz[1] = next_y;
                 self.vy = (self.vy - 0.08) * 0.98;
             } else {
+                if let Some(y) = under_ceiling(pose.xyz[1], self.vy).filter(|&y| clear(pose.xyz[0], y, pose.xyz[2])) {
+                    pose.xyz[1] = y;
+                }
                 self.vy = 0.0;
             }
         }
@@ -581,6 +587,13 @@ impl Stepper {
 
         (self.on_ground, h_coll)
     }
+}
+
+/// Where a rise that would end in a block stops: with the head at that block's underside, like the client. Giving
+/// the whole step up left a bot in a 1 deep pool 0.014 below the bank for good (terrain_nav, a ceiling 2.2 over it).
+fn under_ceiling(y: f64, vy: f64) -> Option<f64> {
+    let top = (y + vy + PLAYER_H).floor() - PLAYER_H - 1e-9;
+    (vy > 0.0 && top > y).then_some(top)
 }
 
 fn has_floor_support(world: &World, x: f64, feet_y: f64, z: f64) -> bool {
@@ -763,6 +776,29 @@ mod tests {
         .unwrap();
         assert_eq!(p.last(), Some(&(14, -60, 0)));
         assert!(p.iter().all(|c| !world.is_water(c.0, c.1 + 1, c.2)), "{p:?}");
+    }
+
+    #[test]
+    fn leaves_a_shallow_pool_under_a_low_ceiling() {
+        let mut world = flat_test_world();
+        let water = crate::registry::find_block_by_name("water").unwrap().start_id;
+        for x in 0..16 {
+            for z in 0..16 {
+                world.set_block(x, -60, z, if x <= 5 { water } else { 1 });
+                world.set_block(x, -57, z, 1);
+            }
+        }
+        for start_y in [-60.0, -59.014] {
+            let mut pose = Pose { xyz: [5.61, start_y, 5.5], angles: [0.0, 0.0] };
+            let mut stepper = Stepper::default();
+            stepper.set_path(vec![(6, -59, 5), (7, -59, 5)]);
+            let mut ticks = 0;
+            while stepper.has_path() && ticks < 80 {
+                stepper.tick(&mut pose, &world);
+                ticks += 1;
+            }
+            assert_eq!(pose.block_pos(), (7, -59, 5), "from {start_y} after {ticks} ticks at {:?}", pose.xyz);
+        }
     }
 
     #[test]
