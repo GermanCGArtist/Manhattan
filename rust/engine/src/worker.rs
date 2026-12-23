@@ -1672,7 +1672,10 @@ impl WorkerState {
         if self.stepper.on_ground || self.stepper.in_water {
             let eating = self.active_suite.as_ref().is_some_and(|s| s.eating_until_tick > 0);
             // (a bot that strides does not sprint: the server charges food for sprinted metres only)
-            self.stepper.stride = if self.sneaking || eating { 0.0 } else { stride() };
+            // Nor in a fight: stepping back and round a crowd is worked out for a walker (five husks were beaten 107
+            // times of 128 with strides, 128 of 128 without)
+            let fighting = self.fight.is_some_and(|f| self.entities.by_id.contains_key(&f.0));
+            self.stepper.stride = if self.sneaking || eating || fighting { 0.0 } else { stride() };
             let want = self.stepper.waypoints.len() >= 3
                 && (self.stepper.stride == 0.0 || self.stepper.careful > 0)
                 && !self.stepper.in_water
