@@ -4355,6 +4355,16 @@ impl WorkerState {
         tx_wire.send(SB_PLAYER_ACTION, &ask).await
     }
 
+    /// With many bots: lets the path to a chest end in this bot's own cell of those within reach of it. All paths ended in
+    /// the same one, and of 64 bots there up to 8 were crushed (the server hurts players with 24 others in their box).
+    fn spread_at(&mut self, chest: (i32, i32, i32)) {
+        let Some(&end) = self.stepper.waypoints.back() else { return };
+        if many_bots() {
+            let more = way_to_own_place(&self.world, end, chest, self.name.bytes().fold(0usize, |h, b| h.wrapping_mul(31).wrapping_add(usize::from(b))));
+            self.stepper.waypoints.extend(more);
+        }
+    }
+
     async fn ensure_chest_open(&mut self, tx_wire: &mut WireWriter, cpos: [i32; 3]) -> Result<bool> {
         let ex = self.pose.xyz[0];
         let ey = self.pose.xyz[1] + 1.62;
@@ -4365,7 +4375,16 @@ impl WorkerState {
         let d2 = (cx - ex).powi(2) + (cy - ey).powi(2) + (cz - ez).powi(2);
         if d2 > 3.9 * 3.9 {
             self.close_container_if_open(tx_wire).await?;
-            self.walk_toward((cpos[0], cpos[1], cpos[2]));
+            let chest = (cpos[0], cpos[1], cpos[2]);
+            let under_way = self.stepper.has_path() && self.path_target == Some(chest);
+            self.walk_toward(chest);
+            if !under_way {
+                self.spread_at(chest);
+            }
+            return Ok(false);
+        }
+        if many_bots() && self.stepper.has_path() && self.path_target == Some((cpos[0], cpos[1], cpos[2])) {
+            // on to its own place at the chest
             return Ok(false);
         }
         self.stepper.clear_path();
@@ -6682,6 +6701,43 @@ fn bot_positions() -> &'static std::sync::Mutex<HashMap<String, [f64; 3]>> {
     BOT_POSITIONS.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
 }
 
+/// Whether this Engine has enough bots to crush one another at a chest.
+fn many_bots() -> bool {
+    bot_positions().lock().is_ok_and(|m| m.len() > 16)
+}
+
+/// The steps from `end` to the `pick`th (round and round) of the cells within reach of the chest that `end` connects to.
+fn way_to_own_place(world: &World, end: (i32, i32, i32), chest: (i32, i32, i32), pick: usize) -> Vec<(i32, i32, i32)> {
+    let reach = |c: (i32, i32, i32)| {
+        let (dx, dy, dz) = (f64::from(c.0 - chest.0), f64::from(c.1 - chest.1) + 1.12, f64::from(c.2 - chest.2));
+        dx * dx + dy * dy + dz * dz <= 3.7 * 3.7 && (c.0, c.2) != (chest.0, chest.2)
+    };
+    if !reach(end) {
+        return Vec::new();
+    }
+    // (cell, the index it was reached from)
+    let mut cells = vec![(end, 0usize)];
+    let mut i = 0;
+    while i < cells.len() {
+        let at = cells[i].0;
+        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            let c = (at.0 + dx, at.1, at.2 + dz);
+            if reach(c) && !cells.iter().any(|(o, _)| *o == c) && movement::is_standable_dry(world, c.0, c.1, c.2) {
+                cells.push((c, i));
+            }
+        }
+        i += 1;
+    }
+    let mut at = pick % cells.len();
+    let mut way = Vec::new();
+    while at != 0 {
+        way.push(cells[at].0);
+        at = cells[at].1;
+    }
+    way.reverse();
+    way
+}
+
 fn nearest_standable(world: &World, pos: (i32, i32, i32)) -> (i32, i32, i32) {
     if is_standable(world, pos.0, pos.1, pos.2) {
         return pos;
@@ -7889,6 +7945,26 @@ mod tests {
         let (cell2, has_sup2) = pick_schem_place_target(&world, &blocks, &inv, &pose, true).unwrap();
         assert!(has_sup2);
         assert_eq!((cell2.x, cell2.y, cell2.z), (5, -59, 5));
+    }
+
+    #[test]
+    fn many_bots_spread_out_at_a_chest() {
+        let mut world = world_with_floor();
+        let chest = (10, -60, 10);
+        world.set_block(10, -60, 10, registry::find_block_by_name("chest").unwrap().start_id);
+        let end = (10, -60, 7);
+        let mut at: HashMap<(i32, i32, i32), usize> = HashMap::new();
+        for bot in 0..64 {
+            let mut c = end;
+            for next in way_to_own_place(&world, end, chest, bot) {
+                assert_eq!((next.0 - c.0).abs() + (next.2 - c.2).abs(), 1);
+                assert!(is_standable(&world, next.0, next.1, next.2));
+                c = next;
+            }
+            *at.entry(c).or_default() += 1;
+        }
+        assert!(at.values().all(|n| *n <= 3), "{at:?}");
+        assert!(way_to_own_place(&world, (20, -60, 20), chest, 5).is_empty());
     }
 
     #[test]
