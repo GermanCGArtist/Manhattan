@@ -42,6 +42,8 @@ pub(super) struct JobState {
     clicked: Option<(Pos, i32, u64)>,
     /// Schematic cells this bot placed: a wrong one is dug out again in any mode.
     placed: HashSet<Pos>,
+    /// blocks clicked on to place against, and what they were
+    clicked_on: HashMap<Pos, u32>,
     /// The section's cells of the schematic, bottom up.
     cells: Option<Arc<Vec<(Pos, u32)>>>,
     /// How often each cell waited for another bot to get out of it.
@@ -1133,7 +1135,8 @@ impl WorkerState {
                 continue;
             };
             let j = &self.active_lease.as_ref().unwrap().job;
-            let ours = j.placed.contains(&c) || self.own_placed.contains(&c);
+            // (a block that came where this bot clicked on another: the server had nothing there and put it in that cell)
+            let ours = j.placed.contains(&c) || self.own_placed.contains(&c) || j.clicked_on.get(&c).is_some_and(|was| *was != state);
             match cell_work(state, want, &mode, ours) {
                 CellWork::Fine => {}
                 CellWork::Dig => dig.push(c),
@@ -1390,8 +1393,10 @@ impl WorkerState {
         tx.send(SB_PUNCH, &[]).await?;
         let (seq, now) = (self.block_seq, self.tick_num);
         self.own_placed.remove(&cell);
+        let on = self.world.get_block(sup.0, sup.1, sup.2).unwrap_or(0);
         let j = self.job();
         j.placed.insert(cell);
+        j.clicked_on.insert(sup, on);
         *j.tries.entry(cell).or_default() += 1;
         // a plain block counts as built at once (see try_place_block_opts): the server says if it became another one,
         // and it is dug and placed again. Doors, beds and what hangs on others wait for the server.
