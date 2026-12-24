@@ -17,7 +17,7 @@ Needs: fleet-server built (gradlew :fleet-server:assemble), the Engine built (ca
 manhattan-engine), and one Deming-provisioned 26.3 Fabric server under %LOCALAPPDATA%/deming/servers (its
 libraries and server jar are copied, so nothing is downloaded).
 """
-import argparse, glob, hashlib, json, math, os, shutil, socket, subprocess, sys, time
+import argparse, glob, hashlib, json, math, os, random, shutil, socket, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -75,10 +75,24 @@ def find_template():
     return best
 
 
+GIVEN_PORTS = set()
+
+
 def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    """A port outside the range the system gives to outgoing connections: the server opens it only seconds later, and
+    one from that range was taken by another program meanwhile (a server of a job check run never started)."""
+    for _ in range(1000):
+        port = random.randrange(30000, 48000)
+        if port in GIVEN_PORTS:
+            continue
+        try:
+            with socket.socket() as s:
+                s.bind(("", port))
+        except OSError:
+            continue
+        GIVEN_PORTS.add(port)
+        return port
+    raise RuntimeError("no free port between 30000 and 48000")
 
 
 def engine_binary(path=None):
