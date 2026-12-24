@@ -337,6 +337,9 @@ enum SuiteStep {
         boxes: Vec<Box3>,
         #[serde(default)]
         excluded: Vec<Box3>,
+        /// The script's protect() boxes: no dig of any kind goes there, the ways to a target included.
+        #[serde(default)]
+        kept: Vec<Box3>,
         #[serde(default)]
         seal: bool,
     },
@@ -455,6 +458,10 @@ struct ActiveSuiteRun {
     no_blocks_since: Option<u64>,
     /// a goto stands at its target: the sequence number the server has to answer, sent at the tick
     arrived: Option<(i32, u64)>,
+    /// since when the bot is within a goto's radius
+    inside_since: Option<u64>,
+    /// drops tracked during a pickup, and when that number changed last
+    pickup_items_left: Option<(usize, u64)>,
     last_dump_slot: Option<(i16, u64)>,
     take_start_count: Option<u32>,
     /// dumpable items when the dump step started: a dump that put nothing away fails, one that filled the chest does not
@@ -619,6 +626,8 @@ struct WorkerState {
     pending_claim: Option<String>,
     pending_report: Option<PendingReport>,
     pending_break: Option<PendingBreak>,
+    /// following the way to air (drown_guard)
+    to_air: bool,
     path_target: Option<(i32, i32, i32)>,
     repath_cooldown_until: u64,
     /// the last walk search toward this target fell short: the next gets WIDE_NODES
@@ -631,6 +640,9 @@ struct WorkerState {
     /// the tick of the last packet from the server
     heard_tick: u64,
     acked_tick: u64,
+    /// The use that began the bite under way, and when the server answered it.
+    eat_seq: i32,
+    eat_acked: Option<u64>,
     /// placements the server has not acknowledged yet (see settle_placements)
     pending_places: Vec<PendingPlace>,
     settle_until_tick: u64,
@@ -758,6 +770,7 @@ impl WorkerState {
             pending_claim: None,
             pending_report: None,
             pending_break: None,
+            to_air: false,
             path_target: None,
             walk_short: None,
             repath_cooldown_until: 0,
@@ -766,6 +779,8 @@ impl WorkerState {
             acked_seq: 0,
             heard_tick: 0,
             acked_tick: 0,
+            eat_seq: 0,
+            eat_acked: None,
             pending_places: Vec::new(),
             settle_until_tick: 0,
             sneaking: false,
@@ -896,6 +911,8 @@ impl WorkerState {
                     last_dump_slot: None,
                     no_blocks_since: None,
                     arrived: None,
+                    inside_since: None,
+                    pickup_items_left: None,
                     take_start_count: None,
                     dump_start_count: None,
                     scaffolds_placed: Vec::new(),
@@ -1142,6 +1159,9 @@ impl WorkerState {
                 let seq = num(&mut b)? as i32;
                 self.acked_seq = self.acked_seq.max(seq);
                 self.acked_tick = self.tick_num;
+                if seq >= self.eat_seq {
+                    self.eat_acked.get_or_insert(self.tick_num);
+                }
                 self.settle_placements(seq);
             }
             CB_BLOCK_UPDATE => {
@@ -1857,9 +1877,10 @@ impl WorkerState {
             self.own_placed.insert(target);
         }
         // every block placed while felling trees is scaffolding to take down at the end (the fallbacks
-        // place pillar blocks and steps the step itself never sees)
+        // place pillar blocks and steps the step itself never sees). In a build the ones that are not what
+        // the plan wants there are taken out again.
         if let Some(s) = &mut self.active_suite {
-            if matches!(s.steps.front(), Some(SuiteStep::ClearTrees { .. })) && !s.scaffolds_placed.contains(&target) {
+            if matches!(s.steps.front(), Some(SuiteStep::ClearTrees { .. } | SuiteStep::SchemBuild { .. })) && !s.scaffolds_placed.contains(&target) {
                 s.scaffolds_placed.push(target);
             }
         }
@@ -2148,6 +2169,36 @@ impl WorkerState {
         } else if self.air_supply >= 240 {
             self.surfacing = false;
         }
+        // Head under water: know the way to air, and turn back while the air lasts for it (about 10 ticks a block).
+        // Straight up is rock in a flooded cave, and digging through it takes 25 times as long under water.
+        if self.stepper.in_water && self.world.is_water(feet.0, feet.1 + 1, feet.2) {
+            if self.tick_num % 10 == 0 && !self.surfacing {
+                if let Some(way) = movement::path_to_air(&self.world, feet) {
+                    if i64::from(self.air_supply) < way.len() as i64 * 10 + 60 {
+                        self.surfacing = true;
+                    }
+                }
+            }
+            if self.surfacing {
+                if !self.to_air || !self.stepper.has_path() {
+                    self.to_air = false;
+                    if let Some(way) = movement::path_to_air(&self.world, feet).filter(|w| !w.is_empty()) {
+                        if let Some(pb) = self.pending_break.take() {
+                            self.maybe_abort_break(tx_wire, pb.pos).await?;
+                        }
+                        self.stepper.set_path(way);
+                        self.path_target = None;
+                        self.to_air = true;
+                    }
+                }
+                if self.to_air {
+                    self.stepper.swim_up = false;
+                    return Ok(true);
+                }
+            }
+        } else {
+            self.to_air = false;
+        }
         let diving = !self.surfacing
             && self.stepper.waypoints.front().is_some_and(|w| self.world.is_water(w.0, w.1 + 1, w.2));
         if self.stepper.in_water
@@ -2238,9 +2289,8 @@ impl WorkerState {
         if self.lease_eat_until > 0 {
             // (the server's word that the bite began may take seconds: at 5 server ticks a second bots let go
             // after 8 of their own ticks, over and over, and starved with bread in hand)
-            let not_started = self.tick_num + LEASE_EAT_TICKS - 60 >= self.lease_eat_until
-                && self.living_flags & 1 == 0
-                && self.food <= self.lease_eat_start;
+            let not_started = self.bite_refused(self.lease_eat_start);
+            self.lease_eat_until = self.bite_until(self.lease_eat_until);
             if self.food > self.lease_eat_start || self.tick_num >= self.lease_eat_until || not_started {
                 self.block_seq += 1;
                 tx_wire
@@ -3226,6 +3276,18 @@ impl WorkerState {
         Ok(())
     }
 
+    /// The server has answered the use half a second ago and the bot is not eating. Counted from the answer: on a
+    /// server 30 s behind, two bites given up after 8 of the bot's own ticks each put eating off for 30 s, and a bot
+    /// starved with food in hand (eat_work).
+    fn bite_refused(&self, start_food: i32) -> bool {
+        self.eat_acked.is_some_and(|t| self.tick_num >= t + 10) && self.living_flags & 1 == 0 && self.food <= start_food
+    }
+
+    /// When a bite ends at the latest: LEASE_EAT_TICKS after the server's answer.
+    fn bite_until(&self, until: u64) -> u64 {
+        self.eat_acked.map_or(until, |t| until.min(t + LEASE_EAT_TICKS))
+    }
+
     async fn start_eating(&mut self, tx_wire: &mut WireWriter) -> Result<bool> {
         let Some((choice, offhand)) = self.inv.find_food(self.health) else {
             return Ok(false);
@@ -3248,11 +3310,13 @@ impl WorkerState {
             .await?;
         if let Some(s) = &mut self.active_suite {
             s.eating_start_food = self.food;
-            s.eating_until_tick = self.tick_num + 38;
+            s.eating_until_tick = self.tick_num + ACTION_ACK_TICKS;
         } else {
             self.lease_eat_start = self.food;
-            self.lease_eat_until = self.tick_num + LEASE_EAT_TICKS;
+            self.lease_eat_until = self.tick_num + ACTION_ACK_TICKS;
         }
+        self.eat_seq = self.block_seq;
+        self.eat_acked = None;
         crate::ledger::emit(json!({"event":"eat","worker":self.name,"food":self.food,"fails":self.eat_fail,"choice":format!("{choice:?}"),"offhand":offhand,
                 "caseId":self.active_suite.as_ref().map(|s| s.case_id.clone())})
         );
@@ -3764,7 +3828,26 @@ impl WorkerState {
         Ok(())
     }
 
-    async fn step_defend_mob(&mut self, tx_wire: &mut WireWriter, mob: TrackedEntity) -> Result<()> {
+    async fn step_defend_mob(&mut self, tx_wire: &mut WireWriter, mut mob: TrackedEntity) -> Result<()> {
+        // Several slow walkers at once: finish the one that is being fought while it is in reach (the nearest changes
+        // every few ticks, and the hits went to all five of them), and step back while the weapon recharges. A bot
+        // without armor that stood still among five husks sometimes died (defend_work).
+        let walkers: Vec<TrackedEntity> = self
+            .entities
+            .hostiles_near(self.pose.xyz, 6.0)
+            .into_iter()
+            .filter(|e| matches!(e.name, "zombie" | "husk" | "zombie_villager" | "drowned"))
+            .cloned()
+            .collect();
+        let crowd = walkers.len() >= 2 && walkers.iter().any(|e| e.id == mob.id);
+        if crowd {
+            let eye = [self.pose.xyz[0], self.pose.xyz[1] + 0.72, self.pose.xyz[2]];
+            if let Some(same) = self.fight.and_then(|f| walkers.iter().find(|e| e.id == f.0)) {
+                if (0..3).map(|i| (same.xyz[i] - eye[i]).powi(2)).sum::<f64>().sqrt() <= 3.0 {
+                    mob = same.clone();
+                }
+            }
+        }
         if let Some(pb) = self.pending_break.take() {
             self.maybe_abort_break(tx_wire, pb.pos).await?;
         }
@@ -3842,6 +3925,27 @@ impl WorkerState {
             return Ok(());
         }
 
+        // hit whatever comes into reach (3 to the box, 0.3 before its middle), on the way back too, and never walk into
+        // the group: they come by themselves. Only one that has not come closer for 3 s is gone after.
+        if crowd && (dist <= 3.25 || now < closer + 60) {
+            if dist <= 3.25 && self.tick_num >= last_atk + 13 {
+                tx_wire.send(SB_ATTACK, &encode_attack(mob.id)).await?;
+                tx_wire.send(SB_PUNCH, &[]).await?;
+                self.lease_attack_tick = self.tick_num;
+                if let Some(s) = &mut self.active_suite {
+                    s.last_attack_tick = self.tick_num;
+                }
+            }
+            // (a husk hits from about 1.5 away)
+            let too_close = walkers.iter().any(|e| (e.xyz[0] - ex).hypot(e.xyz[2] - ez) < 2.8);
+            if too_close && (!self.stepper.has_path() || self.tick_num % 5 == 0) {
+                if let Some(way) = way_back(&self.world, &self.pose, &walkers) {
+                    self.stepper.set_path(way);
+                    self.path_target = None;
+                }
+            }
+            return Ok(());
+        }
         if dist <= 3.15 {
             if self.tick_num >= last_atk + 13 {
                 tx_wire.send(SB_ATTACK, &encode_attack(mob.id)).await?;
@@ -3997,11 +4101,9 @@ impl WorkerState {
         // the server ignored the use (the bot is not eating 8 ticks in; seen after a first bread under a strong
         // hunger effect, the bot then stood re-trying for the rest of the run): resend the held slot, try once
         // more, then leave eating for 30 s so the work goes on
-        let not_started = eating_until > 0
-            && self.tick_num + 30 >= eating_until
-            && self.living_flags & 1 == 0
-            && self.food <= eating_start_food;
+        let not_started = eating_until > 0 && self.bite_refused(eating_start_food);
         if eating_until > 0 {
+            let eating_until = self.bite_until(eating_until);
             if self.food > eating_start_food || self.tick_num >= eating_until || not_started {
                 self.block_seq += 1;
                 tx_wire
@@ -4400,10 +4502,14 @@ impl WorkerState {
                             s.scaffolds_placed
                                 .iter()
                                 .copied()
-                                .filter(|pos| !schem_set.contains(pos) && self.world.is_solid(pos.0, pos.1, pos.2))
+                                .filter(|&pos| not_as_planned(&self.world, &blocks, pos))
                                 .max_by_key(|pos| pos.1)
                         };
                         if let Some(scaf) = next_scaf {
+                            if schem_set.contains(&scaf) && self.pending_break.as_ref().is_none_or(|pb| pb.pos != scaf) {
+                                let got = self.world.get_block(scaf.0, scaf.1, scaf.2).map(|b| registry::block_info(b).name);
+                                crate::ledger::emit(json!({"event":"wrong_block","worker":self.name,"target":scaf,"got":got,"pos":self.pose.xyz}));
+                            }
                             if let DigResult::OutOfReach = self.drive_break(tx_wire, scaf).await? {
                                 self.walk_toward(scaf);
                             }
@@ -4468,6 +4574,15 @@ impl WorkerState {
                 let standing = self.sent_flags.map_or(false, |f| f.0) || self.stepper.in_water;
                 if dist <= radius
                     && (ignore_y || ((self.pose.xyz[1] - f64::from(target[1])).abs() <= 1.2 && standing))
+                    // (at the edge of the circle a knock or a step back from a mob ended it outside, terrain_nav: walk
+                    // on into it as long as the path goes on, two seconds at most)
+                    && !(dist > radius * 0.5
+                        && self.stepper.has_path()
+                        && self.active_suite.as_ref().unwrap().arrived.is_none()
+                        && {
+                            let now = self.tick_num;
+                            now < *self.active_suite.as_mut().unwrap().inside_since.get_or_insert(now) + 40
+                        })
                 {
                     self.stepper.clear_path();
                     self.set_sneak(tx_wire, false).await?;
@@ -4543,8 +4658,12 @@ impl WorkerState {
             SuiteStep::ClearArea {
                 boxes,
                 excluded,
+                kept,
                 seal,
             } => {
+                if self.world.kept_boxes.is_empty() {
+                    self.world.kept_boxes = kept;
+                }
                 let loaded = boxes.iter().all(|b| self.world.is_box_loaded(b));
                 if !loaded {
                     let b0 = boxes[0];
@@ -4841,6 +4960,15 @@ impl WorkerState {
                             "has_path":self.stepper.has_path()})
                     );
                 }
+                let last_pickup = {
+                    let n = self.entities.by_id.values().filter(|e| e.is_item).count();
+                    let now = self.tick_num;
+                    let s = self.active_suite.as_mut().unwrap();
+                    if s.pickup_items_left.is_none_or(|(left, _)| n != left) {
+                        s.pickup_items_left = Some((n, now));
+                    }
+                    s.pickup_items_left.map_or(now, |(_, t)| t)
+                };
                 let nearest = {
                     let ignored = &self.active_suite.as_ref().unwrap().ignored_items;
                     // the drop it is on its way to stays the target, unless another lies right beside the way:
@@ -4848,6 +4976,10 @@ impl WorkerState {
                     // both despawned (mine_ores)
                     let going_to = self.active_suite.as_ref().unwrap().pickup_item;
                     let p = self.pose.xyz;
+                    // 10 s without a pickup: only the drop it is on its way to, whatever lies beside the way. Two of
+                    // those took turns too, each turn restarted the stall count, and the bot paced on one spot until
+                    // the drops despawned (mine_ores/3d890639bf)
+                    let beside = if self.tick_num > last_pickup + 200 { 0.0 } else { 2.5 * 2.5 };
                     self.entities
                         .by_id
                         .values()
@@ -4855,7 +4987,7 @@ impl WorkerState {
                         .map(|e| ((e.xyz[0] - p[0]).powi(2) + (e.xyz[1] - p[1]).powi(2) + (e.xyz[2] - p[2]).powi(2), e))
                         .filter(|(d2, _)| *d2 <= 28.0 * 28.0)
                         .min_by(|a, b| {
-                            let rank = |(d2, e): &(f64, &crate::entities::TrackedEntity)| (*d2 > 2.5 * 2.5 && going_to != Some(e.id), *d2);
+                            let rank = |(d2, e): &(f64, &crate::entities::TrackedEntity)| (*d2 > beside && going_to != Some(e.id), *d2);
                             rank(a).partial_cmp(&rank(b)).unwrap_or(std::cmp::Ordering::Equal)
                         })
                         .map(|(d2, e)| (d2.sqrt(), e.id, e.xyz))
@@ -5017,6 +5149,8 @@ impl WorkerState {
                 s.last_dump_slot = None;
                 s.no_blocks_since = None;
                 s.arrived = None;
+                s.inside_since = None;
+                s.pickup_items_left = None;
                 s.take_start_count = None;
                 s.scaffolds_placed.clear();
                 s.skip_retried = false;
@@ -5335,7 +5469,7 @@ impl WorkerState {
                     .all(|&(x, z)| !self.world.is_solid(x, here.1 - 1, z))
         };
         // a wall it may not dig (locked land, a build): over it, on a pillar beside it
-        if self.active_lease.is_some() {
+        if self.active_lease.is_some() || !self.world.kept_boxes.is_empty() {
             let (dx, dz) = (target[0] - here.0, target[2] - here.2);
             let (sx, sz) = if dx.abs() >= dz.abs() { (dx.signum(), 0) } else { (0, dz.signum()) };
             let ahead = (here.0 + sx, here.1, here.2 + sz);
@@ -6630,6 +6764,46 @@ fn pick_tree_log_target(
     best
 }
 
+/// The cells to step back over from a group of mobs: up to three in a line on the level, to where the nearest of
+/// them is farthest. None in a corner.
+fn way_back(world: &World, pose: &Pose, mobs: &[TrackedEntity]) -> Option<Vec<(i32, i32, i32)>> {
+    let f = pose.block_pos();
+    let gap = |x: f64, z: f64| mobs.iter().map(|m| (m.xyz[0] - x).hypot(m.xyz[2] - z)).fold(f64::MAX, f64::min);
+    let mut best = (gap(pose.xyz[0], pose.xyz[2]) + 0.5, None);
+    for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
+        let mut way = Vec::new();
+        for k in 1..=3 {
+            let c = (f.0 + dx * k, f.1, f.2 + dz * k);
+            let open = |x: i32, z: i32| movement::is_open_for_body(world, x, f.1, z) && movement::is_open_for_body(world, x, f.1 + 1, z);
+            if !world.is_solid(c.0, c.1 - 1, c.2) || !open(c.0, c.2) || !open(c.0 - dx, c.2) || !open(c.0, c.2 - dz) {
+                break;
+            }
+            let (x, z) = (f64::from(c.0) + 0.5, f64::from(c.2) + 0.5);
+            // not past a mob
+            if gap(x, z) < 1.4 {
+                break;
+            }
+            way.push(c);
+            if gap(x, z) > best.0 {
+                best = (gap(x, z), Some(way.clone()));
+            }
+        }
+    }
+    best.1
+}
+
+/// Whether a block the bot placed during a build has to go: solid, and not the block the plan has in that cell.
+fn not_as_planned(world: &World, blocks: &[SchemCell], pos: (i32, i32, i32)) -> bool {
+    if !world.is_solid(pos.0, pos.1, pos.2) {
+        return false;
+    }
+    let got = world.get_block(pos.0, pos.1, pos.2).map(|s| registry::block_info(s).name);
+    blocks
+        .iter()
+        .find(|c| (c.x, c.y, c.z) == pos)
+        .is_none_or(|c| got != Some(c.block.strip_prefix("minecraft:").unwrap_or(&c.block)))
+}
+
 fn pick_schem_fix_target(
     world: &World,
     blocks: &[SchemCell],
@@ -7041,5 +7215,22 @@ mod tests {
         let (cell2, has_sup2) = pick_schem_place_target(&world, &blocks, &inv, &pose, true).unwrap();
         assert!(has_sup2);
         assert_eq!((cell2.x, cell2.y, cell2.z), (5, -59, 5));
+    }
+
+    #[test]
+    fn a_wrong_block_of_a_build_goes_and_a_right_one_stays() {
+        let mut world = world_with_floor();
+        let id = |n: &str| registry::find_block_by_name(n).unwrap().start_id;
+        let blocks = vec![
+            SchemCell { x: 5, y: -60, z: 5, block: "minecraft:oak_log".into() },
+            SchemCell { x: 6, y: -60, z: 5, block: "stone".into() },
+        ];
+        assert!(!not_as_planned(&world, &blocks, (5, -60, 5)));
+        world.set_block(5, -60, 5, id("stone"));
+        world.set_block(6, -60, 5, id("stone"));
+        world.set_block(7, -60, 5, id("stone"));
+        assert!(not_as_planned(&world, &blocks, (5, -60, 5)));
+        assert!(!not_as_planned(&world, &blocks, (6, -60, 5)));
+        assert!(not_as_planned(&world, &blocks, (7, -60, 5)));
     }
 }

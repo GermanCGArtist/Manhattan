@@ -456,6 +456,7 @@ public final class SuiteServerBridge {
 
         List<Box3> curBoxes = new ArrayList<>();
         List<Box3> excluded = new ArrayList<>();
+        List<Box3> kept = new ArrayList<>();
         Deque<String> blockStack = new ArrayDeque<>();
 
         for (JsonElement el : spec.getAsJsonArray("script")) {
@@ -580,7 +581,9 @@ public final class SuiteServerBridge {
             if (line.startsWith("protect(") || line.startsWith("stairs(")) {
                 List<int[]> pts = parseAllPos(line, start);
                 if (pts.size() >= 2) {
-                    excluded.add(Box3.normalized(pts.get(0), pts.get(1)));
+                    Box3 box = Box3.normalized(pts.get(0), pts.get(1));
+                    excluded.add(box);
+                    if (line.startsWith("protect(")) kept.add(box);
                 }
                 continue;
             }
@@ -590,6 +593,7 @@ public final class SuiteServerBridge {
                     step.addProperty("kind", "clear_area");
                     step.add("boxes", boxesToJson(curBoxes));
                     step.add("excluded", boxesToJson(excluded));
+                    step.add("kept", boxesToJson(kept));
                     // as the client's clear_area(): seal fluid beside the area whenever there is a block to do it
                     step.addProperty("seal", true);
                     out.add(step);
