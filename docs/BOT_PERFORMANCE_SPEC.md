@@ -1,13 +1,13 @@
 # Spec: more bots per server
 
-Status: step 1 (A1, A2, A4, `/fleet perf`) is built, tested and measured (see "Results of step 1"); A3 waits
-for the user's decision, the rest is not built. Written 2026-12-23 against `main` (05ecae4) and the Engine on `speed/512`.
+Status: step 1 (A1, A2, A4, `/fleet perf`) and step 2 (A3, off by default) are built, tested and measured
+(see "Results of step 1" and "Results of step 2"); the rest is not built. Written 2026-12-23 against `main` (05ecae4) and the Engine on `speed/512`.
 
 ## For the agent who builds this
 
 This file is meant to be enough on its own. Read it all, then `CONTRIBUTING.md` and `docs/FLEET.md`.
 
-**Scope.** Build step 1 of "Order of work", report its numbers, and stop. Step 2 (A3) needs the user's yes first, see
+**Scope (as it was for step 1).** Build step 1 of "Order of work", report its numbers, and stop. Step 2 (A3) needs the user's yes first, see
 "Decision needed". Steps 3 and 4 are separate changes.
 
 **Where.** Branch `feat/bot-performance`, worktree `F:\workflow\Manhattan\.worktrees\bot-performance`. It holds `main`
@@ -279,7 +279,26 @@ time, without VMP or Lithium. Medians, with the lowest and highest run:
 - Other programs ran during the test: the user's Minecraft all the time, builds of another project during 21 of 25 runs.
 - Not measured: 128 and 256 bots, real terrain, packets per second, and the Engine of `speed/512`.
 
+## Results of step 2
+
+`scale_64`, 2026-12-24, five runs per row in rotating order, one server at a time, without VMP or Lithium. Medians, with
+the lowest and highest run:
+
+| Server | Mean tick ms | 95th percentile ms | Tracking share | Item share | Items lying about | Job s |
+|---|---|---|---|---|---|---|
+| `main` | 69.1 (67.9-76.5) | 125.5 (124.3-140.0) | 49 % | 30 % | 2468 | 156 (149-159) |
+| step 1 (default) | 63.1 (60.5-66.9) | 117.8 (112.9-130.4) | 48 % | 30 % | 2415 | 150 (142-167) |
+| step 1 and `botDropsToInventory` | 9.6 (8.7-10.0) | 17.9 (17.0-18.4) | 7 % | 1 % | 1 | 109 (107-122) |
+
+- **The target of 15 ms is met.** The server keeps 20 ticks a second with the switch on; `main` came to 9.5.
+- No deaths and no block changed outside the job in any run; every block was broken once.
+- `bot_view_check.py`: 52 of 52, with and without VMP, Lithium and Krypton. The same blocks give the same items, ore
+  experience, tool wear and hunger with the switches on and off; TNT, carpet and rail dupers agree within 0.1 %.
+  `job_check.py` with the switch on: 36 of 36. Fleet tests: 108 of 108.
+- The user's Minecraft ran during all 15 runs.
+- Not measured: 128 and 256 bots (the 256-bot dry run of the target is open), real terrain.
+
 ## Decision needed
 
-**Not decided yet (2026-12-23). Ask the user before building A3.** May bots receive their drops directly (A3)? It is the largest expected gain, but bots then no longer collect items the
+**Decided 2026-12-24: the user said yes to building A3.** It stays off by default. The question was: may bots receive their drops directly (A3)? It is the largest expected gain, but bots then no longer collect items the
 vanilla way. Real players and dupers are not affected.
