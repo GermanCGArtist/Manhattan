@@ -558,6 +558,8 @@ struct WorkerState {
     lease_eat_until: u64,
     /// this bot runs suite cases, no jobs
     suite_bot: bool,
+    /// Until then a suite bot whose case just ended starts no fight: the server still looks where it stands.
+    suite_rest_until: u64,
     lease_eat_start: i32,
     lease_eat_cd: u64,
     held_slot: i16,
@@ -769,6 +771,7 @@ impl WorkerState {
             eat_fail: 0,
             lease_eat_until: 0,
             suite_bot: false,
+            suite_rest_until: 0,
             lease_eat_start: 0,
             lease_eat_cd: 0,
             held_slot: 0,
@@ -2674,6 +2677,10 @@ impl WorkerState {
         {
             self.act = Some("eat");
             return Ok(true);
+        }
+        // (a suite bot that had arrived ran at a drowned in the second before the server measured where it stands)
+        if self.active_suite.is_none() && self.active_lease.is_none() && self.tick_num < self.suite_rest_until {
+            return Ok(false);
         }
         // a zombie or pillager at night killed working bots: hit back what comes close. Archers shoot from
         // afar (7 of 64 trench bots were shot by a pillager patrol, more by skeletons on the trench rim): fight
@@ -5599,6 +5606,7 @@ impl WorkerState {
         self.stepper.swim_up = false;
         self.set_sneak(tx_wire, false).await?;
         if let Some(s) = self.active_suite.take() {
+            self.suite_rest_until = self.tick_num + 100;
             let moved = self.dist_accum.round() as u64;
             let _ = (s.start_pos, s.step_started_tick, s.blocks_moved, s.last_pillar_y);
             self.send_suite(
