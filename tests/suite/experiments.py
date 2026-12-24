@@ -573,7 +573,7 @@ def machine():
     return out
 
 
-def sessions(names, reps, arms):
+def sessions(names, reps, arms, per_server=0):
     """[(arm, [(case, repeat), ...])]. A session has one number of bots and one line. With two Engines each repeat is a
     pair on two fresh servers, in the order A B, B A, A B...: what drifts during the run falls on both alike."""
     groups = collections.OrderedDict()
@@ -592,7 +592,7 @@ def sessions(names, reps, arms):
     for g in groups.values():
         todo = [(n, i) for i in range(max(reps(n) for n in g)) for n in g if i < reps(n)]
         # an Engine that found a chest empty avoids it for ten minutes, into the next case: a fresh one each time
-        size = {"endurance": len(todo), "supplies": 1}.get(CASES[g[0]]["category"], 24)
+        size = per_server or {"endurance": len(todo), "supplies": 1}.get(CASES[g[0]]["category"], 24)
         out += [(arms[0], todo[i:i + size]) for i in range(0, len(todo), size)]
     return out
 
@@ -620,7 +620,7 @@ def run(a):
             "servers": a.servers, "machine": machine(), "cases": {n: {k: CASES[n][k] for k in ("category", "bots", "delay", "seconds")} for n in names}}
     settings = {k: dict(x.split("=", 1) for x in v or []) for k, v in (("A", a.env_a), ("B", a.env_b))}
     meta["settings"] = settings
-    plan = sessions(names, lambda n: a.reps or CASES[n]["reps"], list(engines))
+    plan = sessions(names, lambda n: a.reps or CASES[n]["reps"], list(engines), a.per_server)
     print("%d cases, %d runs of a case on %d servers, %d at a time" % (len(names), sum(len(t) for _, t in plan), len(plan), a.servers), flush=True)
     results, problems, lock, queue = [], [], threading.Lock(), collections.deque(enumerate(plan))
 
@@ -854,6 +854,7 @@ def main():
     r.add_argument("--only", help="regular expression on the case name")
     r.add_argument("--reps", type=int, help="runs of each case (default by category)")
     r.add_argument("--servers", type=int, default=3, help="servers at a time; 1 for the steadiest times")
+    r.add_argument("--per-server", type=int, default=0, help="runs of a case on one server, then a fresh one; 1 with --servers 8 and --reps 8 is 8 servers at once (without it one server takes up to 24 in a row)")
     r.add_argument("--engine")
     r.add_argument("--engine-b", help="a second Engine to compare with the first, in alternating order")
     r.add_argument("--env-a", action="append", metavar="NAME=VALUE", help="an environment setting for the first Engine only")
