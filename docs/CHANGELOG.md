@@ -7,9 +7,11 @@ Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
   falling blocks. Players and Java clients still see everything. Switch: `botEntityFilter`.
 - New: Engine bots get only the job states, when they change, in place of the full fleet snapshot and the chest, stock,
   road and hazard records. Switch: `botLeanSnapshots`.
-- New: `/fleet perf` shows the Engine bots, tick time, items lying about and both switches.
+- New, off by default: `botDropsToInventory` puts what an Engine bot breaks in its leased section straight into its
+  inventory. What does not fit falls to the ground. Not vanilla for the bots; players and dupers are not affected.
+- New: `/fleet perf` shows the Engine bots, tick time, items lying about and the switches.
 - Faster: which tasks a job can hand out is worked out only when a section ends or opens again, not on every claim.
-- Both switches are on by default and work through `/fleet reload`. An older Engine works as before, without the gain.
+- The first two switches are on by default. All work through `/fleet reload`. An older Engine works as before, without the gain.
 
 ## Unreleased – Fleet bots without a Minecraft account
 - New: `/fleet bots`: the Fleet server lets registered bots join an `online-mode=true` server without a paid account,

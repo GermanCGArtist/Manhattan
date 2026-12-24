@@ -57,21 +57,26 @@ Checks: `python tests/suite/bot_login_check.py`, `bot_login_launcher_check.py` (
 ## Many bots on one server
 
 An Engine says in its hello that it is one, and the Fleet server then leaves out what an Engine would throw away. Every
-other client is treated as before, also a Java client that works for the fleet and an Engine older than this. Two
-switches in `config/manhattan-fleet.json`, both on by default:
+other client is treated as before, also a Java client that works for the fleet and an Engine older than this. The
+switches are in `config/manhattan-fleet.json`; the first two are on by default, the third is off:
 
 | Switch | On |
 |---|---|
 | `botEntityFilter` | Engine bots are sent only items, hostile mobs and falling blocks: no players, animals, arrows or minecarts. |
 | `botLeanSnapshots` | Engine bots get the job states when they change (and every 10 s), not the full snapshot, chests, stock, roads and hazards. |
+| `botDropsToInventory` | What an Engine bot breaks goes straight into its inventory, and what does not fit falls to the ground. |
 
 After an edit run `/fleet reload`; a restart is not needed, and off is what the server did before. `/fleet perf` shows
-the number of Engine bots, the tick time over the last 100 ticks, the items lying about and both switches.
+the number of Engine bots, the tick time over the last 100 ticks, the items lying about and the switches.
 
-Only what is sent to an Engine bot changes. The world, the mobs, the items and redstone do not, so dupers work as before.
+The first two only change what is sent to an Engine bot. `botDropsToInventory` is **not vanilla for the bots**: they
+need not walk to their items. It needs all three: an Engine bot, mode `WORKER`, and a live lease on the section with
+the block. Fortune, Silk Touch, tool wear, hunger, statistics and ore experience stay as they are. The contents of a
+chest, falling sand and torches that pop off still land on the ground. Pistons, explosions, farms and dupers do not go
+through it.
 
 Check: `python tests/suite/bot_view_check.py --old-engine EXE [--mods FOLDER]` (what 16 bots and a normal client are
-sent, with the switches on and off; TNT, carpet and rail dupers both ways). Load: `experiments.py --arm`, see
+sent, with the switches on and off; where the drops of the same blocks go; TNT, carpet and rail dupers both ways). Load: `experiments.py --arm`, see
 [EXPERIMENTS.md](EXPERIMENTS.md).
 
 ## The queue (fleet server 0.3.0+, Manhattan 2.23.0+)
