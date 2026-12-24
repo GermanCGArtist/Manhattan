@@ -683,6 +683,8 @@ struct WorkerState {
     /// the tick of the last teleport answered, and the answer to one that came in the same tick
     accept_tick: Option<u64>,
     late_accept: Option<Vec<u8>>,
+    /// the last click on a stack to take: how many of the item were taken by then, and the tick
+    take_click: Option<(u32, u64)>,
     /// ticks in a row spent waiting for the server to catch up with the moves
     held_ticks: u64,
     /// the last tick with a path to walk or a block being dug
@@ -834,6 +836,7 @@ impl WorkerState {
             game_time: 0,
             busy_tick: 0,
             held_ticks: 0,
+            take_click: None,
             accept_tick: None,
             late_accept: None,
             layers_off_until: 0,
@@ -4637,6 +4640,7 @@ impl WorkerState {
                 };
                 let got = self.inv.count_item_named(&item).saturating_sub(start_c);
                 if got >= amount {
+                    self.take_click = None;
                     self.close_container_if_open(tx_wire).await?;
                     advance = true;
                 } else {
@@ -4655,13 +4659,18 @@ impl WorkerState {
                                 if let Some(s) = &mut self.active_suite {
                                     s.chest_click_cooldown_until = self.tick_num + 3;
                                 }
+                                self.take_click = Some((got, self.tick_num));
                                 tx_wire
                                     .send(
                                         SB_CONTAINER_CLICK,
                                         &encode_container_quick_move(cid as i32, sid, slot),
                                     )
                                     .await?;
+                            } else if self.take_click.is_some_and(|(had, at)| got == had && self.tick_num < at + 200) {
+                                // the slot is empty and the items are not here yet: two messages of the server, and a tick
+                                // between them ended the step with 'got 0' and 64 torches on their way
                             } else {
+                                self.take_click = None;
                                 self.close_container_if_open(tx_wire).await?;
                                 if let Some(s) = &mut self.active_suite {
                                     s.chest_idx += 1;
