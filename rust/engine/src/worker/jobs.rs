@@ -42,8 +42,6 @@ pub(super) struct JobState {
     clicked: Option<(Pos, i32, u64)>,
     /// Schematic cells this bot placed: a wrong one is dug out again in any mode.
     placed: HashSet<Pos>,
-    /// blocks clicked on to place against, and what they were
-    clicked_on: HashMap<Pos, u32>,
     /// The section's cells of the schematic, bottom up.
     cells: Option<Arc<Vec<(Pos, u32)>>>,
     /// How often each cell waited for another bot to get out of it.
@@ -342,8 +340,14 @@ fn click_support(world: &World, cell: Pos, face: Direction) -> Option<Pos> {
 fn open_clicks(world: &World, cell: Pos, want: u32) -> Vec<(schem::Click, Pos)> {
     let state = world.get_block(cell.0, cell.1, cell.2).unwrap_or(0);
     if schem::unfinished(state, want) {
-        // one more slab, candle or snow layer: on the block itself
-        return [Direction::Up, Direction::Down].map(|face| (schem::Click { face, y: 0.5, look: None }, cell)).to_vec();
+        // one more slab, candle or snow layer: on the block itself. The second slab only on the open side of the first: on
+        // the other one it goes into the next cell (a slab under it where the brick was still to come).
+        let faces = match schem::slab_type(state) {
+            Some("bottom") => vec![Direction::Up],
+            Some("top") => vec![Direction::Down],
+            _ => vec![Direction::Up, Direction::Down],
+        };
+        return faces.into_iter().map(|face| (schem::Click { face, y: 0.5, look: None }, cell)).collect();
     }
     if registry::block_info(want).is_falling() && !world.is_solid(cell.0, cell.1 - 1, cell.2) {
         return Vec::new();
@@ -1124,6 +1128,7 @@ impl WorkerState {
         let mut dig: Vec<Pos> = Vec::new();
         let mut place: Vec<(Pos, u32)> = Vec::new();
         let (mut foreign, mut cannot, mut unloaded) = (0, 0, None);
+        let mut foreign_at = None;
         for &(c, want) in cells.iter() {
             let Some(state) = self.world.get_block(c.0, c.1, c.2) else {
                 if !self.world.chunks.contains_key(&(c.0 >> 4, c.2 >> 4)) {
@@ -1135,13 +1140,15 @@ impl WorkerState {
                 continue;
             };
             let j = &self.active_lease.as_ref().unwrap().job;
-            // (a block that came where this bot clicked on another: the server had nothing there and put it in that cell)
-            let ours = j.placed.contains(&c) || self.own_placed.contains(&c) || j.clicked_on.get(&c).is_some_and(|was| *was != state);
+            let ours = j.placed.contains(&c) || self.own_placed.contains(&c);
             match cell_work(state, want, &mode, ours) {
                 CellWork::Fine => {}
                 CellWork::Dig => dig.push(c),
                 CellWork::Place => place.push((c, want)),
-                CellWork::Foreign => foreign += 1,
+                CellWork::Foreign => {
+                    foreign += 1;
+                    foreign_at.get_or_insert((c, state, want));
+                }
                 CellWork::CannotBuild => cannot += 1,
             }
         }
@@ -1262,6 +1269,12 @@ impl WorkerState {
         let mut notes = Vec::new();
         if foreign > 0 {
             notes.push(format!("{foreign} other block(s) left standing"));
+            if let Some((c, is, want)) = foreign_at {
+                let j = self.job();
+                let placed = j.placed.contains(&c);
+                crate::ledger::emit(json!({"event":"other_block","worker":self.name,"cell":c,"is":registry::block_info(is).name,"state":is,
+                    "want":registry::block_info(want).name,"placed":placed}));
+            }
         }
         if cannot > 0 {
             notes.push(format!("{cannot} cell(s) no bot can place"));
@@ -1394,9 +1407,12 @@ impl WorkerState {
         let (seq, now) = (self.block_seq, self.tick_num);
         self.own_placed.remove(&cell);
         let on = self.world.get_block(sup.0, sup.1, sup.2).unwrap_or(0);
+        if self.trace_clicks {
+            crate::ledger::emit(json!({"event":"build_click","worker":self.name,"seq":self.block_seq,"target":cell,"support":sup,"face":format!("{:?}", click.face),
+                "y":click.y,"on":registry::block_info(on).name,"item":item,"held":self.inv.held_hotbar,"want":want,"pos":self.pose.xyz}));
+        }
         let j = self.job();
         j.placed.insert(cell);
-        j.clicked_on.insert(sup, on);
         *j.tries.entry(cell).or_default() += 1;
         // a plain block counts as built at once (see try_place_block_opts): the server says if it became another one,
         // and it is dug and placed again. Doors, beds and what hangs on others wait for the server.
@@ -1487,6 +1503,13 @@ mod tests {
         assert_eq!(cell_work(air, state("water", &[]), "add", false), CellWork::CannotBuild);
         let (half, full) = (state("oak_slab", &[("type", "bottom")]), schem::norm(state("oak_slab", &[("type", "double")])));
         assert_eq!(cell_work(half, full, "add", false), CellWork::Place);
+        // the second slab goes on the open side of the first
+        let mut w = flat();
+        for (t, face) in [("bottom", Direction::Up), ("top", Direction::Down)] {
+            w.set_block(1, 66, 1, state("oak_slab", &[("type", t)]));
+            let clicks = open_clicks(&w, (1, 66, 1), full);
+            assert!(clicks.len() == 1 && clicks[0].0.face as u8 == face as u8 && clicks[0].1 == (1, 66, 1), "{t}");
+        }
     }
 
     #[test]
