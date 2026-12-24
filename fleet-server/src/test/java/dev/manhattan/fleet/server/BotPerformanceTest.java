@@ -8,6 +8,7 @@ import net.minecraft.world.entity.MobCategory;
 
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
 
 /** What the server does differently for Engine bots (docs/FLEET.md, "Many bots on one server"). */
 final class BotPerformanceTest {
@@ -17,7 +18,8 @@ final class BotPerformanceTest {
         recognition();
         entityFilter();
         leanSnapshot();
-        return 3;
+        dropsNeedALease();
+        return 4;
     }
 
     private static void recognition() {
@@ -62,6 +64,34 @@ final class BotPerformanceTest {
         check(s.due(List.of(), 10) != null, "again after 10 s");
         s.sendNext();
         check(s.due(List.of(), 1) != null, "again after a bot joined");
+    }
+
+    private static void dropsNeedALease() {
+        AtomicLong clock = new AtomicLong(1_000_000L);
+        FleetConfig config = new FleetConfig();
+        FleetManager fm = new FleetManager(config, clock::get);
+        String ow = "minecraft:overworld", bot = UUID.randomUUID().toString(), idle = UUID.randomUUID().toString();
+        for (String u : List.of(bot, idle)) fm.registerBot(u, u.substring(0, 6), FleetModels.ClientMode.WORKER, List.of(), null, ow, 0, 64, 0);
+        String project = """
+                {"chunkSize":16,"places":{"areas":{"a":[[2,60,2,40,70,10]]}},
+                 "tasks":[{"id":"dig","kind":"CLEAR_AREA","areaName":"a"}]}""";
+        FleetModels.FleetJob job = fm.submitJob("p", "p", project, ow, new FleetModels.AssignmentPolicy(),
+                List.of(new FleetModels.ChunkSpec("dig/0,0", 0, 0, 8, 8)), List.of(), "Ed");
+        check(!fm.leaseCovers(bot, ow, 5, 65, 5), "no lease yet");
+        check(!fm.claimWork(bot, ow, 0, 64, 0, null).idle, "the bot gets the section");
+        check(fm.leaseCovers(bot, ow, 5, 65, 5) && fm.leaseCovers(bot, ow, 15, 60, 10), "inside the section's box");
+        check(!fm.leaseCovers(bot, ow, 16, 65, 5), "the next section of the same area");
+        check(!fm.leaseCovers(bot, ow, 1, 65, 5) && !fm.leaseCovers(bot, ow, 5, 71, 5), "in the section, outside the area");
+        check(!fm.leaseCovers(bot, "minecraft:the_nether", 5, 65, 5), "another dimension");
+        check(!fm.leaseCovers(idle, ow, 5, 65, 5), "a bot without a lease");
+        fm.bot(bot).mode = FleetModels.ClientMode.BOTH;
+        check(!fm.leaseCovers(bot, ow, 5, 65, 5), "only a WORKER");
+        fm.bot(bot).mode = FleetModels.ClientMode.WORKER;
+        clock.addAndGet(config.leaseTtlSeconds * 1000L);
+        check(!fm.leaseCovers(bot, ow, 5, 65, 5), "the lease has run out");
+        fm.cancelJob(job.jobId);
+        check(!fm.leaseCovers(bot, ow, 5, 65, 5), "the job is gone");
+        check(!new FleetConfig().botDropsToInventory, "off unless someone turns it on");
     }
 
     private static void check(boolean ok, String what) {

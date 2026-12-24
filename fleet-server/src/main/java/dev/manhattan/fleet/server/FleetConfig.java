@@ -50,6 +50,11 @@ public final class FleetConfig {
     public boolean botEntityFilter = true;
     /** Sends Engine bots only the job states, when they change, in place of the full snapshot and the shared records. */
     public boolean botLeanSnapshots = true;
+    /**
+     * Puts what an Engine bot breaks in its leased section straight into its inventory; what does not fit falls to the
+     * ground. Not vanilla for the bots (they need not walk to the items), so it is off unless someone turns it on.
+     */
+    public boolean botDropsToInventory = false;
 
     public void ensureInitialized() {
         if (editors == null) editors = new ArrayList<>();

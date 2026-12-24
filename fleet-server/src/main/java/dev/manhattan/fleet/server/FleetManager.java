@@ -300,6 +300,28 @@ public final class FleetManager {
         return m == null ? List.of() : new ArrayList<>(m.values());
     }
 
+    /**
+     * Whether this bot, as a WORKER, holds a live lease on a section that contains the block. A task with an area counts
+     * the boxes of the section; one without (a schematic) the section's whole columns.
+     */
+    boolean leaseCovers(String uuid, String dimension, int x, int y, int z) {
+        BotRecord bot = bots.get(uuid);
+        LinkedHashMap<String, OwnedRef> held = owned.get(uuid);
+        if (bot == null || !bot.online || bot.mode != ClientMode.WORKER || held == null) return false;
+        long now = clockMs.getAsLong();
+        for (OwnedRef r : held.values()) {
+            if (r.ce.state != ChunkState.CLAIMED || r.ce.leaseExpiresAtMs <= now || !r.job.dimension.equals(dimension)) continue;
+            ProjectMeta meta = projectMetaFor(r.job);
+            String taskId = taskIdOf(r.ce.chunkKey);
+            TaskMeta task = meta.tasks().get(taskId);
+            if (task == null) continue;
+            for (var box : chunkBoxes(meta, taskId, r.ce.chunkKey, task.footprint().isEmpty())) {
+                if (box.covers(x, y, z)) return true;
+            }
+        }
+        return false;
+    }
+
     /** Distinct owners of chunks of {@code job}, not counting {@code exceptUuid}. */
     private int ownersOf(FleetJob job, String exceptUuid) {
         int n = 0;

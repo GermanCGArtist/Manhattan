@@ -98,6 +98,7 @@ public final class FleetServerMod implements ModInitializer {
         WestsideState.setEnabled(config.westsideEnabled);
         BotLogin.init(configPath.getParent());
         BotView.use(engineBots, config.botEntityFilter);
+        useBotDrops();
 
         PayloadTypeRegistry.serverboundPlay().register(FleetPayload.TYPE, FleetPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(FleetPayload.TYPE, FleetPayload.CODEC);
@@ -1223,6 +1224,7 @@ public final class FleetServerMod implements ModInitializer {
                             if (engineBots.contains(p.getUUID())) BotView.recheck(p);
                         }
                     }
+                    useBotDrops();
                     engineSnapshot.sendNext();
                     BotLogin.reload();
                     BotLogin.kickStale(ctx.getSource().getServer(), "the bot list was reloaded");
@@ -1230,6 +1232,13 @@ public final class FleetServerMod implements ModInitializer {
                     return 1;
                 }))
         );
+    }
+
+    /** An Engine bot, a WORKER, and a live lease that contains the block: all three, or the drops fall as usual. */
+    private void useBotDrops() {
+        BotDrops.use(!config.botDropsToInventory ? null : (player, pos) -> engineBots.contains(player.getUUID())
+                && manager.leaseCovers(player.getUUID().toString(), player.level().dimension().identifier().toString(),
+                        pos.getX(), pos.getY(), pos.getZ()));
     }
 
     /** The /fleet perf line: Engine bots, tick time over the last 100 ticks, item entities, and the bot switches. */
@@ -1241,9 +1250,10 @@ public final class FleetServerMod implements ModInitializer {
             for (var e : level.getAllEntities()) if (e instanceof net.minecraft.world.entity.item.ItemEntity) items++;
         }
         return String.format(java.util.Locale.ROOT, "%d Engine bots of %d players; tick %.1f ms, 95th percentile %.1f ms; %d items; "
-                        + "botEntityFilter %s, botLeanSnapshots %s",
+                        + "botEntityFilter %s, botLeanSnapshots %s, botDropsToInventory %s",
                 engineBots.size(), server.getPlayerCount(), java.util.Arrays.stream(ticks).average().orElse(0) / 1e6,
-                ticks[ticks.length * 95 / 100] / 1e6, items, BotView.on() ? "on" : "off", config.botLeanSnapshots ? "on" : "off");
+                ticks[ticks.length * 95 / 100] / 1e6, items, BotView.on() ? "on" : "off", config.botLeanSnapshots ? "on" : "off",
+                BotDrops.on() ? "on" : "off");
     }
 
     /** One change to the bot roster; the text it returns is the answer. */
