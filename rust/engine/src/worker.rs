@@ -1151,6 +1151,10 @@ impl WorkerState {
                 crate::ledger::emit(json!({"event":"lease_claimed","worker":self.name,"jobId":job_id,"chunkKey":chunk_key,"epoch":grant.lease_epoch})
                 );
                 self.world.work_boxes = Some(work.boxes.clone());
+                // (the wait for work is no time stuck: a bot dug down on the spot the moment it got its next section)
+                self.moved_at = (self.pose.xyz, self.tick_num);
+                self.chase = None;
+                self.target_since = None;
                 self.active_lease = Some(ActiveLease {
                     job_id,
                     project_hash,
@@ -1778,6 +1782,7 @@ impl WorkerState {
         let stands = self.stepper.in_water || self.stepper.on_ground && movement::has_floor_support(&self.world, px, py, pz);
         if stride() > 0.0 && self.lead.blocks() > MAX_LEAD && stands && self.pending_break.is_none() {
             self.held_ticks += 1;
+            self.hold_stall_clocks();
             if self.held_ticks % 20 == 0 {
                 crate::ledger::emit(json!({"event":"held","worker":self.name,"ticks":self.held_ticks,"lead":self.lead.blocks(),"marks":self.lead.marks.len(),
                     "oldest":self.lead.oldest().map(|t| self.tick_num - t),"heard":self.tick_num - self.heard_tick,"acked":self.acked_seq,"seq":self.block_seq,"pos":self.pose.xyz}));
@@ -5919,6 +5924,10 @@ impl WorkerState {
         allow_pillar: bool,
         allow_bridge: bool,
     ) -> Result<()> {
+        // it stands only because the server has not answered yet: nothing is in the way
+        if self.held_ticks > 0 {
+            return Ok(());
+        }
         let here = self.grounded_block_pos();
         let mut branch: String = String::new();
         // a gap to bridge: the floor ahead toward the target is missing
@@ -6264,6 +6273,19 @@ impl WorkerState {
                 "pos":[self.pose.xyz[0],self.pose.xyz[1],self.pose.xyz[2]],
                 "caseId":self.active_suite.as_ref().map(|s| s.case_id.clone())})
         );
+    }
+
+    /// A tick spent waiting for the server's answer is no tick without getting closer. With 512 bots the wait took longer
+    /// than the 5 s after which a bot counts as stuck, and it dug down where it stood, in ground outside the job.
+    fn hold_stall_clocks(&mut self) {
+        let now = self.tick_num;
+        self.moved_at.1 = (self.moved_at.1 + 1).min(now);
+        if let Some(c) = &mut self.chase {
+            c.2 = (c.2 + 1).min(now);
+        }
+        if let Some(since) = &mut self.fallback_path_since {
+            *since = (*since + 1).min(now);
+        }
     }
 
     /// Ticks since we last got 0.5 closer to `key` (a dig target, or an item id); `dist` is how far it is now.
