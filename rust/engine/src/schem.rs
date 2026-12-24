@@ -439,6 +439,11 @@ fn value(state: u32, prop: &str) -> Option<&'static str> {
     registry::state_values(state).into_iter().find(|(k, _)| *k == prop).map(|(_, v)| v)
 }
 
+/// "bottom", "top" or "double" for a slab.
+pub fn slab_type(state: u32) -> Option<&'static str> {
+    if registry::block_info(state).name.ends_with("_slab") { value(state, "type") } else { None }
+}
+
 /// The same block with less of it than wanted (one slab of a double, fewer snow layers or candles): one more click
 /// on the block itself adds to it.
 pub fn unfinished(world_state: u32, want: u32) -> bool {

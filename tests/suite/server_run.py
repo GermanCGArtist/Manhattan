@@ -17,7 +17,7 @@ Needs: fleet-server built (gradlew :fleet-server:assemble), the Engine built (ca
 manhattan-engine), and one Deming-provisioned 26.3 Fabric server under %LOCALAPPDATA%/deming/servers (its
 libraries and server jar are copied, so nothing is downloaded).
 """
-import argparse, glob, json, math, os, shutil, socket, subprocess, sys, time
+import argparse, glob, hashlib, json, math, os, random, shutil, socket, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -75,10 +75,24 @@ def find_template():
     return best
 
 
+GIVEN_PORTS = set()
+
+
 def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    """A port outside the range the system gives to outgoing connections: the server opens it only seconds later, and
+    one from that range was taken by another program meanwhile (a server of a job check run never started)."""
+    for _ in range(1000):
+        port = random.randrange(30000, 48000)
+        if port in GIVEN_PORTS:
+            continue
+        try:
+            with socket.socket() as s:
+                s.bind(("", port))
+        except OSError:
+            continue
+        GIVEN_PORTS.add(port)
+        return port
+    raise RuntimeError("no free port between 30000 and 48000")
 
 
 def engine_binary(path=None):
@@ -115,6 +129,59 @@ def prepare_server(sdir, template, port, batch_path, seed=None):
                       "level_type": "minecraft\\:normal" if seed is not None else "minecraft\\:flat",
                       "seed": "" if seed is None else seed, "view": 6 if seed is not None else 4,
                       "structures": "true" if seed is not None else "false"})
+
+
+def terrain_cache(batch):
+    """Where the generated world of a terrain batch is kept: the seed and the spots its cases look for ground at.
+    A replay of some of a run's cases uses that run's world."""
+    if batch.get("terrain"):
+        return batch["terrain"]
+    spots = sorted(e for s in batch["slots"] for c in s["cases"] for e in c["setup"] if e.startswith("suite:surface "))
+    key = hashlib.sha256(json.dumps([batch["seed"], spots, PROPERTIES]).encode()).hexdigest()[:16]
+    return os.path.join(REPO, "tmp", "suite", "terrain", key)
+
+
+def generate_terrain(batches, java, template, tmp, at_once=4):
+    """Generates the terrain worlds that are not kept yet, before any bot plays. Generated beside running cases they
+    took the whole CPU and the other servers fell 38 s behind. A kept world is the untouched one: no bot was in it."""
+    todo = [(b, terrain_cache(b)) for b in batches if b["seed"] is not None]
+    todo, running = [(b, c) for b, c in todo if not os.path.isdir(c)], []
+    while todo or running:
+        while todo and len(running) < at_once:
+            b, cache = todo.pop(0)
+            d = "%s.%d.part" % (cache, os.getpid())  # (two runs may generate the same world at once)
+            shutil.rmtree(d, ignore_errors=True)
+            os.makedirs(d)
+            json.dump(b, open(os.path.join(d, "batch.json"), "w"))
+            prepare_server(d, template, free_port(), os.path.join(d, "batch.json"), b["seed"])
+            p = subprocess.Popen([java, "-Xmx3G", "-Djdk.net.unixdomain.tmpdir=" + tmp, "-Djava.io.tmpdir=" + tmp, "-jar", "server.jar", "nogui"],
+                                 cwd=d, env=dict(os.environ, TMP=tmp, TEMP=tmp), stdin=subprocess.PIPE, text=True,
+                                 stdout=open(os.path.join(d, "server-stdout.log"), "w"), stderr=subprocess.STDOUT)
+            running.append([p, d, cache, b["seed"], time.time(), False])
+        for r in list(running):
+            p, d, cache, seed, t0, told = r
+            log = os.path.join(d, "logs", "latest.log")
+            if not told and os.path.isfile(log) and "[Suite] world set up" in open(log, encoding="utf-8", errors="replace").read():
+                p.stdin.write("stop\n")
+                p.stdin.flush()
+                r[5] = told = True
+            if p.poll() is not None or time.time() - t0 > 900:
+                running.remove(r)
+                if p.poll() != 0 or not told:
+                    p.kill()
+                    sys.exit("terrain world of seed %s was not generated, see %s" % (seed, d))
+                new = d[:-5] + ".new"
+                os.makedirs(new)
+                shutil.move(os.path.join(d, "world"), os.path.join(new, "world"))
+                try:
+                    os.rename(new, cache)
+                except OSError:
+                    if not os.path.isdir(cache):
+                        raise
+                    shutil.rmtree(new, ignore_errors=True)  # another run was first
+                shutil.rmtree(d, ignore_errors=True)
+                print("terrain of seed %s generated in %.0f s" % (seed, time.time() - t0), flush=True)
+        time.sleep(1)
 
 
 def plan(cases, servers, slots):
@@ -156,6 +223,8 @@ def replay_plan(run_dir, ids):
     out = []
     for f in sorted(glob.glob(os.path.join(run_dir, "servers", "*", "batch.json"))):
         b = json.load(open(f, encoding="utf-8"))
+        if b["seed"] is not None:
+            b["terrain"] = terrain_cache(b)
         b["slots"] = [dict(s, cases=[c for c in s["cases"] if c["id"] in ids]) for s in b["slots"]]
         b["slots"] = [s for s in b["slots"] if s["cases"]]
         if b["slots"]:
@@ -230,8 +299,12 @@ def run(a):
     tmp = os.path.join(REPO, "tmp", "jt")
     os.makedirs(tmp, exist_ok=True)
 
+    generate_terrain(batches, java, template, tmp)
+
     def start_server(p):
         b = p["batch"]
+        if b["seed"] is not None and not os.path.isdir(os.path.join(p["dir"], "world")):
+            shutil.copytree(os.path.join(terrain_cache(b), "world"), os.path.join(p["dir"], "world"))
         p["port"] = free_port()
         prepare_server(p["dir"], template, p["port"], p["batch_path"], b["seed"])
         log = open(os.path.join(p["dir"], "server-stdout.log"), "w")
@@ -267,6 +340,8 @@ def run(a):
             if len(running) >= parallel:
                 break
             if p["server"] is None and not p["done"]:
+                if a.max_bots and running and sum(len(r["bots"]) for r in running) + len(p["bots"]) > a.max_bots:
+                    continue
                 start_server(p)
                 running.append(p)
         for p in running:
@@ -351,6 +426,7 @@ def main():
     ap.add_argument("--servers", type=int, default=1)
     ap.add_argument("--slots", type=int, default=32, help="bots (cases at once) per server")
     ap.add_argument("--parallel", type=int, help="servers running at once (default all); the rest wait their turn")
+    ap.add_argument("--max-bots", type=int, help="bots at once over all servers: a server waits until its bots fit")
     ap.add_argument("--server-ram-mb", type=int, help="heap per server (default 2048, 3072 for terrain worlds)")
     ap.add_argument("--total", type=int, help="only this many cases, spread over the families")
     ap.add_argument("--family", help="only these families (comma separated)")

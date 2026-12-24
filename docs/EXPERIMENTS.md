@@ -68,3 +68,50 @@ Engine event has `ts_ms`, and one of a worker on a section `job` and `section`. 
   `gave_up` (out of reach) or `died` (the bot). `health_lost` is all the bot lost meanwhile, whoever did it.
 - **death** with `v` comes from the server and has the real damage source. The Engine's own `death` has no `v` and only
   names who hurt the bot last. The Engine's `fight` without `v` marks a fight's start.
+
+## The fast Engine against the normal one (2026-12-24)
+
+Main (05ecae4) against `merge/reliability-speed-512` (34080c6), median seconds, 5 runs each, the two in separate runs in
+turn. Two Engines in the same run are no fair pair at 512 bots: the slow one's servers take the processor from the other's.
+
+| Case | main | now |
+|---|---|---|
+| travel | 89 | 6.5 |
+| dig_open / dig_tail | 187 / 27.5 | 3.5 / 2.5 |
+| dig_mixed | 537 | 21 |
+| dig_deep, dig_top | not finished in 600 | 15 (14 to 24), 10 |
+| mine_ore | not finished in 300 | 13.5 |
+| fell_trees | 59.5 | 24.5 |
+| fill_water | 48 | 2.5 |
+| build_hut | 21 | 4.5 |
+| restock | 72 | 4 |
+| scale_4 / scale_16 | 979 / 307 | 20 / 11 |
+| scale_64, 64 bots on one server alone | 169 (16 runs) | 18 and 23 (16 runs of the build before, 8 of this one) |
+| scale_64 on 8 servers at once, 512 bots | 420, 461, 475 | 78, 81, 81, 82, 83 |
+| one_chest_64, repeats on one server | 2 of 5 not finished | 14 to 142, all 15 finished |
+| one_chest_64, a new server each | 188 (4 runs) | 36 (10 runs) |
+| 48 trench job, 64 bots | 788, 845, 1060 | 71, 72, 111; last build 71, 78, 99 |
+
+The 512 bot row (medians of 8 servers each) and the last trench runs are from the last build (6918856), the chest row with
+new servers from a689897. With `MANHATTAN_FAST=0` a689897 took 175 s with 512 bots.
+
+Look at `outside_changed` too, not only at times and deaths. With 512 bots the build before broke 228 blocks of the ground
+outside the job on 21 of 24 servers: a bot waiting for a slow server, or for its next section, counted as stuck and dug
+down. Now none on 40 servers. `mine_ore` breaks stone outside its targets with every Engine: the way to buried ore. The
+rounds of `round.py` do not hold this case.
+
+Repeats of one case with one Engine run one after another on one server. `--per-server 1 --servers 8 --reps 8` puts each on
+a server of its own, at the same time: only that is 512 bots at once.
+
+`build_hut` counts 13 cells as different from the plan with both Engines; not looked into.
+
+Environment variables of the Engine:
+
+- `MANHATTAN_FAST=0`: moves, digs and places like the normal client. For servers with an anti-cheat.
+- `MANHATTAN_STRIDE` (4): blocks a tick along a path.
+- `MANHATTAN_ACTS` (48): digs or placements a tick.
+- `MANHATTAN_AHEAD` (64): digs sent without the server's answer.
+- `MANHATTAN_VIEW` (5): view distance. `MANHATTAN_LAYERS` (2): layers dug at once below the top one.
+
+Other values tried last (stride 8, 128 ahead, view 3) gave nothing or were slower. What is left is mostly the server's own
+work: about 45 % of its main thread goes into dropped items.
