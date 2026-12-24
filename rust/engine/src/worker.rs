@@ -929,6 +929,7 @@ impl WorkerState {
                     SuiteMonitors::default()
                 };
                 self.active_lease = None;
+                self.world.work_boxes = None;
                 self.world.kept_boxes.clear();
                 self.world.kept_names.clear();
                 self.world.basins.clear();
@@ -1146,6 +1147,7 @@ impl WorkerState {
                 };
                 crate::ledger::emit(json!({"event":"lease_claimed","worker":self.name,"jobId":job_id,"chunkKey":chunk_key,"epoch":grant.lease_epoch})
                 );
+                self.world.work_boxes = Some(work.boxes.clone());
                 self.active_lease = Some(ActiveLease {
                     job_id,
                     project_hash,
@@ -7945,6 +7947,19 @@ mod tests {
         let (cell2, has_sup2) = pick_schem_place_target(&world, &blocks, &inv, &pose, true).unwrap();
         assert!(has_sup2);
         assert_eq!((cell2.x, cell2.y, cell2.z), (5, -59, 5));
+    }
+
+    #[test]
+    fn a_chest_is_dug_only_in_the_sections_boxes() {
+        let mut world = world_with_floor();
+        for (x, name) in [(5, "chest"), (6, "barrel"), (7, "stone")] {
+            world.set_block(x, -60, 5, registry::find_block_by_name(name).unwrap().start_id);
+        }
+        assert!(!world.is_unbreakable(5, -60, 5));
+        world.work_boxes = Some(vec![Box3::new(20, -60, 20, 30, -60, 30).unwrap()]);
+        assert!(world.is_unbreakable(5, -60, 5) && world.is_unbreakable(6, -60, 5) && !world.is_unbreakable(7, -60, 5));
+        world.work_boxes = Some(vec![Box3::new(4, -60, 4, 5, -60, 6).unwrap()]);
+        assert!(!world.is_unbreakable(5, -60, 5) && world.is_unbreakable(6, -60, 5));
     }
 
     #[test]
