@@ -1,6 +1,6 @@
 # Manhattan
 
-> **Version 3.2.0.** Start with the [Jobs, Fleet, protection and JavaScript guide](docs/MANHATTAN3.md), the [architecture overview](docs/ARCHITECTURE.md) and the [known issues](docs/KNOWN_ISSUES.md).
+> **Version 3.3.0.** Start with the [Jobs, Fleet, protection and JavaScript guide](docs/MANHATTAN3.md), the [architecture overview](docs/ARCHITECTURE.md) and the [known issues](docs/KNOWN_ISSUES.md).
 
 A script language and project automation suite for Minecraft 26.3 (Fabric client mod, mod id `manhattan`), built on [Liskov](https://github.com/GermanCGArtist/Liskov).
 

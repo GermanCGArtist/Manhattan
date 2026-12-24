@@ -2,7 +2,30 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
-## Unreleased – Fleet bots without a Minecraft account
+## 3.3.0 – faster, more reliable Rust Engine with up to 512 bots (2026-12-24)
+Update the Fleet server mod and the Engine together.
+
+### Rust Engine
+- New: fast digging, placing and movement, never more than 8 blocks ahead of what the server has confirmed. It goes
+  beyond a normal client: `MANHATTAN_FAST=0` turns it off, for servers with an anti-cheat.
+- New: with many bots each takes its own place at a chest. A missing tool is looked for again after 1, 2, 4, 8 and
+  10 minutes instead of always 10.
+- Fixed: containers are only dug inside the section's own boxes. A bot without a way dug through chests before.
+- Fixed: time spent waiting for the server or for work no longer counts as being stuck.
+- Fixed: double slabs in schematics, bots inside a block that was just placed, drowning, bridges that ran out of
+  blocks, and fights against several walkers.
+
+### Fleet server
+- New: `botPacketFilter` and `botTrackingTicks` make Engine bots cheaper for the server. See [FLEET.md](FLEET.md).
+
+### Tested
+- Local test servers only: two full rounds in a row, each 3,076 of 3,076 suite cases and 36 of 36 job checks.
+- 512 bots at once on 8 servers dug their boxes in 71 to 89 s (before: 390 to 490 s), with nothing
+  broken outside the job on 40 servers.
+- Known: ore mining still breaks about 135 stone blocks outside its area per run (before: 200 to 211).
+- Not tried on a real server or against an anti-cheat.
+
+### Fleet bots without a Minecraft account
 - New: `/fleet bots`: the Fleet server lets registered bots join an `online-mode=true` server without a paid account,
   after they prove a shared secret. Off by default. See "Bots without a Minecraft account" in `docs/FLEET.md`.
 - Checked on local servers, also with 16 launcher bots that started with nothing at world spawn on a copy of the real

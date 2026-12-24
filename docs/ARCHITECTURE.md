@@ -1,6 +1,6 @@
 # Architecture overview
 
-This page is the map of the repository as of **3.2.0** (client), **1.0.0** (fleet server) and **0.1.0** (Rust engine).
+This page is the map of the repository as of **3.3.0** (client), **1.0.0** (fleet server) and **0.1.0** (Rust engine).
 It describes what is in the repository and how the pieces talk to each other. [DESIGN.md](DESIGN.md) goes deeper into
 the Java client: the script language, the workspace UI, `clear_area` and `fill_water`.
 
