@@ -90,6 +90,14 @@ pub struct World {
     pub built: Option<std::sync::Arc<crate::schem::Plan>>,
     /// The build closed round the bot: it may dig its way out (the blocks are put back).
     pub let_out: bool,
+    /// The boxes of the Fleet section under way or done last: only in them a container is dug. None outside Fleet work.
+    pub work_boxes: Option<Vec<Box3>>,
+}
+
+/// A block that holds items, which would be lost or strewn about.
+fn holds_items(name: &str) -> bool {
+    name.ends_with("chest") || name.ends_with("shulker_box") || name.ends_with("furnace")
+        || matches!(name, "barrel" | "smoker" | "hopper" | "dispenser" | "dropper" | "brewing_stand" | "crafter")
 }
 
 /// A death spot's reach in blocks, and what a step inside costs on top of the 10 of a plain one.
@@ -191,8 +199,12 @@ impl World {
 
     /// A block the work must leave alone: on locked land, in one of the project's protected areas, or of a kind
     /// the task preserves. Every dig asks (drive_break), so travel, pillars and carving keep off it too.
+    /// So is a container outside the section's boxes: bots on their way dug through the chests they had just used.
     pub fn is_kept(&self, x: i32, y: i32, z: i32) -> bool {
         self.is_protected(x, y, z)
+            || self.work_boxes.as_ref().is_some_and(|w| {
+                !w.iter().any(|b| b.covers(x, y, z)) && self.block_name(x, y, z).is_some_and(holds_items)
+            })
             || (self.basins.iter().any(|b| x >= b.x - 1 && x <= b.east + 1 && y >= b.y - 1 && y <= b.top && z >= b.z - 1 && z <= b.south + 1)
                 && !self.basins.iter().any(|b| b.covers(x, y, z)))
             || (!self.kept_names.is_empty()
