@@ -112,6 +112,14 @@ The Jobs page has folders, an archive and a search ([WORKSPACE.md](WORKSPACE.md#
 other list. Deleted jobs go to the Liskov trash (F8) and can be restored there. The folders are kept in `_library.json`
 next to the job files; the job files stay where they are.
 
+## Load of many Engine bots
+
+Two settings in `config/manhattan-fleet.json` spare the server work for bots of the Rust Engine; players are not affected:
+
+- `botPacketFilter` (true): bots are not sent what they only could see or hear (particles, sounds, swings, light, ...).
+  With 64 bots the network threads went from 25 cores to 2.
+- `botTrackingTicks` (10): the pass over all entities that every move causes is done every 10 ticks for a bot.
+
 ## When chunks fail
 
 A job ends **DONE** once every chunk is done or failed. The Fleet page lists such a job under

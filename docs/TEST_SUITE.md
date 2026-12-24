@@ -385,6 +385,27 @@ case a block).
 
 Do not compile or run other checks beside a full run: servers fell up to 50 s behind and three cases failed for that.
 
+## 512 bots, twice in a row (2026-12-23 to 24)
+
+`tests/suite/round.py` runs one qualifying round: all 3,076 cases with 512 bots (at most 64 a server) and the 36 job
+checks. A round is clean when everything passes on the first try; a new commit, a failure, a lost server or a rerun starts
+the streak again. `round.py --status` shows the rounds. `--max-bots` of `server_run.py` limits the bots at once.
+
+| Branch | commit | clean rounds in a row | a round |
+|---|---|---|---|
+| `reliability/512` | 5dbc9d2 | 2 | 18.5 min, 113 bot-hours |
+| `speed/512` | b7bb8f5 | 2 | 13 min, 64 bot-hours |
+| `merge/reliability-speed-512` | 34080c6 | 2 | 12.5 min, 64 bot-hours |
+
+32 rounds in all, 2,530 bot-hours. The trench job on the merged build ends with 0 blocks left and no deaths.
+
+Both cases that were open after the full runs of 2026-12-22 are fixed: the bridge that ran out of blocks
+(`terrain_nav/d8f338f4e1`) and the five husks (`defend_work/7306a70eea`).
+
+One change to the cases: the 29 `eat_work` cases with hunger 20 empty a full saturation buffer first and wait longer.
+
+Seen once or twice and not reproduced alone (128 runs of each chain passed twice): `chain_jobs` cases that place torches.
+
 ## Real job: the autobahn trench (2026-12-19 to 20)
 
 Two real dig jobs on a copy of a real world, Rust Engine bots on one server per run, with

@@ -68,3 +68,37 @@ Engine event has `ts_ms`, and one of a worker on a section `job` and `section`. 
   `gave_up` (out of reach) or `died` (the bot). `health_lost` is all the bot lost meanwhile, whoever did it.
 - **death** with `v` comes from the server and has the real damage source. The Engine's own `death` has no `v` and only
   names who hurt the bot last. The Engine's `fight` without `v` marks a fight's start.
+
+## The fast Engine against the normal one (2026-12-24)
+
+Main (05ecae4) against `merge/reliability-speed-512` (34080c6), median seconds, 5 runs each, the two in separate runs in
+turn. Two Engines in the same run are no fair pair at 512 bots: the slow one's servers take the processor from the other's.
+
+| Case | main | now |
+|---|---|---|
+| travel | 89 | 6.5 |
+| dig_open / dig_tail | 187 / 27.5 | 3.5 / 2.5 |
+| dig_mixed | 537 | 21 |
+| dig_deep, dig_top | not finished in 600 | 15, 10 |
+| mine_ore | not finished in 300 | 13.5 |
+| fell_trees | 59.5 | 24.5 |
+| fill_water | 48 | 2.5 |
+| build_hut | 21 | 4.5 |
+| restock | 72 | 4 |
+| scale_4 / scale_16 | 979 / 307 | 20 / 11 |
+| 512 bots, 8 x scale_64 | 169 (16 runs) | 18 and 23 (16 runs of the build before, 8 of this one) |
+| one_chest_64 | 2 of 5 not finished | 14 to 142, all 15 finished |
+| 48 trench job, 64 bots | 788, 845, 1060 | 71, 72, 111 |
+
+`build_hut` counts 13 cells as different from the plan with both Engines; not looked into.
+
+Environment variables of the Engine:
+
+- `MANHATTAN_FAST=0`: moves, digs and places like the normal client. For servers with an anti-cheat.
+- `MANHATTAN_STRIDE` (4): blocks a tick along a path.
+- `MANHATTAN_ACTS` (48): digs or placements a tick.
+- `MANHATTAN_AHEAD` (64): digs sent without the server's answer.
+- `MANHATTAN_VIEW` (5): view distance. `MANHATTAN_LAYERS` (2): layers dug at once below the top one.
+
+Other values tried last (stride 8, 128 ahead, view 3) gave nothing or were slower. What is left is mostly the server's own
+work: about 45 % of its main thread goes into dropped items.
