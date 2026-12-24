@@ -6,6 +6,11 @@ import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import dev.manhattan.fleet.mixin.ChunkMapAccessor;
 import dev.manhattan.fleet.mixin.TrackedEntityInvoker;
+import dev.manhattan.fleet.server.FleetManager;
+import dev.manhattan.fleet.server.FleetModels.AssignmentMode;
+import dev.manhattan.fleet.server.FleetModels.AssignmentPolicy;
+import dev.manhattan.fleet.server.FleetModels.ChunkSpec;
+import dev.manhattan.fleet.server.FleetServerMod;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
@@ -19,6 +24,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.item.PrimedTnt;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -54,6 +60,10 @@ public final class BotViewBridge implements ModInitializer {
         CommandRegistrationCallback.EVENT.register((dispatcher, registries, env) -> {
             dispatcher.register(Commands.literal("botview").executes(ctx -> {
                 LOG.info("BOTVIEW {}", view(ctx.getSource().getServer()));
+                return 1;
+            }));
+            dispatcher.register(Commands.literal("dropcheck").executes(ctx -> {
+                LOG.info("DROPCHECK {}", drops(ctx.getSource().getServer()));
                 return 1;
             }));
             dispatcher.register(Commands.literal("dupers").then(Commands.argument("kind", StringArgumentType.word())
@@ -95,6 +105,132 @@ public final class BotViewBridge implements ModInitializer {
             types.forEach(n::addProperty);
             out.add(name, n);
         });
+        return out;
+    }
+
+    /** Breaks the same blocks for a bot with a lease, one without, and a client that is no Engine: where the drops went. */
+    private static JsonObject drops(MinecraftServer server) {
+        FleetManager fm = FleetServerMod.instance().manager();
+        ServerPlayer bot = server.getPlayerList().getPlayerByName("View00"), free = server.getPlayerList().getPlayerByName("View01"),
+                person = server.getPlayerList().getPlayerByName("Person");
+        JsonObject out = new JsonObject();
+        BlockPos in = new BlockPos(72, -54, 8), outside = new BlockPos(72, -48, 8);
+        BlockState stone = Blocks.STONE.defaultBlockState();
+        // one after the other: a job over the same section waits for the first one. Everything happens in this one tick: the Engines never see the leases
+        for (ServerPlayer p : List.of(person, bot)) {
+            AssignmentPolicy only = new AssignmentPolicy();
+            only.mode = AssignmentMode.EXPLICIT;
+            only.explicitBots.add(p.getUUID().toString());
+            String id = "dropcheck-" + p.getGameProfile().name();
+            String job = fm.submitJob(id, id, "{\"id\":\"" + id + "\",\"chunkSize\":16,\"places\":{\"areas\":{\"a\":[[64,-56,0,79,-50,15]]}},"
+                            + "\"tasks\":[{\"id\":\"dig\",\"kind\":\"CLEAR_AREA\",\"areaName\":\"a\"}]}", "minecraft:overworld", only,
+                    List.of(new ChunkSpec("dig/64,0", 4, 0, 72, 8)), List.of(), "check").jobId;
+            var grant = fm.claimWork(p.getUUID().toString(), "minecraft:overworld", 72, -56, 8, null);
+            out.addProperty("lease " + p.getGameProfile().name(), !grant.idle);
+            if (p == person) out.add("no Engine", broken(person, in, stone, "", 0));
+            else withLease(out, bot, free, in, outside);
+            fm.cancelJob(job);
+        }
+        out.add("lease over", broken(bot, in, stone, "", 0));
+        return out;
+    }
+
+    private static void withLease(JsonObject out, ServerPlayer bot, ServerPlayer free, BlockPos in, BlockPos outside) {
+        BlockState stone = Blocks.STONE.defaultBlockState();
+        out.add("stone", broken(bot, in, stone, "", 0));
+        out.add("stone, no tool", broken(bot, in, stone, null, 0));
+        out.add("diamond ore, Fortune III", broken(bot, in, block("diamond_ore").defaultBlockState(), "fortune", 0));
+        out.add("diamond ore, Silk Touch", broken(bot, in, block("diamond_ore").defaultBlockState(), "silk_touch", 0));
+        out.add("redstone ore, room for 1", broken(bot, in, block("redstone_ore").defaultBlockState(), "fortune", 1));
+        out.add("stone, inventory full", broken(bot, in, stone, "", 2));
+        out.add("chest with contents", broken(bot, in, block("chest").defaultBlockState(), "", 0));
+        out.add("ice", broken(bot, in, block("ice").defaultBlockState(), "", 0));
+        out.add("beehive", broken(bot, in, block("beehive").defaultBlockState(), "", 0));
+        out.add("tall grass", broken(bot, in, block("tall_grass").defaultBlockState(), "", 0));
+        out.add("outside the area", broken(bot, outside, stone, "", 0));
+        out.add("no lease", broken(free, in, stone, "", 0));
+    }
+
+    /** fill 0: an empty inventory, 1: full but for one redstone, 2: full. A null enchantment is an empty hand. */
+    private static JsonObject broken(ServerPlayer p, BlockPos at, BlockState state, String enchantment, int fill) {
+        ServerLevel level = p.level();
+        var inv = p.getInventory();
+        List<ItemStack> kept = new ArrayList<>();
+        for (int i = 0; i < inv.getContainerSize(); i++) {
+            kept.add(inv.getItem(i).copy());
+            inv.setItem(i, i < 36 && fill > 0 ? new ItemStack(block("dirt"), 64) : ItemStack.EMPTY);
+        }
+        if (fill == 1) inv.setItem(20, new ItemStack(net.minecraft.world.item.Items.REDSTONE, 63));
+        ItemStack tool = enchantment == null ? ItemStack.EMPTY : new ItemStack(net.minecraft.world.item.Items.DIAMOND_PICKAXE);
+        if (enchantment != null && !enchantment.isEmpty()) {
+            var id = net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.ENCHANTMENT,
+                    net.minecraft.resources.Identifier.withDefaultNamespace(enchantment));
+            tool.enchant(level.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.ENCHANTMENT).getOrThrow(id),
+                    enchantment.equals("fortune") ? 3 : 1);
+        }
+        inv.setItem(inv.getSelectedSlot(), tool);
+        Map<String, Integer> had = items(inv);
+        AABB box = new AABB(at).inflate(3);
+        level.getEntities((Entity) null, box, e -> !(e instanceof ServerPlayer)).forEach(Entity::discard);
+        level.setBlock(at.below(), Blocks.GRASS_BLOCK.defaultBlockState(), SILENT);
+        level.setBlock(at, state, SILENT);
+        if (level.getBlockEntity(at) instanceof net.minecraft.world.Container c) c.setItem(0, new ItemStack(net.minecraft.world.item.Items.GOLD_INGOT, 7));
+        var mined = net.minecraft.stats.Stats.BLOCK_MINED.get(state.getBlock());
+        int minedBefore = p.getStats().getValue(mined), pickedBefore = pickedUp(p);
+        double hungerBefore = exhaustion(p);
+        level.getServer().getRandomSequences().clear();   // the same loot every time
+        boolean ok = p.gameMode.destroyBlock(at);
+        JsonObject o = new JsonObject();
+        o.addProperty("broken", ok);
+        JsonObject got = new JsonObject(), ground = new JsonObject();
+        items(inv).forEach((k, n) -> {
+            if (n > had.getOrDefault(k, 0)) got.addProperty(k, n - had.getOrDefault(k, 0));
+        });
+        Map<String, Integer> lying = new TreeMap<>();
+        boolean xp = false;
+        for (Entity e : level.getEntities((Entity) null, box, x -> !(x instanceof ServerPlayer))) {
+            if (e instanceof ItemEntity i) lying.merge(name(i.getItem()), i.getItem().getCount(), Integer::sum);
+            if (e instanceof net.minecraft.world.entity.ExperienceOrb) xp = true;
+            e.discard();
+        }
+        lying.forEach(ground::addProperty);
+        o.add("inventory", got);
+        o.add("ground", ground);
+        o.addProperty("experience", xp);
+        o.addProperty("wear", inv.getItem(inv.getSelectedSlot()).getDamageValue());
+        o.addProperty("mined", p.getStats().getValue(mined) - minedBefore);
+        o.addProperty("hunger", Math.round((exhaustion(p) - hungerBefore) * 1000));
+        o.addProperty("picked up", pickedUp(p) - pickedBefore);
+        o.addProperty("left", BuiltInRegistries.BLOCK.getKey(level.getBlockState(at).getBlock()).getPath());
+        level.setBlock(at, Blocks.AIR.defaultBlockState(), SILENT);
+        level.setBlock(at.below(), Blocks.AIR.defaultBlockState(), SILENT);
+        for (int i = 0; i < kept.size(); i++) inv.setItem(i, kept.get(i));
+        return o;
+    }
+
+    private static int pickedUp(ServerPlayer p) {
+        int n = 0;
+        for (var item : BuiltInRegistries.ITEM) n += p.getStats().getValue(net.minecraft.stats.Stats.ITEM_PICKED_UP.get(item));
+        return n;
+    }
+
+    private static double exhaustion(ServerPlayer p) {
+        try {
+            var f = net.minecraft.world.food.FoodData.class.getDeclaredField("exhaustionLevel");
+            f.setAccessible(true);
+            return f.getFloat(p.getFoodData());
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static String name(ItemStack s) {
+        return BuiltInRegistries.ITEM.getKey(s.getItem()).getPath();
+    }
+
+    private static Map<String, Integer> items(net.minecraft.world.entity.player.Inventory inv) {
+        Map<String, Integer> out = new TreeMap<>();
+        for (int i = 0; i < inv.getContainerSize(); i++) if (!inv.getItem(i).isEmpty()) out.merge(name(inv.getItem(i)), inv.getItem(i).getCount(), Integer::sum);
         return out;
     }
 

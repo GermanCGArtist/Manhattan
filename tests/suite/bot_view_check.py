@@ -4,6 +4,7 @@
 
 16 Engine bots stand beside a client that does not say it is an Engine (--old-engine: an Engine from before that field)
 and beside mobs, animals and items. The server itself says whom it sends what, with the switches on, off and on again.
+Then the same blocks are broken with the switches on and off: a bot's drops may only change place, not number.
 Then TNT, carpet and rail dupers run for 1,000 ticks each way. --mods adds jars such as VMP and Lithium in a second
 server at the same time. Logs: tmp/botview/<time>/.
 """
@@ -16,7 +17,7 @@ import server_run as sr  # noqa: E402
 from bot_login_check import Proc  # noqa: E402
 
 BOTS = ["View%02d" % i for i in range(16)]
-SWITCHES = ("botEntityFilter", "botLeanSnapshots")
+SWITCHES = ("botEntityFilter", "botLeanSnapshots", "botDropsToInventory")
 RESULTS = []
 
 
@@ -112,7 +113,35 @@ class World:
         self.until("a bot that died and respawned is still a bot", want(used))
         perf = self.cmd("fleet perf", r"\[Fleet\] (.*Engine bot.*)")
         self.check("/fleet perf counts 16 Engine bots", perf and "16 Engine bots" in perf.group(1), perf and perf.group(1))
+        self.drops()
         self.dupers()
+
+    def drops(self):
+        """with botDropsToInventory only the breaks of the bot that holds the lease go to the inventory"""
+        on, off = [], []
+        for state, into in ((True, on), (False, off)):
+            self.switch(state)
+            into.append(json.loads(self.cmd("dropcheck", r"DROPCHECK (.*)").group(1)))
+        on, off = on[0], off[0]
+        self.switch(True)
+        self.check("the bot and the person hold a lease", on["lease View00"] and on["lease Person"], on)
+        add = lambda r: {k: r["inventory"].get(k, 0) + r["ground"].get(k, 0) for k in set(r["inventory"]) | set(r["ground"])}
+        rest = lambda r: {k: r[k] for k in ("broken", "experience", "wear", "hunger", "mined", "left")}
+        # what stays on the ground although the switch is on: what does not fit, and what was in the chest
+        ground = {"redstone ore, room for 1": None, "stone, inventory full": {"cobblestone": 1}, "chest with contents": {"gold_ingot": 7},
+                  "outside the area": {"cobblestone": 1}, "no lease": {"cobblestone": 1}, "no Engine": {"cobblestone": 1},
+                  "lease over": {"cobblestone": 1}}
+        for name in off:
+            if name.startswith("lease ") and name != "lease over":
+                continue
+            a, b = on[name], off[name]
+            ok = add(a) == add(b) and rest(a) == rest(b) and not b["inventory"] and b["picked up"] == 0
+            ok = ok and a["picked up"] == sum(a["inventory"].values())
+            if name == "redstone ore, room for 1":
+                ok = ok and a["inventory"] == {"redstone": 1} and a["ground"]["redstone"] >= 1
+            else:
+                ok = ok and a["ground"] == ground.get(name, {})
+            self.check("broken: %s: %s to the inventory, %s to the ground" % (name, a["inventory"] or "nothing", a["ground"] or "nothing"), ok, (a, b))
 
     def dupers(self):
         self.cmd("kill @e[type=!player]")

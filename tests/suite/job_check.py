@@ -253,6 +253,7 @@ def main():
     ap.add_argument("--bots", type=int, default=2)
     ap.add_argument("--engine")
     ap.add_argument("--java")
+    ap.add_argument("--setting", action="append", default=[], metavar="NAME=VALUE", help="a Fleet server setting, e.g. botDropsToInventory=true")
     a = ap.parse_args()
     root = os.path.join(REPO, "tmp", "suite", "job-checks", a.run)
     if os.path.exists(root):
@@ -270,6 +271,9 @@ def main():
         d = os.path.join(root, "s%d" % i)
         port = server_run.free_port()
         server_run.prepare_server(d, template, port, os.path.join(d, "none.json"))
+        if a.setting:
+            os.makedirs(os.path.join(d, "config"), exist_ok=True)
+            json.dump({k: json.loads(v) for k, v in (s.split("=", 1) for s in a.setting)}, open(os.path.join(d, "config", "manhattan-fleet.json"), "w"))
         spec = os.path.join(d, "jobcheck.json")
         json.dump({"bots": a.bots, "cases": todo[i::n]}, open(spec, "w"))
         with open(os.path.join(d, "server.properties"), "a") as f:
