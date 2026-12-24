@@ -395,9 +395,9 @@ the streak again. `round.py --status` shows the rounds. `--max-bots` of `server_
 |---|---|---|---|
 | `reliability/512` | 5dbc9d2 | 2 | 18.5 min, 113 bot-hours |
 | `speed/512` | b7bb8f5 | 2 | 13 min, 64 bot-hours |
-| `merge/reliability-speed-512` | 34080c6 | 2 | 12.5 min, 64 bot-hours |
+| `merge/reliability-speed-512` | a13471e | 2 | 13.5 min, 64 bot-hours |
 
-32 rounds in all, 2,530 bot-hours. The trench job on the merged build ends with 0 blocks left and no deaths.
+36 rounds in all, 2,800 bot-hours. The trench job on the merged build ends with 0 blocks left and no deaths.
 
 Both cases that were open after the full runs of 2026-12-22 are fixed: the bridge that ran out of blocks
 (`terrain_nav/d8f338f4e1`) and the five husks (`defend_work/7306a70eea`).

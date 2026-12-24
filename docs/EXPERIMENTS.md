@@ -86,9 +86,17 @@ turn. Two Engines in the same run are no fair pair at 512 bots: the slow one's s
 | build_hut | 21 | 4.5 |
 | restock | 72 | 4 |
 | scale_4 / scale_16 | 979 / 307 | 20 / 11 |
-| 512 bots, 8 x scale_64 | 169 (16 runs) | 18 and 23 (16 runs of the build before, 8 of this one) |
-| one_chest_64 | 2 of 5 not finished | 14 to 142, all 15 finished |
-| 48 trench job, 64 bots | 788, 845, 1060 | 71, 72, 111 |
+| scale_64, 64 bots on one server alone | 169 (16 runs) | 18 and 23 (16 runs of the build before, 8 of this one) |
+| scale_64 on 8 servers at once, 512 bots | 420, 461, 475 | 75, 94, 95 |
+| one_chest_64, repeats on one server | 2 of 5 not finished | 14 to 142, all 15 finished |
+| one_chest_64, a new server each | 188 (4 runs) | 36 (10 runs) |
+| 48 trench job, 64 bots | 788, 845, 1060 | 71, 72, 111; last build 73, 80, 95 |
+
+The 512 bot row (three pairs, medians of 8 servers each), the chest row with new servers and the last trench runs are from
+a689897, which has the same bot code as the last build but for one wait between two suite cases.
+
+Repeats of one case with one Engine run one after another on one server. `--per-server 1 --servers 8 --reps 8` puts each on
+a server of its own, at the same time: only that is 512 bots at once.
 
 `build_hut` counts 13 cells as different from the plan with both Engines; not looked into.
 
