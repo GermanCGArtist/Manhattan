@@ -607,6 +607,8 @@ struct WorkerState {
     trip: Option<Trip>,
     /// kinds a trip found none of: they start no trip until this tick
     trip_unmet_until: HashMap<String, u64>,
+    /// how long the last fruitless trip for a kind put off the next one
+    trip_unmet_wait: HashMap<String, u64>,
     /// when a chest was last asked open outside a suite case
     lease_chest_open_tick: u64,
     /// the bed that was right-clicked for the respawn point: (bed, clicks sent, tick of the last click, since)
@@ -797,6 +799,7 @@ impl WorkerState {
             base: None,
             trip: None,
             trip_unmet_until: HashMap::new(),
+            trip_unmet_wait: HashMap::new(),
             lease_chest_open_tick: 0,
             spawn_bed: None,
             clock: None,
@@ -3912,8 +3915,15 @@ impl WorkerState {
                 self.trip_unmet_until.insert("dump".to_owned(), self.tick_num + 12_000);
                 unmet.push("dump".to_owned());
             }
-            for k in self.trip_kinds(&base, false, false) {
-                self.trip_unmet_until.insert(k.clone(), self.tick_num + 12_000);
+            // the next look a minute later, then 2, 4, 8, 10: 47 of 64 bots came to a chest that was still being
+            // filled, and dug stone by hand for the 10 minutes until the next look
+            let short = self.trip_kinds(&base, false, false);
+            let (until, now) = (&self.trip_unmet_until, self.tick_num);
+            self.trip_unmet_wait.retain(|k, _| short.contains(k) || until.get(k).is_some_and(|t| *t > now));
+            for k in short {
+                let wait = self.trip_unmet_wait.get(&k).map_or(1200, |w| (w * 2).min(12_000));
+                self.trip_unmet_wait.insert(k.clone(), wait);
+                self.trip_unmet_until.insert(k.clone(), self.tick_num + wait);
                 unmet.push(k);
             }
         }
