@@ -97,6 +97,26 @@ def _(g):
     g.dig(32, 3, 32)
 
 
+@exp("speed", "dig_deep", bots=4, seconds=600)
+def _(g):
+    """32 x 8 x 32 of stone."""
+    g.dig(32, 8, 32)
+
+
+@exp("speed", "dig_top", bots=4, seconds=600)
+def _(g):
+    """The same from its top, as a trench is dug."""
+    g.dig(32, 8, 32, start=(8, 9, 8))
+
+
+@exp("speed", "dig_mixed", bots=4, seconds=600)
+def _(g):
+    """The same, half of it dirt (a pickaxe and a shovel take turns) in blobs of 2 x 2 x 2."""
+    rnd = random.Random(3)
+    blobs = [(x, y, z) for x in range(0, 32, 2) for y in range(0, 8, 2) for z in range(0, 32, 2) if rnd.random() < 0.5]
+    g.dig(32, 8, 32, setup=[g.fill((x, y, z), (x + 1, y + 1, z + 1), "dirt") for x, y, z in blobs])
+
+
 @exp("speed", "dig_tail", bots=2, seconds=300)
 def _(g):
     """The last blocks of a job: 100 strewn over an emptied floor."""
@@ -137,6 +157,25 @@ def _(g):
           checks=["execute if block %s %s" % (g.p(org[0] + x, org[1] + y, org[2] + z), b) for (x, y, z), b in job_check.HUT.items()],
           embeddedSchematics=[{"name": "hut", "origin": g.xyz(*org), "rotation": "NONE", "mirror": "NONE", "enabled": True, "dataBase64": data}])
     g.case["build"] = "hut"
+
+
+@exp("speed", "mine_ore", bots=2, seconds=300)
+def _(g):
+    """60 single iron ores in 32 x 3 x 32 of stone."""
+    rnd = random.Random(2)
+    ores = [(p, p) for p in rnd.sample([(x, y, z) for x in range(1, 31) for y in range(3) for z in range(1, 31)], 60)]
+    g.job({"kind": "MINE", "mineBlocks": ["iron_ore"]}, [g.fill((0, 0, 0), (31, 2, 31), "stone")] + [g.fill(*o, "iron_ore") for o in ores], ores,
+          places={"areas": {"a": [g.box((0, 0, 0), (31, 2, 31))]}}, sections=[(cx + g.x // 16, cz) for cx in (0, 1) for cz in (0, 1)])
+
+
+@exp("speed", "fell_trees", bots=2, seconds=300)
+def _(g):
+    """25 oaks, 6 logs high."""
+    at = [(x, z) for x in range(3, 30, 6) for z in range(3, 30, 6)]
+    trunks = [((x, 0, z), (x, 5, z)) for x, z in at]
+    leaves = [g.fill((x - 2, 4, z - 2), (x + 2, 6, z + 2), "oak_leaves[persistent=true]") for x, z in at]
+    g.job({"kind": "CLEAR_TREES"}, leaves + [g.fill(*t, "oak_log") for t in trunks], trunks,
+          places={"areas": {"a": [g.box((0, 0, 0), (31, 7, 31))]}}, sections=[(cx + g.x // 16, cz) for cx in (0, 1) for cz in (0, 1)])
 
 
 # ---- crowding and server load: the same dig, and one chest, with more bots ---------------------------------------------
@@ -579,6 +618,8 @@ def run(a):
     meta = {"run": a.run, "started": time.strftime("%Y-%m-%d %H:%M:%S"), "commit": git("rev-parse", "--short", "HEAD"),
             "changed": bool(git("status", "--porcelain", "-uno")), "engines": {k: sha(v) for k, v in engines.items()},
             "servers": a.servers, "machine": machine(), "cases": {n: {k: CASES[n][k] for k in ("category", "bots", "delay", "seconds")} for n in names}}
+    settings = {k: dict(x.split("=", 1) for x in v or []) for k, v in (("A", a.env_a), ("B", a.env_b))}
+    meta["settings"] = settings
     plan = sessions(names, lambda n: a.reps or CASES[n]["reps"], list(engines))
     print("%d cases, %d runs of a case on %d servers, %d at a time" % (len(names), sum(len(t) for _, t in plan), len(plan), a.servers), flush=True)
     results, problems, lock, queue = [], [], threading.Lock(), collections.deque(enumerate(plan))
@@ -590,7 +631,7 @@ def run(a):
                     return
                 i, (arm, todo) = queue.popleft()
             try:
-                s = Session(root, i, arm, engines[arm], todo, java, template, env)
+                s = Session(root, i, arm, engines[arm], todo, java, template, dict(env, **settings[arm]))
                 s.run()
                 found, bad = s.results, s.problems
             except Exception as e:  # one server's trouble must not take the others' results
@@ -815,6 +856,8 @@ def main():
     r.add_argument("--servers", type=int, default=3, help="servers at a time; 1 for the steadiest times")
     r.add_argument("--engine")
     r.add_argument("--engine-b", help="a second Engine to compare with the first, in alternating order")
+    r.add_argument("--env-a", action="append", metavar="NAME=VALUE", help="an environment setting for the first Engine only")
+    r.add_argument("--env-b", action="append", metavar="NAME=VALUE", help="and for the second")
     r.add_argument("--java")
     sub.add_parser("report").add_argument("name")
     for n in ("compare", "accuracy"):

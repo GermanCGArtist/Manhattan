@@ -66,6 +66,11 @@ public final class FleetWire {
 
     // ------------------------------------------------------------------ client -> server
     public static final String HELLO = "hello";
+    /**
+     * The optional {@code client} of a {@link #HELLO}: a Rust Engine bot, with nobody watching a screen. The server then
+     * leaves out what an Engine ignores anyway. A client without the field gets everything.
+     */
+    public static final String CLIENT_ENGINE = "engine";
     public static final String HEARTBEAT = "heartbeat";
     public static final String CLAIM_WORK = "claim_work";
     /** Reliable: carries {@code msgId}; the server answers every one with {@link #REPORT_ACK}. */

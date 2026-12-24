@@ -42,6 +42,8 @@ pub(super) struct JobState {
     clicked: Option<(Pos, i32, u64)>,
     /// Schematic cells this bot placed: a wrong one is dug out again in any mode.
     placed: HashSet<Pos>,
+    /// blocks clicked on to place against, and what they were
+    clicked_on: HashMap<Pos, u32>,
     /// The section's cells of the schematic, bottom up.
     cells: Option<Arc<Vec<(Pos, u32)>>>,
     /// How often each cell waited for another bot to get out of it.
@@ -135,7 +137,7 @@ fn next_fluid(
                     }
                     let Some((sup, _)) = world.find_place_support(x, y, z) else { continue };
                     stick_ok |= stick == Some(c);
-                    let near = dist_to_block(eye[0], eye[1], eye[2], sup.0, sup.1, sup.2) <= 4.5;
+                    let near = dist_to_block(eye[0], eye[1], eye[2], sup.0, sup.1, sup.2) <= dig_reach();
                     let score = (f64::from(x) + 0.5 - eye[0]).powi(2) + (f64::from(z) + 0.5 - eye[2]).powi(2) + f64::from(y - b.y) * 4.0
                         - if source { 20.0 } else { 0.0 };
                     if best.is_none_or(|b| score < b.0) {
@@ -1133,7 +1135,8 @@ impl WorkerState {
                 continue;
             };
             let j = &self.active_lease.as_ref().unwrap().job;
-            let ours = j.placed.contains(&c) || self.own_placed.contains(&c);
+            // (a block that came where this bot clicked on another: the server had nothing there and put it in that cell)
+            let ours = j.placed.contains(&c) || self.own_placed.contains(&c) || j.clicked_on.get(&c).is_some_and(|was| *was != state);
             match cell_work(state, want, &mode, ours) {
                 CellWork::Fine => {}
                 CellWork::Dig => dig.push(c),
@@ -1216,6 +1219,10 @@ impl WorkerState {
                 return self.step_travel(tx, c).await;
             }
             return self.schem_scaffold(tx, c, under).await;
+        }
+        // the server's word on the blocks just placed comes before anything is given up or finished
+        if self.pending_places.iter().any(|p| p.ahead_of.is_some()) {
+            return Ok(());
         }
         for c in stuck {
             self.job_skip(c, "with nothing to build against");
@@ -1384,13 +1391,30 @@ impl WorkerState {
         self.block_seq += 1;
         tx.send(SB_USE_ITEM_ON, &encode_use_item_on(0, sup.0, sup.1, sup.2, click.face, cursor, false, false, self.block_seq)).await?;
         tx.send(SB_PUNCH, &[]).await?;
-        self.place_cooldown_until = self.tick_num + 3;
         let (seq, now) = (self.block_seq, self.tick_num);
         self.own_placed.remove(&cell);
+        let on = self.world.get_block(sup.0, sup.1, sup.2).unwrap_or(0);
         let j = self.job();
         j.placed.insert(cell);
+        j.clicked_on.insert(sup, on);
         *j.tries.entry(cell).or_default() += 1;
-        j.clicked = Some((cell, seq, now));
+        // a plain block counts as built at once (see try_place_block_opts): the server says if it became another one,
+        // and it is dug and placed again. Doors, beds and what hangs on others wait for the server.
+        let name = registry::block_info(want).name;
+        let plain = solid && !name.ends_with("_door") && !name.ends_with("_bed") && !schem::is_attached(want);
+        let before = self.world.get_block(cell.0, cell.1, cell.2);
+        if let (true, Some(before)) = (fast() && plain, before) {
+            let hotbar = self.inv.held_hotbar;
+            if let Some(item) = self.inv.consume_one_hotbar(hotbar) {
+                self.last_place_tick = now;
+                self.world.set_block(cell.0, cell.1, cell.2, want);
+                self.pending_places.push(PendingPlace { seq, target: cell, hotbar, item, sent_tick: now, ahead_of: Some(before) });
+                self.acted_now = true;
+                return Ok(());
+            }
+        }
+        self.place_cooldown_until = now + 3;
+        self.job().clicked = Some((cell, seq, now));
         Ok(())
     }
 

@@ -11,7 +11,7 @@ use crate::protocol::{
     CB_CONTAINER_SET_SLOT, CB_CUSTOM_PAYLOAD, CB_DAMAGE_EVENT, CB_DISCONNECT, CB_ENTITY_POSITION_SYNC,
     CB_FORGET_LEVEL_CHUNK, CB_KEEP_ALIVE, CB_LEVEL_CHUNK_WITH_LIGHT, CB_LOGIN, CB_MOVE_ENTITY_POS,
     CB_MOVE_ENTITY_POS_ROT, CB_OPEN_SCREEN, CB_PING, CB_PLAYER_POSITION, CB_REMOVE_ENTITIES,
-    CB_REMOVE_MOB_EFFECT, CB_RESPAWN, CB_SECTION_BLOCKS_UPDATE, CB_SET_ENTITY_DATA, CB_SET_HEALTH,
+    CB_REMOVE_MOB_EFFECT, CB_RESPAWN, CB_SECTION_BLOCKS_UPDATE, CB_SET_ENTITY_DATA, CB_SET_HEALTH, CB_SET_PASSENGERS,
     CB_SET_HELD_SLOT, CB_SET_PLAYER_INVENTORY, CB_SET_TIME, CB_TAKE_ITEM_ENTITY, CB_TELEPORT_ENTITY,
     CB_UPDATE_MOB_EFFECT, PROTOCOL, SB_ACCEPT_TELEPORTATION, SB_ATTACK, SB_CHUNK_BATCH_RECEIVED,
     SB_CLIENT_COMMAND, SB_CLIENT_TICK_END, SB_CONTAINER_CLICK, SB_CONTAINER_CLOSE,
@@ -224,7 +224,7 @@ pub async fn connect_play(
     // text filtering, allows listing, particles ALL
     io.send(
         0,
-        &[crate::wire::string("en_us"), vec![VIEW_DISTANCE], var(0), vec![1, 0x7f], var(1), vec![0, 1], var(0)].concat(),
+        &[crate::wire::string("en_us"), vec![view_distance()], var(0), vec![1, 0x7f], var(1), vec![0, 1], var(0)].concat(),
     )
     .await?;
     let mut efficiency_id = None;
@@ -254,7 +254,12 @@ pub async fn connect_play(
 }
 
 /// Chunk radius asked of the server (it sends at most its own view-distance)
-const VIEW_DISTANCE: u8 = 8;
+/// (the server loads and sends the chunks round every bot that runs past: with 8, 64 bots on their way to a trench held it
+/// up for seconds, and the job took 113 s instead of 105)
+fn view_distance() -> u8 {
+    static VIEW: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *VIEW.get_or_init(|| std::env::var("MANHATTAN_VIEW").ok().and_then(|v| v.parse().ok()).unwrap_or(5).clamp(3, 12))
+}
 
 struct ActiveLease {
     job_id: String,
@@ -300,6 +305,8 @@ struct PendingReport {
 }
 
 struct PendingBreak {
+    /// ends at 70 % and counts as gone at once (Worker::hurried)
+    hurried: bool,
     pos: (i32, i32, i32),
     started_tick: u64,
     expected_ticks: u64,
@@ -309,6 +316,17 @@ struct PendingBreak {
     seq: i32,
     retries: u8,
     had_falling_above: bool,
+}
+
+/// A dig the server has not confirmed yet: its cell already reads as air here.
+struct GoneAhead {
+    pos: (i32, i32, i32),
+    state: u32,
+    seq: i32,
+    sent_tick: u64,
+    acked: Option<u64>,
+    /// ticks a full dig takes: one stopped too early goes on by itself on the server until then
+    full: u64,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -422,9 +440,15 @@ struct ActiveSuiteRun {
     mine_target: Option<(i32, i32, i32)>,
     /// tick when the clear step first found nothing left; it ends only if nothing turned up 30 ticks later
     clear_empty_since: Option<u64>,
+    /// the server's tick count at that time
+    clear_empty_game: i64,
+    /// nothing left to dig since, whatever the end of the clear still waits for
+    clear_idle_since: Option<u64>,
     /// skipped blocks get one more try once nothing else is left (the bot stands elsewhere by then)
     skip_retried: bool,
     plugged_fluids: HashSet<(i32, i32, i32)>,
+    /// how often the end of a sealing clear was put off for fluid still in or at the area
+    seal_rounds: u8,
     wait_until_tick: u64,
     step_started_tick: u64,
     start_pos: [f64; 3],
@@ -444,6 +468,10 @@ struct ActiveSuiteRun {
     /// goto's closest distance so far and the tick it was reached: no progress for 10 s forces a fallback
     goto_best: f64,
     goto_best_tick: u64,
+    /// walking a whole way found by the wide search of find_detour, how many it has found, and when to look again
+    detour: bool,
+    detours: u8,
+    detour_after: u64,
     eating_until_tick: u64,
     eating_start_food: i32,
     eating_cooldown_until: u64,
@@ -626,6 +654,9 @@ struct WorkerState {
     pending_claim: Option<String>,
     pending_report: Option<PendingReport>,
     pending_break: Option<PendingBreak>,
+    gone_ahead: Vec<GoneAhead>,
+    /// A dig ended or a block was placed this tick: there is time for the next one in it.
+    acted_now: bool,
     /// following the way to air (drown_guard)
     to_air: bool,
     path_target: Option<(i32, i32, i32)>,
@@ -639,6 +670,28 @@ struct WorkerState {
     acked_seq: i32,
     /// the tick of the last packet from the server
     heard_tick: u64,
+    /// blocks a refused dig put back into the world, and when
+    put_back: VecDeque<((i32, i32, i32), u64)>,
+    /// the last positions sent, with their ticks (for the disconnected event)
+    moves: VecDeque<(u64, [f64; 3], bool)>,
+    /// until then a clear digs what is in reach, whatever its layer
+    layers_off_until: u64,
+    /// when the last bridge block was placed (sneaking)
+    sneak_tick: u64,
+    /// the cell the last way out of a crowd led from, and how often in a row
+    uncrowd_from: ((i32, i32, i32), u32),
+    /// the tick of the last teleport answered, and the answer to one that came in the same tick
+    accept_tick: Option<u64>,
+    late_accept: Option<Vec<u8>>,
+    /// the last click on a stack to take: how many of the item were taken by then, and the tick
+    take_click: Option<(u32, u64)>,
+    /// ticks in a row spent waiting for the server to catch up with the moves
+    held_ticks: u64,
+    /// the last tick with a path to walk or a block being dug
+    busy_tick: u64,
+    /// the server's own tick count, as it last said (every 20 of its ticks)
+    game_time: i64,
+    lead: Lead,
     acked_tick: u64,
     /// The use that began the bite under way, and when the server answered it.
     eat_seq: i32,
@@ -770,6 +823,8 @@ impl WorkerState {
             pending_claim: None,
             pending_report: None,
             pending_break: None,
+            gone_ahead: Vec::new(),
+            acted_now: false,
             to_air: false,
             path_target: None,
             walk_short: None,
@@ -778,6 +833,18 @@ impl WorkerState {
             lava_exit: None,
             acked_seq: 0,
             heard_tick: 0,
+            game_time: 0,
+            busy_tick: 0,
+            held_ticks: 0,
+            take_click: None,
+            accept_tick: None,
+            late_accept: None,
+            layers_off_until: 0,
+            sneak_tick: 0,
+            uncrowd_from: ((0, 0, 0), 0),
+            put_back: VecDeque::new(),
+            moves: VecDeque::new(),
+            lead: Lead::default(),
             acked_tick: 0,
             eat_seq: 0,
             eat_acked: None,
@@ -881,8 +948,11 @@ impl WorkerState {
                     skipped: HashSet::new(),
                     mine_target: None,
                     clear_empty_since: None,
+                    clear_empty_game: 0,
+                    clear_idle_since: None,
                     skip_retried: false,
                     plugged_fluids: HashSet::new(),
+                    seal_rounds: 0,
                     wait_until_tick: 0,
                     step_started_tick: self.tick_num,
                     start_pos: self.pose.xyz,
@@ -898,6 +968,9 @@ impl WorkerState {
                     tried_water: false,
                     goto_best: f64::MAX,
                     goto_best_tick: 0,
+                    detour: false,
+                    detours: 0,
+                    detour_after: 0,
                     water_wait_until: 0,
                     eating_until_tick: 0,
                     eating_start_food: 20,
@@ -1150,7 +1223,9 @@ impl WorkerState {
         self.heard_tick = self.tick_num;
         let _t = crate::prof::PACKET.time();
         let mut b = packet.as_slice();
-        match num(&mut b)? {
+        let id = num(&mut b)?;
+        crate::prof::packet_in(id as usize, packet.len());
+        match id {
             CB_CHUNK_BATCH_FINISHED => {
                 self.chunk_batches += 1;
                 tx_wire.send(SB_CHUNK_BATCH_RECEIVED, &8f32.to_be_bytes()).await?;
@@ -1159,6 +1234,10 @@ impl WorkerState {
                 let seq = num(&mut b)? as i32;
                 self.acked_seq = self.acked_seq.max(seq);
                 self.acked_tick = self.tick_num;
+                self.lead.answered(seq);
+                for g in self.gone_ahead.iter_mut().filter(|g| g.seq <= seq) {
+                    g.acked.get_or_insert(self.tick_num);
+                }
                 if seq >= self.eat_seq {
                     self.eat_acked.get_or_insert(self.tick_num);
                 }
@@ -1166,6 +1245,8 @@ impl WorkerState {
             }
             CB_BLOCK_UPDATE => {
                 let (pos, state) = self.world.apply_block_update(b)?;
+                self.gone_ahead.retain(|g| g.pos != pos);
+                self.pending_places.iter_mut().filter(|p| p.target == pos).for_each(|p| p.ahead_of = None);
                 if registry::block_info(state).is_air()
                     && self.pending_break.as_ref().is_some_and(|pb| pb.pos == pos)
                 {
@@ -1184,7 +1265,9 @@ impl WorkerState {
                 }
             }
             CB_SECTION_BLOCKS_UPDATE => {
-                self.world.apply_section_blocks_update(b)?;
+                let updated = self.world.apply_section_blocks_update(b)?;
+                self.gone_ahead.retain(|g| !updated.contains(&g.pos));
+                self.pending_places.iter_mut().filter(|p| updated.contains(&p.target)).for_each(|p| p.ahead_of = None);
                 if self
                     .pending_break
                     .as_ref()
@@ -1239,7 +1322,21 @@ impl WorkerState {
                     self.handle_suite_message(tx_wire, payload).await?;
                 }
             }
-            CB_DISCONNECT => bail!("play disconnect: {}", disconnect_reason(b)),
+            CB_DISCONNECT => {
+                let [x, y, z] = self.pose.xyz;
+                let mut below = Vec::new();
+                for (dx, dz) in [(-0.3, -0.3), (-0.3, 0.3), (0.3, -0.3), (0.3, 0.3)] {
+                    let c = ((x + dx).floor() as i32, (y - 0.5).floor() as i32, (z + dz).floor() as i32);
+                    let back = self.put_back.iter().rev().find(|b| b.0 == c).map(|b| self.tick_num - b.1);
+                    below.push(json!([c, self.world.block_name(c.0, c.1, c.2), {"put_back": back, "own": self.own_placed.contains(&c),
+                        "placing": self.pending_places.iter().any(|p| p.target == c)}]));
+                }
+                let reason = disconnect_reason(b);
+                crate::ledger::emit(json!({"event":"disconnected","worker":self.name,"reason":reason,"tick":self.tick_num,"pos":self.pose.xyz,"below":below,
+                    "ground":self.stepper.on_ground,"held":self.held_ticks,"lead":self.lead.blocks(),"next":self.stepper.waypoints.front(),
+                    "vy":self.stepper.vy,"moves":self.moves}));
+                bail!("play disconnect: {reason}")
+            }
             CB_KEEP_ALIVE => {
                 ensure!(b.len() == 8, "invalid keepalive");
                 tx_wire.send(SB_KEEP_ALIVE, b).await?;
@@ -1269,9 +1366,15 @@ impl WorkerState {
             CB_PING => tx_wire.send(SB_PONG, b).await?,
             CB_PLAYER_POSITION => {
                 let before = self.pose.xyz;
-                tx_wire
-                    .send(SB_ACCEPT_TELEPORTATION, &self.pose.teleport(b)?)
-                    .await?;
+                // one a tick: at a join the server refused the answer itself and teleported again, at once, 3487 times a bot
+                // within a second (it waits for the newest one only)
+                let accept = self.pose.teleport(b)?;
+                if self.accept_tick == Some(self.tick_num) {
+                    self.late_accept = Some(accept);
+                } else {
+                    self.accept_tick = Some(self.tick_num);
+                    tx_wire.send(SB_ACCEPT_TELEPORTATION, &accept).await?;
+                }
                 if self.trace && self.teleports % 50 == 5 {
                     crate::ledger::emit(json!({"event":"teleport","worker":self.name,"before":before,"after":self.pose.xyz,
                             "sent":self.sent_pos,"n":self.teleports})
@@ -1279,8 +1382,17 @@ impl WorkerState {
                 }
                 self.positioned = true;
                 self.teleports += 1;
+                self.lead = Lead::default();
+                // a move refused: on only when the server has ended the tick. It measures every move of a tick from
+                // where the tick began, so off again at once is refused again: 64 bots on a server with ticks of
+                // seconds were refused 1500 moves in 10 s and took 13 minutes for a job of one.
+                if self.sent_pos.is_some() && stride() > 0.0 {
+                    self.lead.gone = MAX_LEAD + 1.0;
+                    self.mark_position(tx_wire).await?;
+                }
                 self.sent_pos = None;
                 self.stepper.reset();
+                self.stepper.careful = 20;
                 self.pending_break = None;
                 self.path_target = None;
                 self.last_pos = Some(self.pose.xyz);
@@ -1309,6 +1421,9 @@ impl WorkerState {
             }
             CB_MOVE_ENTITY_POS_ROT => {
                 let _ = self.entities.apply_move_entity(b);
+            }
+            CB_SET_PASSENGERS => {
+                let _ = self.entities.apply_set_passengers(b);
             }
             CB_ENTITY_POSITION_SYNC => {
                 let _ = self.entities.apply_position_sync(b);
@@ -1370,6 +1485,7 @@ impl WorkerState {
                 // game time (long), then the clocks: a count, and per clock its registry id, total ticks
                 // (VarLong), partial tick and rate (floats); the overworld's is the first
                 if b.len() > 8 {
+                    self.game_time = i64::from_be_bytes(b[..8].try_into().unwrap());
                     let mut c = &b[8..];
                     if let Ok(n) = num(&mut c) {
                         if n > 0 {
@@ -1479,6 +1595,10 @@ impl WorkerState {
             return Ok(());
         }
         self.tick_num += 1;
+        if let Some(accept) = self.late_accept.take() {
+            self.accept_tick = Some(self.tick_num);
+            tx_wire.send(SB_ACCEPT_TELEPORTATION, &accept).await?;
+        }
         let now = Instant::now();
 
         if let Some(prev) = self.last_pos {
@@ -1547,8 +1667,18 @@ impl WorkerState {
         }
 
         self.ask_if_quiet(tx_wire).await?;
+        self.check_gone_ahead();
         if self.active_suite.is_some() {
-            self.step_suite(tx_wire).await?;
+            for _ in 0..acts_a_tick() {
+                if self.far_ahead() {
+                    break;
+                }
+                self.acted_now = false;
+                self.step_suite(tx_wire).await?;
+                if !self.acted_now || self.active_suite.is_none() {
+                    break;
+                }
+            }
         } else {
             if self.active_lease.is_none()
                 && self.pending_report.is_none()
@@ -1607,11 +1737,21 @@ impl WorkerState {
             }
         }
 
+        // (a job's bridge done: sneaking on, a bot walked the 300 blocks to its section at a normal walk)
+        if self.sneaking && self.active_suite.is_none() && self.tick_num > self.sneak_tick + 10 {
+            self.set_sneak(tx_wire, false).await?;
+        }
         // sprint along a path of 3 waypoints or more, on the ground, out of water, not sneaking or eating,
         // food over 6 (vanilla's rule); the flag is changed only on the ground, a jump keeps it
         if self.stepper.on_ground || self.stepper.in_water {
             let eating = self.active_suite.as_ref().is_some_and(|s| s.eating_until_tick > 0);
+            // (a bot that strides does not sprint: the server charges food for sprinted metres only)
+            // Nor in a fight: stepping back and round a crowd is worked out for a walker (five husks were beaten 107
+            // times of 128 with strides, 128 of 128 without)
+            let fighting = self.fight.is_some_and(|f| self.entities.by_id.contains_key(&f.0));
+            self.stepper.stride = if self.sneaking || eating || fighting { 0.0 } else { stride() };
             let want = self.stepper.waypoints.len() >= 3
+                && (self.stepper.stride == 0.0 || self.stepper.careful > 0)
                 && !self.stepper.in_water
                 && !self.sneaking
                 && !eating
@@ -1623,6 +1763,29 @@ impl WorkerState {
                 let action = if want { 1 } else { 2 };
                 tx_wire.send(SB_PLAYER_COMMAND, &encode_player_command(self.entity_id, action)).await?;
             }
+        }
+        // (with nothing under the feet any more it falls all the same: bots held here over a block others had dug hung in
+        // the air until the server kicked them for flying)
+        let [px, py, pz] = self.pose.xyz;
+        let stands = self.stepper.in_water || self.stepper.on_ground && movement::has_floor_support(&self.world, px, py, pz);
+        if stride() > 0.0 && self.lead.blocks() > MAX_LEAD && stands && self.pending_break.is_none() {
+            self.held_ticks += 1;
+            if self.held_ticks % 20 == 0 {
+                crate::ledger::emit(json!({"event":"held","worker":self.name,"ticks":self.held_ticks,"lead":self.lead.blocks(),"marks":self.lead.marks.len(),
+                    "oldest":self.lead.oldest().map(|t| self.tick_num - t),"heard":self.tick_num - self.heard_tick,"acked":self.acked_seq,"seq":self.block_seq,"pos":self.pose.xyz}));
+            }
+            if self.lead.oldest().is_none_or(|t| self.tick_num > t + 100 && !self.server_quiet()) {
+                self.mark_position(tx_wire).await?;
+            }
+            // the position once a second all the same, like a client that stands still: the server looks only at a
+            // position packet whether a player floats, and kicked bots whose last one was over air as it saw it
+            self.send_movement(tx_wire, self.stepper.on_ground, false).await?;
+            tx_wire.send(SB_CLIENT_TICK_END, &[]).await?;
+            return Ok(());
+        }
+        self.held_ticks = 0;
+        if self.stepper.has_path() || self.pending_break.is_some() {
+            self.busy_tick = self.tick_num;
         }
         let (on_ground, h_coll) = self.stepper.tick(&mut self.pose, &self.world);
         if on_ground || self.stepper.in_water {
@@ -1653,6 +1816,17 @@ impl WorkerState {
             tx_wire.send(SB_MOVE_PLAYER_STATUS_ONLY, &encode_move_status(on_ground, h_coll)).await?;
         }
         if moved {
+            self.moves.push_back((self.tick_num, self.pose.xyz, on_ground));
+            if self.moves.len() > 6 {
+                self.moves.pop_front();
+            }
+            let step = self.sent_pos.map_or(0.0, |p| {
+                ((p[0] - self.pose.xyz[0]).powi(2) + (p[1] - self.pose.xyz[1]).powi(2) + (p[2] - self.pose.xyz[2]).powi(2)).sqrt()
+            });
+            self.lead.gone += step;
+            if step > 0.05 && stride() > 0.0 && self.pending_break.is_none() {
+                self.mark_position(tx_wire).await?;
+            }
             self.sent_pos = Some(self.pose.xyz);
             self.pos_reminder = 0;
         } else {
@@ -1663,6 +1837,16 @@ impl WorkerState {
         }
         self.sent_flags = Some((on_ground, h_coll));
         Ok(())
+    }
+
+    /// Asks the server to say when it has handled the moves so far: the abort of a dig far out of reach, which it
+    /// answers and otherwise ignores (it would end a dig under way: never during one).
+    async fn mark_position(&mut self, tx_wire: &mut WireWriter) -> Result<()> {
+        self.block_seq += 1;
+        self.lead.marked(self.block_seq, self.tick_num);
+        let f = self.pose.block_pos();
+        let mark = encode_player_action(PlayerActionKind::AbortDestroyBlock, f.0, f.1 + 64, f.2, Direction::Down, self.block_seq);
+        tx_wire.send(SB_PLAYER_ACTION, &mark).await
     }
 
     async fn select_slot_choice(&mut self, tx_wire: &mut WireWriter, choice: SlotChoice) -> Result<u8> {
@@ -1722,6 +1906,10 @@ impl WorkerState {
         let (done, open): (Vec<_>, Vec<_>) = self.pending_places.drain(..).partition(|p| p.seq <= seq);
         self.pending_places = open;
         for p in done {
+            // counted as placed when it was sent, and the server never said what is there now: refused
+            if let Some(before) = p.ahead_of {
+                self.world.set_block(p.target.0, p.target.1, p.target.2, before);
+            }
             let accepted = self.world.is_solid(p.target.0, p.target.1, p.target.2);
             if self.trace_clicks {
                 crate::ledger::emit(json!({"event":"place_settled","worker":self.name,"seq":p.seq,"target":p.target,"accepted":accepted}));
@@ -1751,10 +1939,18 @@ impl WorkerState {
         if self.tick_num < self.place_cooldown_until {
             return Ok(PlaceOutcome::Cooldown);
         }
+        let now = self.tick_num;
+        if self.pending_places.iter().any(|p| now >= p.sent_tick + ACTION_ACK_TICKS) {
+            for p in self.pending_places.iter().filter(|p| now >= p.sent_tick + ACTION_ACK_TICKS) {
+                if let Some(before) = p.ahead_of {
+                    self.world.set_block(p.target.0, p.target.1, p.target.2, before);
+                }
+            }
+            self.pending_places.retain(|p| now < p.sent_tick + ACTION_ACK_TICKS);
+        }
         if self.world.is_solid(target.0, target.1, target.2) {
             return Ok(PlaceOutcome::Placed);
         }
-        self.pending_places.retain(|p| self.tick_num < p.sent_tick + ACTION_ACK_TICKS);
         if self.pending_places.iter().any(|p| p.target == target) {
             // a second click on a cell whose first one is still on its way is refused by the server
             return Ok(PlaceOutcome::Cooldown);
@@ -1780,7 +1976,7 @@ impl WorkerState {
         let ez = self.pose.xyz[2];
         // the server measures from the eye to the clicked block's nearest point (4.5 plus a 1.0 buffer);
         // to its centre, a cell at a pool's floor was out of reach from the surface
-        if dist_to_block(ex, ey, ez, sup.0, sup.1, sup.2) > 4.5 {
+        if dist_to_block(ex, ey, ez, sup.0, sup.1, sup.2) > dig_reach() {
             return Ok(PlaceOutcome::TooFar);
         }
 
@@ -1858,17 +2054,29 @@ impl WorkerState {
             crate::ledger::emit(json!({"event":"place_click","worker":self.name,"seq":self.block_seq,"target":target,"support":sup,
                 "pos":self.pose.xyz,"hotbar":hb,"held":self.inv.slots[36 + usize::from(hb)].as_ref().map(|i| i.count)}));
         }
+        let mut ahead_of = None;
         if let Some(item) = self.inv.consume_one_hotbar(hb) {
             self.last_place_tick = self.tick_num;
+            // the cell counts as built at once: the next block may stand on it in the same tick (the server works
+            // through the clicks in order and has no limit on them)
+            if fast() {
+                let block = registry::item_info(item.0.item_id).and_then(|i| registry::find_block_by_name(i.name));
+                if let (Some(b), Some(before)) = (block, self.world.get_block(target.0, target.1, target.2)) {
+                    self.world.set_block(target.0, target.1, target.2, b.start_id);
+                    ahead_of = Some(before);
+                    self.acted_now = true;
+                }
+            }
             self.pending_places.push(PendingPlace {
                 seq: self.block_seq,
                 target,
                 hotbar: hb,
                 item,
                 sent_tick: self.tick_num,
+                ahead_of,
             });
         }
-        self.place_cooldown_until = self.tick_num + 3;
+        self.place_cooldown_until = if ahead_of.is_some() { self.tick_num } else { self.tick_num + 3 };
         if self.pillar_jump_until > self.tick_num {
             self.pillar_next_until = self.tick_num + 20;
         }
@@ -1885,6 +2093,64 @@ impl WorkerState {
             }
         }
         Ok(PlaceOutcome::Placed)
+    }
+
+    /// Whether a dig of this block may end at 70 % and count as gone at once. The server takes a stop at 70 % of the
+    /// dig as finished and breaks any number of blocks a tick that one tick of digging breaks. MANHATTAN_FAST=0 keeps
+    /// the bots to what the normal client does (a server with an anti-cheat). Clearing, trees and
+    /// ores only: the other kinds of work finish on what the world says and do not wait for the server's word. A block
+    /// it refused once is dug normally.
+    fn hurried(&self, target: (i32, i32, i32)) -> bool {
+        fast()
+            && !self.break_failures.contains_key(&target)
+            && (self.active_lease.as_ref().is_some_and(|l| matches!(l.kind.as_str(), "CLEAR_AREA" | "CLEAR_TREES" | "MINE"))
+                || self.active_suite.as_ref().is_some_and(|s| matches!(s.steps.front(), Some(SuiteStep::ClearArea { .. } | SuiteStep::ClearTrees { .. }))))
+    }
+
+    /// The dig of `pos` is through as far as the bot is concerned; the server's word comes later.
+    fn go_ahead(&mut self, pos: (i32, i32, i32), state: u32, full: u64) {
+        if self.world.has_falling_above(pos.0, pos.1, pos.2) || registry::block_info(state).is_falling() {
+            self.settle_until_tick = self.settle_until_tick.max(self.tick_num + 25);
+        }
+        self.gone_ahead.push(GoneAhead { pos, state, seq: self.block_seq, sent_tick: self.tick_num, acked: None, full });
+        self.world.set_block(pos.0, pos.1, pos.2, 0);
+        self.pending_break = None;
+        self.last_dig_tick = self.tick_num;
+        self.acted_now = true;
+    }
+
+    /// Too many digs the server has not answered: wait for it. It answers at the end of a tick and handles every packet it
+    /// has before that, so without a limit the digs of 64 bots make a slow tick longer still.
+    fn far_ahead(&self) -> bool {
+        self.gone_ahead.len() >= digs_ahead() && self.gone_ahead.iter().filter(|g| g.acked.is_none()).count() >= digs_ahead()
+    }
+
+    /// Puts back the blocks the server did not break, and holds the end of the work until it has answered for all.
+    fn check_gone_ahead(&mut self) {
+        let now = self.tick_num;
+        let mut i = 0;
+        while i < self.gone_ahead.len() {
+            let g = &self.gone_ahead[i];
+            let refused = g.acked.is_some_and(|t| now > t + 4 && now > g.sent_tick + g.full + 6) || now > g.sent_tick + ACTION_ACK_TICKS;
+            if !refused {
+                i += 1;
+                continue;
+            }
+            let g = self.gone_ahead.swap_remove(i);
+            if self.world.is_air(g.pos.0, g.pos.1, g.pos.2) {
+                self.world.set_block(g.pos.0, g.pos.1, g.pos.2, g.state);
+                self.put_back.push_back((g.pos, now));
+                if self.put_back.len() > 200 {
+                    self.put_back.pop_front();
+                }
+                self.break_failures.entry(g.pos).or_insert(0);
+                crate::ledger::emit(json!({"event":"dig_refused","worker":self.name,"target":g.pos,"full":g.full,
+                    "waited":now - g.sent_tick,"pos":self.pose.xyz}));
+            }
+        }
+        if !self.gone_ahead.is_empty() || self.pending_places.iter().any(|p| p.ahead_of.is_some()) {
+            self.settle_until_tick = self.settle_until_tick.max(now + 2);
+        }
     }
 
     async fn drive_break(&mut self, tx_wire: &mut WireWriter, target: (i32, i32, i32)) -> Result<DigResult> {
@@ -1938,7 +2204,7 @@ impl WorkerState {
         // Start within the client's 4.5, keep a break going within 5.2: a bot that jumps to pillar would
         // otherwise start it at the top of the jump and abort it on landing, forever
         let breaking_this = self.pending_break.as_ref().is_some_and(|pb| pb.pos == target);
-        let reach = if breaking_this { 5.2 } else { 4.5 };
+        let reach = if breaking_this { dig_reach().max(5.2) } else { dig_reach() };
         if dist_to_block(ex, ey, ez, bx, by, bz) > reach {
             // keep a break of another block that is in reach: the fallbacks that get us closer (dig down,
             // carve steps, mine overhead) started it, and they run right after this
@@ -1970,14 +2236,20 @@ impl WorkerState {
         let need_now = if self.pending_break.as_ref().is_some_and(|pb| pb.pos == target && pb.expected_ticks > 1)
             && (!self.stepper.on_ground || self.stepper.in_water)
         {
-            Some(self.inv.best_tool_for(state, self.stepper.on_ground, self.stepper.in_water).1)
+            let (_, p) = self.inv.best_progress_for(state, self.stepper.on_ground, self.stepper.in_water);
+            Some(if self.pending_break.as_ref().is_some_and(|pb| pb.hurried) {
+                hurried_ticks(p)
+            } else {
+                self.inv.best_tool_for(state, self.stepper.on_ground, self.stepper.in_water).1
+            })
         } else {
             None
         };
+        let full = self.inv.best_tool_for(state, self.stepper.on_ground, self.stepper.in_water).1;
         if let Some(pb) = &mut self.pending_break {
             let elapsed = self.tick_num - pb.started_tick;
             let expected_now = need_now.map_or(pb.expected_ticks, |n| n.max(pb.expected_ticks));
-            if pb.expected_ticks <= 1 {
+            if pb.expected_ticks <= 1 && !pb.hurried {
                 if elapsed >= 5 {
                     pb.expected_ticks = 6;
                 }
@@ -2001,6 +2273,9 @@ impl WorkerState {
                 tx_wire.send(SB_PUNCH, &[]).await?;
                 pb.stop_sent = true;
                 pb.seq = self.block_seq;
+                if pb.hurried {
+                    self.go_ahead(target, state, full);
+                }
             } else if elapsed >= expected_now + 16
                 && elapsed < expected_now + ACTION_ACK_TICKS
                 && (self.acked_seq < pb.seq || self.tick_num < self.acked_tick + 16)
@@ -2058,6 +2333,7 @@ impl WorkerState {
                     .await?;
                 tx_wire.send(SB_PUNCH, &[]).await?;
                 self.pending_break = Some(PendingBreak {
+                    hurried: false,
                     pos: target,
                     started_tick: self.tick_num,
                     expected_ticks: expected.max(1) + u64::from(retries) * 4,
@@ -2089,6 +2365,14 @@ impl WorkerState {
             // Finish it like a normal dig instead: STOP two ticks later.
             let switched = swapped || self.held_slot != held_before;
             let expected = if expected <= 1 && switched { 2 } else { expected };
+            let hurried = self.hurried(target);
+            let (at_once, full) = (expected <= 1, expected);
+            let expected = if hurried && !at_once {
+                let p = self.inv.best_progress_for(state, self.stepper.on_ground, self.stepper.in_water).1;
+                hurried_ticks(p).max(u64::from(switched))
+            } else {
+                expected
+            };
             self.block_seq += 1;
             if self.trace_clicks {
                 crate::ledger::emit(json!({"event":"dig_start","worker":self.name,"seq":self.block_seq,"target":target,
@@ -2108,12 +2392,24 @@ impl WorkerState {
                 )
                 .await?;
             tx_wire.send(SB_PUNCH, &[]).await?;
+            if hurried && expected == 0 {
+                self.block_seq += 1;
+                let stop = encode_player_action(PlayerActionKind::StopDestroyBlock, bx, by, bz, face, self.block_seq);
+                tx_wire.send(SB_PLAYER_ACTION, &stop).await?;
+            }
+            if hurried && (at_once || expected == 0) {
+                self.go_ahead(target, state, full);
+                return Ok(DigResult::Breaking);
+            }
             self.pending_break = Some(PendingBreak {
+                hurried,
                 pos: target,
                 started_tick: self.tick_num,
                 expected_ticks: expected,
                 last_swing_tick: self.tick_num,
-                stop_sent: expected <= 1,
+                // (an instant break needs no stop; a hurried dig of one tick does: without it every hasted dirt block
+                // waited for the retry, and a 16x10x5 box took 17 minutes)
+                stop_sent: at_once,
                 seq: self.block_seq,
                 retries: 0,
                 had_falling_above: self.world.has_falling_above(bx, by, bz),
@@ -2273,7 +2569,20 @@ impl WorkerState {
             }
             return Ok(());
         }
-        self.step_lease_work(tx_wire).await
+        for _ in 0..acts_a_tick() {
+            if self.far_ahead() {
+                if let Some(l) = &mut self.active_lease {
+                    l.progress_tick = self.tick_num;
+                }
+                break;
+            }
+            self.acted_now = false;
+            self.step_lease_work(tx_wire).await?;
+            if !self.acted_now || self.active_lease.is_none() {
+                break;
+            }
+        }
+        Ok(())
     }
 
     /// Drown guard, eating and defence, for lease work and for a bot waiting for work. Returns true when
@@ -2515,7 +2824,11 @@ impl WorkerState {
             )
         };
         let start = nearest_standable(&self.world, self.pose.block_pos());
-        let flat = find_reach_spot_path(&self.world, start, &cands, 3000, 0);
+        // (the layer being dug first)
+        let layer = if self.tick_num >= self.layers_off_until { layer_floor(&cands, feet) } else { i32::MIN };
+        let upper: Vec<_> = cands.iter().copied().filter(|c| c.1 >= layer).collect();
+        let flat = find_reach_spot_path(&self.world, start, &upper, 3000, 0)
+            .or_else(|| (upper.len() < cands.len()).then(|| find_reach_spot_path(&self.world, start, &cands, 3000, 0)).flatten());
         if let Some((p, c)) = &flat {
             if p.is_empty() {
                 // in reach of a candidate already: that one next (the pick's own may be out of reach)
@@ -2677,6 +2990,11 @@ impl WorkerState {
         let Some((cell, _)) = best else {
             return false;
         };
+        // it did not get there twice (a step up round a corner): work on instead of trying for the rest of the job
+        self.uncrowd_from = if self.uncrowd_from.0 == feet { (feet, self.uncrowd_from.1 + 1) } else { (feet, 1) };
+        if self.uncrowd_from.1 > 2 {
+            return false;
+        }
         crate::ledger::emit(json!({"event":"uncrowd","worker":self.name,"crowd":crowd,"to":[cell.0,cell.1,cell.2],
                 "pos":[me[0],me[1],me[2]]})
         );
@@ -2821,7 +3139,8 @@ impl WorkerState {
             }
             crate::ledger::emit(json!({"event":"lease_travel","worker":self.name,"target":[center.0,center.1,center.2],
                     "pos":[self.pose.xyz[0].round(),self.pose.xyz[1].round(),self.pose.xyz[2].round()],
-                    "reached":reached,"has_path":self.stepper.has_path(),"pending_break":self.pending_break.is_some(),
+                    "reached":reached,"stride":self.stepper.stride,"careful":self.stepper.careful,"short":self.stepper.short,"vy":self.stepper.vy,"teleports":self.teleports,"food":self.food,"lead":self.lead.blocks(),
+                    "fight":self.fight.map(|f| f.0),"has_path":self.stepper.has_path(),"pending_break":self.pending_break.is_some(),
                     "next":self.stepper.waypoints.iter().take(3).map(|w| [w.0,w.1,w.2]).collect::<Vec<_>>(),
                     "y":self.pose.xyz[1],"ground":self.stepper.on_ground,"water":self.stepper.in_water,
                     "x":self.pose.xyz[0],"z":self.pose.xyz[2],
@@ -2899,6 +3218,7 @@ impl WorkerState {
                         &lease.mine_blocks,
                         &lease.skipped,
                         &self.pose,
+                        self.chase.map(|c| c.0),
                     ),
                     // a break under way goes on: two blocks at the edge of reach with near-equal scores
                     // swapped every tick, each swap restarted the break, and a 64-bot trench bot stood
@@ -2955,6 +3275,8 @@ impl WorkerState {
                         &self.pose,
                         false,
                         self.chase.map(|c| c.0),
+                        &|state| self.inv.held_is_best(state),
+                        self.tick_num >= self.layers_off_until,
                     ),
                 }
             } else {
@@ -3267,6 +3589,9 @@ impl WorkerState {
             DigResult::OutOfReach => {
                 if self.chase_out_of_reach(tx_wire, target).await? {
                     self.log_skip(target, "out of reach");
+                    // (what is in reach meanwhile: one bot gave up block after block on top of a section, 22 s each,
+                    // with 1400 to dig beside it)
+                    self.layers_off_until = self.tick_num + 600;
                     if let Some(lease) = &mut self.active_lease {
                         lease.skipped.insert(target);
                     }
@@ -4315,6 +4640,7 @@ impl WorkerState {
                 };
                 let got = self.inv.count_item_named(&item).saturating_sub(start_c);
                 if got >= amount {
+                    self.take_click = None;
                     self.close_container_if_open(tx_wire).await?;
                     advance = true;
                 } else {
@@ -4333,13 +4659,18 @@ impl WorkerState {
                                 if let Some(s) = &mut self.active_suite {
                                     s.chest_click_cooldown_until = self.tick_num + 3;
                                 }
+                                self.take_click = Some((got, self.tick_num));
                                 tx_wire
                                     .send(
                                         SB_CONTAINER_CLICK,
                                         &encode_container_quick_move(cid as i32, sid, slot),
                                     )
                                     .await?;
+                            } else if self.take_click.is_some_and(|(had, at)| got == had && self.tick_num < at + 200) {
+                                // the slot is empty and the items are not here yet: two messages of the server, and a tick
+                                // between them ended the step with 'got 0' and 64 torches on their way
                             } else {
+                                self.take_click = None;
                                 self.close_container_if_open(tx_wire).await?;
                                 if let Some(s) = &mut self.active_suite {
                                     s.chest_idx += 1;
@@ -4442,6 +4773,11 @@ impl WorkerState {
                             {
                                 PlaceOutcome::Placed => {
                                     self.settle_until_tick = self.tick_num + 1;
+                                }
+                                // on the finished roof over a gap in the wall, with no way down (combo_build stood
+                                // there until the time ran out)
+                                PlaceOutcome::TooFar if target.1 < feet.1 - 1 => {
+                                    let _ = self.chase_out_of_reach(tx_wire, target).await?;
                                 }
                                 PlaceOutcome::TooFar => {
                                     let reached = self.walk_toward(target);
@@ -4609,7 +4945,13 @@ impl WorkerState {
                     let water_wait = self.active_suite.as_ref().map_or(0, |s| s.water_wait_until);
                     let stalled = {
                         let tick = self.tick_num;
+                        let on_way = self.stepper.has_path();
                         let s = self.active_suite.as_mut().unwrap();
+                        // (a way round leads away from the goal first)
+                        s.detour &= on_way;
+                        if s.detour {
+                            s.goto_best_tick = tick;
+                        }
                         if dist < s.goto_best - 0.5 || s.goto_best_tick == 0 {
                             s.goto_best = dist.min(s.goto_best);
                             s.goto_best_tick = tick;
@@ -4647,7 +4989,14 @@ impl WorkerState {
                                 "around_dy-1..2_rows_z-1..1_cols_x-1..1":around})
                         );
                     }
-                    if !reached && !self.stepper.has_path() && self.tick_num >= water_wait {
+                    if !reached
+                        && !self.stepper.has_path()
+                        && self.tick_num >= water_wait
+                        && (stalled || ignore_y && self.level_target(target)[1] < self.grounded_block_pos().1)
+                        && self.find_detour(goal, ignore_y)
+                    {
+                        self.set_sneak(tx_wire, false).await?;
+                    } else if !reached && !self.stepper.has_path() && self.tick_num >= water_wait {
                         let toward = if ignore_y { self.level_target(target) } else { target };
                         self.unstick_toward(tx_wire, toward, allow_pillar, allow_bridge).await?;
                     } else {
@@ -4682,7 +5031,17 @@ impl WorkerState {
                             self.tick_num < until && !skipped.contains(t)
                         })
                         .filter(|t| self.world.is_solid(t.0, t.1, t.2));
-                    let next_dry = pillar_for.or_else(|| {
+                    // a dig under way goes on: floating in water the bot's pick swapped between two blocks every tick, each
+                    // swap began the dig anew, and neither was ever through (clear_wet, 10 minutes)
+                    let under_way = self.pending_break.as_ref().filter(|pb| {
+                        self.tick_num < pb.started_tick + pb.expected_ticks * 3 + 60
+                            && self.world.is_solid(pb.pos.0, pb.pos.1, pb.pos.2)
+                            && in_any_box(&boxes, pb.pos.0, pb.pos.1, pb.pos.2)
+                            && !in_any_box(&excluded, pb.pos.0, pb.pos.1, pb.pos.2)
+                            && !skipped.contains(&pb.pos)
+                            && !self.world.touches_fluid_side_or_top(pb.pos.0, pb.pos.1, pb.pos.2)
+                    });
+                    let next_dry = pillar_for.or_else(|| under_way.map(|pb| pb.pos)).or_else(|| {
                         pick_clear_target(
                             &self.world,
                             &boxes,
@@ -4692,10 +5051,31 @@ impl WorkerState {
                             &self.pose,
                             false,
                             self.chase.map(|c| c.0),
+                            &|state| self.inv.held_is_best(state),
+                        self.tick_num >= self.layers_off_until,
                         )
                     });
                     if next_dry.is_some() {
-                        self.active_suite.as_mut().unwrap().clear_empty_since = None;
+                        let s = self.active_suite.as_mut().unwrap();
+                        s.clear_empty_since = None;
+                        s.clear_idle_since = None;
+                    } else if !seal {
+                        // whatever it waits for is not coming: say what it was and go on (nav_descend stood 6 minutes
+                        // at the foot of the shaft it had dug)
+                        let now = self.tick_num;
+                        let since = *self.active_suite.as_mut().unwrap().clear_idle_since.get_or_insert(now);
+                        if now > since + 600 {
+                            let falling: Vec<_> = self.entities.by_id.iter().filter(|(_, e)| e.name == "falling_block").map(|(i, e)| (*i, e.xyz)).collect();
+                            crate::ledger::emit(json!({"event":"clear_waits","worker":self.name,"pos":self.pose.xyz,"tick":now,
+                                "settle":self.settle_until_tick,"acked_seq":self.acked_seq,"block_seq":self.block_seq,"falling":falling,
+                                "gone_ahead":self.gone_ahead.iter().map(|g| json!([g.pos, g.seq, g.sent_tick, g.acked])).collect::<Vec<_>>(),
+                                "places":self.pending_places.iter().map(|p| json!([p.target, p.seq, p.sent_tick, p.ahead_of])).collect::<Vec<_>>()}));
+                            self.settle_until_tick = now;
+                            self.gone_ahead.clear();
+                            self.pending_places.clear();
+                            self.entities.by_id.retain(|_, e| e.name != "falling_block");
+                            self.active_suite.as_mut().unwrap().clear_idle_since = None;
+                        }
                     }
                     if let Some(target) = next_dry {
                         let result = self.drive_break(tx_wire, target).await?;
@@ -4722,6 +5102,7 @@ impl WorkerState {
                             DigResult::OutOfReach => {
                                 if self.chase_out_of_reach(tx_wire, target).await? {
                                     self.log_skip(target, "out of reach");
+                                    self.layers_off_until = self.tick_num + 600;
                                     self.active_suite.as_mut().unwrap().skipped.insert(target);
                                 }
                             }
@@ -4755,17 +5136,30 @@ impl WorkerState {
                                         .plugged_fluids
                                         .insert(cell);
                                 }
+                                // swimming in the cell to plug: out of it, there is no jump to wait for (a bot stood
+                                // 15 minutes in the pool it was to seal)
+                                PlaceOutcome::NeedJumpWait if self.stepper.in_water => {
+                                    let b = &boxes[0];
+                                    self.walk_toward(((b.x + b.east) / 2, b.y, (b.z + b.south) / 2));
+                                }
                                 PlaceOutcome::Cooldown | PlaceOutcome::NeedJumpWait => {}
                             }
                         } else if self.tick_num >= self.settle_until_tick
                             && !self.entities.falling_block_near(self.pose.xyz, 48.0)
                             && {
-                                // the same second look as below: this end is the one clear_area() takes
-                                let now = self.tick_num;
+                                // the same second look as below: this end is the one clear_area() takes. Lava near by
+                                // takes 30 ticks a block, so the look is a longer one
+                                let look = if lava_near(&self.world, &boxes) { 100 } else { 30 };
+                                // (in the server's ticks: at 5 a second lava came in long after the bot's 100)
+                                let (now, game) = (self.tick_num, self.game_time);
                                 let s = self.active_suite.as_mut().unwrap();
+                                if s.clear_empty_since.is_none() {
+                                    s.clear_empty_game = game;
+                                }
                                 let since = *s.clear_empty_since.get_or_insert(now);
-                                now >= since + 30
+                                now >= since + look && (game >= s.clear_empty_game + look as i64 || now >= since + 10 * look)
                             }
+                            && !self.seal_again(&boxes, &excluded)
                             && !self.retry_skipped_once()
                         {
                             // Every reachable fluid cell beside the area is plugged: the blocks that were wet
@@ -4899,6 +5293,7 @@ impl WorkerState {
                         &names,
                         &self.active_suite.as_ref().unwrap().skipped,
                         &self.pose,
+                        None, // (kept above)
                     )
                 });
                 self.active_suite.as_mut().unwrap().mine_target = found;
@@ -5133,6 +5528,9 @@ impl WorkerState {
                 s.steps.pop_front();
                 s.goto_best = f64::MAX;
                 s.goto_best_tick = 0;
+                s.detour = false;
+                s.detours = 0;
+                s.detour_after = 0;
                 s.dump_start_count = None;
                 s.wait_until_tick = 0;
                 s.step_started_tick = self.tick_num;
@@ -5407,6 +5805,31 @@ impl WorkerState {
         true
     }
 
+    /// Fluid in the area, or blocks of it still beside some, when every plug has been set: what runs off takes its time,
+    /// and a plug may have missed. Every plug may be tried again then, 8 times. (A bot that digs a box in seconds was
+    /// done before the water had drained and left the blocks it had touched: clear_seal.)
+    fn seal_again(&mut self, boxes: &[Box3], excluded: &[Box3]) -> bool {
+        let world = &self.world;
+        let left = boxes.iter().any(|b| {
+            (b.y..=b.top).any(|y| {
+                (b.z..=b.south).any(|z| {
+                    (b.x..=b.east).any(|x| {
+                        !in_any_box(excluded, x, y, z)
+                            && (world.is_fluid(x, y, z) || world.is_solid(x, y, z) && world.touches_fluid_side_or_top(x, y, z))
+                    })
+                })
+            })
+        });
+        let Some(s) = self.active_suite.as_mut() else { return false };
+        if !left || s.seal_rounds >= 8 {
+            return false;
+        }
+        s.seal_rounds += 1;
+        s.plugged_fluids.clear();
+        s.clear_empty_since = None;
+        true
+    }
+
     /// Nothing but skipped blocks left: forget the skips once and try them again from where the bot is
     /// now (a block skipped from the rim above it is often in reach from the pit). True if it did.
     fn retry_skipped_once(&mut self) -> bool {
@@ -5618,6 +6041,7 @@ impl WorkerState {
             for c in candidates {
                 if !self.world.is_solid(c.0, c.1, c.2) {
                     self.set_sneak(tx_wire, true).await?;
+                    self.sneak_tick = self.tick_num;
                     let r = self.try_place_block(tx_wire, c, None).await?;
                     branch = format!("bridge {c:?} {r:?}");
                     if matches!(r, PlaceOutcome::Placed) {
@@ -5871,7 +6295,9 @@ impl WorkerState {
                 return Ok(false);
             }
         }
-        if stalled > 100 || pillar_on || bridging.is_some() {
+        // (standing with no way to walk, 15 ticks are enough: a tunnel to an ore took 5 s of standing per block)
+        let no_way = stalled > 15 && self.stepper.on_ground && self.tick_num > self.busy_tick + 15;
+        if stalled > 100 || no_way || pillar_on || bridging.is_some() {
             // a path the fallbacks set (path_target None) is walked out; a walk path that got no closer is dropped
             if self.stepper.has_path() && self.path_target.is_none() {
                 return Ok(false);
@@ -5929,7 +6355,35 @@ impl WorkerState {
         let ahead = (here.0 + (target[0] - here.0).signum(), here.2 + (target[2] - here.2).signum());
         let solid = |y: i32| self.world.is_solid(ahead.0, y, ahead.1);
         let step = solid(here.1) && !solid(here.1 + 1) && !solid(here.1 + 2);
+        // over a gap the blocks do not span: down here instead of out on a bridge that ends in the air (a cliff over a
+        // valley, 62 blocks out and the last one placed: terrain_nav stood there until the time ran out)
+        if !step && blocks_to_cross(&self.world, here, target).is_some_and(|n| n > self.inv.count_placeable()) {
+            return [target[0], here.1 - 6, target[2]];
+        }
         [target[0], here.1 + i32::from(step), target[2]]
+    }
+
+    /// No way on toward a goto's goal: before it digs or climbs down, one wide search for a whole way on foot, back over
+    /// its own bridge and round a valley if need be. Four at most per goto, 10 s apart.
+    fn find_detour(&mut self, goal: (i32, i32, i32), any_y: bool) -> bool {
+        let now = self.tick_num;
+        let start = nearest_standable(&self.world, self.pose.block_pos());
+        let Some(s) = self.active_suite.as_mut() else { return false };
+        if s.detours >= 4 || now < s.detour_after {
+            return false;
+        }
+        s.detour_after = now + 200;
+        s.detours += 1;
+        let there = |x: i32, y: i32, z: i32| (x, z) == (goal.0, goal.2) && (any_y || y == goal.1);
+        let far = |x: i32, y: i32, z: i32| ((x - goal.0).abs() + (z - goal.2).abs()) * 10 + if any_y { 0 } else { (y - goal.1).abs() * 10 };
+        let way = movement::find_path(&self.world, start, there, far, DETOUR_NODES)
+            .filter(|p| p.last().is_some_and(|c| there(c.0, c.1, c.2)));
+        crate::ledger::emit(json!({"event":"detour","worker":self.name,"from":start,"to":goal,"steps":way.as_ref().map(Vec::len)}));
+        let Some(p) = way else { return false };
+        self.stepper.set_path(p);
+        self.path_target = Some(goal);
+        self.active_suite.as_mut().unwrap().detour = true;
+        true
     }
 
     fn walk_toward_exact(&mut self, goal: (i32, i32, i32)) -> bool {
@@ -5968,6 +6422,46 @@ impl WorkerState {
         }
         self.repath_cooldown_until = self.tick_num + 6;
         false
+    }
+}
+
+/// The server takes 10 blocks between two of its ticks, however long those are, then it puts the bot back.
+const MAX_LEAD: f64 = 8.2;
+
+/// How far the bot is ahead of what the server has handled. In each tick the server first answers the last block
+/// action and then measures from where the bot is, so the answer to a mark sent after a move starts a new 10 blocks.
+#[derive(Debug, Default)]
+struct Lead {
+    /// blocks moved in all
+    gone: f64,
+    /// of those, the ones the server has answered for
+    handled: f64,
+    /// marks not answered yet: sequence, blocks moved by then, tick
+    marks: VecDeque<(i32, f64, u64)>,
+}
+
+impl Lead {
+    fn blocks(&self) -> f64 {
+        self.gone - self.handled
+    }
+
+    fn oldest(&self) -> Option<u64> {
+        self.marks.front().map(|m| m.2)
+    }
+
+    /// (a mark 100 ticks old is lost, with all before it)
+    fn marked(&mut self, seq: i32, tick: u64) {
+        while self.marks.front().is_some_and(|m| tick > m.2 + 100) {
+            self.marks.pop_front();
+        }
+        self.marks.push_back((seq, self.gone, tick));
+    }
+
+    fn answered(&mut self, seq: i32) {
+        while let Some(m) = self.marks.front().filter(|m| m.0 <= seq) {
+            self.handled = m.1;
+            self.marks.pop_front();
+        }
     }
 }
 
@@ -6261,6 +6755,8 @@ fn pick_clear_target(
     pose: &Pose,
     allow_wet_adjacent: bool,
     stick: Option<(i32, i32, i32)>,
+    held_ok: &dyn Fn(u32) -> bool,
+    layers: bool,
 ) -> Option<(i32, i32, i32)> {
     let _t = crate::prof::PICK.time();
     let px = pose.xyz[0];
@@ -6268,7 +6764,7 @@ fn pick_clear_target(
     let pz = pose.xyz[2];
     let feet = pose.block_pos();
     let cands = clear_candidates(world, boxes, excluded, lease_guard, skipped, allow_wet_adjacent);
-    pick_from_candidates(world, boxes, excluded, &cands, pose, stick, px, py, pz, feet)
+    pick_from_candidates(world, boxes, excluded, &cands, pose, stick, px, py, pz, feet, held_ok, layers)
         .map(|(pos, in_reach, stick_ok)| if stick_ok && !in_reach { stick.unwrap() } else { pos })
 }
 
@@ -6331,6 +6827,22 @@ fn clear_candidates(
     cands
 }
 
+/// How deep the clear may dig now: three layers at a time from the highest block left within 16, also from beside
+/// it (up first, then down). Digging all in reach,
+/// a bot sank into its own crater within a tick or two, and what was left stood over it, to be dug from jumps at a
+/// fifth of the speed (32 x 3 x 32 took 4 s, 32 x 8 x 32 took 134 s and now 16). MANHATTAN_LAYERS=0 digs as before, 1 lets a
+/// bot at the foot dig from there.
+fn layer_floor(cands: &[(i32, i32, i32, i32)], feet: (i32, i32, i32)) -> i32 {
+    static MODE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    let mode = *MODE.get_or_init(|| std::env::var("MANHATTAN_LAYERS").ok().and_then(|v| v.parse().ok()).unwrap_or(2));
+    let high = cands.iter().filter(|c| (c.0 - feet.0).abs() <= 16 && (c.2 - feet.2).abs() <= 16).map(|c| c.1).max();
+    match (mode, high) {
+        (1, Some(h)) => (h - 2).min(feet.1),
+        (2, Some(h)) => h - 2,
+        _ => i32::MIN,
+    }
+}
+
 /// The best of the candidates, whether it is in reach, and whether `stick` was among them.
 #[allow(clippy::too_many_arguments)]
 fn pick_from_candidates(
@@ -6344,7 +6856,12 @@ fn pick_from_candidates(
     py: f64,
     pz: f64,
     feet: (i32, i32, i32),
+    held_ok: &dyn Fn(u32) -> bool,
+    layers: bool,
 ) -> Option<((i32, i32, i32), bool, bool)> {
+    // blocks for the tool in the hand first: the server applies another one only a tick later, and in mixed ground the
+    // bot changed between pickaxe and shovel at every other block (4 times as slow as plain stone)
+    let mut known: Vec<(u32, bool)> = Vec::new();
     let mut best_score = f64::MAX;
     let mut best_pos = None;
     let mut best_in_reach = false;
@@ -6358,6 +6875,7 @@ fn pick_from_candidates(
         .map(|c| c.1)
         .max();
     let rim_above = rim.is_some_and(|r| r >= feet.1 + 3);
+    let layer = if layers { layer_floor(cands, feet) } else { i32::MIN };
     for &(x, y, z, b_y) in cands {
         let d2 = (f64::from(x) + 0.5 - px).powi(2)
             + (f64::from(y) + 0.5 - py).powi(2)
@@ -6371,8 +6889,18 @@ fn pick_from_candidates(
         } else {
             0.0
         };
-        let in_reach = dist_to_block(px, py, pz, x, y, z) <= 4.5;
+        let in_reach = dist_to_block(px, py, pz, x, y, z) <= dig_reach();
         let reach_bonus = if in_reach { -100.0 } else { 0.0 };
+        let tool_penalty = match world.get_block(x, y, z) {
+            Some(state) if in_reach => {
+                let ok = known.iter().find(|k| k.0 == state).map(|k| k.1).unwrap_or_else(|| {
+                    known.push((state, held_ok(state)));
+                    known[known.len() - 1].1
+                });
+                if ok { 0.0 } else { 45.0 }
+            }
+            _ => 0.0,
+        };
         if stick == Some((x, y, z)) {
             stick_ok = true;
         }
@@ -6380,13 +6908,19 @@ fn pick_from_candidates(
         // mined first, which ends out of reach; take the one on top first. (A tower taller than
         // reach is mined from below.)
         let covered = world.is_solid(x, y + 1, z)
-            && dist_to_block(px, py, pz, x, y + 1, z) <= 4.4
+            && dist_to_block(px, py, pz, x, y + 1, z) <= dig_reach() - 0.1
             && in_any_box(boxes, x, y + 1, z)
             && !in_any_box(excluded, x, y + 1, z);
         let cover_penalty = if covered { 200.0 } else { 0.0 };
-        let sink_penalty = if rim_above && y < feet.1 { 150.0 } else { 0.0 };
+        let sink_penalty = if y < layer {
+            600.0
+        } else if rim_above && y < feet.1 {
+            150.0
+        } else {
+            0.0
+        };
         let score =
-            d2 + feet_penalty + reach_bonus + cover_penalty + sink_penalty - f64::from(y - b_y) * 3.5;
+            d2 + feet_penalty + reach_bonus + tool_penalty + cover_penalty + sink_penalty - f64::from(y - b_y) * 3.5;
         if score < best_score - 1e-6
             || ((score - best_score).abs() <= 1e-6 && Some((x, y, z)) < best_pos)
         {
@@ -6466,6 +7000,13 @@ fn find_reach_spot_path(
     let k = goal_k(end.0, end.1, end.2)?;
     let cand = *reach.get(&(end.0, end.1 + k, end.2))?;
     Some((p, cand))
+}
+
+/// Lava within 4 blocks beside or over the boxes: it may yet run into them.
+fn lava_near(world: &World, boxes: &[Box3]) -> bool {
+    boxes.iter().any(|b| {
+        (b.y..=b.top + 2).any(|y| (b.z - 4..=b.south + 4).any(|z| (b.x - 4..=b.east + 4).any(|x| world.is_lava(x, y, z))))
+    })
 }
 
 fn pick_seal_plug_cell(
@@ -6601,7 +7142,7 @@ fn pick_fill_fluid_cell(
                     if stick == Some((x, y, z)) {
                         stick_ok = true;
                     }
-                    let in_reach = dist_to_block(eye[0], eye[1], eye[2], sup.0, sup.1, sup.2) <= 4.5;
+                    let in_reach = dist_to_block(eye[0], eye[1], eye[2], sup.0, sup.1, sup.2) <= dig_reach();
                     let d2 = (f64::from(x) + 0.5 - px).powi(2)
                         + (f64::from(z) + 0.5 - pz).powi(2);
                     let src_bonus = if world.is_fluid_source(x, y, z) {
@@ -6632,6 +7173,7 @@ fn pick_mine_target(
     names: &[String],
     skipped: &HashSet<(i32, i32, i32)>,
     pose: &Pose,
+    stick: Option<(i32, i32, i32)>,
 ) -> Option<(i32, i32, i32)> {
     let px = pose.xyz[0];
     let py = pose.xyz[1] + 1.62;
@@ -6640,6 +7182,20 @@ fn pick_mine_target(
         .iter()
         .map(|s| s.strip_prefix("minecraft:").unwrap_or(s.as_str()))
         .collect();
+
+    // The target being walked to stays the target: with the nearest one picked anew at every step, a step toward one
+    // made another the nearest, whose way led back, and a bot went to and fro until the job's time ran out (mine_ore).
+    let stick = stick.filter(|&(x, y, z)| {
+        !skipped.contains(&(x, y, z))
+            && !world.is_kept(x, y, z)
+            && is_exposed(world, x, y, z)
+            && boxes.iter().any(|b| (b.x..=b.east).contains(&x) && (b.y..=b.top).contains(&y) && (b.z..=b.south).contains(&z))
+    });
+    if let Some((x, y, z)) = stick {
+        if world.block_name(x, y, z).is_some_and(|n| wanted.contains(&n)) {
+            return stick;
+        }
+    }
 
     let mut best_direct_score = f64::MAX;
     let mut best_direct = None;
@@ -6679,6 +7235,11 @@ fn pick_mine_target(
     }
 
     if let Some(&(ox, oy, oz)) = hidden_targets.first() {
+        if let Some((x, y, z)) = stick {
+            if world.is_solid(x, y, z) && !world.is_unbreakable(x, y, z) && !world.touches_fluid(x, y, z) {
+                return stick;
+            }
+        }
         let mut best_blocker_score = f64::MAX;
         let mut best_blocker = None;
         for b in boxes {
@@ -6927,6 +7488,49 @@ fn pick_schem_scaffold_cell(
 /// stalls; a minute without it means the action got lost.
 const ACTION_ACK_TICKS: u64 = 1200;
 
+/// Digs a bot may have under way without the server's answer (a tick's work and the way there and back).
+fn digs_ahead() -> usize {
+    static AHEAD: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *AHEAD.get_or_init(|| std::env::var("MANHATTAN_AHEAD").ok().and_then(|v| v.parse().ok()).unwrap_or(64).max(1))
+}
+
+/// Blocks a bot may dig or place in one tick.
+fn acts_a_tick() -> usize {
+    static ACTS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *ACTS.get_or_init(|| {
+        let set = std::env::var("MANHATTAN_ACTS").ok().and_then(|v| v.parse().ok());
+        if fast() { set.unwrap_or(48).clamp(1, 64) } else { 1 }
+    })
+}
+
+/// Whether the bots may do what the server accepts beyond the normal client: MANHATTAN_FAST=0 turns it off.
+fn fast() -> bool {
+    static FAST: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FAST.get_or_init(|| std::env::var("MANHATTAN_FAST").map_or(true, |v| v != "0"))
+}
+
+/// Blocks a bot moves in a tick along its path; 0 walks and sprints like the normal client.
+fn stride() -> f64 {
+    static STRIDE: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    *STRIDE.get_or_init(|| {
+        let set = std::env::var("MANHATTAN_STRIDE").ok().and_then(|v| v.parse::<f64>().ok());
+        if fast() { set.unwrap_or(4.0).clamp(0.0, 8.0) } else { 0.0 }
+    })
+}
+
+/// How far from the eye to the block's nearest point a dig may start, or a block be placed against: the client's 4.5, or just inside the server's 5.5.
+fn dig_reach() -> f64 {
+    if fast() { 5.3 } else { 4.5 }
+}
+
+/// Ticks after the start at which the server takes the stop: it wants (ticks passed + 1) * progress of 0.7 or more.
+fn hurried_ticks(progress: f32) -> u64 {
+    if progress <= 0.0 {
+        return u64::MAX;
+    }
+    ((0.7 / progress - 1.0e-4).ceil() as u64).saturating_sub(1)
+}
+
 /// A block placement the server has not acknowledged yet.
 struct PendingPlace {
     seq: i32,
@@ -6934,6 +7538,8 @@ struct PendingPlace {
     hotbar: u8,
     item: (crate::inventory::SlotItem, u32),
     sent_tick: u64,
+    /// What was in the cell, while the world here shows the block and the server has not said what is there.
+    ahead_of: Option<u32>,
 }
 
 struct WireWriter {
@@ -6944,6 +7550,7 @@ struct WireWriter {
 impl WireWriter {
     async fn send(&mut self, id: usize, data: &[u8]) -> Result<()> {
         use tokio::io::AsyncWriteExt;
+        crate::prof::packet_out(id as usize, data.len());
         let frame = encode_packet(id, data, self.compression)?;
         self.tx.write_all(&frame).await?;
         Ok(())
@@ -7021,6 +7628,8 @@ pub async fn run_worker(name: &str, port: u16) -> Result<()> {
 const TRAVEL_NODES: usize = 20_000;
 /// a repeat search toward a target the last one fell short of
 const WIDE_NODES: usize = 60_000;
+/// find_detour's: every cell a bot can stand on within some 200 blocks
+const DETOUR_NODES: usize = 300_000;
 
 /// A* node budget for a walk: 400 nodes a block of the way (at least 3000), up to `cap`. Searches toward a
 /// dig target a few blocks off that cannot be reached spent the full 20 000 nodes, 6-12 ms each, and were
@@ -7028,6 +7637,22 @@ const WIDE_NODES: usize = 60_000;
 fn path_budget(from: (i32, i32, i32), to: (i32, i32, i32), cap: usize) -> usize {
     let d = (from.0 - to.0).unsigned_abs() + (from.1 - to.1).unsigned_abs() + (from.2 - to.2).unsigned_abs();
     (d as usize * 400).clamp(3_000, cap)
+}
+
+/// Blocks a bridge from `here` toward the target takes to the next ground or wall at its height, or to the target; None
+/// when the way is not all loaded. A diagonal step takes two.
+fn blocks_to_cross(world: &World, here: (i32, i32, i32), target: [i32; 3]) -> Option<u32> {
+    let (mut x, mut z, mut n) = (here.0, here.2, 0);
+    while (x, z) != (target[0], target[2]) {
+        let (sx, sz) = ((target[0] - x).signum(), (target[2] - z).signum());
+        (x, z) = (x + sx, z + sz);
+        world.get_block(x, here.1 - 1, z)?;
+        if (-1..=1).any(|dy| world.is_solid(x, here.1 + dy, z)) {
+            break;
+        }
+        n += if sx != 0 && sz != 0 { 2 } else { 1 };
+    }
+    Some(n)
 }
 
 fn dig_down_safe(world: &World, feet: (i32, i32, i32)) -> bool {
@@ -7051,6 +7676,33 @@ fn dig_down_safe(world: &World, feet: (i32, i32, i32)) -> bool {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn counts_only_the_moves_the_server_has_not_answered() {
+        let mut l = Lead::default();
+        for i in 1..=9 {
+            l.gone += 1.0;
+            l.marked(i, i as u64);
+        }
+        assert!(l.blocks() > MAX_LEAD);
+        l.answered(6);
+        assert_eq!(l.blocks(), 3.0);
+        l.answered(20);
+        assert_eq!(l.blocks(), 0.0);
+        assert!(l.oldest().is_none());
+    }
+
+    #[test]
+    fn hurried_digs_stop_when_the_server_takes_them() {
+        // (ticks passed + 1) * progress >= 0.7, and not a tick earlier
+        for p in [0.95f32, 0.755, 0.7, 0.69, 0.35, 0.1778, 0.05, 0.004] {
+            let t = hurried_ticks(p);
+            assert!((t + 1) as f32 * p >= 0.6999, "{p}: {t}");
+            assert!(t == 0 || (t as f32) * p < 0.7001, "{p}: {t}");
+        }
+        assert_eq!(hurried_ticks(0.755), 0);
+        assert_eq!(hurried_ticks(0.1778), 3);
+    }
+
+    #[test]
     fn near_segment_sees_a_bot_in_the_line_of_fire() {
         assert!(super::near_segment([0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [5.0, 1.0, 0.0], 1.3));
         assert!(!super::near_segment([0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [5.0, 2.0, 0.0], 1.3));
@@ -7067,6 +7719,18 @@ mod tests {
         let below = super::bow_pitch(6.0, -6.0).unwrap();
         assert!(below > 30.0, "{below}");
         assert!(super::bow_pitch(200.0, 30.0).is_none());
+    }
+
+    #[test]
+    fn counts_the_blocks_a_bridge_takes() {
+        let mut world = world_with_floor();
+        world.set_block(2, -50, 5, 1);
+        assert_eq!(blocks_to_cross(&world, (2, -49, 5), [20, -49, 5]), Some(18));
+        assert_eq!(blocks_to_cross(&world, (2, -49, 5), [5, -49, 8]), Some(6));
+        world.set_block(9, -50, 5, 1);
+        assert_eq!(blocks_to_cross(&world, (2, -49, 5), [20, -49, 5]), Some(6));
+        assert_eq!(blocks_to_cross(&world, (2, -49, 5), [2, -49, 60]), None);
+        assert_eq!(blocks_to_cross(&world, (2, -60, 5), [20, -60, 5]), Some(0));
     }
 
     use super::*;
@@ -7112,13 +7776,13 @@ mod tests {
             angles: [0.0, 0.0],
         };
         let skipped = HashSet::new();
-        let t1 = pick_clear_target(&world, &boxes, &[], None, &skipped, &pose, false, None);
+        let t1 = pick_clear_target(&world, &boxes, &[], None, &skipped, &pose, false, None, &|_| true, true);
         assert_ne!(t1, Some((6, -60, 4)));
 
         world.set_block(4, -60, 4, 0);
         world.set_block(5, -60, 4, 0);
         assert_eq!(
-            pick_clear_target(&world, &boxes, &[], None, &skipped, &pose, false, None),
+            pick_clear_target(&world, &boxes, &[], None, &skipped, &pose, false, None, &|_| true, true),
             None
         );
         assert_eq!(

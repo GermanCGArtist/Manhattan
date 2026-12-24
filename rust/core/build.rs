@@ -10,6 +10,7 @@ fn main() {
         "CHANNEL_PATH",
         "HELLO",
         "WELCOME",
+        "CLIENT_ENGINE",
     ] {
         let rhs = java
             .split_once(&format!("public static final String {key} = "))
