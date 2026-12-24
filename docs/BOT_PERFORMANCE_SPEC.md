@@ -1,7 +1,7 @@
 # Spec: more bots per server
 
-Status: step 1 (A1, A2, A4, `/fleet perf`) is built and tested, its timed `scale_64` comparison is still open; A3 waits for
-the user's decision, the rest is not built. Written 2026-12-23 against `main` (05ecae4) and the Engine on `speed/512`.
+Status: step 1 (A1, A2, A4, `/fleet perf`) is built, tested and measured (see "Results of step 1"); A3 waits
+for the user's decision, the rest is not built. Written 2026-12-23 against `main` (05ecae4) and the Engine on `speed/512`.
 
 ## For the agent who builds this
 
@@ -255,6 +255,29 @@ Part B should start from `speed/512`, or from `main` once that is merged. That b
 - A table with each switch on and off: mean tick, 95th percentile, and the tracking share from a flight recording.
 - Dupers and the "normal player beside 16 bots" case checked, or listed plainly as not checked.
 - `docs/CHANGELOG.md`, `docs/FLEET.md` and `docs/COMMANDS.md` updated, and the status line of this file.
+
+## Results of step 1
+
+`scale_64`, 2026-12-24, Engine of this branch, five runs per row on fresh servers in rotating order, one server at a
+time, without VMP or Lithium. Medians, with the lowest and highest run:
+
+| Server | Mean tick ms | 95th percentile ms | Tracking share | Item share |
+|---|---|---|---|---|
+| `main` | 75.5 (71.5-96.8) | 139 (131-168) | 49 % | 31 % |
+| both switches off | 79.2 (75.5-105.0) | 147 (131-186) | 51 % | 30 % |
+| only `botEntityFilter` | 65.7 (62.8-83.4) | 126 (121-164) | 50 % | 28 % |
+| only `botLeanSnapshots` | 74.5 (69.7-102.2) | 150 (129-202) | 51 % | 29 % |
+| both on (default) | 66.3 (63.7-83.9) | 129 (125-160) | 51 % | 28 % |
+
+- Both on against `main`, repeat by repeat: 8.3 ms less per tick (95 % interval 5.9 to 10.8), about a tenth. All of it
+  comes from `botEntityFilter`; `botLeanSnapshots` shows no measurable gain with 64 bots.
+- **The tracking share did not drop.** About 2,400 items lie about and stay tracked for every bot. In time, tracking
+  went down by about 3 ms per tick.
+- Both off is within the spread of `main`, but its median is 3.7 ms higher. In 7 of the 10 runs with
+  `botEntityFilter` off, about 4-5 % of the samples stood in `BotView.hides`, which is asked for every pair of an entity
+  and a player. Whether that is a real cost or only where the profiler puts the time is open.
+- Other programs ran during the test: the user's Minecraft all the time, builds of another project during 21 of 25 runs.
+- Not measured: 128 and 256 bots, real terrain, packets per second, and the Engine of `speed/512`.
 
 ## Decision needed
 
