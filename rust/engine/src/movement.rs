@@ -536,11 +536,29 @@ impl Stepper {
         // Lava is a wall to keep out of, but no wall to a bot it has already run onto: with every move 'blocked'
         // the bot stood in it until it died (clear_seal).
         let burning = in_lava(world, pose.xyz[0], pose.xyz[1], pose.xyz[2]);
+        // Nor is a block that came where the box already was (gravel that landed, a dig the server took back): the
+        // client and the server let a player out of it. With every move 'blocked' a bot stood 5 minutes in a trench.
+        let at = pose.xyz;
+        let mut inside: Vec<(i32, i32, i32)> = Vec::new();
+        if !burning && !aabb_clear(world, at[0], at[1], at[2]) {
+            let cells = std::cell::RefCell::new(&mut inside);
+            aabb_any(at[0], at[1], at[2], |bx, by, bz| {
+                if !is_open_for_body(world, bx, by, bz) {
+                    cells.borrow_mut().push((bx, by, bz));
+                }
+                false
+            });
+        }
+        // out of it, not further in
+        let off = |x: f64, z: f64, b: &(i32, i32, i32)| (x - f64::from(b.0) - 0.5).abs().max((z - f64::from(b.2) - 0.5).abs());
         let clear = |x: f64, y: f64, z: f64| {
             if burning {
                 !aabb_any(x, y, z, |bx, by, bz| world.is_solid(bx, by, bz))
             } else {
-                aabb_clear(world, x, y, z)
+                !aabb_any(x, y, z, |bx, by, bz| {
+                    !is_open_for_body(world, bx, by, bz)
+                        && !inside.iter().any(|b| *b == (bx, by, bz) && off(x, z, b) >= off(at[0], at[2], b) - 1e-9)
+                })
             }
         };
 
@@ -848,6 +866,32 @@ mod tests {
         world.set_block(1, -60, 0, 9);
         assert!(!aabb_clear(&world, 0.85, -60.0, 0.5));
         assert!(aabb_clear(&world, 0.5, -60.0, 0.5));
+    }
+
+    #[test]
+    fn walks_out_of_a_block_that_landed_on_it() {
+        // gravel came down in the column its box reached into, while it stood in the next one
+        for stride in [0.0, 4.0] {
+            let mut world = flat_test_world();
+            let mut pose = Pose { xyz: [1.99, -60.0, 0.75], angles: [0.0, 0.0] };
+            world.set_block(2, -60, 0, 9);
+            world.set_block(1, -60, 1, 9);
+            let mut s = Stepper { on_ground: true, stride, ..Stepper::default() };
+            s.set_path(vec![(0, -60, 0), (-1, -60, 0)]);
+            for _ in 0..60 {
+                s.tick(&mut pose, &world);
+            }
+            assert!(pose.xyz[0] < 0.0, "stride {stride}: still at {:?}", pose.xyz);
+            // but not on into the block
+            let mut pose = Pose { xyz: [1.8, -60.0, 0.5], angles: [0.0, 0.0] };
+            let mut s = Stepper { on_ground: true, stride, ..Stepper::default() };
+            s.waypoints.push_back((2, -60, 0));
+            for _ in 0..10 {
+                s.tick(&mut pose, &world);
+                s.waypoints = [(3, -60, 0)].into();
+            }
+            assert!(pose.xyz[0] < 1.9, "stride {stride}: walked into the block, {:?}", pose.xyz);
+        }
     }
 
     #[test]
