@@ -7499,7 +7499,7 @@ fn acts_a_tick() -> usize {
     static ACTS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *ACTS.get_or_init(|| {
         let set = std::env::var("MANHATTAN_ACTS").ok().and_then(|v| v.parse().ok());
-        if fast() { set.unwrap_or(24).clamp(1, 64) } else { 1 }
+        if fast() { set.unwrap_or(48).clamp(1, 64) } else { 1 }
     })
 }
 
