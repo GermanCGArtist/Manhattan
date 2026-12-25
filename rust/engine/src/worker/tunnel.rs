@@ -95,10 +95,15 @@ fn goes_on(through: Option<bool>, indoors: bool, at_opening: bool, no_route: boo
 
 /// The block to take out of a plugged opening next, from the top: cobblestone where a bot has to walk.
 fn door(world: &World, at: Cell, feet_y: i32) -> Option<Cell> {
-    let plug = |c: Cell| world.block_name(c.0, c.1, c.2) == Some("cobblestone") && world.touches_fluid(c.0, c.1, c.2);
+    // (a bot could stand there when the tunnel was planned: whatever fills it now is a plug)
+    let filled = |c: Cell| {
+        world.block_name(c.0, c.1, c.2) == Some("cobblestone")
+            || c.1 <= at.1 + 1 && world.is_solid(c.0, c.1, c.2) && !world.is_unbreakable(c.0, c.1, c.2)
+    };
+    let plug = |c: Cell| filled(c) && world.touches_fluid(c.0, c.1, c.2);
     let up = (at.1 + 1).max((feet_y + 1).min(at.1 + 3));
     let col = (at.1..=up).rev().map(|y| (at.0, y, at.2));
-    col.clone().any(plug).then(|| col.into_iter().find(|c| world.block_name(c.0, c.1, c.2) == Some("cobblestone"))).flatten().filter(|c| !lava_by(world, *c))
+    col.clone().any(plug).then(|| col.into_iter().find(|c| filled(*c))).flatten().filter(|c| !lava_by(world, *c))
 }
 
 /// Cobblestone in the dug tunnel right beside the bot, on the side of the goal: at head height first.
@@ -115,6 +120,10 @@ fn clutter(world: &World, area: &[Box3], feet: Cell, goal: Cell) -> Option<Cell>
 
 fn lava_by(world: &World, c: Cell) -> bool {
     [(1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 1, 0)].iter().any(|d| world.is_lava(c.0 + d.0, c.1 + d.1, c.2 + d.2))
+}
+
+fn into_cave(world: &World, area: &[Box3], from: Cell, to: Cell) -> bool {
+    off(area, from) == 0 && off(area, to) > 0 && (2..=64).any(|d| world.is_solid(to.0, to.1 + d, to.2))
 }
 
 /// The lowest cell to fill so that a torch stands: its floor, or what that rests on.
@@ -303,6 +312,13 @@ impl WorkerState {
             self.world.roof = Some(roof(&self.active_lease.as_ref().unwrap().tunnel.as_ref().unwrap().area));
         }
         self.tunnel_seal(tx).await
+    }
+
+    /// From inside a tunnel to a place beside it under rock. (A bot went after a mob into a side cave; another closed the
+    /// cave behind it, and it stood there for the rest of the job.)
+    pub(super) fn leads_into_cave(&self, to: Cell) -> bool {
+        let lease = self.active_lease.as_ref().and_then(|l| l.tunnel.as_ref()).map(|t| &t.area);
+        lease.or(self.left_tunnel.as_ref().map(|l| &l.0)).is_some_and(|a| into_cave(&self.world, a, self.pose.block_pos(), to))
     }
 
     /// Water ran in at the opening and a bot inside plugged it, the way in with it: this one opens a door in the plug.
@@ -539,6 +555,10 @@ impl WorkerState {
         };
         // from the rim inwards: a cell with nothing beside it has to wait
         let ready: Vec<Cell> = open.iter().copied().filter(|c| self.world.find_place_support(c.0, c.1, c.2).is_some()).collect();
+        // (the floor before the walls: with few blocks at hand the way on matters most)
+        let under = self.active_lease.as_ref().unwrap().boxes.iter().map(|b| b.y).min().unwrap_or(i32::MIN);
+        let floor: Vec<Cell> = ready.iter().copied().filter(|c| c.1 < under).collect();
+        let ready = if floor.is_empty() { ready } else { floor };
         let Some(cell) = self.tunnel_next(&ready, at.map(|a| a.0)) else {
             if self.pending_places.is_empty() {
                 let left = open.len();
@@ -752,6 +772,35 @@ mod tests {
         assert_eq!(clutter(&w, &area, (5, 60, 5), (12, 60, 5)), Some((6, 61, 5)));
         assert_eq!(clutter(&w, &area, (7, 60, 5), (12, 60, 5)), None); // behind it
         assert_eq!(clutter(&w, &area[..0], (5, 60, 5), (12, 60, 5)), None);
+    }
+
+    #[test]
+    fn water_that_runs_along_the_tunnel_holds_nothing_back() {
+        let mut w = World::default();
+        let rock = vec![crate::world::SectionStorage::Uniform(9); 24];
+        w.chunks.insert((0, 0), crate::world::ChunkColumn { min_y: -64, sections: rock });
+        let water = registry::find_block_by_name("water").unwrap().start_id;
+        w.set_block(5, 60, 5, water + 3);
+        assert!(w.touches_fluid_side_or_top(6, 60, 5));
+        w.dig_only = Some(vec![Box3::from_bounds([0, 60, 4, 7, 62, 6])]);
+        assert!(!w.touches_fluid_side_or_top(6, 60, 5) && w.adjacent_fluid_cells(6, 60, 5).is_empty());
+        w.set_block(5, 60, 5, water); // a source does
+        assert!(w.touches_fluid_side_or_top(6, 60, 5));
+        w.set_block(5, 63, 5, water + 3); // and what comes in through the roof
+        assert_eq!(w.adjacent_fluid_cells(5, 62, 5), vec![(5, 63, 5)]);
+    }
+
+    #[test]
+    fn a_mob_in_a_side_cave_is_not_followed() {
+        let mut w = World::default();
+        let air = vec![crate::world::SectionStorage::Uniform(0); 24];
+        w.chunks.insert((0, 0), crate::world::ChunkColumn { min_y: -64, sections: air });
+        w.set_block(9, 64, 5, 9);
+        let area = [Box3::from_bounds([0, 60, 4, 7, 62, 6])];
+        assert!(into_cave(&w, &area, (5, 60, 5), (9, 60, 5)));
+        assert!(!into_cave(&w, &area, (5, 60, 5), (10, 60, 5))); // open sky: out at the mouth
+        assert!(!into_cave(&w, &area, (5, 60, 5), (7, 60, 5)));
+        assert!(!into_cave(&w, &area, (9, 60, 5), (9, 61, 5))); // already there: out by any way
     }
 
     #[test]

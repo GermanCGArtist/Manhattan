@@ -3141,7 +3141,9 @@ impl WorkerState {
             give_up(self, "timeout");
             return Ok(true);
         }
-        match self.try_place_block(tx_wire, cell, None).await? {
+        // (of cobblestone in a tunnel: a door in it is told by that)
+        let kind = self.active_lease.as_ref().and_then(|l| l.tunnel.as_ref()).map(|_| "cobblestone");
+        match self.try_place_block(tx_wire, cell, kind).await? {
             PlaceOutcome::Placed => {
                 // (not in own_placed: the end-of-section teardown would open a plug outside the boxes again)
                 self.world.own_placed.remove(&cell);
@@ -4505,7 +4507,14 @@ impl WorkerState {
                 }
             }
             let goal = nearest_standable(&self.world, mob_cell);
-            let _ = self.walk_toward_exact(goal);
+            if self.leads_into_cave(goal) {
+                self.stepper.clear_path();
+                if guard {
+                    self.raise_shield(tx_wire).await?;
+                }
+            } else {
+                let _ = self.walk_toward_exact(goal);
+            }
         }
         Ok(())
     }
@@ -7389,7 +7398,7 @@ fn pick_lease_plug_cell(
                     let Some(state) = world.get_block(x, y, z) else {
                         continue;
                     };
-                    if registry::block_info(state).is_fluid() {
+                    if registry::block_info(state).is_fluid() && !world.runs_in_tunnel(x, y, z) {
                         consider((x, y, z));
                     }
                     // fluid outside the boxes beside this cell

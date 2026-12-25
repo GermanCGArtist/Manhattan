@@ -265,23 +265,36 @@ impl World {
         self.info(x, y, z).map(|b| b.name)
     }
 
+    /// Water that only runs along the dug tunnel. It holds nothing back and dries up once the leak is closed: plugged
+    /// where it ran, it became wall after wall across the tunnel.
+    pub fn runs_in_tunnel(&self, x: i32, y: i32, z: i32) -> bool {
+        self.dig_only.as_ref().is_some_and(|d| d.iter().any(|b| b.covers(x, y, z)))
+            && self.is_fluid(x, y, z)
+            && !self.is_lava(x, y, z)
+            && !self.is_fluid_source(x, y, z)
+    }
+
+    fn holds_fluid(&self, x: i32, y: i32, z: i32) -> bool {
+        self.is_fluid(x, y, z) && !self.runs_in_tunnel(x, y, z)
+    }
+
     pub fn touches_fluid(&self, x: i32, y: i32, z: i32) -> bool {
         [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)]
             .into_iter()
-            .any(|(dx, dy, dz)| self.is_fluid(x + dx, y + dy, z + dz))
+            .any(|(dx, dy, dz)| self.holds_fluid(x + dx, y + dy, z + dz))
     }
 
     pub fn touches_fluid_side_or_top(&self, x: i32, y: i32, z: i32) -> bool {
         [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, 0, 1), (0, 0, -1)]
             .into_iter()
-            .any(|(dx, dy, dz)| self.is_fluid(x + dx, y + dy, z + dz))
+            .any(|(dx, dy, dz)| self.holds_fluid(x + dx, y + dy, z + dz))
     }
 
     pub fn adjacent_fluid_cells(&self, x: i32, y: i32, z: i32) -> Vec<(i32, i32, i32)> {
         [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)]
             .into_iter()
             .map(|(dx, dy, dz)| (x + dx, y + dy, z + dz))
-            .filter(|&(nx, ny, nz)| self.is_fluid(nx, ny, nz))
+            .filter(|&(nx, ny, nz)| self.holds_fluid(nx, ny, nz))
             .collect()
     }
 

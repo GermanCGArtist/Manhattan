@@ -87,7 +87,7 @@ final class TunnelJobs {
     static final String NO_TORCHES = "no torches";
     /** The same for holes and blocks to close them with. */
     static final String NO_BLOCKS = "no blocks to close holes with";
-    /** After this many bots without one the section is done in the dark. */
+    /** After this many hand-backs for want of one the section is done in the dark. */
     static final int DARK_LIMIT = 4;
     /** The same while another bot does have torches (it may be on another job, or never come). */
     static final int DARK_LIMIT_HELD = 40;
@@ -142,7 +142,7 @@ final class TunnelJobs {
      * The next section for a bot at x, z in the tunnels {@code task} is part of (over all their tasks: the nearest face
      * may be another copy's); {@code noTorch}: it has none, others may; {@code free} says whether a waiting one may be tried now.
      */
-    static ChunkEntry pick(FleetJob job, String task, int x, int z, boolean noTorch, boolean noBlocks,
+    static ChunkEntry pick(FleetJob job, String task, int x, int z, boolean noTorch, int noBlocks,
                            java.util.function.Predicate<ChunkEntry> free) {
         Set<Integer> mine = new HashSet<>();
         for (ChunkEntry ce : job.chunksByTask().getOrDefault(task, List.of())) if (ce.tunnel != null) mine.add(ce.tunnel.piece);
@@ -159,7 +159,7 @@ final class TunnelJobs {
             } else if (d < digD) { dig = ce; digD = d; }
         }
         // (digging gets it blocks)
-        if (noBlocks && dig != null) return dig;
+        if (noBlocks > 0 && dig != null || noBlocks == 1) return dig;
         return dig == null || finish != null && backlog >= BACKLOG ? finish : dig;
     }
 

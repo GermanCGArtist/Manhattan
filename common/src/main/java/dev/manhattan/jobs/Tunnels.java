@@ -595,7 +595,8 @@ public final class Tunnels {
                 int nx = x + s[0], ny = y + s[1], nz = z + s[2];
                 if (!seen.add(key(nx, ny, nz)) || w.solid(nx, ny, nz) || covers(all, nx, ny, nz)) continue;
                 // (the floor is there to walk on: under a roof it is closed whatever light falls in from the side)
-                if (s[1] < 0 ? w.outdoors(nx, ny, nz) : w.daylight(nx, ny, nz)) continue;
+                // (nor does a lake over the roof stay open)
+                if (s[1] < 0 ? w.outdoors(nx, ny, nz) : w.daylight(nx, ny, nz) && !(s[1] > 0 && w.fluid(nx, ny, nz))) continue;
                 out.add(new int[]{nx, ny, nz});
             }
         }

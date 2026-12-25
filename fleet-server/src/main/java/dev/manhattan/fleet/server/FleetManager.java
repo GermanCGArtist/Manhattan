@@ -84,6 +84,13 @@ public final class FleetManager {
         return false;
     }
 
+    /** 1: this bot has no blocks to close holes with, others may; 2: nobody has any; 0: it may. */
+    private int noBlocks(BotRecord bot, long nowMs) {
+        if (nowMs >= bot.noBlocksUntilMs) return 0;
+        for (BotRecord b : bots.values()) if (b.online && b.tunnels && nowMs >= b.noBlocksUntilMs) return 1;
+        return 2;
+    }
+
     /** Whether a bot knows tunnel sections: only then it gets any. */
     public void setTunnels(String botUuid, boolean knows) {
         BotRecord bot = bots.get(botUuid);
@@ -2413,7 +2420,7 @@ public final class FleetManager {
         // a tunnel is dug from its faces: no bands and no free chunk between bots (its lanes lie side by side)
         if (!own.isEmpty() && own.get(0).tunnel != null) {
             if (!bot.tunnels) return null;
-            return TunnelJobs.pick(job, task.taskId(), bot.x, bot.z, nowMs < bot.noTorchUntilMs && (torches == null || torches.applyAsInt(bot.uuid) == 0), nowMs < bot.noBlocksUntilMs, ce -> isFreeNow(ce, nowMs)
+            return TunnelJobs.pick(job, task.taskId(), bot.x, bot.z, nowMs < bot.noTorchUntilMs && (torches == null || torches.applyAsInt(bot.uuid) == 0), noBlocks(bot, nowMs), ce -> isFreeNow(ce, nowMs)
                     && distSq2D(bot.x, bot.z, ce.centerX, ce.centerZ) <= maxDistSq);
         }
 
