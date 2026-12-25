@@ -5,6 +5,7 @@
 
 The places are fixed in tunnel_sites.json, so a case is the same one every time; picking again is only for new ones.
 """
+import concurrent.futures
 import argparse, json, os, random, re, shutil, struct, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -98,15 +99,18 @@ class Land:
                         out[cx * 16 + i % 16, cz * 16 + i // 16] = ((data[i // 7] >> (9 * (i % 7))) & 511) + low
 
 
-def pick():
-    rng = random.Random(20261225)
+def pick(seeds, per_seed, have=()):
+    """Places for `per_seed` tunnels in each world, those in `have` counted. In some worlds there are fewer (jungle): fill() tops up."""
     import tunnel_check as tc
     out = []
-    for seed, (kind, biome) in WORLDS.items():
-        land, found = Land(seed), []
+    for seed in seeds:
+        kind, biome = WORLDS[seed]
+        found = [f for f in have if f["seed"] == seed]
+        rng = random.Random(20261225 + 1000 * seed + len(found))
+        land = Land(seed)
         x0, z0, x1, z1 = land.area
         for attempt in range(400_000):
-            if len(found) == 6:
+            if len(found) >= per_seed:
                 break
             profile = rng.choice(rng.choices([["3x3", "3x4", "4x4", "5x4"], ["5x5", "7x5", "arch"], ["metro", "road"]], (5, 3, 1))[0])
             p = tc.PROFILES[profile]
@@ -161,17 +165,30 @@ def pick():
                           "bots": rng.choice([2, 4, 4, 8, 8, 16] if w < 9 else [8, 16]), "ramp": ramp, "start": start, "end": list(cols[-1])})
         print(seed, kind, biome, len(found), "places after", attempt, "tries", [(f["profile"], f["length"], f["ramp"]) for f in found], flush=True)
         out += found
+    return out
+
+
+def fill():
+    """The places there are, topped up to 120 from the worlds that have enough room."""
+    out = json.load(open(SITES)) if os.path.isfile(SITES) else []
+    with concurrent.futures.ProcessPoolExecutor(6) as pool:
+        if not out:
+            out = [f for part in pool.map(pick, [[s] for s in WORLDS], [6] * len(WORLDS)) for f in part]
+        roomy = [s for s in WORLDS if sum(f["seed"] == s for f in out) == 6]
+        more = roomy[::max(1, len(roomy) // max(1, 120 - len(out)))][:120 - len(out)]
+        for seed, part in zip(more, pool.map(pick, [[s] for s in more], [7] * len(more), [out] * len(more))):
+            out += [f for f in part if f not in out]
     with open(SITES, "w", newline="\n") as f:
         f.write("[\n" + ",\n".join(json.dumps(s) for s in out) + "\n]\n")
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=["worlds", "pick"])
+    ap.add_argument("what", choices=["worlds", "fill"])
     ap.add_argument("--at-once", type=int, default=3)
     a = ap.parse_args()
     if a.what == "worlds":
         os.makedirs(KEPT, exist_ok=True)
         generate(list(WORLDS), at_once=a.at_once)
     else:
-        pick()
+        fill()

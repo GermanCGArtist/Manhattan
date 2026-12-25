@@ -110,5 +110,13 @@
 {"seed": 504, "kind": "water", "biome": "stony_shore", "x": -398, "y": 42, "z": 699, "axis": "x", "way": 1, "length": 40, "profile": "3x3", "bots": 8, "ramp": 26, "start": [-429, 70, 700], "end": [-359, 701]},
 {"seed": 504, "kind": "water", "biome": "stony_shore", "x": -484, "y": 64, "z": 566, "axis": "z", "way": 1, "length": 24, "profile": "3x4", "bots": 16, "ramp": 10, "start": [-483, 72, 551], "end": [-482, 589]},
 {"seed": 504, "kind": "water", "biome": "stony_shore", "x": -547, "y": 87, "z": 688, "axis": "z", "way": 1, "length": 40, "profile": "5x4", "bots": 8, "ramp": 10, "start": [-545, 96, 673], "end": [-543, 727]},
-{"seed": 504, "kind": "water", "biome": "stony_shore", "x": -267, "y": 99, "z": 576, "axis": "x", "way": 1, "length": 32, "profile": "3x4", "bots": 16, "ramp": 9, "start": [-281, 105, 577], "end": [-236, 578]}
+{"seed": 504, "kind": "water", "biome": "stony_shore", "x": -267, "y": 99, "z": 576, "axis": "x", "way": 1, "length": 32, "profile": "3x4", "bots": 16, "ramp": 9, "start": [-281, 105, 577], "end": [-236, 578]},
+{"seed": 101, "kind": "mountain", "biome": "jagged_peaks", "x": -978, "y": 73, "z": 1229, "axis": "x", "way": 1, "length": 64, "profile": "3x4", "bots": 4, "ramp": 0, "start": [-994, 70, 1230], "end": [-915, 1231]},
+{"seed": 103, "kind": "mountain", "biome": "frozen_peaks", "x": 336, "y": 89, "z": -1054, "axis": "x", "way": 1, "length": 80, "profile": "3x3", "bots": 16, "ramp": 0, "start": [320, 90, -1053], "end": [415, -1052]},
+{"seed": 201, "kind": "hills", "biome": "windswept_hills", "x": -1037, "y": 64, "z": -753, "axis": "x", "way": 1, "length": 24, "profile": "5x4", "bots": 8, "ramp": 0, "start": [-1046, 63, -751], "end": [-1014, -749]},
+{"seed": 203, "kind": "hills", "biome": "meadow", "x": -754, "y": 123, "z": -425, "axis": "x", "way": -1, "length": 24, "profile": "3x4", "bots": 4, "ramp": 0, "start": [-746, 123, -424], "end": [-777, -423]},
+{"seed": 301, "kind": "desert", "biome": "desert", "x": -3669, "y": 61, "z": -1009, "axis": "z", "way": -1, "length": 40, "profile": "arch", "bots": 4, "ramp": 9, "start": [-3666, 69, -995], "end": [-3663, -1048]},
+{"seed": 304, "kind": "desert", "biome": "eroded_badlands", "x": -1938, "y": 63, "z": 2111, "axis": "z", "way": 1, "length": 24, "profile": "7x5", "bots": 4, "ramp": 10, "start": [-1935, 72, 2096], "end": [-1932, 2134]},
+{"seed": 402, "kind": "forest", "biome": "taiga", "x": -2111, "y": 55, "z": -1499, "axis": "x", "way": -1, "length": 24, "profile": "3x3", "bots": 4, "ramp": 9, "start": [-2097, 65, -1498], "end": [-2134, -1497]},
+{"seed": 102, "kind": "mountain", "biome": "stony_peaks", "x": -2797, "y": 72, "z": -2286, "axis": "z", "way": -1, "length": 40, "profile": "3x4", "bots": 8, "ramp": 0, "start": [-2796, 69, -2270], "end": [-2795, -2325]}
 ]
