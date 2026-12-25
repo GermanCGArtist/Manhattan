@@ -2251,7 +2251,11 @@ impl WorkerState {
         let own_in_basin = self.world.own_placed.contains(&target) && self.active_lease.as_ref().is_some_and(|l| l.kind == "FLOOD");
         // (nor a plug in the only way into a tunnel)
         let door = self.active_lease.as_ref().and_then(|l| l.tunnel.as_ref()).is_some_and(|t| t.door == Some(target));
-        if self.active_lease.is_some() && !pond_log && !own_in_basin && !door && self.world.touches_fluid_side_or_top(bx, by, bz) {
+        // (nor the way in from the water outside: once in, the bot closes the opening behind it)
+        let way_in = self.in_wet_opening()
+            && in_any_box(&self.active_lease.as_ref().unwrap().boxes, bx, by, bz)
+            && !tunnel::lava_by(&self.world, target);
+        if self.active_lease.is_some() && !pond_log && !own_in_basin && !door && !way_in && self.world.touches_fluid_side_or_top(bx, by, bz) {
             if let Some(old) = self.pending_break.take() {
                 self.maybe_abort_break(tx_wire, old.pos).await?;
             }
@@ -3107,6 +3111,9 @@ impl WorkerState {
 
     /// One tick of plugging the fluid in and beside the lease's boxes. False when nothing is left to plug.
     async fn step_lease_plug(&mut self, tx_wire: &mut WireWriter, near_only: bool) -> Result<bool> {
+        if self.in_wet_opening() {
+            return Ok(false);
+        }
         let (cell, since) = {
             let lease = self.active_lease.as_ref().unwrap();
             let stick = lease.plug_chase.map(|c| c.0);

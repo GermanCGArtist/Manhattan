@@ -199,6 +199,9 @@ where
                 );
             }
             // Drop down 1..=3 onto solid ground, or up to 35 into water!
+            // (into a tunnel dug down at its mouth also 4 or 5: a heart at most, and rock beside it may not be cut to a
+            // step. A bot stood on the ledge over its section for 165 s)
+            let deepest = if world.dig_only.is_some() { 5 } else { 3 };
             if is_open_for_body(world, nx, y, nz) && is_open_for_body(world, nx, y + 1, nz) {
                 for drop in 1..=35 {
                     let ny = y - drop;
@@ -224,11 +227,11 @@ where
                         }
                         break;
                     }
-                    if drop <= 3 && is_standable(world, nx, ny, nz) {
+                    if drop <= deepest && is_standable(world, nx, ny, nz) {
                         push_neighbor(
                             cur,
                             (nx, ny, nz),
-                            g + 12 + drop * 2,
+                            g + 12 + drop * 2 + if drop > 3 { 200 } else { 0 },
                             &heuristic,
                             &mut nodes,
                             &mut open,
@@ -1183,6 +1186,32 @@ mod tests {
                 stepper.tick(&mut pose, &world);
             }
             assert_eq!(pose.block_pos(), (8, -59, 9), "stride {stride}");
+        }
+    }
+
+    /// From a ledge five over the floor of a tunnel, never elsewhere.
+    #[test]
+    fn drops_five_into_a_tunnel() {
+        let mut world = flat_test_world();
+        for z in 0..=15 {
+            for x in 0..=6 {
+                for y in -60..=-56 {
+                    world.set_block(x, y, z, 9);
+                }
+            }
+        }
+        let goal = |w: &World| find_path(w, (6, -55, 5), |x, y, z| (x, y, z) == (9, -60, 5), |x, _, _| (x - 9).abs() * 10, 5000);
+        assert!(goal(&world).is_none_or(|p| p.last() != Some(&(9, -60, 5))));
+        world.dig_only = Some(Vec::new());
+        let path = goal(&world).unwrap();
+        for stride in [0.0, 1.5, 4.0] {
+            let mut pose = Pose { xyz: [6.5, -55.0, 5.5], angles: [0.0, 0.0] };
+            let mut stepper = Stepper { on_ground: true, stride, ..Default::default() };
+            stepper.set_path(path.clone());
+            for _ in 0..80 {
+                stepper.tick(&mut pose, &world);
+            }
+            assert_eq!(pose.block_pos(), (9, -60, 5), "stride {stride}");
         }
     }
 

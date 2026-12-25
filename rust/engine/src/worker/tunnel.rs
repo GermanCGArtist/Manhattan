@@ -133,7 +133,7 @@ fn clutter(world: &World, area: &[Box3], feet: Cell, goal: Cell) -> Option<Cell>
     })
 }
 
-fn lava_by(world: &World, c: Cell) -> bool {
+pub(super) fn lava_by(world: &World, c: Cell) -> bool {
     [(1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 1, 0)].iter().any(|d| world.is_lava(c.0 + d.0, c.1 + d.1, c.2 + d.2))
 }
 
@@ -331,6 +331,14 @@ impl WorkerState {
         self.tunnel_seal(tx).await
     }
 
+    /// In the water outside a tunnel, at its opening. (A bot there plugged the cell it stood in, opened it as a door and
+    /// plugged it again, to the end of the job.)
+    pub(super) fn in_wet_opening(&self) -> bool {
+        let Some(t) = self.active_lease.as_ref().and_then(|l| l.tunnel.as_ref()) else { return false };
+        let feet = self.pose.block_pos();
+        off(&t.area, feet) > 0 && (0..=1).any(|d| self.world.is_fluid(feet.0, feet.1 + d, feet.2))
+    }
+
     /// From inside a tunnel to a place beside it under rock. (A bot went after a mob into a side cave; another closed the
     /// cave behind it, and it stood there for the rest of the job.)
     pub(super) fn leads_into_cave(&self, to: Cell) -> bool {
@@ -390,7 +398,8 @@ impl WorkerState {
                 None => {}
             }
         }
-        if through && dist(way.1, feet) < 1.8 {
+        if through {
+            // (it floats above the floor of the opening and cannot dive to it: one step in is enough)
             let t = self.active_lease.as_ref().and_then(|l| l.tunnel.as_ref()).unwrap();
             goal = step_in(&self.world, &t.area, feet).unwrap_or(goal);
         }
