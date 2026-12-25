@@ -6158,7 +6158,20 @@ impl WorkerState {
                     let b = registry::block_info(st);
                     !b.is_air() && !b.is_fluid() && !b.is_solid() && !b.is_unbreakable()
                 });
-                if plant {
+                let aside = (plant && self.world.is_kept(cell.0, cell.1, cell.2))
+                    .then(|| {
+                        [(1, 0), (-1, 0), (0, 1), (0, -1)].map(|(dx, dz)| (here.0 + dx, here.1, here.2 + dz)).into_iter().find(|&(x, y, z)| {
+                            let w = &self.world;
+                            w.is_solid(x, y - 1, z) && w.get_block(x, y, z).is_some_and(|st| registry::block_info(st).is_air()) && !w.is_solid(x, y + 1, z)
+                        })
+                    })
+                    .flatten();
+                if let Some(c) = aside {
+                    // a torch the tunnel keeps: the pillar goes up beside it
+                    self.stepper.set_path(vec![c]);
+                    self.path_target = None;
+                    branch = format!("pillar_beside {c:?}");
+                } else if plant {
                     // a flower in the pillar's cell: no block goes over it, and the pillar failed in a
                     // loop under the job's last block (64-bot trench, an oxeye daisy)
                     let r = self.drive_break(tx_wire, cell).await?;
