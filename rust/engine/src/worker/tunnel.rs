@@ -6,6 +6,8 @@ use manhattan_core::fleet::TunnelGrant;
 
 /// No closer for this long: another way in, or the section goes back.
 const GIVE_UP: u64 = 1800;
+/// Clicks for one hole. The server refuses a block where a mob stands, and each click looks like a success until then.
+const SEAL_TRIES: u32 = 12;
 /// A bot that has a route is not given up on before this many ticks.
 const LONGEST_WAY: u64 = 6000;
 /// Ticks on one torch or hole at most.
@@ -30,6 +32,7 @@ pub(super) struct TunnelWork {
     /// The torch or hole at hand and since when.
     at: Option<(Cell, u64)>,
     pub(super) no_torch: u32,
+    tries: std::collections::HashMap<Cell, u32>,
 }
 
 impl TunnelWork {
@@ -338,7 +341,11 @@ impl WorkerState {
                 // (it stays: not one of the pillars that are taken down)
                 self.world.own_placed.remove(&cell);
                 self.active_lease.as_mut().unwrap().progress_tick = now;
-                self.tunnel().at = None;
+                let t = self.tunnel();
+                t.at = None;
+                let n = t.tries.entry(cell).or_default();
+                *n += 1;
+                drop_it = *n >= SEAL_TRIES;
                 self.chase = None;
             }
             PlaceOutcome::TooFar => drop_it |= self.chase_out_of_reach(tx, cell).await?,

@@ -331,6 +331,9 @@ def b_terrain(g, length, profile, axis, site, copies=0, **more):
     s = site["start"]
     start = (s[0] - g.x, s[1] - experiments.G, s[2])
     g.setup.append("setblock %s stone" % g.p(start[0], start[1] - 1, start[2]))
+    # (the bots break no leaves outside the tunnel: not in the middle of a tree)
+    for tree in ("#leaves", "#logs"):
+        g.setup.append("fill %s %s air replace %s" % (g.p(start[0] - 3, start[1], start[2] - 3), g.p(start[0] + 3, start[1] + 14, start[2] + 3), tree))
     # (what is there already is no error)
     g.setup = ["?" + c if c.startswith(("fill ", "setblock ")) else c for c in g.setup]
     g.finish(copies, start=start, **more)
