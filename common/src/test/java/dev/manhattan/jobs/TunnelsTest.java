@@ -12,7 +12,7 @@ public class TunnelsTest {
     }
 
     /** Flat ground up to y 63, a hill of stone from {@code x0} to {@code x1} up to {@code top}; cells can be dug or wet. */
-    static final class World implements Tunnels.Cells {
+    static class World implements Tunnels.Cells {
         final int x0, x1, top;
         final Set<Long> air = new HashSet<>(), water = new HashSet<>();
 
@@ -139,6 +139,23 @@ public class TunnelsTest {
         List<int[]> all = List.of(new int[]{0, 64, 0, 39, 67, 3});
         check("the cave's side is a hole", Tunnels.holes(all, all, cave).size() == 5 * 4);
         check("the ends are none", Tunnels.holes(all, all, hill).isEmpty());
+
+        // a cave under the floor with light from its side: closed, and nobody digs on behind it before
+        World under = new World(0, 39, 80) {
+            @Override public boolean daylight(int x, int y, int z) { return !solid(x, y, z); }
+        }.dig(1, 60, 0, 2, 63, 3);
+        check("a cave under the floor is closed in daylight too", Tunnels.holes(all, all, under).size() == 2 * 4);
+        var over2 = plan(under, task("t", 5, 64, 0, 39, 67, 3), task("u", 0, 64, 0, 4, 67, 3));
+        int dig = -1, fin = -1;
+        for (int i = 0; i < over2.size(); i++) {
+            var p = over2.get(i);
+            if (p.gap && p.opening == Tunnels.OPEN) { if (p.finish) fin = i; else dig = i; }
+        }
+        check("the slab over it is marked", dig >= 0 && fin >= 0);
+        int next = over2.get(dig).next.get(0);
+        BitSet before = open(over2, Set.of(dig)), after = open(over2, Set.of(dig, fin));
+        check("no digging behind it before the floor is there", before.get(fin) && before.stream().noneMatch(i -> over2.get(i).slab == next)
+                && after.stream().anyMatch(i -> over2.get(i).slab == next));
 
         System.out.println("TunnelsTest: " + passes + " passed, " + fails + " failed.");
         if (fails > 0) System.exit(1);

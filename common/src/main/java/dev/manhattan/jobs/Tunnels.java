@@ -75,6 +75,8 @@ public final class Tunnels {
         /** Slabs beside this one. */
         public List<Integer> next = new ArrayList<>();
         public List<int[]> torches = new ArrayList<>();
+        /** A cave under it: its floor is closed before anyone digs on behind it. */
+        public boolean gap;
         public transient String task;
         /** Nothing stood in it when it was planned. */
         public transient boolean empty;
@@ -341,6 +343,10 @@ public final class Tunnels {
                         owner.putIfAbsent(lane, t);
                     }
                 }
+                boolean gap = all.stream().anyMatch(k -> {
+                    int x = kx(k), y = ky(k) - 1, z = kz(k);
+                    return !cells.containsKey(key(x, y, z)) && !w.solid(x, y, z) && !w.outdoors(x, y, z);
+                });
                 Part fin = null;
                 for (var e : lanes.entrySet()) {
                     Part p = new Part();
@@ -350,6 +356,7 @@ public final class Tunnels {
                     p.task = owner.get(e.getKey());
                     p.boxes = boxes(e.getValue());
                     p.opening = opening == null ? CLOSED : opening[3];
+                    p.gap = gap;
                     p.stand = stand;
                     p.next = new ArrayList<>(next.get(id));
                     p.empty = e.getValue().stream().allMatch(k -> w.empty(kx(k), ky(k), kz(k)));
@@ -362,6 +369,7 @@ public final class Tunnels {
                         fin.task = p.task;
                         fin.boxes = boxes(all);
                         fin.opening = p.opening;
+                        fin.gap = gap;
                         fin.stand = stand;
                         fin.next = p.next;
                         fin.torches = torches.getOrDefault(id, List.of());
@@ -391,7 +399,7 @@ public final class Tunnels {
         /** Something to stand on: rock, or a hole that will be closed (over a valley the tunnel has no floor). */
         private boolean floor(long k, Cells w) {
             int x = kx(k), y = ky(k) - 1, z = kz(k);
-            return !cells.containsKey(key(x, y, z)) && (w.solid(x, y, z) || !w.daylight(x, y, z));
+            return !cells.containsKey(key(x, y, z)) && (w.solid(x, y, z) || !w.outdoors(x, y, z));
         }
 
         /** A floor cell about the middle of a slab, on its lowest floor. */
@@ -575,7 +583,8 @@ public final class Tunnels {
 
     /**
      * Holes in the walls, roof and floor of {@code boxes} (part of the tunnel {@code all}): cells right beside it that
-     * are open or wet and get no daylight. Where daylight comes in is the way out.
+     * are open or wet and get no daylight. Where daylight comes in is the way out; the floor is closed wherever there is
+     * no open sky over it.
      */
     public static List<int[]> holes(List<int[]> boxes, List<int[]> all, Cells w) {
         List<int[]> out = new ArrayList<>();
@@ -584,7 +593,9 @@ public final class Tunnels {
             if (x > b[0] && x < b[3] && y > b[1] && y < b[4] && z > b[2] && z < b[5]) continue;
             for (int[] s : SIDES) {
                 int nx = x + s[0], ny = y + s[1], nz = z + s[2];
-                if (!seen.add(key(nx, ny, nz)) || w.solid(nx, ny, nz) || covers(all, nx, ny, nz) || w.daylight(nx, ny, nz)) continue;
+                if (!seen.add(key(nx, ny, nz)) || w.solid(nx, ny, nz) || covers(all, nx, ny, nz)) continue;
+                // (the floor is there to walk on: under a roof it is closed whatever light falls in from the side)
+                if (s[1] < 0 ? w.outdoors(nx, ny, nz) : w.daylight(nx, ny, nz)) continue;
                 out.add(new int[]{nx, ny, nz});
             }
         }
@@ -610,10 +621,13 @@ public final class Tunnels {
         Map<Slab, Boolean> dug = new HashMap<>();
         Map<Integer, Boolean> pieceDug = new HashMap<>();
         Map<Slab, Part> any = new LinkedHashMap<>();
+        Set<Slab> falls = new HashSet<>();
         for (int i = 0; i < parts.size(); i++) {
             Part p = parts.get(i);
             Slab s = new Slab(p.piece, p.slab);
             any.putIfAbsent(s, p);
+            // (one that is closed last of all cannot be waited for)
+            if (p.finish && p.gap && p.opening != DARK && (states.get(i) == State.TODO || states.get(i) == State.WORK)) falls.add(s);
             if (p.finish) continue;
             dug.merge(s, states.get(i) == State.DONE, Boolean::logicalAnd);
             pieceDug.merge(p.piece, states.get(i) == State.DONE, Boolean::logicalAnd);
@@ -630,7 +644,7 @@ public final class Tunnels {
         }
         while (!q.isEmpty()) {
             Slab s = q.poll();
-            if (!dug.getOrDefault(s, true)) continue;
+            if (!dug.getOrDefault(s, true) || falls.contains(s)) continue;
             for (int n : any.get(s).next) {
                 Slab o = new Slab(s.piece, n);
                 if (any.containsKey(o) && face.add(o)) q.add(o);

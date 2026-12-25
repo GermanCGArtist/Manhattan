@@ -97,9 +97,24 @@ fn goes_on(through: Option<bool>, indoors: bool, at_opening: bool, no_route: boo
 fn door(world: &World, at: Cell, feet_y: i32) -> Option<Cell> {
     let plug = |c: Cell| world.block_name(c.0, c.1, c.2) == Some("cobblestone") && world.touches_fluid(c.0, c.1, c.2);
     let up = (at.1 + 1).max((feet_y + 1).min(at.1 + 3));
-    let lava = |c: Cell| [(1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 1, 0)].iter().any(|d| world.is_lava(c.0 + d.0, c.1 + d.1, c.2 + d.2));
     let col = (at.1..=up).rev().map(|y| (at.0, y, at.2));
-    col.clone().any(plug).then(|| col.into_iter().find(|c| world.block_name(c.0, c.1, c.2) == Some("cobblestone"))).flatten().filter(|c| !lava(*c))
+    col.clone().any(plug).then(|| col.into_iter().find(|c| world.block_name(c.0, c.1, c.2) == Some("cobblestone"))).flatten().filter(|c| !lava_by(world, *c))
+}
+
+/// Cobblestone in the dug tunnel right beside the bot, on the side of the goal: at head height first.
+fn clutter(world: &World, area: &[Box3], feet: Cell, goal: Cell) -> Option<Cell> {
+    if off(area, feet) > 0 {
+        return None;
+    }
+    let to = |dx: i32, dz: i32| (feet.0 + dx - goal.0).abs() + (feet.2 + dz - goal.2).abs();
+    let nearer = [(1, 0), (-1, 0), (0, 1), (0, -1)].into_iter().filter(|(dx, dz)| to(*dx, *dz) < to(0, 0));
+    nearer.flat_map(|(dx, dz)| [1, 0].map(move |dy| (feet.0 + dx, feet.1 + dy, feet.2 + dz))).find(|c| {
+        off(area, *c) == 0 && world.block_name(c.0, c.1, c.2) == Some("cobblestone") && !lava_by(world, *c)
+    })
+}
+
+fn lava_by(world: &World, c: Cell) -> bool {
+    [(1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 1, 0)].iter().any(|d| world.is_lava(c.0 + d.0, c.1 + d.1, c.2 + d.2))
 }
 
 /// The lowest cell to fill so that a torch stands: its floor, or what that rests on.
@@ -377,6 +392,17 @@ impl WorkerState {
         self.expire_fallback_path();
         if self.tunnel_climb(tx, feet, goal, stalled).await? {
             return Ok(());
+        }
+        // a plug against water that stands across the dug tunnel: out of the way
+        if stalled > 60 && !on_route && !self.stepper.has_path() {
+            let t = self.active_lease.as_ref().and_then(|l| l.tunnel.as_ref()).unwrap();
+            if let Some(c) = clutter(&self.world, &t.area, feet, goal) {
+                self.world.own_placed.insert(c);
+                self.tunnel().door = Some(c);
+                if matches!(self.drive_break(tx, c).await?, DigResult::Breaking | DigResult::Done) {
+                    return Ok(());
+                }
+            }
         }
         if stalled > 200 && !on_route && !(self.stepper.has_path() && self.path_target.is_none()) {
             // in a hole: up on a pillar, or down from one. Rock is not dug (World::dig_only).
@@ -712,6 +738,20 @@ mod tests {
         }
         let spot = climb_spot(&w, (3, -58, 5), (14, -48, 5));
         assert_eq!(spot, Some(((7, -58, 5), -48)));
+    }
+
+    #[test]
+    fn a_plug_across_the_tunnel_is_taken_out() {
+        let mut w = World::default();
+        let air = vec![crate::world::SectionStorage::Uniform(0); 24];
+        w.chunks.insert((0, 0), crate::world::ChunkColumn { min_y: -64, sections: air });
+        let cobble = registry::find_block_by_name("cobblestone").unwrap().start_id;
+        let area = [Box3::from_bounds([0, 60, 4, 12, 62, 6])];
+        w.set_block(6, 60, 5, cobble);
+        w.set_block(6, 61, 5, cobble);
+        assert_eq!(clutter(&w, &area, (5, 60, 5), (12, 60, 5)), Some((6, 61, 5)));
+        assert_eq!(clutter(&w, &area, (7, 60, 5), (12, 60, 5)), None); // behind it
+        assert_eq!(clutter(&w, &area[..0], (5, 60, 5), (12, 60, 5)), None);
     }
 
     #[test]
