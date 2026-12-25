@@ -318,6 +318,10 @@ def b_terrain(g, length, profile, axis, site, copies=0, **more):
     g.begin(axis, profile, length)
     w = width(g.p_)
     g.dig(0, length - 1)
+    if site["ramp"]:
+        # by a river or the sea the entrance is lined, as whoever dug it would: cut bare into the bed, it flooded
+        for fluid in (" replace water", " replace lava"):
+            g.put(-site["ramp"] - 2, -2, -1, 1, w + 1, site["ramp"] + 2, "stone", fluid)
     for i in range(site["ramp"] + 1):
         # a step down each block, open to the sky
         u = i - site["ramp"] - 1

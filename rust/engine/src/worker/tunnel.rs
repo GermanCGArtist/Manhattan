@@ -22,6 +22,8 @@ pub(super) struct TunnelWork {
     /// Openings the section can be reached from, each with the cell to go to in the tunnel.
     ways: Vec<(Cell, Cell)>,
     way: usize,
+    /// Through the opening (or in the tunnel from the start): on to the section. None: not looked yet.
+    through: Option<bool>,
     pub(super) arrived: bool,
     seal: Vec<Cell>,
     torches: Vec<Cell>,
@@ -65,6 +67,30 @@ fn roof(boxes: &[Box3]) -> crate::fasthash::FxHashMap<(i32, i32), i32> {
         top.extend(now);
     }
     top
+}
+
+/// Whether a bot goes on to the section, or to the opening first. It holds what it once decided: by where it stood, a
+/// bot at the mouth of the tunnel's other end changed its goal with every step in and out, and never got away.
+fn goes_on(through: Option<bool>, indoors: bool, at_opening: bool, no_route: bool) -> bool {
+    at_opening || through.unwrap_or(indoors) && !no_route
+}
+
+/// The parts of the boxes within `r` of a cell. (Of the whole dug tunnel, the end a bot had just left was as good as the
+/// opening at the other one: halfway round the hill it turned back.)
+fn close_to(boxes: &[Box3], c: Cell, r: i32) -> Vec<Box3> {
+    boxes
+        .iter()
+        .map(|b| Box3 {
+            x: b.x.max(c.0 - r),
+            y: b.y.max(c.1 - r),
+            z: b.z.max(c.2 - r),
+            east: b.east.min(c.0 + r),
+            top: b.top.min(c.1 + r),
+            south: b.south.min(c.2 + r),
+            ..*b
+        })
+        .filter(|b| b.x <= b.east && b.y <= b.top && b.z <= b.south)
+        .collect()
 }
 
 /// In one of the boxes, or just beside one (not over it: that is the hill).
@@ -153,22 +179,26 @@ impl WorkerState {
     /// In through an opening, on foot: outside the tunnel to the nearest one, inside on to the section.
     async fn tunnel_travel(&mut self, tx: &mut WireWriter, feet: Cell) -> Result<()> {
         let now = self.tick_num;
+        let short = self.walk_short;
         let t = self.tunnel();
         if t.ways.is_empty() {
             return self.tunnel_give_up(tx, "no opening of the tunnel to go in by").await;
         }
-        let indoors = inside(&t.area, feet);
+        let indoors = t.through.unwrap_or_else(|| inside(&t.area, feet));
         if t.way >= t.ways.len() {
             let to = |w: &(Cell, Cell)| if indoors { dist(w.1, feet) } else { dist(w.0, feet) };
             t.way = (0..t.ways.len()).min_by(|a, b| to(&t.ways[*a]).total_cmp(&to(&t.ways[*b]))).unwrap_or(0);
         }
         let way = t.ways[t.way];
         // (within the opening, it goes on to the section whether or not that is inside the boxes)
-        let goal = if indoors || dist(way.0, feet) < 2.5 { way.1 } else { way.0 };
+        let through = goes_on(t.through, indoors, dist(way.0, feet) < 2.5, short == Some(way.1));
+        t.through = Some(through);
+        let goal = if through { way.1 } else { way.0 };
         let d = dist(goal, feet);
-        // on a route that gets there: it may lead away for a long time first, out at one end, over the hill and in
-        // at the other (that counted as stuck, and the bots in the road tunnel dropped it on every tick)
-        let on_route = self.stepper.has_path() && self.path_target == Some(goal) && self.walk_short != Some(goal);
+        // on a route: it may lead away for a long time first, out at one end, round the hill and in at the other (that
+        // counted as stuck, and the bots in the road tunnel dropped it on every tick). One that falls short counts too:
+        // it ends nearer than it began, and so far off the world beyond is not loaded yet.
+        let on_route = self.stepper.has_path() && self.path_target == Some(goal);
         let gave_up = {
             let l = self.active_lease.as_mut().unwrap();
             l.progress_tick = now;
@@ -186,6 +216,7 @@ impl WorkerState {
             l.travel_best = (f64::MAX, now);
             let t = l.tunnel.as_mut().unwrap();
             t.way += 1;
+            t.through = None;
             if t.way >= t.ways.len() {
                 return self.tunnel_give_up(tx, &format!("no way on foot to the tunnel section: {d:.0} blocks short")).await;
             }
@@ -193,7 +224,13 @@ impl WorkerState {
         }
         if self.tick_num % 100 == 0 {
             crate::ledger::emit(json!({"event":"tunnel_travel","worker":self.name,"pos":self.pose.xyz,"goal":goal,"inside":indoors,
-                    "has_path":self.stepper.has_path()}));
+                    "has_path":self.stepper.has_path(),"cells":self.stepper.waypoints.len(),"short":self.walk_short==Some(goal),
+                    "next":self.stepper.waypoints.iter().take(4).map(|w| [w.0,w.1,w.2]).collect::<Vec<_>>(),
+                    "last":self.stepper.waypoints.back().map(|w| [w.0,w.1,w.2]),"blocked":self.stepper.short,
+                    "wp_ticks":self.stepper.wp_ticks}));
+        }
+        if on_route {
+            self.chase = None;
         }
         let stalled = self.stall_ticks((goal.0, goal.1 + 8192, goal.2), d);
         self.expire_fallback_path();
@@ -213,7 +250,7 @@ impl WorkerState {
         let good: Vec<Box3> = if goal == way.1 {
             l.boxes.iter().map(|b| Box3 { x: b.x - 1, z: b.z - 1, east: b.east + 1, south: b.south + 1, ..*b }).collect()
         } else {
-            l.tunnel.as_ref().unwrap().area.clone()
+            close_to(&l.tunnel.as_ref().unwrap().area, goal, 8)
         };
         self.tunnel_walk(goal, &good);
         Ok(())
@@ -363,7 +400,16 @@ impl WorkerState {
             PlaceOutcome::TooFar => {
                 self.walk_toward(cell);
             }
-            PlaceOutcome::NoSupport => drop_it = true,
+            PlaceOutcome::NoSupport => {
+                // over a shallow cave that gets daylight, which is not closed: a block to stand on first
+                let under = (cell.0, cell.1 - 1, cell.2);
+                let (x, y, z) = under;
+                if self.world.is_solid(x, y, z)
+                    || matches!(self.try_place_block_opts(tx, under, None, true).await?, PlaceOutcome::NoSupport)
+                {
+                    drop_it = true;
+                }
+            }
             PlaceOutcome::NoBlocks | PlaceOutcome::Cooldown | PlaceOutcome::NeedJumpWait => {}
         }
         if drop_it {
@@ -385,6 +431,23 @@ mod tests {
         let r = roof(&[Box3::from_bounds([0, 64, 0, 3, 67, 2]), Box3::from_bounds([4, 65, 0, 7, 68, 2])]);
         assert_eq!((r[&(3, 1)], r[&(4, 1)], r[&(-5, 1)], r[&(3, -2)]), (67, 68, 67, 68));
         assert!(!r.contains_key(&(-6, 1)));
+    }
+
+    #[test]
+    fn a_bot_holds_to_its_goal_at_the_mouth() {
+        assert!(goes_on(None, true, false, false), "in the tunnel: on");
+        assert!(!goes_on(Some(false), true, false, false), "one step in on its way round: to the opening still");
+        assert!(goes_on(Some(true), false, false, false), "one step out: on still");
+        assert!(!goes_on(Some(true), true, false, true), "no route through here: round to the opening");
+        assert!(goes_on(Some(false), false, true, true), "at the opening: on");
+    }
+
+    #[test]
+    fn only_the_tunnel_close_to_the_opening_will_do() {
+        let ends = [Box3::from_bounds([0, 64, 0, 3, 67, 20]), Box3::from_bounds([0, 64, 200, 3, 67, 220])];
+        let near = close_to(&ends, (1, 64, -1), 8);
+        assert_eq!(near.len(), 1);
+        assert_eq!((off(&near, (1, 64, 7)), off(&near, (1, 64, 210)) > 0), (0, true));
     }
 
     #[test]
