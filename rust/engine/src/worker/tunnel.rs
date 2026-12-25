@@ -8,6 +8,8 @@ use manhattan_core::fleet::TunnelGrant;
 const GIVE_UP: u64 = 1800;
 /// Clicks for one hole. The server refuses a block where a mob stands, and each click looks like a success until then.
 const SEAL_TRIES: u32 = 12;
+/// Dug cells this close to an opening are as good as the opening.
+const BY_OPENING: i32 = 8;
 /// A bot that has a route is not given up on before this many ticks.
 const LONGEST_WAY: u64 = 6000;
 /// Ticks on one torch or hole at most.
@@ -32,6 +34,8 @@ pub(super) struct TunnelWork {
     /// The torch or hole at hand and since when.
     at: Option<(Cell, u64)>,
     pub(super) no_torch: u32,
+    /// Even the wide search found no cell nearer: from the end of a long tunnel the way leads out of it and round the hill.
+    far: bool,
     tries: std::collections::HashMap<Cell, u32>,
 }
 
@@ -54,15 +58,16 @@ impl TunnelWork {
     }
 }
 
-/// The highest cell to stand in, by column, over the boxes and up to 5 beside them.
-fn roof(boxes: &[Box3]) -> crate::fasthash::FxHashMap<(i32, i32), i32> {
+/// The lowest and highest cell to stand in, by column, in the boxes and up to 5 beside them. (2 under the floor will do:
+/// a bot jumps or builds itself up from there.)
+fn roof(boxes: &[Box3]) -> crate::fasthash::FxHashMap<(i32, i32), (i32, i32)> {
     let mut top = crate::fasthash::FxHashMap::default();
     for wide in [5, 0] {
-        let mut now: crate::fasthash::FxHashMap<(i32, i32), i32> = crate::fasthash::FxHashMap::default();
+        let mut now: crate::fasthash::FxHashMap<(i32, i32), (i32, i32)> = crate::fasthash::FxHashMap::default();
         for b in boxes {
             for x in b.x - wide..=b.east + wide {
                 for z in b.z - wide..=b.south + wide {
-                    now.entry((x, z)).and_modify(|t| *t = b.top.max(*t)).or_insert(b.top);
+                    now.entry((x, z)).and_modify(|t| *t = (t.0.min(b.y - 2), t.1.max(b.top))).or_insert((b.y - 2, b.top));
                 }
             }
         }
@@ -149,7 +154,7 @@ impl WorkerState {
         let near = off(&lease.boxes, feet);
         let loaded = lease.boxes.iter().all(|b| self.world.is_box_loaded(b));
         let there = loaded
-            && !(t.arrived && self.world.over_roof(feet.0, feet.1, feet.2))
+            && !(t.arrived && self.world.off_tunnel(feet.0, feet.1, feet.2))
             && if t.arrived {
                 // (more than where it arrives: the way in may be at the far side of a wide tunnel, and a bot there
                 // went on "arriving" and "travelling" in turn for minutes)
@@ -194,7 +199,9 @@ impl WorkerState {
         }
         let way = t.ways[t.way];
         // (within the opening, it goes on to the section whether or not that is inside the boxes)
-        let through = goes_on(t.through, indoors, dist(way.0, feet) < 2.5, short == Some(way.1));
+        // (or where the walk to it may end: in the dug tunnel close by)
+        let at_opening = dist(way.0, feet) < 2.5 || off(&close_to(&t.area, way.0, BY_OPENING), feet) == 0;
+        let through = goes_on(t.through, indoors, at_opening, short == Some(way.1));
         t.through = Some(through);
         let goal = if through { way.1 } else { way.0 };
         let d = dist(goal, feet);
@@ -241,7 +248,9 @@ impl WorkerState {
             // in a hole: up on a pillar, or down from one. Rock is not dug (World::dig_only).
             self.stepper.clear_path();
             self.path_target = None;
-            self.unstick_toward(tx, [goal.0, goal.1, goal.2], true, false).await?;
+            // (in the tunnel also over a gap in its floor, a cave that crosses it)
+            let bridge = inside(&self.tunnel().area, feet);
+            self.unstick_toward(tx, [goal.0, goal.1, goal.2], true, bridge).await?;
             if stalled > 500 {
                 self.chase = None;
             }
@@ -253,7 +262,7 @@ impl WorkerState {
         let good: Vec<Box3> = if goal == way.1 {
             l.boxes.iter().map(|b| Box3 { x: b.x - 1, z: b.z - 1, east: b.east + 1, south: b.south + 1, ..*b }).collect()
         } else {
-            close_to(&l.tunnel.as_ref().unwrap().area, goal, 8)
+            close_to(&l.tunnel.as_ref().unwrap().area, goal, BY_OPENING)
         };
         self.tunnel_walk(goal, &good);
         Ok(())
@@ -267,7 +276,14 @@ impl WorkerState {
         self.path_target = Some(goal);
         let start = nearest_standable(&self.world, self.pose.block_pos());
         let wide = self.walk_short == Some(goal);
-        let budget = if wide { WIDE_NODES } else { path_budget(start, goal, 35_000) };
+        let far = wide && self.tunnel().far;
+        let budget = if far {
+            DETOUR_NODES
+        } else if wide {
+            WIDE_NODES
+        } else {
+            path_budget(start, goal, 35_000)
+        };
         let path = movement::find_path(
             &self.world,
             start,
@@ -277,11 +293,13 @@ impl WorkerState {
         );
         let full = path.as_ref().and_then(|p| p.last()).is_some_and(|c| (c.0, c.2) == (goal.0, goal.2) || off(good, *c) == 0);
         self.walk_short = (!full).then_some(goal);
-        if let Some(p) = path.filter(|p| !p.is_empty()) {
+        let path = path.filter(|p| !p.is_empty());
+        self.tunnel().far = wide && !full && path.is_none();
+        if let Some(p) = path {
             self.stepper.set_path(p);
         }
         if !full {
-            self.repath_cooldown_until = self.tick_num + if wide { 40 } else { 6 };
+            self.repath_cooldown_until = self.tick_num + if far { 200 } else if wide { 40 } else { 6 };
         }
     }
 
@@ -436,7 +454,7 @@ mod tests {
     #[test]
     fn the_roof_follows_a_slope() {
         let r = roof(&[Box3::from_bounds([0, 64, 0, 3, 67, 2]), Box3::from_bounds([4, 65, 0, 7, 68, 2])]);
-        assert_eq!((r[&(3, 1)], r[&(4, 1)], r[&(-5, 1)], r[&(3, -2)]), (67, 68, 67, 68));
+        assert_eq!((r[&(3, 1)], r[&(4, 1)], r[&(-5, 1)], r[&(3, -2)]), ((62, 67), (63, 68), (62, 67), (62, 68)));
         assert!(!r.contains_key(&(-6, 1)));
     }
 

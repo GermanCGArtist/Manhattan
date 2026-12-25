@@ -130,7 +130,7 @@ where
         if g > nodes.get(&cur).map_or(i32::MAX, |n| n.0) {
             continue;
         }
-        if goal_fn(cur.0, cur.1, cur.2) && (world.roof.is_none() || !world.over_roof(cur.0, cur.1, cur.2)) {
+        if goal_fn(cur.0, cur.1, cur.2) && (world.roof.is_none() || !world.off_tunnel(cur.0, cur.1, cur.2)) {
             return Some(reconstruct(&nodes, cur, start));
         }
         expanded += 1;
@@ -142,7 +142,7 @@ where
 
         let (x, y, z) = cur;
         // (not up on a tunnel's roof; from there it may go down)
-        if world.roof.is_some() && cur != start && world.over_roof(x, y, z) && !world.over_roof(start.0, start.1, start.2) {
+        if world.roof.is_some() && cur != start && world.off_tunnel(x, y, z) && !world.off_tunnel(start.0, start.1, start.2) {
             continue;
         }
         let cur_h = heuristic(x, y, z);

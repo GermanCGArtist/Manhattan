@@ -2048,7 +2048,7 @@ impl WorkerState {
             && pmax_z > f64::from(target.2)
             && pmin_z < f64::from(target.2 + 1);
         // no pillar out through a tunnel's roof
-        if overlaps && self.world.over_roof(target.0, target.1 + 1, target.2) {
+        if overlaps && self.world.off_tunnel(target.0, target.1 + 1, target.2) {
             return Ok(PlaceOutcome::NoSupport);
         }
         // (a torch goes in the cell the bot stands in)

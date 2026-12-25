@@ -94,9 +94,10 @@ pub struct World {
     pub work_boxes: Option<Vec<Box3>>,
     /// Tunnel work: nothing but these boxes and the bot's own blocks is dug (`is_kept`).
     pub dig_only: Option<Vec<Box3>>,
-    /// At work in a tunnel: the highest cell to stand in by column, over the tunnel and close beside it. A bot went up
-    /// the hillside, or out by a shaft of fallen sand, and dug the top layer from there.
-    pub roof: Option<crate::fasthash::FxHashMap<(i32, i32), i32>>,
+    /// At work in a tunnel: the lowest and highest cell to stand in by column, in the tunnel and close beside it. A bot
+    /// went up the hillside, or out by a shaft of fallen sand, and dug the top layer from there; another went down into
+    /// a cave under the floor and stood there for minutes.
+    pub roof: Option<crate::fasthash::FxHashMap<(i32, i32), (i32, i32)>>,
     /// Blocks this bot placed to get about: pillars, steps, bridges.
     pub own_placed: std::collections::HashSet<(i32, i32, i32)>,
 }
@@ -174,8 +175,8 @@ impl World {
             .is_some_and(|b| b.is_air() || b.is_passable())
     }
 
-    pub fn over_roof(&self, x: i32, y: i32, z: i32) -> bool {
-        self.roof.as_ref().is_some_and(|r| r.get(&(x, z)).is_some_and(|top| y > *top))
+    pub fn off_tunnel(&self, x: i32, y: i32, z: i32) -> bool {
+        self.roof.as_ref().is_some_and(|r| r.get(&(x, z)).is_some_and(|(low, top)| y < *low || y > *top))
     }
 
     pub fn is_solid(&self, x: i32, y: i32, z: i32) -> bool {
