@@ -172,7 +172,14 @@ public class TunnelsTest {
             for (int n : new int[]{i - 1, i + 1}) if (n >= 0 && n < 4) p.next.add(n);
             way.add(p);
         }
-        check("the cave stays a way in", !open(way, Set.of(4)).get(5) && open(way, Set.of(4)).get(6));
+        check("the cave stays a way in, but nobody digs on over its open floor", !open(way, Set.of(4)).get(5)
+                && !open(way, Set.of(4)).get(6) && !open(way, Set.of(4)).get(2) && open(way, Set.of(4)).get(0));
+        List<Tunnels.State> lost = new ArrayList<>(Collections.nCopies(way.size(), Tunnels.State.TODO));
+        lost.set(4, Tunnels.State.DONE);
+        lost.set(0, Tunnels.State.FAILED);
+        check("unless the entrance side came to nothing", Tunnels.open(way, lost).get(6));
+        lost.set(0, Tunnels.State.WORK);
+        check("while someone works there it waits", Tunnels.open(way, lost).isEmpty());
         check("until the entrance leads there", open(way, Set.of(0, 2, 4)).get(5));
         check("and nobody digs on over its gap", !open(way, Set.of(0, 2, 4)).get(6) && open(way, Set.of(0, 2, 4, 5)).get(6));
         for (var p : way) if (p.slab == 0) p.opening = Tunnels.CLOSED;

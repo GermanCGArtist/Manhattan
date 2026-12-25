@@ -623,6 +623,16 @@ public final class Tunnels {
      * leads to it from an entrance the cave is not needed any more, and it is closed like any other.
      */
     public static BitSet open(List<Part> parts, List<State> states) {
+        BitSet out = open(parts, states, false);
+        // (the entrance side came to nothing: on over the open floor of a cave after all)
+        return out.isEmpty() && !states.contains(State.WORK) ? open(parts, states, true) : out;
+    }
+
+    /**
+     * @param over also dig on over a cave that is still open below while the tunnel has an entrance. (Bots could not
+     *             reach the far blocks from the edge, went round through the cave and stayed in it.)
+     */
+    private static BitSet open(List<Part> parts, List<State> states, boolean over) {
         record Slab(int piece, int slab) {}
         Map<Slab, Boolean> dug = new HashMap<>();
         Map<Integer, Boolean> pieceDug = new HashMap<>();
@@ -652,8 +662,10 @@ public final class Tunnels {
                 if (any.containsKey(o) && joined.add(o)) q.add(o);
             }
         }
-        // (one that is closed last of all cannot be waited for)
-        falls.removeIf(s -> any.get(s).opening == DARK && !joined.contains(s));
+        // (one that is closed last of all cannot be waited for, unless the tunnel comes to it from an entrance)
+        Set<Integer> entrance = new HashSet<>();
+        if (!over) for (Part p : any.values()) if (p.opening == OPEN) entrance.add(p.piece);
+        falls.removeIf(s -> any.get(s).opening == DARK && !joined.contains(s) && !entrance.contains(s.piece));
         // the open part of the tunnel, and the faces at its end
         Set<Slab> face = new HashSet<>();
         for (var e : any.entrySet()) {
