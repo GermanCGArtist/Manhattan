@@ -353,6 +353,32 @@ What they found in the Engine (2026-12-22):
 - **A finished bot in its neighbour's wall.** Idle bots now move out of cells another bot of the same Engine wants.
 - **A hole in the neighbour's section.** A bot that digs its way out of a build also closes what it opened there.
 
+## Tunnel checks (`tests/suite/tunnel_check.py`)
+
+    python tests/suite/tunnel_check.py list [--group hill]
+    python tests/suite/tunnel_check.py run --run NAME [--smoke | --group a,b | --only REGEX | --failed RUN] [--engine EXE]
+    python tests/suite/tunnel_check.py report NAME
+    python tests/suite/tunnel_check.py status
+
+500 Fleet jobs that dig a tunnel ([FLEET.md](FLEET.md#tunnels)) with 2 to 32 bots, plus two tunnels a project really has.
+
+| Group | Cases | What |
+|---|---|---|
+| hill | 120 | straight tunnels of every profile and length (16 to 290) through built hills |
+| terrain | 120 | generated ground: mountains, hills, desert, forest, under water; 120 fixed places in `tunnel_sites.json` |
+| cave | 60 | caves and valleys across the tunnel |
+| ground | 60 | water, lava, gravel and sand |
+| mobs | 60 | night, dark caves, placed groups of monsters |
+| bend | 30 | bends, slopes, crossings |
+| trouble | 30 | deaths, disconnects, a server restart, empty chests, protected land |
+| refuse | 20 | nothing may be dug (buried), or not as a tunnel (trench, pit) |
+| real | 2 | the metro and the road tunnel, rebuilt from their Heavymatica exports (`tunnel_real.json`), 16 bots |
+
+A case passes when nothing is left, no block outside was dug, no covered block was dug from above, no floor cell is
+dark, no bot stood still for two minutes and no bot died (mob cases: at most one death per four bots, at least one).
+A full round takes the same build for all cases; `status` counts clean rounds in a row. `tunnel_sites.py worlds` makes
+the generated worlds once, from fixed seeds.
+
 ## Merged Engine: full runs (2026-12-22)
 
 `suite/rust-merged` joins `suite/rust-server`, `sim/dryrun` and `feat/port-old-jar-to-rust`.
