@@ -421,7 +421,7 @@ public final class Tunnels {
             for (long c : floor) {
                 if (lit.contains(c)) continue;
                 long best = c;
-                double bestScore = -1;
+                double bestScore = Double.NEGATIVE_INFINITY;
                 for (long k : near(c)) {
                     if (!floor(k, w)) continue;
                     // far on, and in the middle of the way
@@ -429,6 +429,8 @@ public final class Tunnels {
                     int side = Math.min(run(column, 1, 0) + run(column, -1, 0), run(column, 0, 1) + run(column, 0, -1));
                     int off = Math.min(Math.abs(run(column, 1, 0) - run(column, -1, 0)), Math.abs(run(column, 0, 1) - run(column, 0, -1)));
                     double score = at.applyAsInt(k) - (side == 0 ? 0 : 0.9 * off);
+                    // over a shallow cave only when there is nowhere else
+                    if (!w.solid(kx(k), ky(k) - 1, kz(k))) score -= 1000;
                     if (score > bestScore || score == bestScore && k < best) { bestScore = score; best = k; }
                 }
                 lit.addAll(near(best));

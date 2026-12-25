@@ -89,6 +89,11 @@ fn goes_on(through: Option<bool>, indoors: bool, at_opening: bool, no_route: boo
     at_opening || through.unwrap_or(indoors) && !no_route
 }
 
+/// The lowest cell to fill so that a torch stands: its floor, or what that rests on.
+fn under_torch(world: &World, cell: Cell) -> Option<Cell> {
+    (1..=6).map(|d| (cell.0, cell.1 - d, cell.2)).take_while(|c| !world.is_solid(c.0, c.1, c.2)).find(|c| world.find_place_support(c.0, c.1, c.2).is_some())
+}
+
 /// The opening to leave by when the dug part a bot is in does not lead to `to`. From the end of a long tunnel its mouth
 /// is out of sight, and no search finds the way round to the other end.
 fn exit_for(area: &[Box3], exits: &[Cell], feet: Cell, to: Cell) -> Option<Cell> {
@@ -582,12 +587,13 @@ impl WorkerState {
             }
             PlaceOutcome::NoSupport => {
                 // over a shallow cave that gets daylight, which is not closed: a block to stand on first
-                let under = (cell.0, cell.1 - 1, cell.2);
-                let (x, y, z) = under;
-                if self.world.is_solid(x, y, z)
-                    || matches!(self.try_place_block_opts(tx, under, None, true).await?, PlaceOutcome::NoSupport)
-                {
-                    drop_it = true;
+                match under_torch(&self.world, cell) {
+                    Some(under) => {
+                        if matches!(self.try_place_block_opts(tx, under, None, true).await?, PlaceOutcome::TooFar) {
+                            self.walk_toward(cell);
+                        }
+                    }
+                    None => drop_it = true,
                 }
             }
             PlaceOutcome::NoBlocks | PlaceOutcome::Cooldown | PlaceOutcome::NeedJumpWait => {}
@@ -659,6 +665,25 @@ mod tests {
         }
         let spot = climb_spot(&w, (3, -58, 5), (14, -48, 5));
         assert_eq!(spot, Some(((7, -58, 5), -48)));
+    }
+
+    #[test]
+    fn a_torch_over_a_hole_gets_a_floor_from_below() {
+        let mut w = World::default();
+        let rock = vec![crate::world::SectionStorage::Uniform(9); 24];
+        w.chunks.insert((0, 0), crate::world::ChunkColumn { min_y: -64, sections: rock });
+        for x in 4..=10 {
+            for z in 4..=10 {
+                for y in -52..=-46 {
+                    w.set_block(x, y, z, 0);
+                }
+            }
+        }
+        assert_eq!(under_torch(&w, (7, -50, 7)), Some((7, -52, 7)));
+        w.set_block(7, -52, 7, 9);
+        assert_eq!(under_torch(&w, (7, -50, 7)), Some((7, -51, 7)));
+        w.set_block(7, -51, 7, 9);
+        assert_eq!(under_torch(&w, (7, -50, 7)), None);
     }
 
     #[test]
