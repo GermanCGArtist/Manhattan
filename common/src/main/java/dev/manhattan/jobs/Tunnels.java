@@ -528,6 +528,13 @@ public final class Tunnels {
         return join(join(runs, 2), 0);
     }
 
+    /** The same cells in fewer boxes: a straight tunnel's slabs become one stretch. */
+    public static List<int[]> merge(List<int[]> boxes) {
+        List<int[]> own = new ArrayList<>();
+        for (int[] b : boxes) own.add(b.clone());
+        return join(join(own, 0), 2);
+    }
+
     /** Joins boxes that are alike but for the axis (0: x, 2: z) and follow each other on it. */
     private static List<int[]> join(List<int[]> in, int axis) {
         int o = 2 - axis;

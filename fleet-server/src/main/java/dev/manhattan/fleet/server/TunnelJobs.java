@@ -173,26 +173,44 @@ final class TunnelJobs {
         TunnelGrant g = new TunnelGrant();
         g.finish = p.finish;
         g.boxes = p.boxes;
-        g.stand = p.stand;
         Map<Integer, Boolean> dug = new HashMap<>();
-        Map<Integer, int[]> stands = new HashMap<>();
-        List<int[]> all = new ArrayList<>();
+        Map<Integer, Tunnels.Part> slabs = new HashMap<>();
+        List<int[]> all = new ArrayList<>(), open = new ArrayList<>();
         for (ChunkEntry o : job.chunks.values()) {
             if (o.tunnel == null || o.tunnel.piece != p.piece) continue;
             if (o.tunnel.finish) { all.addAll(o.tunnel.boxes); continue; }
             dug.merge(o.tunnel.slab, o.state == ChunkState.DONE, Boolean::logicalAnd);
-            stands.put(o.tunnel.slab, o.tunnel.stand);
-            if (o.state == ChunkState.DONE) g.open.addAll(o.tunnel.boxes);
+            slabs.put(o.tunnel.slab, o.tunnel);
+            if (o.state == ChunkState.DONE) open.addAll(o.tunnel.boxes);
         }
-        // a slab without an opening of its own is dug from the one beside it
-        if (!p.finish && p.opening == Tunnels.CLOSED) {
-            for (int n : p.next) if (dug.getOrDefault(n, false)) { g.stand = stands.get(n); break; }
+        g.open = Tunnels.merge(open);
+        // in by its own opening, or through the dug part from any opening that part has
+        if (p.opening != Tunnels.CLOSED) g.ways.add(way(p, p));
+        for (int n : p.next) {
+            if (!dug.getOrDefault(n, false)) continue;
+            Set<Integer> seen = new HashSet<>(Set.of(p.slab, n));
+            ArrayDeque<Integer> q = new ArrayDeque<>(List.of(n));
+            while (!q.isEmpty()) {
+                Tunnels.Part at = slabs.get(q.poll());
+                if (at.opening != Tunnels.CLOSED) g.ways.add(way(at, p.finish ? p : slabs.get(n)));
+                for (int m : at.next) if (dug.getOrDefault(m, false) && seen.add(m)) q.add(m);
+            }
         }
+        // through a cave only when there is no other way
+        List<int[]> light = g.ways.stream().filter(w -> w[6] == Tunnels.OPEN).toList();
+        if (!light.isEmpty()) g.ways = new ArrayList<>(light);
+        g.ways.replaceAll(w -> Arrays.copyOf(w, 6));
         if (p.finish) {
             g.torches = p.torches;
             Tunnels.Cells w = worlds == null ? null : worlds.apply(job.dimension);
-            if (w != null) g.seal = Tunnels.holes(p.boxes, all, w);
+            // (a cave that is the only way in is the bots' way out too)
+            boolean wayOut = p.opening != Tunnels.DARK || slabs.values().stream().anyMatch(o -> o.opening == Tunnels.OPEN);
+            if (w != null && wayOut) g.seal = Tunnels.holes(p.boxes, all, w);
         }
         return g;
+    }
+
+    private static int[] way(Tunnels.Part from, Tunnels.Part to) {
+        return new int[]{from.stand[0], from.stand[1], from.stand[2], to.stand[0], to.stand[1], to.stand[2], from.opening};
     }
 }

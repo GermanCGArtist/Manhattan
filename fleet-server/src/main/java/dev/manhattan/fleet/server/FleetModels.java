@@ -328,8 +328,8 @@ public final class FleetModels {
         public List<int[]> boxes = new ArrayList<>();
         /** The dug part of the tunnel. */
         public List<int[]> open = new ArrayList<>();
-        /** Where to go first: the opening, or the floor of the dug slab beside this one. */
-        public int[] stand;
+        /** Ways in, {x, y, z of the opening, x, y, z of the cell to go to in the tunnel}. */
+        public List<int[]> ways = new ArrayList<>();
         public List<int[]> seal = new ArrayList<>();
         public List<int[]> torches = new ArrayList<>();
     }

@@ -41,6 +41,7 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 mod jobs;
+mod tunnel;
 
 pub const SUITE_CHANNEL: &str = "manhattan:suite";
 
@@ -290,6 +291,8 @@ struct ActiveLease {
     mine_blocks: Vec<String>,
     /// The state of a job that is not digging (see `jobs`).
     job: jobs::JobState,
+    /// A section of a tunnel (see `tunnel`).
+    tunnel: Option<tunnel::TunnelWork>,
 }
 
 struct PendingReport {
@@ -642,9 +645,10 @@ struct WorkerState {
     bridge_step: Option<((i32, i32, i32), u64)>,
     /// blocks this bot placed (pillars, steps): taken down before a lease is reported, so a pillar built from
     /// a finished section below does not stay in the cut (the trench ended DONE with dirt columns standing)
-    own_placed: HashSet<(i32, i32, i32)>,
     /// What the job under way needs from the base's chests, beside the tools and keep blocks.
     job_need: Vec<(String, u32)>,
+    /// The tunnel the last section was in, while the bot may still stand in it, and since when.
+    left_tunnel: Option<(Vec<Box3>, u64)>,
     /// Lease clear: pillar blocks the bot stands on, the column it may ride down when stuck on top.
     pillar_cells: HashSet<(i32, i32, i32)>,
     /// Server position corrections received (debug).
@@ -817,7 +821,7 @@ impl WorkerState {
             pillar_next_until: 0,
             surfacing: false,
             bridge_step: None,
-            own_placed: HashSet::new(),
+            left_tunnel: None,
             job_need: Vec::new(),
             pillar_cells: HashSet::new(),
             teleports: 0,
@@ -1132,10 +1136,24 @@ impl WorkerState {
                 }
                 // work this Engine cannot do is handed back FAILED (an error here ended the worker)
                 let mut refuse = None;
-                let work = resolve_section_work(proj, &chunk_key).unwrap_or_else(|e| {
+                // (a tunnel section's third number is no layer: its boxes come with the grant)
+                let plain = match &grant.tunnel {
+                    Some(_) => chunk_key.rsplit_once(',').map_or(chunk_key.as_str(), |k| k.0),
+                    None => chunk_key.as_str(),
+                };
+                let mut work = resolve_section_work(proj, plain).unwrap_or_else(|e| {
                     refuse = Some(format!("{e:#}"));
                     SectionWork::default()
                 });
+                if let Some(t) = &grant.tunnel {
+                    work.boxes = t.boxes.iter().map(|b| Box3::from_bounds(*b)).collect();
+                    if let Some((_, base)) = &mut self.base {
+                        // light keeps the monsters out: torches come along from the base by default
+                        if !base.want.iter().any(|(k, _)| k == "torch") {
+                            std::sync::Arc::make_mut(base).want.push(("torch".into(), 64));
+                        }
+                    }
+                }
                 let kind_upper = work.kind.to_ascii_uppercase();
                 if refuse.is_none()
                     && !matches!(
@@ -1158,6 +1176,14 @@ impl WorkerState {
                 crate::ledger::emit(json!({"event":"lease_claimed","worker":self.name,"jobId":job_id,"chunkKey":chunk_key,"epoch":grant.lease_epoch})
                 );
                 self.world.work_boxes = Some(work.boxes.clone());
+                let tunnel = grant.tunnel.as_ref().map(tunnel::TunnelWork::new);
+                if let Some(t) = &tunnel {
+                    self.world.dig_only = Some(t.area().to_vec());
+                    self.left_tunnel = Some((t.area().to_vec(), self.tick_num));
+                } else if let Some((area, since)) = &mut self.left_tunnel {
+                    *since = self.tick_num;
+                    self.world.dig_only = Some(area.iter().chain(&work.boxes).copied().collect());
+                }
                 // (the wait for work is no time stuck: a bot dug down on the spot the moment it got its next section)
                 self.moved_at = (self.pose.xyz, self.tick_num);
                 self.chase = None;
@@ -1181,6 +1207,7 @@ impl WorkerState {
                     block: work.block,
                     mine_blocks: work.mine_blocks,
                     job: jobs::JobState::new(refuse, work.placement, &work.schem_mode, work.area_boxes),
+                    tunnel,
                 });
                 self.world.kept_names =
                     work.preserve.iter().map(|n| n.trim().trim_start_matches("minecraft:").to_owned()).filter(|n| !n.is_empty()).collect();
@@ -1347,7 +1374,7 @@ impl WorkerState {
                 for (dx, dz) in [(-0.3, -0.3), (-0.3, 0.3), (0.3, -0.3), (0.3, 0.3)] {
                     let c = ((x + dx).floor() as i32, (y - 0.5).floor() as i32, (z + dz).floor() as i32);
                     let back = self.put_back.iter().rev().find(|b| b.0 == c).map(|b| self.tick_num - b.1);
-                    below.push(json!([c, self.world.block_name(c.0, c.1, c.2), {"put_back": back, "own": self.own_placed.contains(&c),
+                    below.push(json!([c, self.world.block_name(c.0, c.1, c.2), {"put_back": back, "own": self.world.own_placed.contains(&c),
                         "placing": self.pending_places.iter().any(|p| p.target == c)}]));
                 }
                 let reason = disconnect_reason(b);
@@ -2017,7 +2044,8 @@ impl WorkerState {
             && pmin_y < f64::from(target.1 + 1) + 0.02
             && pmax_z > f64::from(target.2)
             && pmin_z < f64::from(target.2 + 1);
-        if overlaps {
+        // (a torch goes in the cell the bot stands in)
+        if overlaps && !(exact_only && preferred == Some("torch")) {
             if self.stepper.on_ground {
                 let off = ((f64::from(target.0) + 0.5 - self.pose.xyz[0]).powi(2)
                     + (f64::from(target.2) + 0.5 - self.pose.xyz[2]).powi(2))
@@ -2107,7 +2135,7 @@ impl WorkerState {
         }
         self.pillar_jump_until = 0;
         if self.active_suite.is_none() {
-            self.own_placed.insert(target);
+            self.world.own_placed.insert(target);
         }
         // every block placed while felling trees is scaffolding to take down at the end (the fallbacks
         // place pillar blocks and steps the step itself never sees). In a build the ones that are not what
@@ -2204,7 +2232,7 @@ impl WorkerState {
                 .iter()
                 .any(|d| self.world.info(bx + d.0, by + d.1, bz + d.2).is_some_and(|b| b.is_lava()));
         // (nor its own pillar out of the basin it floods)
-        let own_in_basin = self.own_placed.contains(&target) && self.active_lease.as_ref().is_some_and(|l| l.kind == "FLOOD");
+        let own_in_basin = self.world.own_placed.contains(&target) && self.active_lease.as_ref().is_some_and(|l| l.kind == "FLOOD");
         if self.active_lease.is_some() && !pond_log && !own_in_basin && self.world.touches_fluid_side_or_top(bx, by, bz) {
             if let Some(old) = self.pending_break.take() {
                 self.maybe_abort_break(tx_wire, old.pos).await?;
@@ -3072,7 +3100,7 @@ impl WorkerState {
         match self.try_place_block(tx_wire, cell, None).await? {
             PlaceOutcome::Placed => {
                 // (not in own_placed: the end-of-section teardown would open a plug outside the boxes again)
-                self.own_placed.remove(&cell);
+                self.world.own_placed.remove(&cell);
                 let now = self.tick_num;
                 let l = self.active_lease.as_mut().unwrap();
                 l.plug_chase = None;
@@ -3200,6 +3228,9 @@ impl WorkerState {
         if self.step_job_lease(tx_wire).await? {
             return Ok(());
         }
+        if self.step_tunnel(tx_wire).await? {
+            return Ok(());
+        }
 
         let now_millis = now_ms();
         let (loaded, center, kind, next_target, travelling) = {
@@ -3225,7 +3256,7 @@ impl WorkerState {
                 .fold(f64::MAX, f64::min);
             // (a margin: at 19-20 off a bot in a water pit flipped between travel's path west and work's
             // path east every few ticks and followed neither, 4 bots in a row on one section)
-            let far = box_dist > if lease.travelling { 12.0 } else { 20.0 };
+            let far = lease.tunnel.is_none() && box_dist > if lease.travelling { 12.0 } else { 20.0 };
             let b0 = lease.boxes[0];
             let center = (
                 (b0.x + b0.east).div_euclid(2),
@@ -3314,7 +3345,7 @@ impl WorkerState {
             // the section is clear: take down this bot's own pillars and steps nearby, top first
             let target = if target.is_none() && loaded {
                 let feet = self.pose.block_pos();
-                self.own_placed
+                self.world.own_placed
                     .iter()
                     .filter(|c| {
                         !lease.skipped.contains(c)
@@ -3355,13 +3386,17 @@ impl WorkerState {
             if kind == "CLEAR_AREA" && self.step_lease_plug(tx_wire, false).await? {
                 return Ok(());
             }
+            if self.tunnel_torches(tx_wire).await? {
+                return Ok(());
+            }
             if let Some(pb) = self.pending_break.take() {
                 self.maybe_abort_break(tx_wire, pb.pos).await?;
             }
             let lease = self.active_lease.take().unwrap();
             {
-                let world = &self.world;
-                self.own_placed.retain(|c| world.is_solid(c.0, c.1, c.2));
+                let mut own = std::mem::take(&mut self.world.own_placed);
+                own.retain(|c| self.world.is_solid(c.0, c.1, c.2));
+                self.world.own_placed = own;
             }
             // own pillar blocks given up on outside the section do not hold the section back
             let left = lease
@@ -3370,7 +3405,8 @@ impl WorkerState {
                 .filter(|c| in_any_box(&lease.boxes, c.0, c.1, c.2))
                 .count();
             let (outcome, reason) = if left == 0 {
-                ("DONE".to_owned(), "cleared".to_owned())
+                let dark = lease.tunnel.as_ref().map_or(0, |t| t.no_torch);
+                ("DONE".to_owned(), if dark > 0 { format!("{dark} torch(es) missing") } else { "cleared".to_owned() })
             } else {
                 ("DEFERRED".to_owned(), format!("{left} unbreakable block(s)"))
             };
@@ -3456,7 +3492,7 @@ impl WorkerState {
                 // bot in a pocket pillared, mined its pillar block and pillared again, and each of those
                 // counted, so the skip never came; 64-bot run, 5+ min on oak leaves 6 up)
                 if let Some((t, _)) = self.target_since {
-                    if !self.world.is_solid(t.0, t.1, t.2) && !self.own_placed.contains(&t) {
+                    if !self.world.is_solid(t.0, t.1, t.2) && !self.world.own_placed.contains(&t) {
                         let now = self.tick_num;
                         if let Some(l) = &mut self.active_lease {
                             l.progress_tick = now;
@@ -6565,7 +6601,7 @@ impl Lead {
 }
 
 /// The job's base for restock and dump trips: chests and areas by use, and the survival settings.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct BasePlan {
     /// tool chests and supply areas (tools and food)
     tools: (Vec<[i32; 3]>, Vec<Box3>),

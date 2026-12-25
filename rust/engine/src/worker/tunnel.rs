@@ -1,0 +1,349 @@
+//! Sections of a tunnel (docs/FLEET.md, "Tunnels"): in through an opening on foot, dig nothing but the section and the
+//! open part, then close the holes into caves and set the torches.
+
+use super::*;
+use manhattan_core::fleet::TunnelGrant;
+
+/// No closer for this long: another way in, or the section goes back.
+const GIVE_UP: u64 = 1800;
+/// Ticks on one torch or hole at most.
+const CELL_TICKS: u64 = 400;
+
+type Cell = (i32, i32, i32);
+
+/// The tunnel part of a lease.
+#[derive(Debug, Default)]
+pub(super) struct TunnelWork {
+    pub(super) finish: bool,
+    /// The dug part and the section itself.
+    area: Vec<Box3>,
+    /// Openings the section can be reached from, each with the cell to go to in the tunnel.
+    ways: Vec<(Cell, Cell)>,
+    way: usize,
+    pub(super) arrived: bool,
+    seal: Vec<Cell>,
+    torches: Vec<Cell>,
+    /// The torch or hole at hand and since when.
+    at: Option<(Cell, u64)>,
+    pub(super) no_torch: u32,
+}
+
+impl TunnelWork {
+    pub(super) fn new(g: &TunnelGrant) -> Self {
+        let cell = |c: &[i32; 3]| (c[0], c[1], c[2]);
+        Self {
+            finish: g.finish,
+            area: g.open.iter().chain(&g.boxes).map(|b| Box3::from_bounds(*b)).collect(),
+            ways: g.ways.iter().map(|w| ((w[0], w[1], w[2]), (w[3], w[4], w[5]))).collect(),
+            way: usize::MAX,
+            seal: g.seal.iter().map(cell).collect(),
+            torches: g.torches.iter().map(cell).collect(),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn area(&self) -> &[Box3] {
+        &self.area
+    }
+}
+
+/// In one of the boxes, or just beside one (not over it: that is the hill).
+pub(super) fn inside(boxes: &[Box3], c: Cell) -> bool {
+    boxes.iter().any(|b| {
+        (b.x - 2..=b.east + 2).contains(&c.0) && (b.y - 2..=b.top).contains(&c.1) && (b.z - 2..=b.south + 2).contains(&c.2)
+    })
+}
+
+fn off(boxes: &[Box3], c: Cell) -> i32 {
+    boxes
+        .iter()
+        .map(|b| {
+            let d = |v: i32, lo: i32, hi: i32| (lo - v).max(v - hi).max(0);
+            d(c.0, b.x, b.east).max(d(c.1, b.y, b.top)).max(d(c.2, b.z, b.south))
+        })
+        .min()
+        .unwrap_or(i32::MAX)
+}
+
+fn dist(a: Cell, b: Cell) -> f64 {
+    let d = |p: i32, q: i32| f64::from(p - q).powi(2);
+    (d(a.0, b.0) + d(a.1, b.1) + d(a.2, b.2)).sqrt()
+}
+
+fn is_torch(world: &World, c: Cell) -> bool {
+    world.block_name(c.0, c.1, c.2).is_some_and(|n| n.ends_with("torch"))
+}
+
+impl WorkerState {
+    fn tunnel(&mut self) -> &mut TunnelWork {
+        self.active_lease.as_mut().and_then(|l| l.tunnel.as_mut()).expect("a tunnel section")
+    }
+
+    /// One tick of the way to a tunnel section and of closing its holes. False: dig (or there is no tunnel).
+    pub(super) async fn step_tunnel(&mut self, tx: &mut WireWriter) -> Result<bool> {
+        let feet = self.pose.block_pos();
+        let Some(lease) = self.active_lease.as_ref() else { return Ok(false) };
+        let Some(t) = lease.tunnel.as_ref() else {
+            // other work after a tunnel: the limit holds until the bot is out of it (through its opening, not its roof)
+            if let Some((area, since)) = &self.left_tunnel {
+                if !inside(area, feet) || self.tick_num > since + 2400 {
+                    self.left_tunnel = None;
+                    self.world.dig_only = None;
+                }
+            }
+            return Ok(false);
+        };
+        if now_ms() >= lease.assignment.expires_ms {
+            return Ok(false); // (the digging step handles it)
+        }
+        let near = off(&lease.boxes, feet);
+        let loaded = lease.boxes.iter().all(|b| self.world.is_box_loaded(b));
+        let there = loaded
+            && if t.arrived {
+                near <= 14
+            } else {
+                (near <= 6 && inside(&t.area, feet)) || t.ways.iter().any(|w| dist(w.1, feet) < 1.8)
+            };
+        if !there {
+            self.tunnel().arrived = false;
+            self.tunnel_travel(tx, feet).await?;
+            return Ok(true);
+        }
+        if !t.arrived {
+            self.tunnel().arrived = true;
+            crate::ledger::emit(json!({"event":"tunnel_at","worker":self.name,"pos":feet}));
+            let now = self.tick_num;
+            let l = self.active_lease.as_mut().unwrap();
+            l.progress_tick = now;
+            self.chase = None;
+            self.stepper.clear_path();
+            self.path_target = None;
+        }
+        self.tunnel_seal(tx).await
+    }
+
+    /// In through an opening, on foot: outside the tunnel to the nearest one, inside on to the section.
+    async fn tunnel_travel(&mut self, tx: &mut WireWriter, feet: Cell) -> Result<()> {
+        let now = self.tick_num;
+        let t = self.tunnel();
+        if t.ways.is_empty() {
+            return self.tunnel_give_up(tx, "no opening of the tunnel to go in by").await;
+        }
+        let indoors = inside(&t.area, feet);
+        if t.way >= t.ways.len() {
+            let to = |w: &(Cell, Cell)| if indoors { dist(w.1, feet) } else { dist(w.0, feet) };
+            t.way = (0..t.ways.len()).min_by(|a, b| to(&t.ways[*a]).total_cmp(&to(&t.ways[*b]))).unwrap_or(0);
+        }
+        let way = t.ways[t.way];
+        // (within the opening, it goes on to the section whether or not that is inside the boxes)
+        let goal = if indoors || dist(way.0, feet) < 2.5 { way.1 } else { way.0 };
+        let d = dist(goal, feet);
+        let gave_up = {
+            let l = self.active_lease.as_mut().unwrap();
+            l.progress_tick = now;
+            // the goal changes at the opening: the count starts again
+            if d < l.travel_best.0 - 4.0 || (self.path_target != Some(goal) && d > l.travel_best.0 + 8.0) {
+                l.travel_best = (d, now);
+            }
+            now > l.travel_best.1 + GIVE_UP
+        };
+        if gave_up {
+            let l = self.active_lease.as_mut().unwrap();
+            l.travel_best = (f64::MAX, now);
+            let t = l.tunnel.as_mut().unwrap();
+            t.way += 1;
+            if t.way >= t.ways.len() {
+                return self.tunnel_give_up(tx, &format!("no way on foot to the tunnel section: {d:.0} blocks short")).await;
+            }
+            return Ok(());
+        }
+        if self.tick_num % 100 == 0 {
+            crate::ledger::emit(json!({"event":"tunnel_travel","worker":self.name,"pos":self.pose.xyz,"goal":goal,"inside":indoors,
+                    "has_path":self.stepper.has_path()}));
+        }
+        let stalled = self.stall_ticks((goal.0, goal.1 + 8192, goal.2), d);
+        self.expire_fallback_path();
+        if stalled > 200 && !(self.stepper.has_path() && self.path_target.is_none()) {
+            // in a hole: up on a pillar, or down from one. Rock is not dug (World::dig_only).
+            self.stepper.clear_path();
+            self.path_target = None;
+            self.unstick_toward(tx, [goal.0, goal.1, goal.2], true, false).await?;
+            if stalled > 500 {
+                self.chase = None;
+            }
+            return Ok(());
+        }
+        self.tunnel_walk(goal);
+        Ok(())
+    }
+
+    /// Walks to exactly this cell; after a search that fell short, the next one looks much further (round the hill).
+    fn tunnel_walk(&mut self, goal: Cell) {
+        if self.path_target == Some(goal) && (self.stepper.has_path() || self.tick_num < self.repath_cooldown_until) {
+            return;
+        }
+        self.path_target = Some(goal);
+        let start = nearest_standable(&self.world, self.pose.block_pos());
+        let wide = self.walk_short == Some(goal);
+        let budget = if wide { WIDE_NODES } else { path_budget(start, goal, 35_000) };
+        let path = movement::find_path(
+            &self.world,
+            start,
+            |x, y, z| (x, z) == (goal.0, goal.2) && (y - goal.1).abs() <= 1,
+            |x, y, z| ((x - goal.0).abs() + (y - goal.1).abs() + (z - goal.2).abs()) * 10,
+            budget,
+        );
+        let full = path.as_ref().and_then(|p| p.last()).is_some_and(|c| (c.0, c.2) == (goal.0, goal.2));
+        self.walk_short = (!full).then_some(goal);
+        if let Some(p) = path.filter(|p| !p.is_empty()) {
+            self.stepper.set_path(p);
+        }
+        if !full {
+            self.repath_cooldown_until = self.tick_num + if wide { 40 } else { 6 };
+        }
+    }
+
+    async fn tunnel_give_up(&mut self, tx: &mut WireWriter, why: &str) -> Result<()> {
+        crate::ledger::emit(json!({"event":"lease_unreached","worker":self.name,"why":why,"pos":self.pose.xyz}));
+        if let Some(pb) = self.pending_break.take() {
+            self.maybe_abort_break(tx, pb.pos).await?;
+        }
+        self.chase = None;
+        let feet = self.pose.block_pos();
+        let lease = self.active_lease.take().unwrap();
+        self.report_lease(tx, lease, "DEFERRED".to_owned(), format!("{why} (bot at {}, {}, {})", feet.0, feet.1, feet.2)).await
+    }
+
+    /// The nearest of `cells` (by where the eye is), keeping to the one at hand.
+    fn tunnel_next(&self, cells: &[Cell], at: Option<Cell>) -> Option<Cell> {
+        if let Some(c) = at.filter(|c| cells.contains(c)) {
+            return Some(c);
+        }
+        let p = self.pose.xyz;
+        cells.iter().copied().min_by(|a, b| {
+            let d = |c: &Cell| dist_to_block(p[0], p[1] + 1.62, p[2], c.0, c.1, c.2);
+            d(a).total_cmp(&d(b))
+        })
+    }
+
+    /// True while a hole is being closed.
+    async fn tunnel_seal(&mut self, tx: &mut WireWriter) -> Result<bool> {
+        let (at, open) = {
+            let t = self.active_lease.as_ref().and_then(|l| l.tunnel.as_ref()).unwrap();
+            if t.seal.is_empty() {
+                return Ok(false);
+            }
+            let w = &self.world;
+            let open: Vec<Cell> = t.seal.iter().copied().filter(|c| !w.is_solid(c.0, c.1, c.2)).collect();
+            (t.at, open)
+        };
+        // from the rim inwards: a cell with nothing beside it has to wait
+        let ready: Vec<Cell> = open.iter().copied().filter(|c| self.world.find_place_support(c.0, c.1, c.2).is_some()).collect();
+        let Some(cell) = self.tunnel_next(&ready, at.map(|a| a.0)) else {
+            if self.pending_places.is_empty() {
+                let left = open.len();
+                self.tunnel().seal.clear();
+                self.tunnel().at = None;
+                self.chase = None;
+                crate::ledger::emit(json!({"event":"tunnel_sealed","worker":self.name,"left":left}));
+                return Ok(false);
+            }
+            return Ok(true);
+        };
+        let now = self.tick_num;
+        let since = at.filter(|a| a.0 == cell).map_or(now, |a| a.1);
+        self.tunnel().at = Some((cell, since));
+        let mut drop_it = now > since + 3 * CELL_TICKS;
+        match self.try_place_block(tx, cell, Some("cobblestone")).await? {
+            PlaceOutcome::Placed => {
+                // (it stays: not one of the pillars that are taken down)
+                self.world.own_placed.remove(&cell);
+                self.active_lease.as_mut().unwrap().progress_tick = now;
+                self.tunnel().at = None;
+                self.chase = None;
+            }
+            PlaceOutcome::TooFar => drop_it |= self.chase_out_of_reach(tx, cell).await?,
+            PlaceOutcome::NoSupport => drop_it = true,
+            PlaceOutcome::NoBlocks => {
+                if !self.fetch_drop_for_blocks() && now > since + CELL_TICKS {
+                    drop_it = true;
+                }
+            }
+            PlaceOutcome::Cooldown | PlaceOutcome::NeedJumpWait => {}
+        }
+        if drop_it {
+            crate::ledger::emit(json!({"event":"seal_give_up","worker":self.name,"cell":cell,"pos":self.pose.xyz}));
+            let t = self.tunnel();
+            t.seal.retain(|c| *c != cell);
+            t.at = None;
+            self.chase = None;
+        }
+        Ok(true)
+    }
+
+    /// True while there are torches to set. The section is dug clean by now.
+    pub(super) async fn tunnel_torches(&mut self, tx: &mut WireWriter) -> Result<bool> {
+        let Some(t) = self.active_lease.as_ref().and_then(|l| l.tunnel.as_ref()) else { return Ok(false) };
+        if t.torches.is_empty() {
+            return Ok(false);
+        }
+        let left: Vec<Cell> = t.torches.iter().copied().filter(|c| !is_torch(&self.world, *c)).collect();
+        let at = t.at;
+        let Some(cell) = self.tunnel_next(&left, at.map(|a| a.0)) else {
+            // (the server may yet refuse one)
+            if self.pending_places.is_empty() {
+                self.tunnel().torches.clear();
+            }
+            return Ok(true);
+        };
+        let now = self.tick_num;
+        if self.inv.count_item_named("torch") == 0 && self.pending_places.is_empty() {
+            let base = self.base.as_ref().map(|b| b.1.clone());
+            let asked = self.trip_unmet_until.get("torch").is_some_and(|t| *t > now);
+            if base.is_some_and(|b| b.has_tools() && b.restock) && !asked {
+                self.start_trip("restock torch".into());
+                return Ok(true);
+            }
+            let n = left.len() as u32;
+            let t = self.tunnel();
+            t.no_torch = n;
+            t.torches.clear();
+            return Ok(false);
+        }
+        let since = at.filter(|a| a.0 == cell).map_or(now, |a| a.1);
+        self.tunnel().at = Some((cell, since));
+        let mut drop_it = now > since + CELL_TICKS;
+        match self.try_place_block_opts(tx, cell, Some("torch"), true).await? {
+            PlaceOutcome::Placed => {
+                self.world.own_placed.remove(&cell);
+                self.active_lease.as_mut().unwrap().progress_tick = now;
+            }
+            PlaceOutcome::TooFar => {
+                self.walk_toward(cell);
+            }
+            PlaceOutcome::NoSupport => drop_it = true,
+            PlaceOutcome::NoBlocks | PlaceOutcome::Cooldown | PlaceOutcome::NeedJumpWait => {}
+        }
+        if drop_it {
+            crate::ledger::emit(json!({"event":"torch_give_up","worker":self.name,"cell":cell,"pos":self.pose.xyz}));
+            let t = self.tunnel();
+            t.torches.retain(|c| *c != cell);
+            t.at = None;
+        }
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inside_is_not_on_top() {
+        let b = [Box3::from_bounds([0, 64, 0, 9, 67, 3])];
+        assert!(inside(&b, (5, 64, 1)) && inside(&b, (-2, 64, 1)) && inside(&b, (11, 63, 1)));
+        assert!(!inside(&b, (5, 68, 1)) && !inside(&b, (5, 80, 1)));
+        assert_eq!(off(&b, (12, 64, 1)), 3);
+        assert_eq!(off(&b, (5, 80, 1)), 13);
+    }
+}

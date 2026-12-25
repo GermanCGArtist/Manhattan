@@ -92,6 +92,10 @@ pub struct World {
     pub let_out: bool,
     /// The boxes of the Fleet section under way or done last: only in them a container is dug. None outside Fleet work.
     pub work_boxes: Option<Vec<Box3>>,
+    /// Tunnel work: nothing but these boxes and the bot's own blocks is dug (`is_kept`).
+    pub dig_only: Option<Vec<Box3>>,
+    /// Blocks this bot placed to get about: pillars, steps, bridges.
+    pub own_placed: std::collections::HashSet<(i32, i32, i32)>,
 }
 
 /// A block that holds items, which would be lost or strewn about.
@@ -202,6 +206,11 @@ impl World {
     /// So is a container outside the section's boxes: bots on their way dug through the chests they had just used.
     pub fn is_kept(&self, x: i32, y: i32, z: i32) -> bool {
         self.is_protected(x, y, z)
+            || self.dig_only.as_ref().is_some_and(|d| {
+                // (torches light the tunnel: they stay)
+                (!d.iter().any(|b| b.covers(x, y, z)) && !self.own_placed.contains(&(x, y, z)))
+                    || self.block_name(x, y, z).is_some_and(|n| n.ends_with("torch"))
+            })
             || self.work_boxes.as_ref().is_some_and(|w| {
                 !w.iter().any(|b| b.covers(x, y, z)) && self.block_name(x, y, z).is_some_and(holds_items)
             })
@@ -441,6 +450,18 @@ pub fn decode_chunk_packet(mut data: &[u8]) -> Result<(i32, i32, ChunkColumn)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tunnel_work_digs_its_boxes_and_own_blocks_only() {
+        let mut w = World::default();
+        assert!(!w.is_kept(5, 70, 5));
+        w.dig_only = Some(vec![Box3::from_bounds([0, 64, 0, 9, 67, 3])]);
+        assert!(!w.is_kept(5, 64, 2) && !w.is_kept(9, 67, 3));
+        assert!(w.is_kept(5, 68, 2) && w.is_kept(10, 64, 2) && w.is_kept(5, 63, 2));
+        w.own_placed.insert((10, 64, 2));
+        assert!(!w.is_kept(10, 64, 2) && w.is_kept(10, 65, 2));
+        assert!(w.is_unbreakable(5, 68, 2));
+    }
     use crate::wire::{pack_block_pos, var};
 
     fn push_varlong(out: &mut Vec<u8>, mut v: u64) {
