@@ -134,7 +134,7 @@ class Tunnel(experiments.Ground):
         here = self.p(*start)
         sv = {"want": {"diamond_pickaxe": 1}, "sleepEnabled": False}
         sv.update(survival or {})
-        load = ["forceload add %d %d %d %d" % (x, z0 - 28, min(x + 127, x1 + 28), z1 + 28) for x in range(x0 - 28, x1 + 29, 128)]
+        load = ["?forceload add %d %d %d %d" % (x, z0 - 28, min(x + 127, x1 + 28), z1 + 28) for x in range(x0 - 28, x1 + 29, 128)]
         before = ["tick rate 20", "difficulty " + ("peaceful" if difficulty == "peaceful" and not spawn else difficulty), "gamerule keep_inventory true",
                   "gamerule block_drops true", "gamerule spawn_mobs %s" % str(spawn).lower(), "gamerule advance_time false", "gamerule random_tick_speed 0",
                   "time set " + ("midnight" if night else "noon"), "weather clear", "?kill @e[type=!player]", "?forceload remove all"] + load + [
@@ -313,6 +313,8 @@ def b_terrain(g, length, profile, axis, site, copies=0, **more):
 def cases():
     if CASES:
         return CASES
+    experiments.CASES = CASES  # (its Session looks the cases up there)
+    experiments.Ground = Tunnel
     r = random.Random(20261225)
     small, mid, big = ["3x3", "3x4", "4x4", "5x4"], ["5x5", "7x5", "6x7", "arch"], ["metro", "road"]
     lens = {"s": [16, 20, 24, 32, 40], "m": [48, 64, 80], "l": [120, 160, 220, 290]}
@@ -424,12 +426,7 @@ class Session(experiments.Session):
 
     def __init__(self, root, number, names, engine, java, template, env):
         first = CASES[names[0]]
-        old = experiments.Ground
-        experiments.Ground = Tunnel
-        try:
-            super().__init__(root, number, "A", engine, [(n, 0) for n in names], java, template, dict(env, **first["env"]))
-        finally:
-            experiments.Ground = old
+        super().__init__(root, number, "A", engine, [(n, 0) for n in names], java, template, dict(env, **first["env"]))
         if first["monsters"]:
             p = os.path.join(self.dir, "server.properties")
             s = open(p).read().replace("spawn-monsters=false", "spawn-monsters=true")

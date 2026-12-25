@@ -1,0 +1,612 @@
+package dev.manhattan.jobs;
+
+import java.util.*;
+
+/**
+ * Tunnel jobs for a fleet: which dig tasks are tunnels, and how they are shared out so that bots dig from open faces only.
+ *
+ * <p>Boxes that touch are one piece, over tasks too (an export makes every copy of a module its own task). A piece is a
+ * tunnel when it is long, narrow and mostly under ground. It is cut along its length into slabs of {@link #SLAB}
+ * blocks, a wide slab into lanes side by side. A slab may be dug when it has an opening (a bot gets there on foot
+ * without digging) or lies beside a dug slab that can be reached. A dug slab is finished: holes into caves closed,
+ * leftovers taken away, torches set.
+ *
+ * <p>Pure logic over {@link Cells}. (The solo client has its own plan, dev.manhattan.TunnelPlan: it starts at the bot.)
+ */
+public final class Tunnels {
+    private Tunnels() {}
+
+    /** Blocks along the tunnel one bot digs from where it stands. */
+    public static final int SLAB = 4;
+    /** How wide a lane is about. */
+    public static final int LANE = 5;
+    static final int MIN_LENGTH = 6;
+    /** Share of the columns with something to dig that must lie under ground. */
+    static final double MIN_COVERED = 0.6;
+    /** Larger pieces are no tunnels (and are not looked at cell by cell). */
+    static final long MAX_CELLS = 600_000;
+    /** A torch lights cells up to this many steps away (light 14 there, 1 less each step; monsters need 0). */
+    static final int TORCH_STEPS = 12;
+    private static final int WALK_LIMIT = 40_000, OUTDOOR_CELLS = 40;
+
+    /** The world as the planner sees it. */
+    public interface Cells {
+        /** Something to stand on, and that is in the way. */
+        boolean solid(int x, int y, int z);
+        boolean fluid(int x, int y, int z);
+        /** Tree leaves: no roof that makes a tunnel. */
+        default boolean canopy(int x, int y, int z) { return false; }
+        /** Nothing but sky over it. */
+        boolean outdoors(int x, int y, int z);
+        /** Daylight gets in here: the way out of a tunnel, no cave. */
+        default boolean daylight(int x, int y, int z) { return outdoors(x, y, z); }
+        /** Nothing that has to be dug (a torch stands for nothing). */
+        default boolean empty(int x, int y, int z) { return !solid(x, y, z) && !fluid(x, y, z); }
+    }
+
+    public enum Mode {
+        AUTO, ALWAYS, NEVER;
+        public static Mode of(String s) {
+            if (s == null) return AUTO;
+            try { return valueOf(s.trim().toUpperCase(Locale.ROOT)); } catch (IllegalArgumentException e) { return AUTO; }
+        }
+    }
+
+    /** A dig task: joins says whether it may be one tunnel with other tasks (it waits for none of them). */
+    public record Task(String id, List<Work.Box> boxes, Mode mode, boolean joins) {}
+
+    /** Openings of a slab. DARK: only through a cave. */
+    public static final int CLOSED = 0, OPEN = 1, DARK = 2;
+
+    /** One section of a tunnel. Kept with the job (plain fields). */
+    public static final class Part {
+        public int piece, slab, lane;
+        /** false: dig the boxes; true: close holes, clear what is left, set the torches. */
+        public boolean finish;
+        public List<int[]> boxes = new ArrayList<>();
+        /** The slab's opening, and where a bot stands in front of (or in) it; else a floor cell of the slab. */
+        public int opening;
+        public int[] stand;
+        /** Slabs beside this one. */
+        public List<Integer> next = new ArrayList<>();
+        public List<int[]> torches = new ArrayList<>();
+        public transient String task;
+        /** Nothing stood in it when it was planned. */
+        public transient boolean empty;
+    }
+
+    private static final int[][] DIRS = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    private static final int[][] SIDES = {{1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}, {0, 1, 0}, {0, -1, 0}};
+
+    public static long key(int x, int y, int z) {
+        return ((long) (x & 0x3ffffff) << 38) | ((long) (z & 0x3ffffff) << 12) | (y & 0xfff);
+    }
+    static int kx(long k) { return (int) (k >> 38); }
+    static int kz(long k) { return (int) (k << 26 >> 38); }
+    static int ky(long k) { return (int) (k << 52 >> 52); }
+    private static long col(int x, int z) { return ((long) x << 32) ^ (z & 0xffffffffL); }
+    private static int cx(long c) { return (int) (c >> 32); }
+    private static int cz(long c) { return (int) c; }
+
+    /**
+     * The sections of every task that is a tunnel (tasks left out are dug as before). {@code note}, if given, hears why a
+     * piece is or is not one.
+     */
+    public static List<Part> plan(List<Task> tasks, Cells w, java.util.function.Consumer<String> note) {
+        List<Part> out = new ArrayList<>();
+        List<Task> open = new ArrayList<>();
+        for (Task t : tasks) if (t.mode() != Mode.NEVER && !t.boxes().isEmpty()) open.add(t);
+        Set<String> taken = new HashSet<>();
+        // together first, then each task that is part of no tunnel on its own
+        List<List<Task>> tries = new ArrayList<>();
+        tries.add(open.stream().filter(Task::joins).toList());
+        for (Task t : open) tries.add(List.of(t));
+        int piece = 0;
+        for (List<Task> some : tries) {
+            List<Task> todo = some.stream().filter(t -> !taken.contains(t.id())).toList();
+            if (todo.isEmpty()) continue;
+            Map<String, Boolean> whole = new HashMap<>();
+            List<Piece> found = new ArrayList<>();
+            for (Piece p : pieces(todo)) {
+                boolean yes = p.isTunnel(w, note);
+                if (yes) found.add(p);
+                for (String t : p.tasks) whole.merge(t, yes, Boolean::logicalAnd);
+            }
+            // a task is dug one way or the other, and with it every piece it is in
+            boolean changed = true;
+            while (changed) {
+                changed = false;
+                for (Iterator<Piece> it = found.iterator(); it.hasNext(); ) {
+                    Piece p = it.next();
+                    if (p.tasks.stream().allMatch(whole::get)) continue;
+                    for (String t : p.tasks) whole.put(t, false);
+                    it.remove();
+                    changed = true;
+                }
+            }
+            for (Piece p : found) {
+                out.addAll(p.parts(w, piece++));
+                taken.addAll(p.tasks);
+            }
+        }
+        return out;
+    }
+
+    private static boolean touch(Work.Box a, Work.Box b) {
+        int gx = Math.max(a.x(), b.x()) - Math.min(a.east(), b.east());
+        int gy = Math.max(a.y(), b.y()) - Math.min(a.top(), b.top());
+        int gz = Math.max(a.z(), b.z()) - Math.min(a.south(), b.south());
+        // overlapping, or side by side with a common face
+        return Math.max(gx, 0) + Math.max(gy, 0) + Math.max(gz, 0) <= 1;
+    }
+
+    private static List<Piece> pieces(List<Task> tasks) {
+        List<Work.Box> boxes = new ArrayList<>();
+        List<Task> of = new ArrayList<>();
+        for (Task t : tasks) for (Work.Box b : t.boxes()) { boxes.add(b); of.add(t); }
+        int n = boxes.size();
+        int[] root = new int[n];
+        for (int i = 0; i < n; i++) root[i] = i;
+        Integer[] byX = new Integer[n];
+        for (int i = 0; i < n; i++) byX[i] = i;
+        Arrays.sort(byX, Comparator.comparingInt(i -> boxes.get(i).x()));
+        for (int i = 0; i < n; i++) {
+            Work.Box a = boxes.get(byX[i]);
+            for (int j = i + 1; j < n && boxes.get(byX[j]).x() <= a.east() + 1; j++) {
+                if (touch(a, boxes.get(byX[j]))) root[find(root, byX[i])] = find(root, byX[j]);
+            }
+        }
+        Map<Integer, Piece> out = new LinkedHashMap<>();
+        for (int i = 0; i < n; i++) {
+            Piece p = out.computeIfAbsent(find(root, i), k -> new Piece());
+            p.tasks.add(of.get(i).id());
+            p.boxes.add(boxes.get(i));
+            p.of.add(of.get(i).id());
+            p.forced |= of.get(i).mode() == Mode.ALWAYS;
+        }
+        return new ArrayList<>(out.values());
+    }
+
+    private static int find(int[] root, int i) {
+        while (root[i] != i) i = root[i] = root[root[i]];
+        return i;
+    }
+
+    private static final class Piece {
+        final Set<String> tasks = new LinkedHashSet<>();
+        final List<Work.Box> boxes = new ArrayList<>();
+        final List<String> of = new ArrayList<>();
+        boolean forced;
+        /** Every cell and the task that has it, and the columns: {lowest y, highest y}. */
+        final Map<Long, String> cells = new HashMap<>();
+        final Map<Long, int[]> cols = new LinkedHashMap<>();
+        private long end;
+
+        boolean isTunnel(Cells w, java.util.function.Consumer<String> note) {
+            String why = check(w);
+            if (note != null) note.accept(tasks.iterator().next() + (tasks.size() > 1 ? " and " + (tasks.size() - 1) + " more" : "") + ": "
+                    + (why == null ? "a tunnel" : "no tunnel, " + why));
+            return why == null;
+        }
+
+        private String check(Cells w) {
+            long volume = 0;
+            for (Work.Box b : boxes) volume += (b.east() - b.x() + 1L) * (b.top() - (long) b.y() + 1L) * (b.south() - b.z() + 1L);
+            if (volume > MAX_CELLS) return "too big";
+            for (int i = 0; i < boxes.size(); i++) {
+                Work.Box b = boxes.get(i);
+                for (int x = b.x(); x <= b.east(); x++) for (int z = b.z(); z <= b.south(); z++) {
+                    int[] c = cols.computeIfAbsent(col(x, z), k -> new int[]{b.y(), b.top()});
+                    c[0] = Math.min(c[0], b.y());
+                    c[1] = Math.max(c[1], b.top());
+                    for (int y = b.y(); y <= b.top(); y++) cells.putIfAbsent(key(x, y, z), of.get(i));
+                }
+            }
+            Map<Long, Integer> d0 = steps(List.of(cols.keySet().iterator().next()));
+            if (d0.size() < cols.size()) return "its columns are not one piece";
+            end = farthest(d0);
+            Map<Long, Integer> da = steps(List.of(end));
+            int length = da.get(farthest(da)) + 1;
+            if (forced) return null;
+            // how wide: the shorter way across each column, the middle one of them
+            int[] wide = new int[cols.size()];
+            int i = 0;
+            for (long c : cols.keySet()) wide[i++] = Math.min(run(c, 1, 0) + run(c, -1, 0) + 1, run(c, 0, 1) + run(c, 0, -1) + 1);
+            Arrays.sort(wide);
+            int width = wide[wide.length / 2];
+            if (length < MIN_LENGTH || length < 3 * width) return length + " long, " + width + " wide";
+            int dig = 0, covered = 0;
+            for (var e : cols.entrySet()) {
+                int x = cx(e.getKey()), z = cz(e.getKey()), top = e.getValue()[1];
+                boolean any = false;
+                for (int y = e.getValue()[0]; y <= top && !any; y++) any = cells.containsKey(key(x, y, z)) && w.solid(x, y, z) && !w.canopy(x, y, z);
+                if (!any) continue;
+                dig++;
+                if (w.fluid(x, top + 1, z) || w.solid(x, top + 1, z) && !w.canopy(x, top + 1, z)) covered++;
+            }
+            if (dig == 0) return "nothing to dig";
+            if (covered < MIN_COVERED * dig) return covered + " of " + dig + " columns under ground";
+            return null;
+        }
+
+        private int run(long c, int dx, int dz) {
+            int n = 0, x = cx(c), z = cz(c);
+            while (n < 4096 && cols.containsKey(col(x + dx * (n + 1), z + dz * (n + 1)))) n++;
+            return n;
+        }
+
+        private Map<Long, Integer> steps(Collection<Long> seeds) { return steps(seeds, DIRS); }
+
+        private Map<Long, Integer> steps(Collection<Long> seeds, int[][] dirs) {
+            Map<Long, Integer> dist = new HashMap<>();
+            ArrayDeque<Long> q = new ArrayDeque<>();
+            for (long s : seeds) if (dist.putIfAbsent(s, 0) == null) q.add(s);
+            while (!q.isEmpty()) {
+                long k = q.poll();
+                for (int[] d : dirs) {
+                    long n = col(cx(k) + d[0], cz(k) + d[1]);
+                    if (cols.containsKey(n) && dist.putIfAbsent(n, dist.get(k) + 1) == null) q.add(n);
+                }
+            }
+            return dist;
+        }
+
+        private static long farthest(Map<Long, Integer> dist) {
+            long best = 0;
+            int d = -1;
+            for (var e : dist.entrySet()) {
+                if (e.getValue() > d || e.getValue() == d && e.getKey() < best) { d = e.getValue(); best = e.getKey(); }
+            }
+            return best;
+        }
+
+        /** Every column's step from the tunnel's end: counted from the whole end wall, so the slices lie square to it. */
+        private Map<Long, Integer> slices() {
+            int[] in = DIRS[0];
+            int longest = -1;
+            for (int[] d : DIRS) {
+                int r = run(end, d[0], d[1]);
+                if (r > longest) { longest = r; in = d; }
+            }
+            List<Long> wall = new ArrayList<>(List.of(end));
+            for (int side : new int[]{1, -1}) {
+                for (int i = 1; ; i++) {
+                    long c = col(cx(end) + in[1] * i * side, cz(end) + in[0] * i * side);
+                    if (!cols.containsKey(c) || cols.containsKey(col(cx(c) - in[0], cz(c) - in[1]))) break;
+                    wall.add(c);
+                }
+            }
+            // (corner steps too: with sideways ones only the slices ran slantwise behind a bend)
+            return steps(wall, new int[][]{{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}});
+        }
+
+        List<Part> parts(Cells w, int piece) {
+            Map<Long, Integer> slice = slices();
+            // slabs: columns of SLAB slices that hang together
+            Map<Long, Integer> slabOf = new HashMap<>();
+            List<List<Long>> slabs = new ArrayList<>();
+            List<Long> order = new ArrayList<>(cols.keySet());
+            order.sort(Comparator.<Long>comparingInt(slice::get).thenComparing(Comparator.naturalOrder()));
+            for (long c : order) {
+                if (slabOf.containsKey(c)) continue;
+                int id = slabs.size(), band = slice.get(c) / SLAB;
+                List<Long> mine = new ArrayList<>();
+                ArrayDeque<Long> q = new ArrayDeque<>(List.of(c));
+                slabOf.put(c, id);
+                while (!q.isEmpty()) {
+                    long k = q.poll();
+                    mine.add(k);
+                    for (int[] d : DIRS) {
+                        long n = col(cx(k) + d[0], cz(k) + d[1]);
+                        if (cols.containsKey(n) && slice.get(n) / SLAB == band && slabOf.putIfAbsent(n, id) == null) q.add(n);
+                    }
+                }
+                slabs.add(mine);
+            }
+            List<TreeSet<Integer>> next = new ArrayList<>();
+            for (int i = 0; i < slabs.size(); i++) next.add(new TreeSet<>());
+            for (long c : cols.keySet()) for (int[] d : DIRS) {
+                Integer o = slabOf.get(col(cx(c) + d[0], cz(c) + d[1]));
+                if (o != null && !o.equals(slabOf.get(c))) next.get(slabOf.get(c)).add(o);
+            }
+            Openings openings = new Openings(w);
+            Map<Integer, List<int[]>> torches = torches(slice, slabOf);
+            List<Part> out = new ArrayList<>();
+            for (int id = 0; id < slabs.size(); id++) {
+                List<Long> mine = slabs.get(id);
+                int[] opening = openings.of(mine);
+                int[] stand = opening != null ? new int[]{opening[0], opening[1], opening[2]} : middle(mine);
+                Map<String, Set<Long>> lanes = new TreeMap<>();
+                Set<Long> all = new HashSet<>();
+                int[] cut = lanes(mine, slice);
+                for (long c : mine) {
+                    int at = cut[0] == 0 ? cx(c) : cz(c), lane = (at - cut[1]) * cut[3] / cut[2];
+                    int[] ys = cols.get(c);
+                    for (int y = ys[0]; y <= ys[1]; y++) {
+                        long k = key(cx(c), y, cz(c));
+                        String t = cells.get(k);
+                        if (t == null) continue;
+                        all.add(k);
+                        lanes.computeIfAbsent(lane + " " + t, x -> new HashSet<>()).add(k);
+                    }
+                }
+                Part fin = null;
+                for (var e : lanes.entrySet()) {
+                    Part p = new Part();
+                    p.piece = piece;
+                    p.slab = id;
+                    p.lane = Integer.parseInt(e.getKey().substring(0, e.getKey().indexOf(' ')));
+                    p.task = e.getKey().substring(e.getKey().indexOf(' ') + 1);
+                    p.boxes = boxes(e.getValue());
+                    p.opening = opening == null ? CLOSED : opening[3];
+                    p.stand = stand;
+                    p.next = new ArrayList<>(next.get(id));
+                    p.empty = e.getValue().stream().allMatch(k -> w.empty(kx(k), ky(k), kz(k)));
+                    out.add(p);
+                    if (fin == null) {
+                        fin = new Part();
+                        fin.piece = piece;
+                        fin.slab = id;
+                        fin.finish = true;
+                        fin.task = p.task;
+                        fin.boxes = boxes(all);
+                        fin.opening = p.opening;
+                        fin.stand = stand;
+                        fin.next = p.next;
+                        fin.torches = torches.getOrDefault(id, List.of());
+                    }
+                }
+                out.add(fin);
+            }
+            return out;
+        }
+
+        /** How a slab is cut into lanes: {0 along x or 2 along z, from, width, lanes}. */
+        private int[] lanes(List<Long> mine, Map<Long, Integer> slice) {
+            Map<Integer, int[]> spread = new HashMap<>();
+            int x0 = Integer.MAX_VALUE, x1 = Integer.MIN_VALUE, z0 = Integer.MAX_VALUE, z1 = Integer.MIN_VALUE;
+            for (long c : mine) {
+                int x = cx(c), z = cz(c);
+                int[] s = spread.computeIfAbsent(slice.get(c), k -> new int[]{x, x, z, z});
+                s[0] = Math.min(s[0], x); s[1] = Math.max(s[1], x); s[2] = Math.min(s[2], z); s[3] = Math.max(s[3], z);
+                x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z);
+            }
+            int sx = 0, sz = 0;
+            for (int[] s : spread.values()) { sx = Math.max(sx, s[1] - s[0]); sz = Math.max(sz, s[3] - s[2]); }
+            int width = sx >= sz ? x1 - x0 + 1 : z1 - z0 + 1;
+            return new int[]{sx >= sz ? 0 : 2, sx >= sz ? x0 : z0, width, Math.max(1, Math.round(width / (float) LANE))};
+        }
+
+        private boolean floor(long k) {
+            return cells.containsKey(k) && !cells.containsKey(key(kx(k), ky(k) - 1, kz(k)));
+        }
+
+        /** A floor cell about the middle of a slab, on its lowest floor. */
+        private int[] middle(List<Long> mine) {
+            double mx = 0, mz = 0;
+            int low = Integer.MAX_VALUE;
+            for (long c : mine) { mx += cx(c); mz += cz(c); low = Math.min(low, cols.get(c)[0]); }
+            mx /= mine.size();
+            mz /= mine.size();
+            int[] best = null;
+            double bestD = Double.MAX_VALUE;
+            for (long c : mine) {
+                double d = Math.abs(cx(c) - mx) + Math.abs(cz(c) - mz) + 8 * (cols.get(c)[0] - low);
+                if (d < bestD) { bestD = d; best = new int[]{cx(c), cols.get(c)[0], cz(c)}; }
+            }
+            return best;
+        }
+
+        /** Torch places by slab: along the tunnel, each as far on as it still lights the first dark floor cell. */
+        private Map<Integer, List<int[]>> torches(Map<Long, Integer> slice, Map<Long, Integer> slabOf) {
+            List<Long> floor = new ArrayList<>();
+            for (long k : cells.keySet()) if (floor(k)) floor.add(k);
+            java.util.function.ToIntFunction<Long> at = k -> slice.get(col(kx(k), kz(k)));
+            floor.sort(Comparator.comparingInt(at).thenComparing(Comparator.naturalOrder()));
+            Set<Long> lit = new HashSet<>();
+            Map<Integer, List<int[]>> out = new HashMap<>();
+            for (long c : floor) {
+                if (lit.contains(c)) continue;
+                long best = c;
+                double bestScore = -1;
+                for (long k : near(c)) {
+                    if (!floor(k)) continue;
+                    // far on, and in the middle of the way
+                    long column = col(kx(k), kz(k));
+                    int side = Math.min(run(column, 1, 0) + run(column, -1, 0), run(column, 0, 1) + run(column, 0, -1));
+                    int off = Math.min(Math.abs(run(column, 1, 0) - run(column, -1, 0)), Math.abs(run(column, 0, 1) - run(column, 0, -1)));
+                    double score = at.applyAsInt(k) - (side == 0 ? 0 : 0.9 * off);
+                    if (score > bestScore || score == bestScore && k < best) { bestScore = score; best = k; }
+                }
+                lit.addAll(near(best));
+                lit.add(c);
+                out.computeIfAbsent(slabOf.get(col(kx(best), kz(best))), x -> new ArrayList<>()).add(new int[]{kx(best), ky(best), kz(best)});
+            }
+            return out;
+        }
+
+        /** The tunnel's cells a torch at {@code from} lights. */
+        private Set<Long> near(long from) {
+            Map<Long, Integer> dist = new HashMap<>(Map.of(from, 0));
+            ArrayDeque<Long> q = new ArrayDeque<>(List.of(from));
+            while (!q.isEmpty()) {
+                long k = q.poll();
+                int d = dist.get(k);
+                if (d == TORCH_STEPS) continue;
+                for (int[] s : SIDES) {
+                    long n = key(kx(k) + s[0], ky(k) + s[1], kz(k) + s[2]);
+                    if (cells.containsKey(n) && dist.putIfAbsent(n, d + 1) == null) q.add(n);
+                }
+            }
+            return dist.keySet();
+        }
+
+        /** Finds the places a bot can walk to from outside. */
+        private final class Openings {
+            final Cells w;
+            /** Every cell walked so far and its walk's answer. */
+            final Map<Long, Integer> walkOf = new HashMap<>();
+            final List<Boolean> outside = new ArrayList<>();
+
+            Openings(Cells w) { this.w = w; }
+
+            private boolean free(int x, int y, int z) { return !w.solid(x, y, z) && !w.fluid(x, y, z); }
+
+            private boolean stand(int x, int y, int z) { return free(x, y, z) && free(x, y + 1, z) && w.solid(x, y - 1, z); }
+
+            /** {x, y, z, OPEN or DARK} of the best place to stand in or beside the slab, or null. */
+            int[] of(List<Long> slab) {
+                int[] best = null;
+                for (long c : slab) {
+                    int x = cx(c), z = cz(c), lo = cols.get(c)[0];
+                    for (int y = lo; y <= cols.get(c)[1]; y++) best = better(best, x, y, z, lo);
+                    for (int[] d : DIRS) {
+                        int ox = x + d[0], oz = z + d[1];
+                        if (cols.containsKey(col(ox, oz))) continue;
+                        for (int y = lo - 2; y <= lo + 1; y++) best = better(best, ox, y, oz, lo);
+                    }
+                }
+                return best;
+            }
+
+            private int[] better(int[] best, int x, int y, int z, int lo) {
+                if (!stand(x, y, z) || !reached(x, y, z)) return best;
+                int kind = w.daylight(x, y, z) ? OPEN : DARK;
+                if (best != null && (best[3] < kind || best[3] == kind && best[4] <= Math.abs(y - lo))) return best;
+                return new int[]{x, y, z, kind, Math.abs(y - lo)};
+            }
+
+            /** A bot gets from here to the open (and back) on foot, up and down 3 at most, digging nothing. */
+            private boolean reached(int x0, int y0, int z0) {
+                long start = key(x0, y0, z0);
+                Integer known = walkOf.get(start);
+                if (known != null) return outside.get(known);
+                int id = outside.size(), n = 0, sky = 0;
+                outside.add(false);
+                ArrayDeque<Long> q = new ArrayDeque<>(List.of(start));
+                walkOf.put(start, id);
+                while (!q.isEmpty() && n++ < WALK_LIMIT) {
+                    long k = q.poll();
+                    int x = kx(k), y = ky(k), z = kz(k);
+                    if (w.outdoors(x, y, z) && !cells.containsKey(k) && ++sky >= OUTDOOR_CELLS) {
+                        outside.set(id, true);
+                        return true;
+                    }
+                    for (int[] d : DIRS) {
+                        int nx = x + d[0], nz = z + d[1];
+                        for (int dy = 0; dy >= -3; dy--) {   // on, or down
+                            if (!free(nx, y + dy, nz) || dy == 0 && !free(nx, y + 1, nz)) break;
+                            if (visit(q, nx, y + dy, nz, id)) break;
+                        }
+                        for (int dy = 1; dy <= 3 && free(x, y + dy + 1, z); dy++) {   // up
+                            if (visit(q, nx, y + dy, nz, id)) break;
+                        }
+                    }
+                }
+                return false;
+            }
+
+            private boolean visit(ArrayDeque<Long> q, int x, int y, int z, int id) {
+                if (!stand(x, y, z)) return false;
+                Integer other = walkOf.putIfAbsent(key(x, y, z), id);
+                if (other == null) q.add(key(x, y, z));
+                return true;
+            }
+        }
+    }
+
+    /** Boxes that hold exactly these cells: {x1, y1, z1, x2, y2, z2}. */
+    static List<int[]> boxes(Set<Long> cells) {
+        List<int[]> runs = new ArrayList<>();
+        List<Long> sorted = new ArrayList<>(cells);
+        sorted.sort(Comparator.<Long>comparingInt(Tunnels::kx).thenComparingInt(Tunnels::kz).thenComparingInt(Tunnels::ky));
+        for (long k : sorted) {
+            int[] l = runs.isEmpty() ? null : runs.get(runs.size() - 1);
+            if (l != null && l[0] == kx(k) && l[2] == kz(k) && l[4] == ky(k) - 1) l[4]++;
+            else runs.add(new int[]{kx(k), ky(k), kz(k), kx(k), ky(k), kz(k)});
+        }
+        return join(join(runs, 2), 0);
+    }
+
+    /** Joins boxes that are alike but for the axis (0: x, 2: z) and follow each other on it. */
+    private static List<int[]> join(List<int[]> in, int axis) {
+        int o = 2 - axis;
+        in.sort(Comparator.<int[]>comparingInt(b -> b[1]).thenComparingInt(b -> b[4]).thenComparingInt(b -> b[o]).thenComparingInt(b -> b[o + 3])
+                .thenComparingInt(b -> b[axis]));
+        List<int[]> out = new ArrayList<>();
+        for (int[] b : in) {
+            int[] l = out.isEmpty() ? null : out.get(out.size() - 1);
+            if (l != null && l[1] == b[1] && l[4] == b[4] && l[o] == b[o] && l[o + 3] == b[o + 3] && l[axis + 3] == b[axis] - 1) l[axis + 3] = b[axis + 3];
+            else out.add(b);
+        }
+        return out;
+    }
+
+    /**
+     * Holes in the walls, roof and floor of {@code boxes} (part of the tunnel {@code all}): cells right beside it that
+     * are open or wet and get no daylight. Where daylight comes in is the way out.
+     */
+    public static List<int[]> holes(List<int[]> boxes, List<int[]> all, Cells w) {
+        List<int[]> out = new ArrayList<>();
+        Set<Long> seen = new HashSet<>();
+        for (int[] b : boxes) for (int x = b[0]; x <= b[3]; x++) for (int y = b[1]; y <= b[4]; y++) for (int z = b[2]; z <= b[5]; z++) {
+            if (x > b[0] && x < b[3] && y > b[1] && y < b[4] && z > b[2] && z < b[5]) continue;
+            for (int[] s : SIDES) {
+                int nx = x + s[0], ny = y + s[1], nz = z + s[2];
+                if (!seen.add(key(nx, ny, nz)) || w.solid(nx, ny, nz) || covers(all, nx, ny, nz) || w.daylight(nx, ny, nz)) continue;
+                out.add(new int[]{nx, ny, nz});
+            }
+        }
+        // the floor first (to stand on), then the walls from below, the roof last
+        out.sort(Comparator.comparingInt(c -> c[1]));
+        return out;
+    }
+
+    public static boolean covers(List<int[]> boxes, int x, int y, int z) {
+        for (int[] b : boxes) if (x >= b[0] && x <= b[3] && y >= b[1] && y <= b[4] && z >= b[2] && z <= b[5]) return true;
+        return false;
+    }
+
+    /** How a section stands. */
+    public enum State { TODO, WORK, DONE, FAILED }
+
+    /**
+     * Which sections a bot may start now, by index: digs at an open face, and finishing where the digging is through.
+     * A slab whose only opening is a cave is finished (closed) last: until then it is a way in.
+     */
+    public static BitSet open(List<Part> parts, List<State> states) {
+        record Slab(int piece, int slab) {}
+        Map<Slab, Boolean> dug = new HashMap<>();
+        Map<Integer, Boolean> pieceDug = new HashMap<>();
+        Map<Slab, Part> any = new LinkedHashMap<>();
+        for (int i = 0; i < parts.size(); i++) {
+            Part p = parts.get(i);
+            Slab s = new Slab(p.piece, p.slab);
+            any.putIfAbsent(s, p);
+            if (p.finish) continue;
+            dug.merge(s, states.get(i) == State.DONE, Boolean::logicalAnd);
+            pieceDug.merge(p.piece, states.get(i) == State.DONE, Boolean::logicalAnd);
+        }
+        // the open part of the tunnel, and the faces at its end
+        Set<Slab> face = new HashSet<>();
+        ArrayDeque<Slab> q = new ArrayDeque<>();
+        for (var e : any.entrySet()) if (e.getValue().opening != CLOSED && face.add(e.getKey())) q.add(e.getKey());
+        while (!q.isEmpty()) {
+            Slab s = q.poll();
+            if (!dug.getOrDefault(s, true)) continue;
+            for (int n : any.get(s).next) {
+                Slab o = new Slab(s.piece, n);
+                if (any.containsKey(o) && face.add(o)) q.add(o);
+            }
+        }
+        BitSet out = new BitSet();
+        for (int i = 0; i < parts.size(); i++) {
+            Part p = parts.get(i);
+            Slab s = new Slab(p.piece, p.slab);
+            if (states.get(i) != State.TODO || !face.contains(s)) continue;
+            if (!p.finish) out.set(i);
+            else if (dug.getOrDefault(s, true) && (p.opening != DARK || pieceDug.get(p.piece))) out.set(i);
+        }
+        return out;
+    }
+}
