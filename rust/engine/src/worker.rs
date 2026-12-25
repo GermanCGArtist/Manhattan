@@ -2699,7 +2699,8 @@ impl WorkerState {
                 return Ok(true);
             }
         }
-        // low on health under an archer it cannot hit: walk away from it (out of its range or sight)
+        // low on health under an archer it cannot hit: walk away from it (out of its range or sight), and from what is
+        // slower than the bot. Once away it eats: 9 of 20 bots fought on among zombies to their last heart
         if self.health < 8.0 && self.active_suite.is_none() {
             let threat = self
                 .hurt_by
@@ -2708,7 +2709,14 @@ impl WorkerState {
             if let Some(m) = threat {
                 let (dx, dz) = (self.pose.xyz[0] - m.xyz[0], self.pose.xyz[2] - m.xyz[2]);
                 let d = dx.hypot(dz).max(0.1);
-                if d > 3.0 && d < 20.0 {
+                let slow = matches!(m.name, "zombie" | "husk" | "zombie_villager" | "drowned");
+                let eye = [self.pose.xyz[0], self.pose.xyz[1] + 1.62, self.pose.xyz[2]];
+                let away = if slow {
+                    self.entities.nearest_hostile(self.pose.xyz, 6.0).is_none()
+                } else {
+                    !clear_shot(&self.world, [m.xyz[0], m.xyz[1] + 1.5, m.xyz[2]], eye)
+                };
+                if (slow || d > 3.0) && d < 20.0 && !(away && self.food < 20) {
                     if self.tick_num >= self.flee_until {
                         self.flee_until = self.tick_num + 100;
                         self.fight = None;
@@ -2722,7 +2730,7 @@ impl WorkerState {
                         (self.pose.xyz[2] + dz / d * 12.0).floor() as i32,
                     );
                     let goal = nearest_standable(&self.world, away);
-                    if !self.walk_toward_exact(goal) && !self.stepper.has_path() {
+                    if self.leads_into_cave(goal) || !self.walk_toward_exact(goal) && !self.stepper.has_path() {
                         // nowhere to go that way: stand and fight
                         self.flee_until = 0;
                     } else {
@@ -2770,9 +2778,11 @@ impl WorkerState {
         let skip = &self.mob_skip;
         // (an enderman does nothing to who leaves it alone)
         let hurt_by = self.hurt_by.filter(|(_, t)| now < t + 300).map(|(id, _)| id);
+        // (one given up on that has come after all: a zombie the bot had not got at for 5 s beat it to death at work)
+        let here = |e: &TrackedEntity| d3(e) <= 2.5 || self.hurt_by.is_some_and(|(id, t)| id == e.id && now < t + 60);
         let fightable = |e: &&TrackedEntity| {
             // (a zombie's horse does nothing either: its rider does)
-            e.is_hostile && !matches!(e.name, "creeper" | "zombie_horse" | "skeleton_horse") && (e.name != "enderman" || hurt_by == Some(e.id)) && !skip.contains_key(&e.id)
+            e.is_hostile && !matches!(e.name, "creeper" | "zombie_horse" | "skeleton_horse") && (e.name != "enderman" || hurt_by == Some(e.id)) && (!skip.contains_key(&e.id) || here(e))
         };
         // (of all in reach: with a creeper or one to skip nearest, the zombie behind it hit the bot unanswered)
         let near = self
@@ -4440,7 +4450,8 @@ impl WorkerState {
             .as_ref()
             .map_or((self.lease_attack_tick, self.kite_until), |s| (s.last_attack_tick, s.kiting_until_tick));
 
-        if mob.name == "creeper" && self.tick_num < kiting_until {
+        // (behind a shield a blast does nothing; with its back to the creeper, stepping away, it killed at 14 health)
+        if mob.name == "creeper" && self.tick_num < kiting_until && !guard {
             let away = (
                 self.pose.xyz[0].floor() as i32 - dx.signum() as i32 * 4,
                 self.pose.xyz[1].floor() as i32,

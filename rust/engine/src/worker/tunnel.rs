@@ -111,10 +111,14 @@ fn door(world: &World, at: Cell, feet_y: i32) -> Option<Cell> {
     col.clone().any(plug).then(|| col.into_iter().find(|c| filled(*c))).flatten().filter(|c| !lava_by(world, *c))
 }
 
-/// From the water outside to the nearest open cell of the tunnel; None when the bot is not in water, or nothing is dug.
+/// In water, or on the edge of it. (On the ledge beside the water a bot had "arrived", and that ended its walk in each time.)
+fn at_water(world: &World, feet: Cell) -> bool {
+    (-1..=1).any(|x| (-1..=1).any(|z| (-2..=1).any(|y| world.is_fluid(feet.0 + x, feet.1 + y, feet.2 + z))))
+}
+
+/// From the water outside to the nearest open cell of the tunnel; None when the bot is not at water, or nothing is dug.
 fn step_in(world: &World, area: &[Box3], feet: Cell) -> Option<Cell> {
-    let wet = (0..=1).any(|d| world.is_fluid(feet.0, feet.1 + d, feet.2));
-    if !wet || off(area, feet) == 0 {
+    if off(area, feet) == 0 || !at_water(world, feet) {
         return None;
     }
     let open = |c: Cell| !world.is_solid(c.0, c.1, c.2);
@@ -378,7 +382,7 @@ impl WorkerState {
     pub(super) fn in_wet_opening(&self) -> bool {
         let Some(t) = self.active_lease.as_ref().and_then(|l| l.tunnel.as_ref()) else { return false };
         let feet = self.pose.block_pos();
-        off(&t.area, feet) > 0 && (0..=1).any(|d| self.world.is_fluid(feet.0, feet.1 + d, feet.2))
+        off(&t.area, feet) > 0 && at_water(&self.world, feet)
     }
 
     /// From inside a tunnel to a place beside it under rock. (A bot went after a mob into a side cave; another closed the
@@ -883,6 +887,7 @@ mod tests {
         w.set_block(3, 60, 5, water);
         assert_eq!(step_in(&w, &area, (3, 60, 5)), Some((4, 60, 5)));
         assert_eq!(step_in(&w, &area, (4, 60, 5)), None); // in
+        assert_eq!(step_in(&w, &area, (2, 61, 5)), Some((4, 60, 5))); // on the edge
         for x in 4..8 {
             w.set_block(x, 60, 5, 9);
             w.set_block(x, 61, 5, 9);
