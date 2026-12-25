@@ -87,6 +87,11 @@ final class SectionAuditor implements FleetManager.SectionAudit {
                 if (TunnelWorld.isNothing(st) || st.is(Blocks.BEDROCK) || preserve.contains(BuiltInRegistries.BLOCK.getKey(st.getBlock()).toString())) continue;
                 left++;
             }
+            // sand and gravel still on the way down from the roof (it landed just after the job was closed)
+            for (int[] b : tunnel.boxes) {
+                left += level.getEntitiesOfClass(net.minecraft.world.entity.item.FallingBlockEntity.class,
+                        new net.minecraft.world.phys.AABB(b[0], b[1], b[2], b[3] + 1, b[4] + 24, b[5] + 1)).size();
+            }
             // a torch gone since (water, a creeper) is set again; the floor may be gone with it, that is closed first
             if (ce.reason == null || !ce.reason.startsWith(TunnelJobs.NO_TORCHES)) {
                 for (int[] t : tunnel.torches) if (level.getBlockState(p.set(t[0], t[1], t[2])).isAir()) left++;
