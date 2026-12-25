@@ -111,6 +111,14 @@ public final class ExperimentBridge implements ModInitializer {
             if (inWork(pos.getX(), pos.getY(), pos.getZ())) brokenInside++;
             else brokenOutside++;
         });
+        // cells a bot fills itself (a creeper's crater, a step up): it may dig those blocks again
+        net.fabricmc.fabric.api.event.player.UseBlockCallback.EVENT.register((player, level, hand, hit) -> {
+            if (jobId != null && tunnel() && player.getItemInHand(hand).getItem() instanceof net.minecraft.world.item.BlockItem) {
+                BlockPos at = level.getBlockState(hit.getBlockPos()).canBeReplaced() ? hit.getBlockPos() : hit.getBlockPos().relative(hit.getDirection());
+                if (level.getBlockState(at).canBeReplaced()) filled.add(at.asLong());
+            }
+            return net.minecraft.world.InteractionResult.PASS;
+        });
         ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, source, base, taken, blocked) -> {
             if (jobId == null) return;
             Entity by = source.getEntity();
@@ -185,11 +193,13 @@ public final class ExperimentBridge implements ModInitializer {
                 dugFromAboveCount++;
                 if (dugFromAbove.size() < 10) dugFromAbove.add(who + " @ " + pos.toShortString() + " from " + feet.toShortString());
             }
-        } else if (stoodBefore(pos) && !state.canBeReplaced() && !state.getCollisionShape(player.level(), pos).isEmpty()) {
+        } else if (!filled.contains(pos.asLong()) && stoodBefore(pos) && !state.canBeReplaced() && !state.getCollisionShape(player.level(), pos).isEmpty()) {
             dugOutsideCount++;
             if (dugOutside.size() < 20) dugOutside.add(who + " " + name(state) + " @ " + pos.toShortString() + " from " + feet.toShortString() + " t" + caseTicks);
         }
     }
+
+    private final java.util.Set<Long> filled = new java.util.HashSet<>();
 
     /** Something stood there when the job began (else it is a block a bot placed, or one that fell there). */
     private boolean stoodBefore(BlockPos p) {
@@ -408,6 +418,7 @@ public final class ExperimentBridge implements ModInitializer {
     private void snapshot(MinecraftServer server) {
         watch = c.has("watch") ? box(c.get("watch")) : null;
         before = null;
+        filled.clear();
         if (watch == null) return;
         before = new short[(watch[3] - watch[0] + 1) * (watch[4] - watch[1] + 1) * (watch[5] - watch[2] + 1)];
         int i = 0;

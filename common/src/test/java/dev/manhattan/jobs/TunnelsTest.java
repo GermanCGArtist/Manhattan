@@ -115,6 +115,13 @@ public class TunnelsTest {
         World wet = new World(0, 39, 80).dig(15, 65, 3, 19, 67, 45);
         for (int x = 15; x <= 19; x++) for (int z = 3; z <= 39; z++) wet.water.add(Tunnels.key(x, 64, z));
         check("water to the ankles is a way in", !open(plan(wet, task("t", 5, 64, 0, 34, 66, 2)), Set.of()).isEmpty());
+        // a valley high over the tunnel's floor, with a drop at both ends: only when there is no other way in
+        World valley = new World(0, 39, 80).dig(15, 70, -40, 24, 80, 40);
+        var over = plan(valley, task("t", 0, 64, 0, 39, 72, 4));
+        check("a pocket is no face while the ends are open", over.stream().anyMatch(p -> p.opening == Tunnels.POCKET)
+                && open(over, Set.of()).stream().allMatch(i -> over.get(i).opening == Tunnels.OPEN) && open(over, Set.of()).cardinality() == 2);
+        var only = plan(valley, task("t", 5, 64, 0, 34, 72, 4));
+        check("a pocket is one when there is no other", !open(only, Set.of()).isEmpty());
         check("a cave all over it: still a tunnel", !plan(new World(0, 39, 80).dig(2, 68, 0, 37, 70, 2), task("t", 0, 64, 0, 39, 67, 2)).isEmpty());
         var bridge = plan(new World(0, 39, 80).dig(15, 50, -40, 24, 80, 40), task("t", 0, 64, 0, 39, 66, 2));
         check("no torches in the air over a valley", !bridge.isEmpty() && bridge.stream().flatMap(p -> p.torches.stream()).noneMatch(t -> t[0] >= 15 && t[0] <= 24));

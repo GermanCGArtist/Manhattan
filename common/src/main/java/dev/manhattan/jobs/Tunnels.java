@@ -27,7 +27,7 @@ public final class Tunnels {
     static final long MAX_CELLS = 600_000;
     /** A torch lights cells up to this many steps away (light 14 there, 1 less each step; monsters need 0). */
     static final int TORCH_STEPS = 12;
-    private static final int WALK_LIMIT = 40_000, OUTDOOR_CELLS = 40;
+    private static final int WALK_LIMIT = 40_000, OUTDOOR_CELLS = 40, WIDE_CELLS = 2_000;
 
     /** The world as the planner sees it. */
     public interface Cells {
@@ -57,8 +57,11 @@ public final class Tunnels {
     /** A dig task. Those of one phase may be one tunnel together (no work of another kind has to come between them). */
     public record Task(String id, List<Work.Box> boxes, Mode mode, int phase) {}
 
-    /** Openings of a slab. DARK: only through a cave. */
-    public static final int CLOSED = 0, OPEN = 1, DARK = 2;
+    /**
+     * Openings of a slab. DARK: only through a cave. POCKET: from under the sky, but nobody gets there on foot from
+     * further off (a valley that ends in a drop).
+     */
+    public static final int CLOSED = 0, OPEN = 1, DARK = 2, POCKET = 3;
 
     /** One section of a tunnel. Kept with the job (plain fields). */
     public static final class Part {
@@ -454,9 +457,9 @@ public final class Tunnels {
         /** Finds the places a bot can walk to from outside. */
         private final class Openings {
             final Cells w;
-            /** Every cell walked so far and its walk's answer. */
+            /** Every cell walked so far, and what each walk found: CLOSED, POCKET or OPEN. */
             final Map<Long, Integer> walkOf = new HashMap<>();
-            final List<Boolean> outside = new ArrayList<>();
+            final List<Integer> found = new ArrayList<>();
 
             Openings(Cells w) { this.w = w; }
 
@@ -467,7 +470,7 @@ public final class Tunnels {
 
             private boolean feet(int x, int y, int z) { return free(x, y, z) || w.water(x, y, z); }
 
-            /** {x, y, z, OPEN or DARK} of the best place to stand in or beside the slab, or null. */
+            /** {x, y, z, OPEN, DARK or POCKET} of the best place to stand in or beside the slab, or null. */
             int[] of(List<Long> slab) {
                 int[] best = null;
                 for (long c : slab) {
@@ -486,28 +489,30 @@ public final class Tunnels {
 
             /** (far: how good the place is, less is better) */
             private int[] better(int[] best, int x, int y, int z, int far) {
-                if (!stand(x, y, z) || !reached(x, y, z)) return best;
-                int kind = w.daylight(x, y, z) ? OPEN : DARK;
+                if (!stand(x, y, z)) return best;
+                int kind = reached(x, y, z);
+                if (kind == CLOSED) return best;
+                if (kind == OPEN && !w.daylight(x, y, z)) kind = DARK;
                 if (best != null && (best[3] < kind || best[3] == kind && best[4] <= far)) return best;
                 return new int[]{x, y, z, kind, far};
             }
 
             /** A bot gets here from the open on foot, 1 up or 3 down at a time, digging nothing (looked for from here out). */
-            private boolean reached(int x0, int y0, int z0) {
+            private int reached(int x0, int y0, int z0) {
                 long start = key(x0, y0, z0);
                 Integer known = walkOf.get(start);
-                if (known != null) return outside.get(known);
-                int id = outside.size(), n = 0, sky = 0;
-                outside.add(false);
+                if (known != null) return found.get(known);
+                int id = found.size(), n = 0, sky = 0;
+                found.add(CLOSED);
                 ArrayDeque<Long> q = new ArrayDeque<>(List.of(start));
                 walkOf.put(start, id);
                 while (!q.isEmpty() && n++ < WALK_LIMIT) {
                     long k = q.poll();
                     int x = kx(k), y = ky(k), z = kz(k);
                     if (w.outdoors(x, y, z) && !cells.containsKey(k) && ++sky >= OUTDOOR_CELLS) {
-                        outside.set(id, true);
-                        return true;
+                        found.set(id, sky >= WIDE_CELLS ? OPEN : POCKET);
                     }
+                    if (found.get(id) == OPEN) return OPEN;
                     for (int[] d : DIRS) {
                         int nx = x + d[0], nz = z + d[1];
                         for (int dy = 0; dy >= -1; dy--) {   // on, or a step up on the way in
@@ -519,13 +524,14 @@ public final class Tunnels {
                         }
                     }
                 }
-                return false;
+                return found.get(id);
             }
 
             private boolean visit(ArrayDeque<Long> q, int x, int y, int z, int id) {
                 if (!stand(x, y, z)) return false;
                 Integer other = walkOf.putIfAbsent(key(x, y, z), id);
                 if (other == null) q.add(key(x, y, z));
+                else if (found.get(other) == OPEN || found.get(id) == CLOSED) found.set(id, found.get(other));   // on by another walk's way
                 return true;
             }
         }
@@ -610,10 +616,16 @@ public final class Tunnels {
             dug.merge(s, states.get(i) == State.DONE, Boolean::logicalAnd);
             pieceDug.merge(p.piece, states.get(i) == State.DONE, Boolean::logicalAnd);
         }
+        // (a pocket is no way in for a tunnel that has another one)
+        Set<Integer> entered = new HashSet<>();
+        for (Part p : any.values()) if (p.opening == OPEN || p.opening == DARK) entered.add(p.piece);
         // the open part of the tunnel, and the faces at its end
         Set<Slab> face = new HashSet<>();
         ArrayDeque<Slab> q = new ArrayDeque<>();
-        for (var e : any.entrySet()) if (e.getValue().opening != CLOSED && face.add(e.getKey())) q.add(e.getKey());
+        for (var e : any.entrySet()) {
+            int by = e.getValue().opening;
+            if (by != CLOSED && (by != POCKET || !entered.contains(e.getKey().piece)) && face.add(e.getKey())) q.add(e.getKey());
+        }
         while (!q.isEmpty()) {
             Slab s = q.poll();
             if (!dug.getOrDefault(s, true)) continue;

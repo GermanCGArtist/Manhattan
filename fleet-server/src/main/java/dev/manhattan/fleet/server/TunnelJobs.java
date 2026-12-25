@@ -217,9 +217,9 @@ final class TunnelJobs {
             List<int[]> there = g.ways.stream().filter(v -> now.solid(v[0], v[1] - 1, v[2]) && !now.solid(v[0], v[1], v[2])).toList();
             if (!there.isEmpty()) g.ways = new ArrayList<>(there);
         }
-        // through a cave only when there is no other way
-        List<int[]> light = g.ways.stream().filter(w -> w[6] == Tunnels.OPEN).toList();
-        if (!light.isEmpty()) g.ways = new ArrayList<>(light);
+        // through a cave only when there is no other way, by a pocket nobody walks to last of all
+        int best = g.ways.stream().mapToInt(w -> w[6]).min().orElse(0);
+        g.ways.removeIf(w -> w[6] != best);
         g.ways.replaceAll(w -> Arrays.copyOf(w, 6));
         if (p.finish) {
             g.torches = p.torches;
