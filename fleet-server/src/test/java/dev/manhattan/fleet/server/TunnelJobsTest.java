@@ -44,6 +44,7 @@ final class TunnelJobsTest {
         endsWithoutAnOpening();
         sharesTorches();
         waitsForTheOneWithTorches();
+        floorFirstOverABigCave();
         oldWorkersGetNone();
         System.out.println("TunnelJobsTest: " + passed + " checks passed.");
         return passed;
@@ -174,6 +175,38 @@ final class TunnelJobsTest {
             fm.reportChunk(u, g.jobId, g.chunkKey, none ? ChunkState.DEFERRED : ChunkState.DONE, none ? "no torches: 1 missing" : "cleared", g.leaseEpoch, null);
         }
         check(job.status == JobStatus.DONE && job.statusReason.isEmpty(), "lit by the one that has torches: " + job.status + " " + job.statusReason);
+    }
+
+    /** Over a big cave: the floor before the next section, walls and roof when the tunnel is dug, each once. */
+    private static void floorFirstOverABigCave() {
+        AtomicLong clock = new AtomicLong(10_000_000L);
+        Hill hill = new Hill(0, 39);
+        hill.dig(List.of(new int[]{12, 55, -5, 27, 75, 14}));
+        FleetManager fm = fleet(clock, hill, 2, true);
+        FleetJob job = submit(fm, 0);
+        Set<Long> closed = new HashSet<>();
+        boolean early = false, digging = true;
+        int walls = 0;
+        for (int step = 0; step < 4000 && job.status == JobStatus.ACTIVE; step++) {
+            clock.addAndGet(500);
+            WorkGrant g = fm.claimWork("u" + step % 2, DIM, 0, 64, 0, null);
+            if (g.idle) continue;
+            digging = job.chunks.values().stream().anyMatch(c -> !c.tunnel.finish && c.state != ChunkState.DONE);
+            for (int[] c : g.tunnel.seal) {
+                if (c[1] >= 64) { walls++; early |= digging; }
+                check(closed.add(Tunnels.key(c[0], c[1], c[2])), "a hole is closed once");
+                hill.air.remove(Tunnels.key(c[0], c[1], c[2]));
+            }
+            if (!g.tunnel.finish) for (int[] b : g.tunnel.boxes) {
+                boolean over = b[0] > 16 && b[3] < 24;
+                check(!over || hill.solid(b[0] - 1, 63, 4) || hill.solid(b[3] + 1, 63, 4), "a floor leads to where it digs");
+            }
+            hill.dig(g.tunnel.boxes);
+            fm.reportChunk("u" + step % 2, g.jobId, g.chunkKey, ChunkState.DONE, "cleared", g.leaseEpoch, null);
+        }
+        check(job.status == JobStatus.DONE, "done: " + job.status + " " + job.statusReason);
+        check(walls > 100 && !early, "walls and roof last: " + walls);
+        for (int x = 0; x < 40; x++) for (int z = 0; z < 9; z++) check(hill.solid(x, 63, z) && hill.solid(x, 69, z), "closed all round");
     }
 
     private static void oldWorkersGetNone() {
