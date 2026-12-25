@@ -4450,8 +4450,9 @@ impl WorkerState {
             .as_ref()
             .map_or((self.lease_attack_tick, self.kite_until), |s| (s.last_attack_tick, s.kiting_until_tick));
 
-        // (behind a shield a blast does nothing; with its back to the creeper, stepping away, it killed at 14 health)
-        if mob.name == "creeper" && self.tick_num < kiting_until && !guard {
+        // (also with a shield: standing its ground behind it cost 15 bots in 60 mob cases, stepping back 3. The shield is
+        // down for every hit, and takes 5 ticks to cover again)
+        if mob.name == "creeper" && self.tick_num < kiting_until {
             let away = (
                 self.pose.xyz[0].floor() as i32 - dx.signum() as i32 * 4,
                 self.pose.xyz[1].floor() as i32,
