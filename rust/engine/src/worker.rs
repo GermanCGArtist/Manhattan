@@ -3440,17 +3440,24 @@ impl WorkerState {
             // the section is clear: take down this bot's own pillars and steps nearby, top first
             let target = if target.is_none() && loaded {
                 let feet = self.pose.block_pos();
+                // (the one it is after counts from further off: with a block 24 away and another 26, each step to the one
+                // brought the other in or out of sight, and a bot ran to and fro for two minutes)
+                let after = self.chase.map(|c| c.0);
+                let near = |c: &(i32, i32, i32)| {
+                    let r = if after == Some(*c) { 40 } else { 24 };
+                    (c.0 - feet.0).abs() <= r && (c.2 - feet.2).abs() <= r
+                };
                 self.world.own_placed
                     .iter()
                     .filter(|c| {
                         !lease.skipped.contains(c)
                             && self.world.is_solid(c.0, c.1, c.2)
+                            && near(c)
+                            && !lease.tunnel.as_ref().is_some_and(|t| t.in_a_cave(&self.world, **c))
                             && !self.world.touches_fluid_side_or_top(c.0, c.1, c.2)
-                            && (c.0 - feet.0).abs() <= 24
-                            && (c.2 - feet.2).abs() <= 24
                             && !self.lock_boxes.iter().any(|l| l.protects(&self.work_world, c.0, c.2))
                     })
-                    .max_by_key(|c| (c.1, std::cmp::Reverse((c.0 - feet.0).abs() + (c.2 - feet.2).abs()), *c))
+                    .max_by_key(|c| (after == Some(**c), c.1, std::cmp::Reverse((c.0 - feet.0).abs() + (c.2 - feet.2).abs()), *c))
                     .copied()
             } else {
                 target
