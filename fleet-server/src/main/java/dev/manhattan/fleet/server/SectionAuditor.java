@@ -87,6 +87,11 @@ final class SectionAuditor implements FleetManager.SectionAudit {
                 if (TunnelWorld.isNothing(st) || st.is(Blocks.BEDROCK) || preserve.contains(BuiltInRegistries.BLOCK.getKey(st.getBlock()).toString())) continue;
                 left++;
             }
+            // a torch gone since (water, a creeper) is set again
+            if (ce.reason == null || !ce.reason.startsWith(TunnelJobs.NO_TORCHES)) {
+                for (int[] t : tunnel.torches) if (level.getBlockState(p.set(t[0], t[1], t[2])).isAir()
+                        && level.getBlockState(p.below()).isFaceSturdy(level, p.below(), net.minecraft.core.Direction.UP)) left++;
+            }
             return left;
         }
         Set<Long> seen = new HashSet<>();

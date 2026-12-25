@@ -222,7 +222,8 @@ public final class Tunnels {
                 for (int y = e.getValue()[0]; y <= top && !any; y++) any = cells.containsKey(key(x, y, z)) && w.solid(x, y, z) && !w.canopy(x, y, z);
                 if (!any) continue;
                 dig++;
-                if (w.fluid(x, top + 1, z) || w.solid(x, top + 1, z) && !w.canopy(x, top + 1, z)) covered++;
+                // (a cave right over the tunnel is still under ground)
+                if (!w.outdoors(x, top + 1, z)) covered++;
             }
             if (dig == 0) return "nothing to dig";
             if (covered < MIN_COVERED * dig) return covered + " of " + dig + " columns under ground";
@@ -310,7 +311,7 @@ public final class Tunnels {
                 if (o != null && !o.equals(slabOf.get(c))) next.get(slabOf.get(c)).add(o);
             }
             Openings openings = new Openings(w);
-            Map<Integer, List<int[]>> torches = torches(slice, slabOf);
+            Map<Integer, List<int[]>> torches = torches(slice, slabOf, w);
             List<Part> out = new ArrayList<>();
             for (int id = 0; id < slabs.size(); id++) {
                 List<Long> mine = slabs.get(id);
@@ -377,8 +378,10 @@ public final class Tunnels {
             return new int[]{sx >= sz ? 0 : 2, sx >= sz ? x0 : z0, width, Math.max(1, Math.round(width / (float) LANE))};
         }
 
-        private boolean floor(long k) {
-            return cells.containsKey(k) && !cells.containsKey(key(kx(k), ky(k) - 1, kz(k)));
+        /** Something to stand on: rock, or a hole that will be closed (over a valley the tunnel has no floor). */
+        private boolean floor(long k, Cells w) {
+            int x = kx(k), y = ky(k) - 1, z = kz(k);
+            return !cells.containsKey(key(x, y, z)) && (w.solid(x, y, z) || !w.daylight(x, y, z));
         }
 
         /** A floor cell about the middle of a slab, on its lowest floor. */
@@ -398,9 +401,9 @@ public final class Tunnels {
         }
 
         /** Torch places by slab: along the tunnel, each as far on as it still lights the first dark floor cell. */
-        private Map<Integer, List<int[]>> torches(Map<Long, Integer> slice, Map<Long, Integer> slabOf) {
+        private Map<Integer, List<int[]>> torches(Map<Long, Integer> slice, Map<Long, Integer> slabOf, Cells w) {
             List<Long> floor = new ArrayList<>();
-            for (long k : cells.keySet()) if (floor(k)) floor.add(k);
+            for (long k : cells.keySet()) if (floor(k, w)) floor.add(k);
             java.util.function.ToIntFunction<Long> at = k -> slice.get(col(kx(k), kz(k)));
             floor.sort(Comparator.comparingInt(at).thenComparing(Comparator.naturalOrder()));
             Set<Long> lit = new HashSet<>();
@@ -410,7 +413,7 @@ public final class Tunnels {
                 long best = c;
                 double bestScore = -1;
                 for (long k : near(c)) {
-                    if (!floor(k)) continue;
+                    if (!floor(k, w)) continue;
                     // far on, and in the middle of the way
                     long column = col(kx(k), kz(k));
                     int side = Math.min(run(column, 1, 0) + run(column, -1, 0), run(column, 0, 1) + run(column, 0, -1));

@@ -290,8 +290,8 @@ impl WorkerState {
         let left: Vec<Cell> = t.torches.iter().copied().filter(|c| !is_torch(&self.world, *c)).collect();
         let at = t.at;
         let Some(cell) = self.tunnel_next(&left, at.map(|a| a.0)) else {
-            // (the server may yet refuse one)
-            if self.pending_places.is_empty() {
+            // the server may yet refuse one: its word comes some ticks after the click
+            if self.pending_places.is_empty() && self.tick_num > self.last_place_tick + 10 {
                 self.tunnel().torches.clear();
             }
             return Ok(true);

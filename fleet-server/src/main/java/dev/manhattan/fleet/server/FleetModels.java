@@ -250,6 +250,8 @@ public final class FleetModels {
         public boolean online;
         /** Knows tunnel sections (said in its hello). */
         public transient boolean tunnels;
+        /** Until when it gets no tunnel section that needs torches: it had none, and the base none for it. */
+        public transient long noTorchUntilMs;
         public String dimension = "minecraft:overworld";
         public int x;
         public int y;

@@ -453,7 +453,7 @@ def plan(names, per_server):
 
 def build_of(engine):
     return {"engine": rounds.digest([engine]),
-            "jars": rounds.digest(os.path.join(REPO, "fleet-server", "build", "libs", j) for j in os.listdir(os.path.join(REPO, "fleet-server", "build", "libs"))
+            "jars": rounds.digest(os.path.join(server_run.LIBS, j) for j in os.listdir(server_run.LIBS)
                                   if j.endswith(".jar") and "sources" not in j),
             "cases": rounds.digest([os.path.join(HERE, "tunnel_check.py")])}
 
@@ -465,6 +465,9 @@ def run(a, names):
     os.makedirs(root)
     engine = os.path.join(root, "manhattan-engine.exe")
     shutil.copy2(server_run.engine_binary(a.engine), engine)
+    libs = os.path.join(root, "libs")
+    shutil.copytree(server_run.LIBS, libs)
+    server_run.LIBS = libs
     java, template = server_run.find_java(a.java), server_run.find_template()
     tmp = os.path.join(REPO, "tmp", "jt")
     os.makedirs(tmp, exist_ok=True)

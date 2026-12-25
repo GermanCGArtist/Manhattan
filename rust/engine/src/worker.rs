@@ -3406,7 +3406,12 @@ impl WorkerState {
                 .count();
             let (outcome, reason) = if left == 0 {
                 let dark = lease.tunnel.as_ref().map_or(0, |t| t.no_torch);
-                ("DONE".to_owned(), if dark > 0 { format!("{dark} torch(es) missing") } else { "cleared".to_owned() })
+                if dark > 0 {
+                    // (for a bot that has some)
+                    ("DEFERRED".to_owned(), format!("no torches: {dark} missing"))
+                } else {
+                    ("DONE".to_owned(), "cleared".to_owned())
+                }
             } else {
                 ("DEFERRED".to_owned(), format!("{left} unbreakable block(s)"))
             };

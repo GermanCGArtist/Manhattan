@@ -103,6 +103,9 @@ public class TunnelsTest {
         check("a closed cave is no way in", open(plan(cave, task("t", 5, 64, 0, 34, 66, 2)), Set.of()).isEmpty());
         World out = new World(0, 39, 80).dig(15, 64, 3, 19, 67, 45);
         var side = plan(out, task("t", 5, 64, 0, 34, 66, 2));
+        check("a cave all over it: still a tunnel", !plan(new World(0, 39, 80).dig(2, 68, 0, 37, 70, 2), task("t", 0, 64, 0, 39, 67, 2)).isEmpty());
+        var bridge = plan(new World(0, 39, 80).dig(15, 50, -40, 24, 80, 40), task("t", 0, 64, 0, 39, 66, 2));
+        check("no torches in the air over a valley", !bridge.isEmpty() && bridge.stream().flatMap(p -> p.torches.stream()).noneMatch(t -> t[0] >= 15 && t[0] <= 24));
         check("a cave that leads out is one", !open(side, Set.of()).isEmpty());
 
         // torches light every floor cell, and holes are the dark ones only

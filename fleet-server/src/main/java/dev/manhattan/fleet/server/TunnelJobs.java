@@ -83,6 +83,18 @@ final class TunnelJobs {
         return ce;
     }
 
+    /** A bot's reason to hand a dug and closed section back: it has no torch and the base has none for it. */
+    static final String NO_TORCHES = "no torches";
+    /** After this many bots without one the section is done in the dark. */
+    static final int DARK_LIMIT = 4;
+
+    /** "" or what the finished job says about sections nobody had torches for. */
+    static String dark(FleetJob job) {
+        int n = 0;
+        for (ChunkEntry ce : job.chunks.values()) if (ce.tunnel != null && ce.reason != null && ce.reason.startsWith(NO_TORCHES)) n++;
+        return n == 0 ? "" : n + " tunnel section(s) without light: the bots had no torches";
+    }
+
     static boolean has(FleetJob job) {
         for (ChunkEntry ce : job.chunks.values()) if (ce.tunnel != null) return true;
         return false;
@@ -111,15 +123,16 @@ final class TunnelJobs {
 
     /**
      * The next section for a bot at x, z in the tunnels {@code task} is part of (over all their tasks: the nearest face
-     * may be another copy's); {@code free} says whether a waiting one may be tried now.
+     * may be another copy's); {@code noTorch}: it has none, others may; {@code free} says whether a waiting one may be tried now.
      */
-    static ChunkEntry pick(FleetJob job, String task, int x, int z, java.util.function.Predicate<ChunkEntry> free) {
+    static ChunkEntry pick(FleetJob job, String task, int x, int z, boolean noTorch, java.util.function.Predicate<ChunkEntry> free) {
         Set<Integer> mine = new HashSet<>();
         for (ChunkEntry ce : job.chunksByTask().getOrDefault(task, List.of())) if (ce.tunnel != null) mine.add(ce.tunnel.piece);
         ChunkEntry dig = null, finish = null;
         int backlog = 0;
         double digD = Double.MAX_VALUE, finishD = Double.MAX_VALUE;
         for (ChunkEntry ce : open(job, false)) {
+            if (noTorch && ce.tunnel.finish && !ce.tunnel.torches.isEmpty()) continue;
             if (!mine.contains(ce.tunnel.piece) || !free.test(ce)) continue;
             if (ce.tunnel.finish) backlog++;
             double d = Math.hypot(ce.centerX - x, ce.centerZ - z);

@@ -1347,6 +1347,22 @@ public final class FleetManager {
             return ReportResult.reject("no lease");
         }
 
+        // a tunnel section finished but for its torches: for a bot that has some, and when none has, it stays dark
+        if (ce.tunnel != null && outcome == ChunkState.DEFERRED && reason != null && reason.startsWith(TunnelJobs.NO_TORCHES)) {
+            BotRecord holder = bots.get(botUuid);
+            if (holder != null) holder.noTorchUntilMs = clockMs.getAsLong() + 60_000L;
+            if (++ce.supplyShort < TunnelJobs.DARK_LIMIT && bots.values().stream()
+                    .anyMatch(b -> b.online && b.tunnels && clockMs.getAsLong() >= b.noTorchUntilMs)) {
+                clearChunkOwner(job, ce, ChunkState.PENDING);
+                ce.reason = reason;
+                ce.lastReportId = (msgId == null || msgId.isBlank()) ? null : msgId;
+                if (holder != null && chunkKey.equals(holder.activeChunkKey)) holder.activeChunkKey = null;
+                dirty = true;
+                return ReportResult.ok();
+            }
+            outcome = ChunkState.DONE;
+        }
+
         // A bot that never got near the chunk says nothing about the chunk (B2 Los1 East, 2026-12-04: bots stuck 550
         // blocks short handed back 33 chunks as "chunk not loaded" and failed 7 for good). Such a hand-back uses no
         // retry, up to UNREACHED_LIMIT x the retries, so a chunk no bot can get to still ends.
@@ -2356,7 +2372,7 @@ public final class FleetManager {
         // a tunnel is dug from its faces: no bands and no free chunk between bots (its lanes lie side by side)
         if (!own.isEmpty() && own.get(0).tunnel != null) {
             if (!bot.tunnels) return null;
-            return TunnelJobs.pick(job, task.taskId(), bot.x, bot.z, ce -> isFreeNow(ce, nowMs)
+            return TunnelJobs.pick(job, task.taskId(), bot.x, bot.z, nowMs < bot.noTorchUntilMs, ce -> isFreeNow(ce, nowMs)
                     && distSq2D(bot.x, bot.z, ce.centerX, ce.centerZ) <= maxDistSq);
         }
 
@@ -2697,6 +2713,8 @@ public final class FleetManager {
                     + (noWayIn != null ? noWayIn : "retry them to finish the job");
         } else {
             job.status = JobStatus.DONE;
+            String dark = TunnelJobs.dark(job);
+            if (!dark.isEmpty()) job.statusReason = dark;
         }
         clearPinsTo(job.jobId);
         dirty = true;
