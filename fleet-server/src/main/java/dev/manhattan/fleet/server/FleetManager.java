@@ -62,8 +62,38 @@ public final class FleetManager {
         this.audit = audit;
     }
 
+    /** The worlds the tunnel planner looks at, by dimension (null in tests: no job has tunnels then). */
+    private java.util.function.Function<String, dev.manhattan.jobs.Tunnels.Cells> tunnelWorlds;
+
+    public void setTunnelWorlds(java.util.function.Function<String, dev.manhattan.jobs.Tunnels.Cells> worlds) {
+        this.tunnelWorlds = worlds;
+    }
+
+    /** Whether a bot knows tunnel sections: only then it gets any. */
+    public void setTunnels(String botUuid, boolean knows) {
+        BotRecord bot = bots.get(botUuid);
+        if (bot != null) bot.tunnels = knows;
+    }
+
+    /** The job's dig tasks that may be tunnels. Tasks that wait for others are no part of a tunnel with them. */
+    private List<dev.manhattan.jobs.Tunnels.Task> tunnelTasks(FleetJob job) {
+        List<dev.manhattan.jobs.Tunnels.Task> out = new ArrayList<>();
+        ProjectMeta meta = projectMetaFor(job);
+        for (TaskMeta t : meta.tasks().values()) {
+            if (!isDigTask(meta, t.id()) || t.id().startsWith("phase_") || !job.chunksByTask().containsKey(t.id())) continue;
+            List<dev.manhattan.jobs.Work.Box> boxes = new ArrayList<>();
+            for (var b : t.footprint()) {
+                if (b.east() - b.x() + 2 * t.expand() < 0 || b.south() - b.z() + 2 * t.expand() < 0) continue;
+                boxes.add(new dev.manhattan.jobs.Work.Box(b.x() - t.expand(), b.y(), b.z() - t.expand(), b.east() + t.expand(), b.top(), b.south() + t.expand()));
+            }
+            boolean joins = t.requiresDone().isEmpty() && !Boolean.TRUE.equals(t.waitForPrevious());
+            out.add(new dev.manhattan.jobs.Tunnels.Task(t.id(), boxes, dev.manhattan.jobs.Tunnels.Mode.of(t.tunnel()), joins));
+        }
+        return out;
+    }
+
     private record TaskMeta(String id, String kind, Boolean waitForPrevious, List<String> requiresDone,
-                            List<dev.manhattan.jobs.Work.Box> footprint, int expand) {}
+                            List<dev.manhattan.jobs.Work.Box> footprint, int expand, String tunnel) {}
     private dev.manhattan.jobs.Protection protection = dev.manhattan.jobs.Protection.empty();
     List<String> setProtection(dev.manhattan.jobs.Protection next) {
         protection = next;
@@ -622,6 +652,11 @@ public final class FleetManager {
         if (job.chunks.isEmpty()) {
             job.status = JobStatus.DONE;
         }
+        try {
+            job.tunnelNote = TunnelJobs.prepare(job, tunnelTasks(job), tunnelWorlds);
+        } catch (RuntimeException e) {
+            job.tunnelNote = "tunnels not looked for: " + e;   // the job runs as an ordinary dig
+        }
         // The same chunks in two running jobs: their bots take each other's chunks and do the work twice (B2 Los2,
         // 2026-12-09: job_204 and job_205, one project submitted twice). The new one waits for the old one.
         FleetJob overlap = job.status == JobStatus.ACTIVE ? overlappingJob(job) : null;
@@ -662,6 +697,7 @@ public final class FleetManager {
         if (job == null || job.status == JobStatus.CANCELLED) return 0;
         if (job.projectJson == null) return 0;   // project file missing: nothing to hand to workers
         int n = 0;
+        TunnelJobs.reopen(job, TunnelJobs.has(job) ? tunnelTasks(job) : List.of(), tunnelWorlds);
         for (ChunkEntry ce : job.chunks.values()) {
             if (ce.state != ChunkState.FAILED) continue;
             resetChunk(ce, ChunkState.PENDING);
@@ -1225,6 +1261,7 @@ public final class FleetManager {
 
     /** Why a job that would take this bot has no chunk for it right now. */
     private String noChunkForBotReason(BotRecord bot, FleetJob job, long nowMs) {
+        if (!bot.tunnels && TunnelJobs.has(job)) return "a tunnel needs Manhattan Engine bots that know tunnels";
         int maxDist = job.assignment.mode == AssignmentMode.AUTO_POOL ? job.assignment.maxDistance : 0;
         if (maxDist > 0) {
             double nearest = Double.MAX_VALUE;
@@ -1555,6 +1592,7 @@ public final class FleetManager {
         if (o == null) return List.of();
         int size = !wholeColumns && taskId.startsWith("phase_") ? DEFAULT_CHUNK_SIZE : meta.chunkSize();
         Integer band = meta.chunkSizeY() > 0 ? parseBandY(chunkKey) : null;
+        if (band != null && band >= 100_000) band = null;   // a tunnel section's number (TunnelJobs)
         int y0 = band == null ? Integer.MIN_VALUE : band, y1 = band == null ? Integer.MAX_VALUE : band + meta.chunkSizeY() - 1;
         if (wholeColumns) return List.of(new dev.manhattan.jobs.Work.Box(o[0], y0, o[1], o[0] + size - 1, y1, o[1] + size - 1));
         TaskMeta t = meta.tasks().get(taskId);
@@ -2296,7 +2334,8 @@ public final class FleetManager {
                             }
                         }
                     }
-                    parsed.put(id, new TaskMeta(id, kind, waitPrev, requires, footprint, expand));
+                    String tunnel = obj.has("tunnel") && obj.get("tunnel").isJsonPrimitive() ? obj.get("tunnel").getAsString() : null;
+                    parsed.put(id, new TaskMeta(id, kind, waitPrev, requires, footprint, expand, tunnel));
                 }
             }
         } catch (Exception e) {
@@ -2313,6 +2352,13 @@ public final class FleetManager {
         List<ChunkEntry> own = job.chunksByTask().getOrDefault(task.taskId(), List.of());
         int maxDist = !anyDistance && job.assignment.mode == AssignmentMode.AUTO_POOL ? job.assignment.maxDistance : 0;
         double maxDistSq = maxDist > 0 ? (double) maxDist * maxDist : Double.MAX_VALUE;
+
+        // a tunnel is dug from its faces: no bands and no free chunk between bots (its lanes lie side by side)
+        if (!own.isEmpty() && own.get(0).tunnel != null) {
+            if (!bot.tunnels) return null;
+            return TunnelJobs.pick(job, task.taskId(), bot.x, bot.z, ce -> isFreeNow(ce, nowMs)
+                    && distSq2D(bot.x, bot.z, ce.centerX, ce.centerZ) <= maxDistSq);
+        }
 
         // Spatial spillover gate: collect unfinished chunks from earlier barrier tasks.
         List<ChunkEntry> blockingChunks = List.of();
@@ -2553,6 +2599,7 @@ public final class FleetManager {
         grant.inheritedFromGrace = inheritedFromGrace;
         grant.leaseEpoch = ce.leaseEpoch;
         grant.doneChunkKeys = doneKeysOfTask(job, taskIdOf(ce.chunkKey));
+        if (ce.tunnel != null) grant.tunnel = TunnelJobs.grant(job, ce, tunnelWorlds);
 
         dirty = true;
         return grant;
@@ -2600,12 +2647,15 @@ public final class FleetManager {
 
     private void checkJobCompletion(FleetJob job) {
         if (job.status != JobStatus.ACTIVE) return;
+        if (TunnelJobs.settle(job) > 0) dirty = true;
         int failed = 0;
+        String noWayIn = null;
         for (ChunkEntry ce : job.chunks.values()) {
             if (ce.state != ChunkState.DONE && ce.state != ChunkState.FAILED) {
                 return;
             }
             if (ce.state == ChunkState.FAILED) failed++;
+            if (TunnelJobs.NO_OPENING.equals(ce.reason) && ce.state == ChunkState.FAILED) noWayIn = ce.reason;
         }
         // every bot said done: look at the boxes. Chunks with blocks left (another bot's pillar or step, a block
         // given up on) go back in the queue
@@ -2616,7 +2666,7 @@ public final class FleetManager {
             for (ChunkEntry ce : job.chunks.values()) {
                 // a FAILED chunk ran out of retries on a block or two: the audit gives it fresh ones
                 if (ce.state != ChunkState.DONE && ce.state != ChunkState.FAILED) continue;
-                if (holdsLaterWork(job, meta, ce)) continue;
+                if (holdsLaterWork(job, meta, ce) || TunnelJobs.NO_OPENING.equals(ce.reason)) continue;
                 int left;
                 try {
                     left = audit.left(job, ce.chunkKey);
@@ -2643,7 +2693,8 @@ public final class FleetManager {
         // a FAILED chunk is settled, not finished: the job ends INCOMPLETE so it does not pass for done with work left
         if (failed > 0) {
             job.status = JobStatus.INCOMPLETE;
-            job.statusReason = failed + " of " + job.chunks.size() + " chunk(s) failed - retry them to finish the job";
+            job.statusReason = failed + " of " + job.chunks.size() + " chunk(s) failed - "
+                    + (noWayIn != null ? noWayIn : "retry them to finish the job");
         } else {
             job.status = JobStatus.DONE;
         }

@@ -1,0 +1,198 @@
+package dev.manhattan.fleet.server;
+
+import dev.manhattan.fleet.server.FleetModels.*;
+import dev.manhattan.jobs.Tunnels;
+import dev.manhattan.jobs.Work;
+
+import java.util.*;
+import java.util.function.Function;
+
+/**
+ * The tunnel sections of Fleet jobs (docs/FLEET.md, "Tunnels"). When a job is submitted, the chunks of its tunnel tasks
+ * are replaced by the sections of {@link Tunnels}; {@link FleetManager} asks here which of them a bot may start.
+ */
+final class TunnelJobs {
+    private TunnelJobs() {}
+
+    static final String NO_OPENING = "no opening: dig an entrance to the tunnel, then retry the failed chunks";
+    static final String BLOCKED = "the way there is blocked by a failed section of the tunnel";
+    /** Slabs left unfinished behind the faces before a bot finishes one instead of digging on. */
+    private static final int BACKLOG = 2;
+
+    /** Replaces the chunks of every task that is a tunnel. Returns what was found, for the log ("" for none). */
+    static String prepare(FleetJob job, List<Tunnels.Task> tasks, Function<String, Tunnels.Cells> worlds) {
+        if (worlds == null || tasks.isEmpty()) return "";
+        Tunnels.Cells w = worlds.apply(job.dimension);
+        if (w == null) return "";
+        List<String> notes = new ArrayList<>();
+        List<Tunnels.Part> parts = Tunnels.plan(tasks, w, notes::add);
+        if (!parts.isEmpty()) {
+            Map<String, List<Tunnels.Part>> byTask = new HashMap<>();
+            for (Tunnels.Part p : parts) byTask.computeIfAbsent(p.task, k -> new ArrayList<>()).add(p);
+            Map<String, ChunkEntry> out = new LinkedHashMap<>();
+            int n = 0;
+            for (var e : job.chunks.entrySet()) {
+                int slash = e.getKey().indexOf('/');
+                String task = slash < 0 ? "" : e.getKey().substring(0, slash);
+                if (tasks.stream().noneMatch(t -> t.id().equals(task) && parts.stream().anyMatch(p -> p.task.equals(task)))) {
+                    if (!isCovered(task, tasks, parts)) out.put(e.getKey(), e.getValue());
+                    continue;
+                }
+                for (Tunnels.Part p : byTask.getOrDefault(task, List.of())) out.computeIfAbsent(key(p, n++), k -> entry(k, p));
+                byTask.remove(task);
+            }
+            job.chunks.clear();
+            job.chunks.putAll(out);
+            job.chunksReplaced();
+        }
+        return String.join("; ", notes);
+    }
+
+    /** A tunnel task whose cells all belong to other tasks of the tunnel as well. */
+    private static boolean isCovered(String task, List<Tunnels.Task> tasks, List<Tunnels.Part> parts) {
+        for (Tunnels.Task t : tasks) {
+            if (!t.id().equals(task)) continue;
+            for (Work.Box b : t.boxes()) {
+                boolean in = false;
+                for (Tunnels.Part p : parts) if (p.finish && Tunnels.covers(p.boxes, b.x(), b.y(), b.z())) { in = true; break; }
+                if (!in) return false;
+            }
+            return true;
+        }
+        return false;
+    }
+
+    /** {@code task/x,z,number}: every reader of chunk keys takes three numbers, and the first two still say where it is. */
+    private static String key(Tunnels.Part p, int n) {
+        int[] b = p.boxes.get(0);
+        return p.task + "/" + b[0] + "," + b[2] + "," + (100_000 + n);
+    }
+
+    private static ChunkEntry entry(String key, Tunnels.Part p) {
+        int x0 = Integer.MAX_VALUE, x1 = Integer.MIN_VALUE, z0 = Integer.MAX_VALUE, z1 = Integer.MIN_VALUE;
+        for (int[] b : p.boxes) {
+            x0 = Math.min(x0, b[0]); x1 = Math.max(x1, b[3]); z0 = Math.min(z0, b[2]); z1 = Math.max(z1, b[5]);
+        }
+        int x = Math.floorDiv(x0 + x1, 2), z = Math.floorDiv(z0 + z1, 2);
+        ChunkEntry ce = new ChunkEntry(new ChunkSpec(key, x >> 4, z >> 4, x, z));
+        ce.tunnel = p;
+        if (!p.finish && p.empty) {
+            ce.state = ChunkState.DONE;
+            ce.reason = "already empty";
+        }
+        return ce;
+    }
+
+    static boolean has(FleetJob job) {
+        for (ChunkEntry ce : job.chunks.values()) if (ce.tunnel != null) return true;
+        return false;
+    }
+
+    /** The tunnel sections of a job that may be worked on now, those in work or waiting for a retry left out. */
+    private static List<ChunkEntry> open(FleetJob job, boolean waitingToo) {
+        List<ChunkEntry> all = new ArrayList<>();
+        List<Tunnels.Part> parts = new ArrayList<>();
+        List<Tunnels.State> states = new ArrayList<>();
+        for (ChunkEntry ce : job.chunks.values()) {
+            if (ce.tunnel == null) continue;
+            all.add(ce);
+            parts.add(ce.tunnel);
+            states.add(switch (ce.state) {
+                case DONE -> Tunnels.State.DONE;
+                case FAILED -> Tunnels.State.FAILED;
+                case PENDING, DEFERRED -> Tunnels.State.TODO;
+                default -> waitingToo ? Tunnels.State.TODO : Tunnels.State.WORK;
+            });
+        }
+        List<ChunkEntry> out = new ArrayList<>();
+        Tunnels.open(parts, states).stream().forEach(i -> out.add(all.get(i)));
+        return out;
+    }
+
+    /**
+     * The next section for a bot at x, z in the tunnels {@code task} is part of (over all their tasks: the nearest face
+     * may be another copy's); {@code free} says whether a waiting one may be tried now.
+     */
+    static ChunkEntry pick(FleetJob job, String task, int x, int z, java.util.function.Predicate<ChunkEntry> free) {
+        Set<Integer> mine = new HashSet<>();
+        for (ChunkEntry ce : job.chunksByTask().getOrDefault(task, List.of())) if (ce.tunnel != null) mine.add(ce.tunnel.piece);
+        ChunkEntry dig = null, finish = null;
+        int backlog = 0;
+        double digD = Double.MAX_VALUE, finishD = Double.MAX_VALUE;
+        for (ChunkEntry ce : open(job, false)) {
+            if (!mine.contains(ce.tunnel.piece) || !free.test(ce)) continue;
+            if (ce.tunnel.finish) backlog++;
+            double d = Math.hypot(ce.centerX - x, ce.centerZ - z);
+            if (ce.tunnel.finish) {
+                if (d < finishD) { finish = ce; finishD = d; }
+            } else if (d < digD) { dig = ce; digD = d; }
+        }
+        return dig == null || finish != null && backlog >= BACKLOG ? finish : dig;
+    }
+
+    /** Gives up on sections nobody will ever get to: no way in, or a failed section in the way. Returns how many. */
+    static int settle(FleetJob job) {
+        boolean todo = false;
+        for (ChunkEntry ce : job.chunks.values()) {
+            if (ce.tunnel == null) continue;
+            if (ce.state == ChunkState.CLAIMED || ce.state == ChunkState.DISCONNECTED_GRACE) return 0;
+            todo |= ce.state == ChunkState.PENDING || ce.state == ChunkState.DEFERRED;
+        }
+        if (!todo || !open(job, true).isEmpty()) return 0;
+        Set<Integer> entered = new HashSet<>();
+        for (ChunkEntry ce : job.chunks.values()) if (ce.tunnel != null && ce.tunnel.opening != Tunnels.CLOSED) entered.add(ce.tunnel.piece);
+        int n = 0;
+        for (ChunkEntry ce : job.chunks.values()) {
+            if (ce.tunnel == null || ce.state != ChunkState.PENDING && ce.state != ChunkState.DEFERRED) continue;
+            ce.state = ChunkState.FAILED;
+            ce.reason = entered.contains(ce.tunnel.piece) ? BLOCKED : NO_OPENING;
+            n++;
+        }
+        return n;
+    }
+
+    /** Looks for openings again (someone may have dug an entrance since). */
+    static void reopen(FleetJob job, List<Tunnels.Task> tasks, Function<String, Tunnels.Cells> worlds) {
+        if (!has(job) || worlds == null) return;
+        Tunnels.Cells w = worlds.apply(job.dimension);
+        if (w == null) return;
+        Map<String, Tunnels.Part> now = new HashMap<>();
+        for (Tunnels.Part p : Tunnels.plan(tasks, w, null)) now.put(p.piece + " " + p.slab, p);
+        for (ChunkEntry ce : job.chunks.values()) {
+            if (ce.tunnel == null || ce.tunnel.opening != Tunnels.CLOSED) continue;
+            Tunnels.Part p = now.get(ce.tunnel.piece + " " + ce.tunnel.slab);
+            if (p == null || p.opening == Tunnels.CLOSED) continue;
+            ce.tunnel.opening = p.opening;
+            ce.tunnel.stand = p.stand;
+        }
+    }
+
+    /** What a bot needs to know with the lease of a tunnel section. */
+    static TunnelGrant grant(FleetJob job, ChunkEntry ce, Function<String, Tunnels.Cells> worlds) {
+        Tunnels.Part p = ce.tunnel;
+        TunnelGrant g = new TunnelGrant();
+        g.finish = p.finish;
+        g.boxes = p.boxes;
+        g.stand = p.stand;
+        Map<Integer, Boolean> dug = new HashMap<>();
+        Map<Integer, int[]> stands = new HashMap<>();
+        List<int[]> all = new ArrayList<>();
+        for (ChunkEntry o : job.chunks.values()) {
+            if (o.tunnel == null || o.tunnel.piece != p.piece) continue;
+            if (o.tunnel.finish) { all.addAll(o.tunnel.boxes); continue; }
+            dug.merge(o.tunnel.slab, o.state == ChunkState.DONE, Boolean::logicalAnd);
+            stands.put(o.tunnel.slab, o.tunnel.stand);
+            if (o.state == ChunkState.DONE) g.open.addAll(o.tunnel.boxes);
+        }
+        // a slab without an opening of its own is dug from the one beside it
+        if (!p.finish && p.opening == Tunnels.CLOSED) {
+            for (int n : p.next) if (dug.getOrDefault(n, false)) { g.stand = stands.get(n); break; }
+        }
+        if (p.finish) {
+            g.torches = p.torches;
+            Tunnels.Cells w = worlds == null ? null : worlds.apply(job.dimension);
+            if (w != null) g.seal = Tunnels.holes(p.boxes, all, w);
+        }
+        return g;
+    }
+}
