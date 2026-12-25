@@ -77,6 +77,12 @@ impl BlockInfo {
         (self.flags & (FLAG_WATER | FLAG_LAVA)) != 0
     }
 
+    /// Water with a plant in it that takes no other block: it is broken first, and leaves water.
+    #[inline]
+    pub fn is_kelp(&self) -> bool {
+        matches!(self.name, "kelp" | "kelp_plant")
+    }
+
     #[inline]
     pub fn is_fluid_source(&self, state: u32) -> bool {
         self.is_fluid() && self.source_state_id >= 0 && state == self.source_state_id as u32
@@ -347,7 +353,7 @@ pub fn break_ticks(
     in_water: bool,
 ) -> u64 {
     let block = block_info(state);
-    if block.is_air() || block.is_fluid() {
+    if block.is_air() || (block.is_fluid() && !block.is_kelp()) {
         return 0;
     }
     let damage = break_progress(state, tool_item, efficiency_lvl, haste_amp, fatigue_amp, on_ground, in_water);
@@ -460,6 +466,11 @@ mod tests {
         assert!(!water.is_solid());
         assert!(water.is_fluid_source(water.source_state_id as u32));
         assert!(!water.is_fluid_source((water.source_state_id + 1) as u32));
+        // plants that only grow in water are water: bots with their head in tall seagrass drowned, sure they had air
+        for name in ["seagrass", "tall_seagrass", "kelp", "kelp_plant", "bubble_column"] {
+            let plant = find_block_by_name(name).unwrap();
+            assert!(plant.is_water() && !plant.is_solid(), "{name}");
+        }
 
         let lava = find_block_by_name("lava").unwrap();
         assert!(lava.is_lava());

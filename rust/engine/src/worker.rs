@@ -2038,6 +2038,11 @@ impl WorkerState {
             }
             return Ok(PlaceOutcome::NeedJumpWait);
         }
+        if self.world.info(target.0, target.1, target.2).is_some_and(|b| b.is_kelp()) {
+            // (the server puts no block into kelp)
+            self.drive_break(tx_wire, target).await?;
+            return Ok(PlaceOutcome::Cooldown);
+        }
 
         let hb = self.select_slot_choice(tx_wire, choice).await?;
         let cursor = match face {
@@ -2181,7 +2186,8 @@ impl WorkerState {
     async fn drive_break(&mut self, tx_wire: &mut WireWriter, target: (i32, i32, i32)) -> Result<DigResult> {
         let (bx, by, bz) = target;
         let state = self.world.get_block(bx, by, bz).unwrap_or(0);
-        if registry::block_info(state).is_air() || registry::block_info(state).is_fluid() {
+        let kelp = registry::block_info(state).is_kelp();
+        if registry::block_info(state).is_air() || (registry::block_info(state).is_fluid() && !kelp) {
             if let Some(old) = self.pending_break.take() {
                 self.maybe_abort_break(tx_wire, old.pos).await?;
             }
@@ -2205,7 +2211,7 @@ impl WorkerState {
                 .any(|d| self.world.info(bx + d.0, by + d.1, bz + d.2).is_some_and(|b| b.is_lava()));
         // (nor its own pillar out of the basin it floods)
         let own_in_basin = self.own_placed.contains(&target) && self.active_lease.as_ref().is_some_and(|l| l.kind == "FLOOD");
-        if self.active_lease.is_some() && !pond_log && !own_in_basin && self.world.touches_fluid_side_or_top(bx, by, bz) {
+        if self.active_lease.is_some() && !kelp && !pond_log && !own_in_basin && self.world.touches_fluid_side_or_top(bx, by, bz) {
             if let Some(old) = self.pending_break.take() {
                 self.maybe_abort_break(tx_wire, old.pos).await?;
             }
