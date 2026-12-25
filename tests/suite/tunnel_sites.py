@@ -97,6 +97,8 @@ class Land:
                     data = root["Heightmaps"][name]
                     for i in range(256):
                         out[cx * 16 + i % 16, cz * 16 + i // 16] = ((data[i // 7] >> (9 * (i % 7))) & 511) + low
+        # (the ocean floor's map has the trees' leaves in it)
+        self.floor = {c: min(y, self.top[c]) for c, y in self.floor.items()}
 
 
 def pick(seeds, per_seed, have=()):
@@ -169,15 +171,15 @@ def pick(seeds, per_seed, have=()):
 
 
 def fill():
-    """The places there are, topped up to 120 from the worlds that have enough room."""
+    """The places there are, topped up to 120: six in every world, more from the worlds that have enough room."""
     out = json.load(open(SITES)) if os.path.isfile(SITES) else []
+    n = lambda s: sum(f["seed"] == s for f in out)
     with concurrent.futures.ProcessPoolExecutor(6) as pool:
-        if not out:
-            out = [f for part in pool.map(pick, [[s] for s in WORLDS], [6] * len(WORLDS)) for f in part]
-        roomy = [s for s in WORLDS if sum(f["seed"] == s for f in out) == 6]
-        more = roomy[::max(1, len(roomy) // max(1, 120 - len(out)))][:120 - len(out)]
-        for seed, part in zip(more, pool.map(pick, [[s] for s in more], [7] * len(more), [out] * len(more))):
-            out += [f for f in part if f not in out]
+        for want in (6, 7, 8, 9):
+            some = [s for s in WORLDS if n(s) == want - 1 or want == 6 and n(s) < 6][:120 - len(out)]
+            for part in pool.map(pick, [[s] for s in some], [want] * len(some), [out] * len(some)):
+                out += [f for f in part if f not in out]
+    out = out[:120]
     with open(SITES, "w", newline="\n") as f:
         f.write("[\n" + ",\n".join(json.dumps(s) for s in out) + "\n]\n")
 

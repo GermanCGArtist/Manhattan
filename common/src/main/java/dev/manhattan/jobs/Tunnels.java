@@ -467,21 +467,24 @@ public final class Tunnels {
                 int[] best = null;
                 for (long c : slab) {
                     int x = cx(c), z = cz(c), lo = cols.get(c)[0];
-                    for (int y = lo; y <= cols.get(c)[1]; y++) best = better(best, x, y, z, lo);
+                    // (what stands over its floor is dug away: then nobody can stand there any more)
+                    int hi = cols.get(c)[1];
+                    for (int y = lo; y <= hi; y++) best = better(best, x, y, z, 2 * (y - lo) + (y > lo ? 1 : 0));
                     for (int[] d : DIRS) {
                         int ox = x + d[0], oz = z + d[1];
                         if (cols.containsKey(col(ox, oz))) continue;
-                        for (int y = lo - 2; y <= lo + 1; y++) best = better(best, ox, y, oz, lo);
+                        for (int y = lo - 2; y <= hi; y++) best = better(best, ox, y, oz, 2 * Math.abs(y - lo));
                     }
                 }
                 return best;
             }
 
-            private int[] better(int[] best, int x, int y, int z, int lo) {
+            /** (far: how good the place is, less is better) */
+            private int[] better(int[] best, int x, int y, int z, int far) {
                 if (!stand(x, y, z) || !reached(x, y, z)) return best;
                 int kind = w.daylight(x, y, z) ? OPEN : DARK;
-                if (best != null && (best[3] < kind || best[3] == kind && best[4] <= Math.abs(y - lo))) return best;
-                return new int[]{x, y, z, kind, Math.abs(y - lo)};
+                if (best != null && (best[3] < kind || best[3] == kind && best[4] <= far)) return best;
+                return new int[]{x, y, z, kind, far};
             }
 
             /** A bot gets from here to the open (and back) on foot, up and down 3 at most, digging nothing. */

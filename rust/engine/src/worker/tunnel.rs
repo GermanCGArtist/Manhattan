@@ -175,12 +175,20 @@ impl WorkerState {
             }
             return Ok(());
         }
-        self.tunnel_walk(goal);
+        // or whatever cell on the way is as good: at the section's face, or (from outside) in the open tunnel. The
+        // place itself may be gone, dug away from under it.
+        let l = self.active_lease.as_ref().unwrap();
+        let good: Vec<Box3> = if goal == way.1 {
+            l.boxes.iter().map(|b| Box3 { x: b.x - 1, z: b.z - 1, east: b.east + 1, south: b.south + 1, ..*b }).collect()
+        } else {
+            l.tunnel.as_ref().unwrap().area.clone()
+        };
+        self.tunnel_walk(goal, &good);
         Ok(())
     }
 
-    /// Walks to exactly this cell; after a search that fell short, the next one looks much further (round the hill).
-    fn tunnel_walk(&mut self, goal: Cell) {
+    /// Walks to exactly this cell, or into one of the `good` boxes; after a search that fell short, the next one looks much further (round the hill).
+    fn tunnel_walk(&mut self, goal: Cell, good: &[Box3]) {
         if self.path_target == Some(goal) && (self.stepper.has_path() || self.tick_num < self.repath_cooldown_until) {
             return;
         }
@@ -191,11 +199,11 @@ impl WorkerState {
         let path = movement::find_path(
             &self.world,
             start,
-            |x, y, z| (x, z) == (goal.0, goal.2) && (y - goal.1).abs() <= 1,
+            |x, y, z| (x, z) == (goal.0, goal.2) && (y - goal.1).abs() <= 1 || off(good, (x, y, z)) == 0,
             |x, y, z| ((x - goal.0).abs() + (y - goal.1).abs() + (z - goal.2).abs()) * 10,
             budget,
         );
-        let full = path.as_ref().and_then(|p| p.last()).is_some_and(|c| (c.0, c.2) == (goal.0, goal.2));
+        let full = path.as_ref().and_then(|p| p.last()).is_some_and(|c| (c.0, c.2) == (goal.0, goal.2) || off(good, *c) == 0);
         self.walk_short = (!full).then_some(goal);
         if let Some(p) = path.filter(|p| !p.is_empty()) {
             self.stepper.set_path(p);

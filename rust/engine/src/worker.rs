@@ -588,6 +588,8 @@ struct WorkerState {
     ground_y: i32,
     /// attack cooldown outside a suite case (lease work)
     lease_attack_tick: u64,
+    /// Stepping back from a creeper just hit, until this tick.
+    kite_until: u64,
     /// the hostile that hurt this bot last and when (damage event): it is fought out to 32 blocks
     hurt_by: Option<(i32, u64)>,
     /// mobs the bot could neither reach nor shoot: left alone until this tick (a bot in the trench walked
@@ -795,6 +797,7 @@ impl WorkerState {
             fallback_path_since: None,
             ground_y: i32::MIN,
             lease_attack_tick: 0,
+            kite_until: 0,
             hurt_by: None,
             mob_skip: HashMap::new(),
             fight: None,
@@ -2785,7 +2788,16 @@ impl WorkerState {
                 .min_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
                 .map(|(_, e)| e.clone())
         };
-        if let Some(mob) = near.or_else(current).or_else(attacker).or_else(archer) {
+        // a creeper first, whatever else is there: 10 of 14 deaths at night were blasts, with the bot at another mob
+        // (three hits with a step back after each: its fuse takes 1.5 s and stops when the bot is away)
+        let creeper = self
+            .entities
+            .hostiles_near(me, 5.0)
+            .into_iter()
+            .filter(|e| e.name == "creeper" && clear_shot(&self.world, [e.xyz[0], e.xyz[1] + 1.0, e.xyz[2]], eye))
+            .min_by(|a, b| d3(a).total_cmp(&d3(b)))
+            .cloned();
+        if let Some(mob) = creeper.or(near).or_else(current).or_else(attacker).or_else(archer) {
             self.act = Some("fight");
             self.step_defend_mob(tx_wire, mob).await?;
             return Ok(true);
@@ -4346,7 +4358,7 @@ impl WorkerState {
         let (last_atk, kiting_until) = self
             .active_suite
             .as_ref()
-            .map_or((self.lease_attack_tick, 0), |s| (s.last_attack_tick, s.kiting_until_tick));
+            .map_or((self.lease_attack_tick, self.kite_until), |s| (s.last_attack_tick, s.kiting_until_tick));
 
         if mob.name == "creeper" && self.tick_num < kiting_until {
             let away = (
@@ -4385,6 +4397,9 @@ impl WorkerState {
                 tx_wire.send(SB_ATTACK, &encode_attack(mob.id)).await?;
                 tx_wire.send(SB_PUNCH, &[]).await?;
                 self.lease_attack_tick = self.tick_num;
+                if mob.name == "creeper" {
+                    self.kite_until = self.tick_num + 10;
+                }
                 if let Some(s) = &mut self.active_suite {
                     s.last_attack_tick = self.tick_num;
                     if mob.name == "creeper" {

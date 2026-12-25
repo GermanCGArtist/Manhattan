@@ -204,7 +204,7 @@ public final class ExperimentBridge implements ModInitializer {
         return ((long) x << 32) ^ (z & 0xffffffffL);
     }
 
-    private void workCells() {
+    private void workCells(net.minecraft.server.level.ServerLevel level) {
         workCells.clear();
         workTop.clear();
         for (JsonElement e : c.getAsJsonArray("work")) {
@@ -214,6 +214,9 @@ public final class ExperimentBridge implements ModInitializer {
                 for (int y = b[1]; y <= b[4]; y++) workCells.add(BlockPos.asLong(x, y, z));
             }
         }
+        // (no roof over it, as where a tunnel comes out of a slope: digging down there breaks through nothing)
+        workTop.entrySet().removeIf(t -> level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
+                (int) (t.getKey() >> 32), t.getKey().intValue()) <= t.getValue() + 1);
     }
 
     /** How long each bot with a lease has neither moved two blocks nor dug one. */
@@ -381,7 +384,7 @@ public final class ExperimentBridge implements ModInitializer {
         }
         var policy = new AssignmentPolicy();
         policy.maxBots = bots;
-        workCells();
+        workCells(server.overworld());
         startLeft = left(server);
         snapshot(server);
         JsonObject project = c.getAsJsonObject("project");
@@ -498,6 +501,7 @@ public final class ExperimentBridge implements ModInitializer {
             r.addProperty("stuck_s", stuck.values().stream().mapToInt(v -> v).max().orElse(0) / 20);
             r.add("stuck_bots", strings(stuckAt.entrySet().stream().map(e -> e.getKey() + " " + e.getValue()).toList()));
             r.addProperty("job_reason", job.statusReason);
+            r.addProperty("tunnel_note", job.tunnelNote);
             r.addProperty("job_status", String.valueOf(job.status));
             JsonArray keys = new JsonArray();
             job.chunks.keySet().stream().limit(6).forEach(keys::add);
@@ -585,7 +589,7 @@ public final class ExperimentBridge implements ModInitializer {
         jobId = o.get("job").getAsString();
         startMs = o.get("start_ms").getAsLong();
         caseTicks = o.get("ticks").getAsInt();
-        workCells();
+        workCells(server.overworld());
         startLeft = o.get("start_left").getAsInt();
         brokenInside = o.get("inside").getAsInt();
         brokenOutside = o.get("outside").getAsInt();

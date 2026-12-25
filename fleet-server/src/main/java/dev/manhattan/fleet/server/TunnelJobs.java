@@ -211,16 +211,21 @@ final class TunnelJobs {
                 for (int m : at.next) if (dug.getOrDefault(m, false) && seen.add(m)) q.add(m);
             }
         }
+        // (dug at from above in a valley, the ground a way in stood on may be gone)
+        Tunnels.Cells now = worlds == null ? null : worlds.apply(job.dimension);
+        if (now != null) {
+            List<int[]> there = g.ways.stream().filter(v -> now.solid(v[0], v[1] - 1, v[2]) && !now.solid(v[0], v[1], v[2])).toList();
+            if (!there.isEmpty()) g.ways = new ArrayList<>(there);
+        }
         // through a cave only when there is no other way
         List<int[]> light = g.ways.stream().filter(w -> w[6] == Tunnels.OPEN).toList();
         if (!light.isEmpty()) g.ways = new ArrayList<>(light);
         g.ways.replaceAll(w -> Arrays.copyOf(w, 6));
         if (p.finish) {
             g.torches = p.torches;
-            Tunnels.Cells w = worlds == null ? null : worlds.apply(job.dimension);
             // (a cave that is the only way in is the bots' way out too)
             boolean wayOut = p.opening != Tunnels.DARK || slabs.values().stream().anyMatch(o -> o.opening == Tunnels.OPEN);
-            if (w != null && wayOut) g.seal = Tunnels.holes(p.boxes, all, w);
+            if (now != null && wayOut) g.seal = Tunnels.holes(p.boxes, all, now);
         }
         return g;
     }

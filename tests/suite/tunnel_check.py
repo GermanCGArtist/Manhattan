@@ -327,6 +327,8 @@ def b_terrain(g, length, profile, axis, site, copies=0, **more):
     s = site["start"]
     start = (s[0] - g.x, s[1] - experiments.G, s[2])
     g.setup.append("setblock %s stone" % g.p(start[0], start[1] - 1, start[2]))
+    # (what is there already is no error)
+    g.setup = ["?" + c if c.startswith(("fill ", "setblock ")) else c for c in g.setup]
     g.finish(copies, start=start, **more)
 
 
