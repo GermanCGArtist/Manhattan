@@ -8,6 +8,8 @@ use manhattan_core::fleet::TunnelGrant;
 const GIVE_UP: u64 = 1800;
 /// Out of the tunnel again after this many tries: there is no way through it.
 const MOST_TURNS: u32 = 4;
+/// So far from its section a bot that has arrived may go before it counts as travelling again.
+const LEASH: i32 = 24;
 /// Out of a cave a walk of so many cells is better than a pillar.
 const SHORT_WAY: usize = 24;
 /// Clicks for one hole. The server refuses a block where a mob stands, and each click looks like a success until then.
@@ -61,6 +63,12 @@ impl TunnelWork {
     /// A block beside the tunnel under rock: what a bot built in a cave stays there. (Back down for it, it was shut in.)
     pub(super) fn in_a_cave(&self, world: &World, c: Cell) -> bool {
         off(&self.area, c) > 0 && (1..=64).any(|d| world.is_solid(c.0, c.1 + d, c.2))
+    }
+
+    /// Near enough to the section to go there. (After a block 25 off a bot was called back, saw it again and went, for 15
+    /// minutes.)
+    pub(super) fn in_range(&self, boxes: &[Box3], c: Cell) -> bool {
+        off(boxes, c) <= LEASH - 6
     }
 
     pub(super) fn new(g: &TunnelGrant) -> Self {
@@ -331,7 +339,7 @@ impl WorkerState {
                 // (more than where it arrives: the way in may be at the far side of a wide tunnel, and a bot there
                 // went on "arriving" and "travelling" in turn for minutes)
                 // (nor is one gone that walks round to a ledge of it, which may lead further off for a moment)
-                near <= 24 || near <= 64 && self.stepper.has_path()
+                near <= LEASH || near <= 64 && self.stepper.has_path()
             } else {
                 (near <= 6 && inside(&t.area, feet)) || t.ways.iter().any(|w| dist(w.1, feet) < 1.8)
             };
@@ -880,6 +888,14 @@ mod tests {
         assert_eq!(exit_for(&area, &exits, (2, 64, 100), (2, 64, -1)), Some((2, 65, 201)));
         assert_eq!(exit_for(&area, &exits, (2, 64, 10), (2, 64, -1)), None, "its own opening");
         assert_eq!(exit_for(&area, &exits, (30, 64, 50), (2, 64, -1)), None, "outside");
+    }
+
+    #[test]
+    fn cleans_up_only_where_it_is_not_called_back() {
+        let t = TunnelWork::default();
+        let section = [Box3::from_bounds([464, -60, 40, 467, -56, 46])];
+        assert!(!t.in_range(&section, (439, -52, 56)));
+        assert!(t.in_range(&section, (450, -52, 56)));
     }
 
     #[test]
