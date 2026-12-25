@@ -46,6 +46,8 @@ pub(super) struct TunnelWork {
     /// Holes left open for want of blocks.
     pub(super) no_blocks: u32,
     turns: u32,
+    /// On its way in from a cave beside the tunnel since this tick.
+    home: Option<u64>,
     /// Even the wide search found no cell nearer: from the end of a long tunnel the way leads out of it and round the hill.
     far: bool,
     tries: std::collections::HashMap<Cell, u32>,
@@ -328,7 +330,47 @@ impl WorkerState {
         if self.world.roof.is_none() {
             self.world.roof = Some(roof(&self.active_lease.as_ref().unwrap().tunnel.as_ref().unwrap().area));
         }
+        if !self.tunnel().seal.is_empty() && self.tunnel_in(tx).await? {
+            return Ok(true);
+        }
         self.tunnel_seal(tx).await
+    }
+
+    /// Out of a cave beside the tunnel into it, before the cave is closed and when a section is done. (One bot closed its
+    /// way back from the wrong side, another waited where it had dug from until the floor over it was shut.)
+    pub(super) async fn tunnel_in(&mut self, tx: &mut WireWriter) -> Result<bool> {
+        let feet = self.pose.block_pos();
+        let now = self.tick_num;
+        let Some(t) = self.active_lease.as_ref().and_then(|l| l.tunnel.as_ref()) else { return Ok(false) };
+        let since = t.home.unwrap_or(now);
+        if off(&t.area, feet) == 0 || !(2..=64).any(|d| self.world.is_solid(feet.0, feet.1 + d, feet.2)) || now > since + 1000 {
+            return Ok(false);
+        }
+        if t.home.is_none() {
+            crate::ledger::emit(json!({"event":"tunnel_in","worker":self.name,"pos":feet}));
+        }
+        let climbing = t.climb.is_some();
+        let area = t.area.clone();
+        self.tunnel().home = Some(since);
+        self.active_lease.as_mut().unwrap().progress_tick = now;
+        if !climbing && (self.stepper.has_path() || (now - since) % 20 != 0) {
+            return Ok(true);
+        }
+        if !climbing {
+            self.path_target = None;
+            let start = nearest_standable(&self.world, feet);
+            let to = |x: i32, y: i32, z: i32| off(&area, (x, y, z));
+            let path = movement::find_path(&self.world, start, |x, y, z| to(x, y, z) == 0, |x, y, z| to(x, y, z) * 10, 8_000);
+            if let Some(p) = path.filter(|p| p.last().is_some_and(|c| off(&area, *c) == 0)) {
+                self.stepper.set_path(p);
+                return Ok(true);
+            }
+        }
+        // (a cave under the floor: up on a pillar)
+        let goal = area.iter().map(|b| (feet.0.clamp(b.x, b.east), feet.1.clamp(b.y, b.top), feet.2.clamp(b.z, b.south)));
+        let Some(goal) = goal.min_by(|a, b| dist(*a, feet).total_cmp(&dist(*b, feet))) else { return Ok(false) };
+        self.tunnel_climb(tx, feet, goal, 101).await?;
+        Ok(true)
     }
 
     /// In the water outside a tunnel, at its opening. (A bot there plugged the cell it stood in, opened it as a door and

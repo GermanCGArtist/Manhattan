@@ -275,7 +275,18 @@ impl World {
     }
 
     fn holds_fluid(&self, x: i32, y: i32, z: i32) -> bool {
-        self.is_fluid(x, y, z) && !self.runs_in_tunnel(x, y, z)
+        self.leaks(x, y, z) && !self.runs_in_tunnel(x, y, z)
+    }
+
+    /// Fluid; beside a tunnel also a plant in water. (Water ran in for the rest of the job from a glow lichen.)
+    pub fn leaks(&self, x: i32, y: i32, z: i32) -> bool {
+        self.is_fluid(x, y, z)
+            || self.dig_only.is_some()
+                && !self.is_solid(x, y, z)
+                && self.get_block(x, y, z).is_some_and(|s| {
+                    matches!(registry::block_info(s).name, "kelp" | "kelp_plant" | "seagrass" | "tall_seagrass")
+                        || registry::state_values(s).contains(&("waterlogged", "true"))
+                })
     }
 
     pub fn touches_fluid(&self, x: i32, y: i32, z: i32) -> bool {

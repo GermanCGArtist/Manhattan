@@ -112,6 +112,31 @@ final class TunnelJobs {
         }
     }
 
+    /** More holes than this in walls and roof wait until the tunnel is dug. */
+    private static final int WALLS_LATER = 24;
+
+    /**
+     * The walls and roof of tunnels that are dug through, over big caves: the floor went first. (Closed all round, the
+     * first slabs of a cave took every block there was, and no floor led on to the other side.)
+     */
+    static int walls(FleetJob job) {
+        Set<Integer> digging = new HashSet<>();
+        for (ChunkEntry ce : job.chunks.values()) {
+            if (ce.tunnel != null && !ce.tunnel.finish && ce.state != ChunkState.DONE && ce.state != ChunkState.FAILED) digging.add(ce.tunnel.piece);
+        }
+        int n = 0;
+        for (ChunkEntry ce : job.chunks.values()) {
+            if (ce.tunnel == null || !ce.wallsLater || ce.state != ChunkState.DONE || digging.contains(ce.tunnel.piece)) continue;
+            ce.wallsLater = false;
+            ce.tunnel.gap = false; // (nobody has to wait for it again)
+            ce.state = ChunkState.PENDING;
+            ce.reason = null;
+            ce.supplyShort = 0;
+            n++;
+        }
+        return n;
+    }
+
     static boolean has(FleetJob job) {
         for (ChunkEntry ce : job.chunks.values()) if (ce.tunnel != null) return true;
         return false;
@@ -245,6 +270,15 @@ final class TunnelJobs {
             // (a cave that is the only way in is the bots' way out too)
             boolean wayOut = p.opening != Tunnels.DARK || slabs.values().stream().anyMatch(o -> o.opening == Tunnels.OPEN);
             if (now != null && wayOut) g.seal = Tunnels.holes(p.boxes, all, now);
+            ce.wallsLater = false;
+            if (p.gap && slabs.keySet().stream().anyMatch(s -> !dug.getOrDefault(s, false))) {
+                int under = p.boxes.stream().mapToInt(b -> b[1]).min().orElse(0);
+                List<int[]> floor = g.seal.stream().filter(c -> c[1] < under).toList();
+                if (g.seal.size() - floor.size() > WALLS_LATER) {
+                    g.seal = new ArrayList<>(floor);
+                    ce.wallsLater = true;
+                }
+            }
         }
         return g;
     }

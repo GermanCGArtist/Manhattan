@@ -3448,6 +3448,9 @@ impl WorkerState {
             if self.tunnel_torches(tx_wire).await? {
                 return Ok(());
             }
+            if self.tunnel_in(tx_wire).await? {
+                return Ok(());
+            }
             if let Some(pb) = self.pending_break.take() {
                 self.maybe_abort_break(tx_wire, pb.pos).await?;
             }
@@ -7380,14 +7383,14 @@ fn pick_lease_plug_cell(
     stick: Option<(i32, i32, i32)>,
 ) -> Option<(i32, i32, i32)> {
     if let Some(c) = stick {
-        if world.is_fluid(c.0, c.1, c.2) && !given_up.contains(&c) && world.find_place_support(c.0, c.1, c.2).is_some() {
+        if world.leaks(c.0, c.1, c.2) && !given_up.contains(&c) && world.find_place_support(c.0, c.1, c.2).is_some() {
             return Some(c);
         }
     }
     let (px, py, pz) = (pose.xyz[0], pose.xyz[1], pose.xyz[2]);
     let mut best: Option<(f64, (i32, i32, i32))> = None;
     let mut consider = |c: (i32, i32, i32)| {
-        if given_up.contains(&c) || !world.is_fluid(c.0, c.1, c.2) || world.find_place_support(c.0, c.1, c.2).is_none() {
+        if given_up.contains(&c) || !world.leaks(c.0, c.1, c.2) || world.find_place_support(c.0, c.1, c.2).is_none() {
             return;
         }
         let d2 = (f64::from(c.0) + 0.5 - px).powi(2)

@@ -140,6 +140,8 @@ public final class FleetModels {
         public int unreached;
         /** Hand-backs because the bot's base ran out of materials ("supplies short: ..."); they use no retry either. */
         public int supplyShort;
+        /** A tunnel section whose floor is closed; its walls and roof wait until the tunnel is dug. */
+        public boolean wallsLater;
         /** Hand-backs that found the same blocks still left next to water as the last one; they use no retry. */
         public int wetUnchanged;
         /** Times a later dig over the same ground opened this water-fill chunk again (bounded, see FleetManager). */

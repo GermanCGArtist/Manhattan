@@ -2713,6 +2713,7 @@ public final class FleetManager {
 
     private void checkJobCompletion(FleetJob job) {
         if (job.status != JobStatus.ACTIVE) return;
+        if (TunnelJobs.walls(job) > 0) dirty = true;
         if (TunnelJobs.settle(job) > 0) dirty = true;
         int failed = 0;
         String noWayIn = null;
