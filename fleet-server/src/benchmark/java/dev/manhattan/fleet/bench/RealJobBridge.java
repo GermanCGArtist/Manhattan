@@ -130,6 +130,10 @@ public final class RealJobBridge implements ModInitializer {
      * every second, scaffold chests are kept full of dirt, dump chests are emptied when nearly full. What went in and
      * out is counted (REAL_SUPPLY lines): the stock the job needs. */
     private boolean supply;
+    /** manhattan-real-restock=true: the chests stay as they are in the world. Only a wanted item (or dirt in the scaffold
+     * chests) that has nearly run out is added, into free slots. What was added is counted (REAL_RESTOCK lines): what the
+     * real chests are short of. */
+    private boolean restock;
     private final java.util.TreeMap<String, Long> supplied = new java.util.TreeMap<>(), dumped = new java.util.TreeMap<>();
     private final Set<BlockPos> supplyCleared = new HashSet<>();
     /** Dry-run audit (chests, items, stalls) as JSON lines in real-audit.jsonl. */
@@ -156,6 +160,7 @@ public final class RealJobBridge implements ModInitializer {
         String kit = readProperty("manhattan-real-kit", "full").trim();
         noKit = "none".equalsIgnoreCase(kit);
         supply = Boolean.parseBoolean(readProperty("manhattan-real-supply", "false").trim());
+        restock = Boolean.parseBoolean(readProperty("manhattan-real-restock", "false").trim());
         wantKit = "want".equalsIgnoreCase(kit);
         bareKit = noKit || "bare".equalsIgnoreCase(kit);
         try {
@@ -451,6 +456,47 @@ public final class RealJobBridge implements ModInitializer {
         }
     }
 
+    /** Adds a wanted item when the chests of its areas hold fewer than `low`: `add` slots of it, only into free ones. */
+    private void topUp(MinecraftServer server, String key, String item, String spec, int per, int low, int add,
+                       java.util.function.Predicate<net.minecraft.world.item.ItemStack> same) {
+        ServerLevel level = server.overworld();
+        List<BlockPos> at = containers(level, key);
+        int have = 0;
+        for (BlockPos q : at) {
+            var c = (net.minecraft.world.Container) level.getBlockEntity(q);
+            for (int i = 0; i < c.getContainerSize(); i++) if (!c.getItem(i).isEmpty() && same.test(c.getItem(i))) have += c.getItem(i).getCount();
+        }
+        if (have >= low) return;
+        for (BlockPos q : at) {
+            var c = (net.minecraft.world.Container) level.getBlockEntity(q);
+            for (int i = 0; i < c.getContainerSize() && add > 0; i++) {
+                if (!c.getItem(i).isEmpty()) continue;
+                run(server, String.format(Locale.ROOT, "item replace block %d %d %d container.%d with %s %d", q.getX(), q.getY(), q.getZ(), i, spec, per));
+                if (c.getItem(i).isEmpty()) continue;
+                supplied.merge(item, (long) per, Long::sum);
+                add--;
+            }
+        }
+    }
+
+    private void restockTick(MinecraftServer server) {
+        if (!project.has("survival") || !project.getAsJsonObject("survival").has("want")) return;
+        for (var e : project.getAsJsonObject("survival").getAsJsonObject("want").entrySet()) {
+            String item = e.getKey();
+            if (item.equals("food")) {
+                topUp(server, "supplyAreas", "bread", "minecraft:bread", 64, 256, 8,
+                        st -> st.has(net.minecraft.core.component.DataComponents.FOOD));
+                continue;
+            }
+            // (any pickaxe, shovel or sword will do for a bot)
+            String kind = item.substring(item.lastIndexOf('_') + 1);
+            boolean digs = kind.equals("pickaxe") || kind.equals("shovel") || kind.equals("axe");
+            topUp(server, "supplyAreas", item, "minecraft:" + item + (digs ? "[enchantments={efficiency:2,unbreaking:2}]" : ""), 1, 4, 16,
+                    st -> digs || kind.equals("sword") ? id(st.getItem()).endsWith("_" + kind) : id(st.getItem()).endsWith(item));
+        }
+        topUp(server, "scaffoldAreas", "dirt", "minecraft:dirt", 64, 1024, 32, st -> id(st.getItem()).endsWith("dirt"));
+    }
+
     private void giveWant(MinecraftServer server, String name) {
         if (!project.has("survival")) return;
         JsonObject sv = project.getAsJsonObject("survival");
@@ -544,6 +590,7 @@ public final class RealJobBridge implements ModInitializer {
             }
         }
         if (supply && ticks % 20 == 0) supplyTick(server);
+        if (restock && ticks % 100 == 0) restockTick(server);
         if (holdStage > 0) {
             hold(server);
             return;
@@ -946,6 +993,7 @@ public final class RealJobBridge implements ModInitializer {
             if (e instanceof net.minecraft.world.entity.item.ItemEntity) items++;
             else if (!(e instanceof ServerPlayer)) others++;
         }
+        if (restock) LOG.info("[Real] REAL_RESTOCK job={} added={}", jobNo, supplied);
         if (supply) LOG.info("[Real] REAL_SUPPLY job={} in={} out={}", jobNo, supplied, dumped);
         LOG.info("[Real] REAL_ENTITIES items={} others={}", items, others);
         LOG.info("[Real] REAL_BOTS{}", where);

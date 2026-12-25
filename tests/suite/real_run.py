@@ -44,6 +44,7 @@ manhattan-real-drops=%(drops)s
 manhattan-real-raid=%(raid)d
 manhattan-real-kit=%(kit)s
 manhattan-real-keep-inventory=%(keep)s
+manhattan-real-restock=%(restock)s
 entity-broadcast-range-percentage=%(entity_range)d
 """
 
@@ -54,7 +55,7 @@ def esc(path):
 
 def run_job(run_dir, world, project, bots, start, minutes, engine=None, java=None, retries=3, drops=True,
             raid=0, kit="full", entity_range=100, view=8, sim=6, server_ram_mb=8192, difficulty="normal",
-            keep_inventory=True, extra_mods=(), status=None, clean=True):
+            keep_inventory=True, extra_mods=(), status=None, clean=True, restock=False):
     """One real-job run in run_dir (created fresh): a copy of world, a server with the bridge, an Engine with
     bots workers. extra_mods: jar paths copied into the server's mods. status(dict) is called every loop with
     the run's state (phase, last REAL_PROGRESS line, result). clean=False keeps files already in run_dir.
@@ -87,7 +88,7 @@ def run_job(run_dir, world, project, bots, start, minutes, engine=None, java=Non
         "port": port, "view": view, "sim": sim, "project": esc(os.path.abspath(project)), "bots": bots,
         "start": start, "timeout": minutes * 60, "retries": retries, "drops": "true" if drops else "false",
         "entity_range": entity_range, "raid": raid, "kit": kit, "difficulty": difficulty,
-        "keep": "true" if keep_inventory else "false"})
+        "keep": "true" if keep_inventory else "false", "restock": "true" if restock else "false"})
     tmp = os.path.join(REPO, "tmp", "jt")
     os.makedirs(tmp, exist_ok=True)
     senv = dict(os.environ, TMP=tmp, TEMP=tmp)
@@ -151,6 +152,9 @@ def run_job(run_dir, world, project, bots, start, minutes, engine=None, java=Non
                "engine_mtime": time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(engine_src))),
                "git": subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=REPO, capture_output=True,
                                      text=True).stdout.strip()}
+    added = re.findall(r"REAL_RESTOCK job=\d+ added=\{(.*)\}", text)
+    if restock:
+        summary["restocked"] = added[-1] if added else ""
     if result:
         summary.update({k: v for k, v in re.findall(r"(\w+)=(\S+)", result)})
     json.dump(summary, open(os.path.join(run_dir, "summary.json"), "w"), indent=1)
