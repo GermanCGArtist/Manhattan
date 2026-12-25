@@ -349,7 +349,8 @@ public final class ExperimentBridge implements ModInitializer {
         FleetJob job = fm.jobsView().get(jobId);
         int over = 0;
         for (ChunkEntry ce : job.chunks.values()) if (ce.state == ChunkState.DONE || ce.state == ChunkState.FAILED) over++;
-        if (over == job.chunks.size() && jobTicks == 0) {
+        // (a tunnel job checks its sections before it closes, and may open some again)
+        if (over == job.chunks.size() && jobTicks == 0 && (!tunnel() || job.status != JobStatus.ACTIVE)) {
             jobTicks = caseTicks;
             jobMs = System.currentTimeMillis() - startMs;
         }
