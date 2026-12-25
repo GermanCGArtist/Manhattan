@@ -4,7 +4,7 @@ use crate::entities::{EntityTracker, TrackedEntity};
 use crate::inventory::{decode_login_entity_id, Inventory, SlotChoice};
 use crate::movement::{self, is_standable, look_at, Stepper};
 use crate::protocol::{
-    encode_attack, encode_container_close, encode_container_quick_move, encode_move_pos, encode_move_pos_rot, encode_move_rot, encode_move_status,
+    encode_attack, encode_container_close, encode_container_quick_move, encode_container_swap, encode_move_pos, encode_move_pos_rot, encode_move_rot, encode_move_status,
     encode_player_action, encode_player_command, encode_player_input, encode_set_carried_item, encode_swap_to_hotbar,
     encode_use_item, encode_use_item_on, Direction, PlayerActionKind, Pose, CB_ADD_ENTITY,
     CB_BLOCK_CHANGED_ACK, CB_BLOCK_UPDATE, CB_CHUNK_BATCH_FINISHED, CB_CONTAINER_CLOSE, CB_CONTAINER_SET_CONTENT,
@@ -3719,9 +3719,15 @@ impl WorkerState {
         out
     }
 
-    /// Blocks a trip never puts away: the project's keep list and what the job under way needs.
-    fn trip_keep(&self, base: &BasePlan) -> Vec<String> {
-        base.keep.iter().chain(&self.job_need).map(|(k, _)| k.clone()).collect()
+    /// What a trip leaves in the bot's hands: the project's counts, and all of what the job under way needs.
+    fn trip_keep(&self, base: &BasePlan) -> Vec<(String, u32)> {
+        let need = self.job_need.iter().map(|(k, _)| (k.clone(), u32::MAX));
+        base.keep
+            .iter()
+            .chain(&base.want)
+            .cloned()
+            .chain(need)
+            .collect()
     }
 
     fn trip_dump_due(&self, base: &BasePlan, fill: bool) -> bool {
@@ -4141,7 +4147,15 @@ impl WorkerState {
         } else {
             t.took.push(name.to_owned());
         }
-        tx_wire.send(SB_CONTAINER_CLICK, &encode_container_quick_move(cid as i32, sid, slot)).await?;
+        // full, and the dump chests took nothing: junk goes into the chest in the tool's place
+        let swap = (stage > 0)
+            .then(|| self.inv.trip_swap_slot(&keep))
+            .flatten();
+        let click = match swap {
+            Some(hb) => encode_container_swap(cid as i32, sid, slot, hb),
+            None => encode_container_quick_move(cid as i32, sid, slot),
+        };
+        tx_wire.send(SB_CONTAINER_CLICK, &click).await?;
         Ok(())
     }
 
