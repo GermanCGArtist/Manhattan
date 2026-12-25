@@ -44,7 +44,9 @@ import java.util.TreeMap;
  * the {@code work} boxes the job must empty, a {@code watch} box in which nothing outside the work may change,
  * {@code actions} ({@code after} seconds, or {@code left}: the share of the work still standing) that run commands,
  * {@code kick} every bot or tell the runner to {@code do} something, and {@code mobs}: the case also waits for the mobs
- * tagged "exp" to die. The result is one EXP_RESULT line. Where the server restarts in the middle of a case, the case
+ * tagged "exp" to die. With {@code tunnel} the result also says who dug what outside the work, which work cells were dug
+ * from above, how long a bot with a lease stood still, and which floor cells are dark (torches are no leftovers there).
+ * The result is one EXP_RESULT line. Where the server restarts in the middle of a case, the case
  * goes on from {@code experiment-state.json}.
  */
 public final class ExperimentBridge implements ModInitializer {
@@ -74,6 +76,15 @@ public final class ExperimentBridge implements ModInitializer {
     private short[] before;
     private final List<BlockState> palette = new ArrayList<>();
     private final Map<BlockState, Short> paletteIndex = new java.util.HashMap<>();
+    /** Tunnel cases: the work cells, the highest one of each column, and what went wrong. */
+    private final Set<Long> workCells = new HashSet<>();
+    private final Map<Long, Integer> workTop = new java.util.HashMap<>();
+    private final List<String> dugOutside = new ArrayList<>(), dugFromAbove = new ArrayList<>();
+    private int dugOutsideCount, dugFromAboveCount;
+    /** Per bot: where it last was (x, y, z), the tick it moved or dug, and its longest stand with a lease. */
+    private final Map<String, int[]> still = new TreeMap<>();
+    private final Map<String, Integer> stuck = new TreeMap<>();
+    private final Map<String, String> stuckAt = new TreeMap<>();
 
     @Override
     public void onInitialize() {
@@ -96,6 +107,7 @@ public final class ExperimentBridge implements ModInitializer {
         ServerTickEvents.END_SERVER_TICK.register(this::tick);
         PlayerBlockBreakEvents.AFTER.register((level, player, pos, state, entity) -> {
             if (jobId == null) return;
+            if (tunnel()) dug(player, pos, state);
             if (inWork(pos.getX(), pos.getY(), pos.getZ())) brokenInside++;
             else brokenOutside++;
         });
@@ -157,7 +169,94 @@ public final class ExperimentBridge implements ModInitializer {
         return b;
     }
 
+    private boolean tunnel() {
+        return c != null && c.has("tunnel");
+    }
+
+    /** A block a bot dug in a tunnel case: outside the work (not one it placed, no plant), or in it but from over its roof. */
+    private void dug(net.minecraft.world.entity.player.Player player, BlockPos pos, BlockState state) {
+        String who = player.getGameProfile().name();
+        int[] s = still.get(who);
+        if (s != null) s[3] = caseTicks;
+        BlockPos feet = player.blockPosition();
+        if (inWork(pos.getX(), pos.getY(), pos.getZ())) {
+            Integer top = workTop.get(column(feet.getX(), feet.getZ()));
+            if (!c.has("open") && top != null && feet.getY() > top) {
+                dugFromAboveCount++;
+                if (dugFromAbove.size() < 10) dugFromAbove.add(who + " @ " + pos.toShortString() + " from " + feet.toShortString());
+            }
+        } else if (stoodBefore(pos) && !state.canBeReplaced() && !state.getCollisionShape(player.level(), pos).isEmpty()) {
+            dugOutsideCount++;
+            if (dugOutside.size() < 20) dugOutside.add(who + " " + name(state) + " @ " + pos.toShortString() + " from " + feet.toShortString() + " t" + caseTicks);
+        }
+    }
+
+    /** Something stood there when the job began (else it is a block a bot placed, or one that fell there). */
+    private boolean stoodBefore(BlockPos p) {
+        if (before == null || p.getX() < watch[0] || p.getX() > watch[3] || p.getY() < watch[1] || p.getY() > watch[4]
+                || p.getZ() < watch[2] || p.getZ() > watch[5]) return true;
+        int h = watch[4] - watch[1] + 1, d = watch[5] - watch[2] + 1;
+        BlockState s = palette.get(before[((p.getX() - watch[0]) * h + p.getY() - watch[1]) * d + p.getZ() - watch[2]]);
+        return !s.isAir() && !s.canBeReplaced();
+    }
+
+    private static long column(int x, int z) {
+        return ((long) x << 32) ^ (z & 0xffffffffL);
+    }
+
+    private void workCells() {
+        workCells.clear();
+        workTop.clear();
+        for (JsonElement e : c.getAsJsonArray("work")) {
+            int[] b = box(e);
+            for (int x = b[0]; x <= b[3]; x++) for (int z = b[2]; z <= b[5]; z++) {
+                workTop.merge(column(x, z), b[4], Math::max);
+                for (int y = b[1]; y <= b[4]; y++) workCells.add(BlockPos.asLong(x, y, z));
+            }
+        }
+    }
+
+    /** How long each bot with a lease has neither moved two blocks nor dug one. */
+    private void watchBots(MinecraftServer server, FleetManager fm) {
+        for (BotRecord b : fm.botsView()) {
+            ServerPlayer p = server.getPlayerList().getPlayerByName(b.name);
+            if (p == null) continue;
+            BlockPos at = p.blockPosition();
+            int[] s = still.get(b.name);
+            if (s == null || !b.online || b.activeChunkKey == null || at.distManhattan(new BlockPos(s[0], s[1], s[2])) >= 2) {
+                still.put(b.name, new int[]{at.getX(), at.getY(), at.getZ(), caseTicks});
+                continue;
+            }
+            int t = caseTicks - s[3];
+            if (t > stuck.getOrDefault(b.name, 0)) {
+                stuck.put(b.name, t);
+                if (t >= 600) stuckAt.put(b.name, t / 20 + " s @ " + at.toShortString() + " " + b.activeChunkKey);
+            }
+        }
+    }
+
+    /** Floor cells of the work where a monster could spawn: room for one, no block light, and no open sky over it. */
+    private void dark(MinecraftServer server, JsonObject r) {
+        ServerLevel level = server.overworld();
+        int n = 0, floor = 0;
+        JsonArray places = new JsonArray();
+        for (long k : workCells) {
+            BlockPos q = BlockPos.of(k);
+            if (!level.getBlockState(q.below()).isFaceSturdy(level, q.below(), net.minecraft.core.Direction.UP)) continue;
+            if (!level.getBlockState(q).getCollisionShape(level, q).isEmpty() || !level.getBlockState(q.above()).getCollisionShape(level, q.above()).isEmpty()) continue;
+            if (level.canSeeSky(q)) continue;
+            floor++;
+            if (level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, q) > 0) continue;
+            n++;
+            if (places.size() < 10) places.add(q.toShortString());
+        }
+        r.addProperty("dark", n);
+        r.addProperty("floor", floor);
+        r.add("dark_places", places);
+    }
+
     private boolean inWork(int x, int y, int z) {
+        if (tunnel()) return workCells.contains(BlockPos.asLong(x, y, z));
         for (JsonElement e : c.getAsJsonArray("work")) {
             int[] b = box(e);
             if (x >= b[0] && x <= b[3] && y >= b[1] && y <= b[4] && z >= b[2] && z <= b[5]) return true;
@@ -171,6 +270,13 @@ public final class ExperimentBridge implements ModInitializer {
         boolean build = c.has("build");
         int n = 0;
         BlockPos.MutableBlockPos q = new BlockPos.MutableBlockPos();
+        if (tunnel()) {
+            for (long k : workCells) {
+                BlockState s = level.getBlockState(q.set(k));
+                if (!s.isAir() && !name(s).endsWith("torch")) n++;
+            }
+            return n;
+        }
         for (JsonElement e : c.getAsJsonArray("work")) {
             int[] b = box(e);
             for (int x = b[0]; x <= b[3]; x++) for (int y = b[1]; y <= b[4]; y++) for (int z = b[2]; z <= b[5]; z++) {
@@ -221,6 +327,7 @@ public final class ExperimentBridge implements ModInitializer {
         caseTicks++;
         mspt.add(server.getAverageTickTimeNanos() / 1e6);
         if (caseTicks % 10 != 0) return;
+        if (tunnel()) watchBots(server, fm);
         int left = left(server);
         for (int pct : new int[]{50, 90, 99, 100}) {
             if (startLeft > 0 && left * 100L <= startLeft * (100L - pct)) reached.putIfAbsent("t" + pct + "_ms", (int) (System.currentTimeMillis() - startMs));
@@ -272,6 +379,7 @@ public final class ExperimentBridge implements ModInitializer {
         }
         var policy = new AssignmentPolicy();
         policy.maxBots = bots;
+        workCells();
         startLeft = left(server);
         snapshot(server);
         JsonObject project = c.getAsJsonObject("project");
@@ -332,6 +440,12 @@ public final class ExperimentBridge implements ModInitializer {
         r.add("outside_places", places);
     }
 
+    private static JsonArray strings(List<String> l) {
+        JsonArray a = new JsonArray();
+        l.forEach(a::add);
+        return a;
+    }
+
     private static JsonObject counts(Map<String, ? extends Number> m) {
         JsonObject o = new JsonObject();
         m.forEach(o::addProperty);
@@ -374,6 +488,20 @@ public final class ExperimentBridge implements ModInitializer {
         r.addProperty("broken_inside", brokenInside);
         r.addProperty("broken_outside", brokenOutside);
         outside(server, r);
+        if (tunnel()) {
+            r.addProperty("dug_outside", dugOutsideCount);
+            r.add("dug_outside_places", strings(dugOutside));
+            r.addProperty("dug_from_above", dugFromAboveCount);
+            r.add("dug_from_above_places", strings(dugFromAbove));
+            r.addProperty("stuck_s", stuck.values().stream().mapToInt(v -> v).max().orElse(0) / 20);
+            r.add("stuck_bots", strings(stuckAt.entrySet().stream().map(e -> e.getKey() + " " + e.getValue()).toList()));
+            r.addProperty("job_reason", job.statusReason);
+            r.addProperty("job_status", String.valueOf(job.status));
+            JsonArray keys = new JsonArray();
+            job.chunks.keySet().stream().limit(6).forEach(keys::add);
+            r.add("first_sections", keys);
+            dark(server, r);
+        }
         List<Double> sorted = mspt.stream().sorted().toList();
         r.addProperty("mspt_mean", round(mspt.stream().mapToDouble(v -> v).average().orElse(0)));
         r.addProperty("mspt_p95", sorted.isEmpty() ? null : round(sorted.get((int) (sorted.size() * 0.95))));
@@ -392,6 +520,12 @@ public final class ExperimentBridge implements ModInitializer {
     private void clear() {
         jobId = null;
         caseTicks = jobTicks = lastContact = brokenInside = brokenOutside = friendlyHits = 0;
+        dugOutsideCount = dugFromAboveCount = 0;
+        dugOutside.clear();
+        dugFromAbove.clear();
+        still.clear();
+        stuck.clear();
+        stuckAt.clear();
         acted.clear();
         reached.clear();
         healthLost.clear();
@@ -449,6 +583,7 @@ public final class ExperimentBridge implements ModInitializer {
         jobId = o.get("job").getAsString();
         startMs = o.get("start_ms").getAsLong();
         caseTicks = o.get("ticks").getAsInt();
+        workCells();
         startLeft = o.get("start_left").getAsInt();
         brokenInside = o.get("inside").getAsInt();
         brokenOutside = o.get("outside").getAsInt();
