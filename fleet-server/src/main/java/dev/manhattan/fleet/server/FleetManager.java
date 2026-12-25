@@ -1367,6 +1367,21 @@ public final class FleetManager {
             return ReportResult.reject("no lease");
         }
 
+        // holes nobody has blocks for: digging gets the bot some, others may have them; then they stay open
+        if (ce.tunnel != null && outcome == ChunkState.DEFERRED && reason != null && reason.startsWith(TunnelJobs.NO_BLOCKS)) {
+            BotRecord holder = bots.get(botUuid);
+            if (holder != null) holder.noBlocksUntilMs = clockMs.getAsLong() + 30_000L;
+            if (++ce.supplyShort < TunnelJobs.DARK_LIMIT) {
+                clearChunkOwner(job, ce, ChunkState.PENDING);
+                ce.reason = reason;
+                ce.lastReportId = (msgId == null || msgId.isBlank()) ? null : msgId;
+                if (holder != null && chunkKey.equals(holder.activeChunkKey)) holder.activeChunkKey = null;
+                dirty = true;
+                return ReportResult.ok();
+            }
+            outcome = ChunkState.DONE;
+        }
+
         // a tunnel section finished but for its torches: for a bot that has some, and when none has, it stays dark
         if (ce.tunnel != null && outcome == ChunkState.DEFERRED && reason != null && reason.startsWith(TunnelJobs.NO_TORCHES)) {
             BotRecord holder = bots.get(botUuid);
@@ -1487,7 +1502,10 @@ public final class FleetManager {
         // 2026-12-12: dirt mounds in finished trenches whose chunks stayed DONE). Those dig chunks get another look.
         if (outcome == ChunkState.DONE && !isAlreadyEmpty(reason)) reopenDigsUnder(job, ce, reason);
 
-        if (ce.tunnel != null) job.tunnelReportMs = clockMs.getAsLong();
+        if (ce.tunnel != null) {
+            job.tunnelReportMs = clockMs.getAsLong();
+            if (outcome == ChunkState.DONE) TunnelJobs.unblock(job);
+        }
         checkJobCompletion(job);
         dirty = true;
         return ReportResult.ok();
@@ -2395,7 +2413,7 @@ public final class FleetManager {
         // a tunnel is dug from its faces: no bands and no free chunk between bots (its lanes lie side by side)
         if (!own.isEmpty() && own.get(0).tunnel != null) {
             if (!bot.tunnels) return null;
-            return TunnelJobs.pick(job, task.taskId(), bot.x, bot.z, nowMs < bot.noTorchUntilMs && (torches == null || torches.applyAsInt(bot.uuid) == 0), ce -> isFreeNow(ce, nowMs)
+            return TunnelJobs.pick(job, task.taskId(), bot.x, bot.z, nowMs < bot.noTorchUntilMs && (torches == null || torches.applyAsInt(bot.uuid) == 0), nowMs < bot.noBlocksUntilMs, ce -> isFreeNow(ce, nowMs)
                     && distSq2D(bot.x, bot.z, ce.centerX, ce.centerZ) <= maxDistSq);
         }
 

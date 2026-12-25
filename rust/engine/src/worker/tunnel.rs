@@ -34,11 +34,15 @@ pub(super) struct TunnelWork {
     /// Through the opening (or in the tunnel from the start): on to the section. None: not looked yet.
     through: Option<bool>,
     pub(super) arrived: bool,
+    /// The plug in the opening being taken out.
+    pub(super) door: Option<Cell>,
     seal: Vec<Cell>,
     torches: Vec<Cell>,
     /// The torch or hole at hand and since when.
     at: Option<(Cell, u64)>,
     pub(super) no_torch: u32,
+    /// Holes left open for want of blocks.
+    pub(super) no_blocks: u32,
     /// Even the wide search found no cell nearer: from the end of a long tunnel the way leads out of it and round the hill.
     far: bool,
     tries: std::collections::HashMap<Cell, u32>,
@@ -87,6 +91,15 @@ fn roof(boxes: &[Box3]) -> crate::fasthash::FxHashMap<(i32, i32), (i32, i32)> {
 /// bot at the mouth of the tunnel's other end changed its goal with every step in and out, and never got away.
 fn goes_on(through: Option<bool>, indoors: bool, at_opening: bool, no_route: bool) -> bool {
     at_opening || through.unwrap_or(indoors) && !no_route
+}
+
+/// The block to take out of a plugged opening next, from the top: cobblestone where a bot has to walk.
+fn door(world: &World, at: Cell, feet_y: i32) -> Option<Cell> {
+    let plug = |c: Cell| world.block_name(c.0, c.1, c.2) == Some("cobblestone") && world.touches_fluid(c.0, c.1, c.2);
+    let up = (at.1 + 1).max((feet_y + 1).min(at.1 + 3));
+    let lava = |c: Cell| [(1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 1, 0)].iter().any(|d| world.is_lava(c.0 + d.0, c.1 + d.1, c.2 + d.2));
+    let col = (at.1..=up).rev().map(|y| (at.0, y, at.2));
+    col.clone().any(plug).then(|| col.into_iter().find(|c| world.block_name(c.0, c.1, c.2) == Some("cobblestone"))).flatten().filter(|c| !lava(*c))
 }
 
 /// The lowest cell to fill so that a torch stands: its floor, or what that rests on.
@@ -238,6 +251,11 @@ impl WorkerState {
         if now_ms() >= lease.assignment.expires_ms {
             return Ok(false); // (the digging step handles it)
         }
+        if self.tunnel_door(tx, feet).await? {
+            return Ok(true);
+        }
+        let Some(lease) = self.active_lease.as_ref() else { return Ok(false) };
+        let Some(t) = lease.tunnel.as_ref() else { return Ok(false) };
         let near = off(&lease.boxes, feet);
         let loaded = lease.boxes.iter().all(|b| self.world.is_box_loaded(b));
         let there = loaded
@@ -270,6 +288,21 @@ impl WorkerState {
             self.world.roof = Some(roof(&self.active_lease.as_ref().unwrap().tunnel.as_ref().unwrap().area));
         }
         self.tunnel_seal(tx).await
+    }
+
+    /// Water ran in at the opening and a bot inside plugged it, the way in with it: this one opens a door in the plug.
+    async fn tunnel_door(&mut self, tx: &mut WireWriter, feet: Cell) -> Result<bool> {
+        let t = self.active_lease.as_ref().and_then(|l| l.tunnel.as_ref()).unwrap();
+        if off(&t.area, feet) == 0 {
+            return Ok(false);
+        }
+        let Some(c) = t.ways.iter().map(|w| w.0).filter(|w| dist(*w, feet) < 4.5).find_map(|w| door(&self.world, w, feet.1)) else {
+            return Ok(false);
+        };
+        // (an own block may be taken out)
+        self.world.own_placed.insert(c);
+        self.tunnel().door = Some(c);
+        Ok(matches!(self.drive_break(tx, c).await?, DigResult::Breaking | DigResult::Done))
     }
 
     /// In through an opening, on foot: outside the tunnel to the nearest one, inside on to the section.
@@ -529,8 +562,22 @@ impl WorkerState {
             PlaceOutcome::TooFar => drop_it |= self.chase_out_of_reach(tx, cell).await?,
             PlaceOutcome::NoSupport => drop_it = true,
             PlaceOutcome::NoBlocks => {
-                if !self.fetch_drop_for_blocks() && now > since + CELL_TICKS {
-                    drop_it = true;
+                if !self.fetch_drop_for_blocks() && now > since + 40 {
+                    let base = self.base.as_ref().map(|b| b.1.clone());
+                    let asked = self.trip_unmet_until.get("cobblestone").is_some_and(|t| *t > now);
+                    if base.is_some_and(|b| b.has_tools() && b.restock) && !asked {
+                        self.start_trip("restock cobblestone".into());
+                        return Ok(true);
+                    }
+                    // (it waited 20 s at every one of 41 holes, none of which it could close)
+                    let n = open.len() as u32;
+                    let t = self.tunnel();
+                    t.no_blocks = n;
+                    t.seal.clear();
+                    t.at = None;
+                    self.chase = None;
+                    crate::ledger::emit(json!({"event":"seal_no_blocks","worker":self.name,"left":n}));
+                    return Ok(false);
                 }
             }
             PlaceOutcome::Cooldown | PlaceOutcome::NeedJumpWait => {}
@@ -665,6 +712,24 @@ mod tests {
         }
         let spot = climb_spot(&w, (3, -58, 5), (14, -48, 5));
         assert_eq!(spot, Some(((7, -58, 5), -48)));
+    }
+
+    #[test]
+    fn a_plugged_opening_gets_a_door() {
+        let mut w = World::default();
+        let air = vec![crate::world::SectionStorage::Uniform(0); 24];
+        w.chunks.insert((0, 0), crate::world::ChunkColumn { min_y: -64, sections: air });
+        let id = |n: &str| registry::find_block_by_name(n).unwrap().start_id;
+        assert_eq!(door(&w, (5, 60, 5), 62), None);
+        for y in 60..=62 {
+            w.set_block(5, y, 5, id("cobblestone"));
+        }
+        assert_eq!(door(&w, (5, 60, 5), 62), None); // no water: a hole closed on purpose
+        w.set_block(4, 62, 5, id("water"));
+        assert_eq!(door(&w, (5, 60, 5), 62), Some((5, 62, 5)));
+        w.set_block(5, 62, 5, 0);
+        w.set_block(4, 61, 5, id("water"));
+        assert_eq!(door(&w, (5, 60, 5), 62), Some((5, 61, 5)));
     }
 
     #[test]

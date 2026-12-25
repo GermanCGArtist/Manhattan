@@ -254,6 +254,8 @@ public final class FleetModels {
         public transient boolean tunnels;
         /** Until when it gets no tunnel section that needs torches: it had none, and the base none for it. */
         public transient long noTorchUntilMs;
+        /** Had no blocks to close a tunnel's holes with: it digs first until then. */
+        public transient long noBlocksUntilMs;
         public String dimension = "minecraft:overworld";
         public int x;
         public int y;

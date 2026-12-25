@@ -85,6 +85,8 @@ final class TunnelJobs {
 
     /** A bot's reason to hand a dug and closed section back: it has no torch and the base has none for it. */
     static final String NO_TORCHES = "no torches";
+    /** The same for holes and blocks to close them with. */
+    static final String NO_BLOCKS = "no blocks to close holes with";
     /** After this many bots without one the section is done in the dark. */
     static final int DARK_LIMIT = 4;
     /** The same while another bot does have torches (it may be on another job, or never come). */
@@ -94,7 +96,20 @@ final class TunnelJobs {
     static String dark(FleetJob job) {
         int n = 0;
         for (ChunkEntry ce : job.chunks.values()) if (ce.tunnel != null && ce.reason != null && ce.reason.startsWith(NO_TORCHES)) n++;
-        return n == 0 ? "" : n + " tunnel section(s) without light: the bots had no torches";
+        int holes = 0;
+        for (ChunkEntry ce : job.chunks.values()) if (ce.tunnel != null && ce.reason != null && ce.reason.startsWith(NO_BLOCKS)) holes++;
+        String dark = n == 0 ? "" : n + " tunnel section(s) without light: the bots had no torches";
+        if (holes == 0) return dark;
+        return (dark.isEmpty() ? "" : dark + "; ") + holes + " tunnel section(s) with open holes: the bots had no blocks";
+    }
+
+    /** A section is done after all: those given up on because it was in the way may be tried again. */
+    static void unblock(FleetJob job) {
+        for (ChunkEntry ce : job.chunks.values()) {
+            if (ce.tunnel == null || ce.state != ChunkState.FAILED || !BLOCKED.equals(ce.reason)) continue;
+            ce.state = ChunkState.PENDING;
+            ce.reason = null;
+        }
     }
 
     static boolean has(FleetJob job) {
@@ -127,7 +142,8 @@ final class TunnelJobs {
      * The next section for a bot at x, z in the tunnels {@code task} is part of (over all their tasks: the nearest face
      * may be another copy's); {@code noTorch}: it has none, others may; {@code free} says whether a waiting one may be tried now.
      */
-    static ChunkEntry pick(FleetJob job, String task, int x, int z, boolean noTorch, java.util.function.Predicate<ChunkEntry> free) {
+    static ChunkEntry pick(FleetJob job, String task, int x, int z, boolean noTorch, boolean noBlocks,
+                           java.util.function.Predicate<ChunkEntry> free) {
         Set<Integer> mine = new HashSet<>();
         for (ChunkEntry ce : job.chunksByTask().getOrDefault(task, List.of())) if (ce.tunnel != null) mine.add(ce.tunnel.piece);
         ChunkEntry dig = null, finish = null;
@@ -142,6 +158,8 @@ final class TunnelJobs {
                 if (d < finishD) { finish = ce; finishD = d; }
             } else if (d < digD) { dig = ce; digD = d; }
         }
+        // (digging gets it blocks)
+        if (noBlocks && dig != null) return dig;
         return dig == null || finish != null && backlog >= BACKLOG ? finish : dig;
     }
 

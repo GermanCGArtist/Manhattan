@@ -599,6 +599,8 @@ struct WorkerState {
     fight: Option<(i32, u64, f64, u64)>,
     /// a drawn bow: aimed at this mob since this tick
     bow_draw: Option<(i32, u64)>,
+    /// The shield in the other hand is up.
+    shield_up: bool,
     /// arrows let go at the fought mob since it was last hurt (a bot shot one pillager 128 times into the
     /// ground at the same aim and was shot dead meanwhile)
     shots_since_hit: u32,
@@ -802,6 +804,7 @@ impl WorkerState {
             mob_skip: HashMap::new(),
             fight: None,
             bow_draw: None,
+            shield_up: false,
             shots_since_hit: 0,
             flee_until: 0,
             water_step_tries: ((0, i32::MIN, 0), 0),
@@ -1527,6 +1530,7 @@ impl WorkerState {
                     self.hurt_by = None;
                     self.fight = None;
                     self.bow_draw = None;
+                    self.shield_up = false;
                     tx_wire.send(SB_CLIENT_COMMAND, &var(0)).await?;
                 }
             }
@@ -2245,7 +2249,9 @@ impl WorkerState {
                 .any(|d| self.world.info(bx + d.0, by + d.1, bz + d.2).is_some_and(|b| b.is_lava()));
         // (nor its own pillar out of the basin it floods)
         let own_in_basin = self.world.own_placed.contains(&target) && self.active_lease.as_ref().is_some_and(|l| l.kind == "FLOOD");
-        if self.active_lease.is_some() && !pond_log && !own_in_basin && self.world.touches_fluid_side_or_top(bx, by, bz) {
+        // (nor a plug in the only way into a tunnel)
+        let door = self.active_lease.as_ref().and_then(|l| l.tunnel.as_ref()).is_some_and(|t| t.door == Some(target));
+        if self.active_lease.is_some() && !pond_log && !own_in_basin && !door && self.world.touches_fluid_side_or_top(bx, by, bz) {
             if let Some(old) = self.pending_break.take() {
                 self.maybe_abort_break(tx_wire, old.pos).await?;
             }
@@ -3450,7 +3456,10 @@ impl WorkerState {
                 .count();
             let (outcome, reason) = if left == 0 {
                 let dark = lease.tunnel.as_ref().map_or(0, |t| t.no_torch);
-                if dark > 0 {
+                let holes = lease.tunnel.as_ref().map_or(0, |t| t.no_blocks);
+                if holes > 0 {
+                    ("DEFERRED".to_owned(), format!("no blocks to close holes with: {holes} open"))
+                } else if dark > 0 {
                     // (for a bot that has some)
                     ("DEFERRED".to_owned(), format!("no torches: {dark} missing"))
                 } else {
@@ -3735,6 +3744,7 @@ impl WorkerState {
             self.maybe_abort_break(tx_wire, pb.pos).await?;
         }
         self.close_container_if_open(tx_wire).await?;
+        self.release_bow(tx_wire).await?;
         self.stepper.clear_path();
         if !offhand {
             self.select_slot_choice(tx_wire, choice).await?;
@@ -4247,7 +4257,8 @@ impl WorkerState {
 
     /// Lets go of a drawn bow (the arrow flies wherever the bot looks).
     async fn release_bow(&mut self, tx_wire: &mut WireWriter) -> Result<()> {
-        if self.bow_draw.take().is_some() {
+        let shield = std::mem::take(&mut self.shield_up);
+        if self.bow_draw.take().is_some() || shield {
             self.block_seq += 1;
             tx_wire
                 .send(
@@ -4256,6 +4267,23 @@ impl WorkerState {
                 )
                 .await?;
         }
+        Ok(())
+    }
+
+    /// Shield up between two hits (it takes 5 ticks to cover, a hit needs 13), into the other hand first.
+    async fn raise_shield(&mut self, tx_wire: &mut WireWriter) -> Result<()> {
+        if self.shield_up || self.bow_draw.is_some() || !use_shield() {
+            return Ok(());
+        }
+        if !self.inv.shield_ready() {
+            let Some(slot) = self.inv.shield_to_equip() else { return Ok(()) };
+            tx_wire.send(SB_CONTAINER_CLICK, &encode_swap_to_hotbar(self.inv.state_id, slot as i16, 40)).await?;
+            self.inv.slots.swap(slot, 45);
+            return Ok(());
+        }
+        self.block_seq += 1;
+        tx_wire.send(SB_USE_ITEM, &encode_use_item(1, self.block_seq, self.pose.angles[0], self.pose.angles[1])).await?;
+        self.shield_up = true;
         Ok(())
     }
 
@@ -4375,7 +4403,12 @@ impl WorkerState {
                 return Ok(());
             }
         }
-        self.release_bow(tx_wire).await?;
+        // (down for a hit, for a walk and against nobody near)
+        let guard = use_shield() && (self.inv.shield_ready() || self.inv.shield_to_equip().is_some());
+        let hit_due = dist <= 3.25 && now >= self.lease_attack_tick + 13;
+        if self.bow_draw.is_some() || hit_due || self.stepper.has_path() || dist > 6.0 {
+            self.release_bow(tx_wire).await?;
+        }
         if let Some(weapon) = self.inv.best_weapon() {
             self.select_slot_choice(tx_wire, weapon).await?;
         }
@@ -4411,7 +4444,13 @@ impl WorkerState {
             }
             // (a husk hits from about 1.5 away)
             let too_close = walkers.iter().any(|e| (e.xyz[0] - ex).hypot(e.xyz[2] - ez) < 2.8);
-            if too_close && (!self.stepper.has_path() || self.tick_num % 5 == 0) {
+            if guard {
+                // behind a shield it stands its ground
+                if self.tick_num > self.lease_attack_tick && dist <= 6.0 {
+                    self.stepper.clear_path();
+                    self.raise_shield(tx_wire).await?;
+                }
+            } else if too_close && (!self.stepper.has_path() || self.tick_num % 5 == 0) {
                 if let Some(way) = way_back(&self.world, &self.pose, &walkers) {
                     self.stepper.set_path(way);
                     self.path_target = None;
@@ -4442,6 +4481,9 @@ impl WorkerState {
                 let _ = self.walk_toward_exact(goal);
             } else {
                 self.stepper.clear_path();
+                if guard && self.tick_num > self.lease_attack_tick {
+                    self.raise_shield(tx_wire).await?;
+                }
             }
         } else {
             let mob_cell = (
@@ -6535,7 +6577,12 @@ impl WorkerState {
             // until the give-up left the target standing (stairs_pit, one stone high on the wall)
             let (ax, az) = (here.0 + (target.0 - here.0).signum(), here.2 + (target.2 - here.2).signum());
             let short_drop = (2..=4).any(|d| self.world.is_solid(ax, here.1 - d, az));
-            let bridge = self.active_lease.is_none() && !short_drop;
+            // (in a tunnel a cave may cross the floor: the way over it is not in the section)
+            let over_cave = self
+                .active_lease
+                .as_ref()
+                .is_some_and(|l| l.tunnel.is_some() && !in_any_box(&l.boxes, ax, here.1 - 1, az));
+            let bridge = over_cave || self.active_lease.is_none() && !short_drop;
             self.unstick_toward(tx_wire, [target.0, target.1 - 1, target.2], climb, bridge).await?;
             return Ok(false);
         }
@@ -7561,6 +7608,12 @@ fn pick_tree_log_target(
         }
     }
     best
+}
+
+/// MANHATTAN_SHIELD=0: bots fight without (to compare).
+fn use_shield() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("MANHATTAN_SHIELD").map_or(true, |v| v != "0"))
 }
 
 /// The cells to step back over from a group of mobs: up to three in a line on the level, to where the nearest of
