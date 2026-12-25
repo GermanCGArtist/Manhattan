@@ -109,6 +109,11 @@ fn roof(boxes: &[Box3]) -> crate::fasthash::FxHashMap<(i32, i32), (i32, i32)> {
     top
 }
 
+/// The next opening to try after this one: not one beside it.
+fn next_way(ways: &[(Cell, Cell)], tried: usize) -> usize {
+    (tried + 1..ways.len()).find(|i| dist(ways[*i].0, ways[tried].0) > 32.0).unwrap_or(ways.len())
+}
+
 /// Whether a bot goes on to the section, or to the opening first. It holds what it once decided: by where it stood, a
 /// bot at the mouth of the tunnel's other end changed its goal with every step in and out, and never got away.
 fn goes_on(through: Option<bool>, indoors: bool, at_opening: bool, no_route: bool) -> bool {
@@ -419,9 +424,15 @@ impl WorkerState {
         let goal = area.iter().map(|b| (feet.0.clamp(b.x, b.east), feet.1.clamp(b.y, b.top), feet.2.clamp(b.z, b.south)));
         let Some(goal) = goal.min_by(|a, b| dist(*a, feet).total_cmp(&dist(*b, feet))) else { return Ok(false) };
         self.tunnel_climb(tx, feet, goal, 101, true).await?;
-        if let (Some(p), None) = (way_round, self.tunnel().climb) {
-            self.stepper.set_path(p);
-            self.tunnel().homing = true;
+        if self.tunnel().climb.is_none() {
+            if let Some(p) = way_round {
+                self.stepper.set_path(p);
+                self.tunnel().homing = true;
+            } else if !climbing && now > since + 200 {
+                // (nothing leads in, another bot has closed the opening: it waited here for minutes)
+                self.tunnel().home = Some(now.saturating_sub(1001));
+                return Ok(false);
+            }
         }
         Ok(true)
     }
@@ -477,6 +488,11 @@ impl WorkerState {
         let through = goes_on(t.through, indoors, at_opening, short == Some(way.1) && t.far);
         if t.through == Some(true) && !through {
             t.turns += 1;
+            // (no way through to it after all: out by its own end first. The first try through had marked it as out, and
+            // it stood at its face for minutes, looking for a route from there to the far end of the hill)
+            if indoors {
+                t.out = false;
+            }
         }
         t.through = Some(through);
         // (in and out again without arriving, over and over: each of the two walks looked like progress)
@@ -519,7 +535,8 @@ impl WorkerState {
             let l = self.active_lease.as_mut().unwrap();
             l.travel_best = (f64::MAX, now);
             let t = l.tunnel.as_mut().unwrap();
-            t.way += 1;
+            // (an end in the open is an opening every 4 blocks: 90 s for each of them made 18 minutes)
+            t.way = next_way(&t.ways, t.way);
             t.through = None;
             if t.way >= t.ways.len() {
                 return self.tunnel_give_up(tx, &format!("no way on foot to the tunnel section: {d:.0} blocks short")).await;
@@ -888,6 +905,14 @@ mod tests {
         assert_eq!(exit_for(&area, &exits, (2, 64, 100), (2, 64, -1)), Some((2, 65, 201)));
         assert_eq!(exit_for(&area, &exits, (2, 64, 10), (2, 64, -1)), None, "its own opening");
         assert_eq!(exit_for(&area, &exits, (30, 64, 50), (2, 64, -1)), None, "outside");
+    }
+
+    #[test]
+    fn tries_no_opening_beside_one_that_failed() {
+        let at = |z| ((441, -60, z), (441, -60, z));
+        let ways = [at(291), at(295), at(311), at(39), at(43)];
+        assert_eq!((next_way(&ways, 0), next_way(&ways, 3)), (3, 5));
+        assert_eq!(next_way(&ways[..3], 0), 3);
     }
 
     #[test]
