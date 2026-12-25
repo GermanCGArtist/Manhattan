@@ -203,6 +203,8 @@ public final class FleetModels {
         public transient String tunnelNote = "";
         /** Audits of the finished job's boxes so far (see FleetConfig.auditRounds). */
         public int auditRound;
+        /** When a tunnel section was last reported. */
+        public transient long tunnelReportMs;
         /** {@link #chunks} by task id, in their order; chunks are only ever added, so the size tells a stale index. */
         private transient Map<String, List<ChunkEntry>> byTask;
         private transient int byTaskSize;

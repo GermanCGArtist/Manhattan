@@ -2761,7 +2761,8 @@ impl WorkerState {
         // (an enderman does nothing to who leaves it alone)
         let hurt_by = self.hurt_by.filter(|(_, t)| now < t + 300).map(|(id, _)| id);
         let fightable = |e: &&TrackedEntity| {
-            e.is_hostile && e.name != "creeper" && (e.name != "enderman" || hurt_by == Some(e.id)) && !skip.contains_key(&e.id)
+            // (a zombie's horse does nothing either: its rider does)
+            e.is_hostile && !matches!(e.name, "creeper" | "zombie_horse" | "skeleton_horse") && (e.name != "enderman" || hurt_by == Some(e.id)) && !skip.contains_key(&e.id)
         };
         // (of all in reach: with a creeper or one to skip nearest, the zombie behind it hit the bot unanswered)
         let near = self
@@ -2769,7 +2770,11 @@ impl WorkerState {
             .hostiles_near(me, 4.0)
             .into_iter()
             .filter(fightable)
-            .min_by(|a, b| d3(a).total_cmp(&d3(b)))
+            // (the one at hand to its end: in a crowd the nearest was another one every few ticks, and none ever fell)
+            .min_by(|a, b| {
+                let d = |e: &TrackedEntity| if self.fight.is_some_and(|f| f.0 == e.id) && d3(e) <= 3.0 { -1.0 } else { d3(e) };
+                d(a).total_cmp(&d(b))
+            })
             .cloned();
         let current = || {
             self.fight

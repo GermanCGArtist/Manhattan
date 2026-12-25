@@ -1487,6 +1487,7 @@ public final class FleetManager {
         // 2026-12-12: dirt mounds in finished trenches whose chunks stayed DONE). Those dig chunks get another look.
         if (outcome == ChunkState.DONE && !isAlreadyEmpty(reason)) reopenDigsUnder(job, ce, reason);
 
+        if (ce.tunnel != null) job.tunnelReportMs = clockMs.getAsLong();
         checkJobCompletion(job);
         dirty = true;
         return ReportResult.ok();
@@ -2683,6 +2684,8 @@ public final class FleetManager {
         return (bot.localBed != null && bot.localBed.length == 3) ? bot.localBed.clone() : null;
     }
 
+    private static final long SETTLE_MS = 1500;
+
     private void checkJobCompletion(FleetJob job) {
         if (job.status != JobStatus.ACTIVE) return;
         if (TunnelJobs.settle(job) > 0) dirty = true;
@@ -2695,6 +2698,8 @@ public final class FleetManager {
             if (ce.state == ChunkState.FAILED) failed++;
             if (TunnelJobs.NO_OPENING.equals(ce.reason) && ce.state == ChunkState.FAILED) noWayIn = ce.reason;
         }
+        // the last block set in a tunnel may shake gravel loose that begins to fall some ticks later
+        if (job.tunnelReportMs > 0 && clockMs.getAsLong() < job.tunnelReportMs + SETTLE_MS) return;
         // every bot said done: look at the boxes. Chunks with blocks left (another bot's pillar or step, a block
         // given up on) go back in the queue
         if (audit != null && job.auditRound < config.auditRounds) {
