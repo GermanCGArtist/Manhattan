@@ -193,6 +193,11 @@ def cases(tmp):
     a = At("restock_empty")
     a.add({"kind": "RESTOCK"}, a.chest(3, 0, -9), [], places={"toolChest": a.xyz(3, 0, -9)}, state="DEFERRED", reason="no torch",
           survival={"want": {"diamond_pickaxe": 1, "torch": 32}})
+    a = At("chests_stay_open")
+    # out of a walled room with a floor of chests, dirt in hand: no block on a chest, it would not open any more
+    a.add({"kind": "CLEAR_AREA"}, [a.fill((1, 0, -10), (5, 3, -6), "stone"), a.fill((2, 1, -9), (4, 3, -7), "air"), a.fill((2, 0, -9), (4, 0, -7), "chest"),
+                                   "tp @a %d.5 %d -7.5" % (a.x + 3, G + 1), "give @a dirt 64", a.fill((1, 0, 1), (5, 1, 5), "stone")],
+          a.gone((1, 0, 1), (5, 1, 5)) + a.gone((2, 1, -9), (4, 1, -7)) + a.gone((2, 0, -9), (4, 0, -7), "chest"), area=a.box((1, 0, 1), (5, 1, 5)))
     a = At("script_refused")
     a.add({"kind": "SCRIPT", "inlineScript": "say(1)"}, [], [], state="FAILED", reason="do not run scripts")
     a = At("mine_nothing_named")
