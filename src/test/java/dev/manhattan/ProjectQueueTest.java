@@ -355,6 +355,13 @@ public class ProjectQueueTest {
             eq("loaded tree task kind", lt2.kind, ProjectTask.Kind.CLEAR_TREES);
             eq("loaded tree task treeZoneDiameter", lt2.treeZoneDiameter, 11);
 
+            // "tunnel" of a dig task: missing in older projects, and only the known words
+            for (String[] c : new String[][]{{"{}", null}, {"{\"tunnel\":\"Never\"}", "never"}, {"{\"tunnel\":\"always\"}", "always"}, {"{\"tunnel\":\"auto\"}", null}}) {
+                ProjectTask dig = new com.google.gson.Gson().fromJson(c[0], ProjectTask.class);
+                dig.ensureInitialized();
+                eq("task tunnel of " + c[0], dig.tunnel, c[1]);
+            }
+
             // Legacy JSON without treeZoneDiameter/showTreeZones and invalid <3 diameter clamp
             com.google.gson.Gson gson = new com.google.gson.Gson();
             Project legacyProj = gson.fromJson("{\"id\":\"leg\",\"survival\":{}}", Project.class);

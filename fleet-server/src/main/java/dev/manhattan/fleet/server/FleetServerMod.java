@@ -125,6 +125,10 @@ public final class FleetServerMod implements ModInitializer {
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
             manager.setSectionAudit(new SectionAuditor(server));
             manager.setTunnelWorlds(TunnelWorld.of(server));
+            manager.setTorches(id -> {
+                ServerPlayer p = server.getPlayerList().getPlayer(UUID.fromString(id));
+                return p == null ? 0 : p.getInventory().countItem(net.minecraft.world.item.Items.TORCH);
+            });
             Path statePath = server.getWorldPath(LevelResource.ROOT).resolve("data").resolve("manhattan-fleet.json");
             acceptedPeers.clear();
             engineBots.clear();

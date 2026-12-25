@@ -87,6 +87,8 @@ final class TunnelJobs {
     static final String NO_TORCHES = "no torches";
     /** After this many bots without one the section is done in the dark. */
     static final int DARK_LIMIT = 4;
+    /** The same while another bot does have torches (it may be on another job, or never come). */
+    static final int DARK_LIMIT_HELD = 40;
 
     /** "" or what the finished job says about sections nobody had torches for. */
     static String dark(FleetJob job) {

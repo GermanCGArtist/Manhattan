@@ -69,25 +69,45 @@ public final class FleetManager {
         this.tunnelWorlds = worlds;
     }
 
+    /** How many torches a bot (by uuid) carries; null in tests: then only what the bots report counts. */
+    private java.util.function.ToIntFunction<String> torches;
+
+    public void setTorches(java.util.function.ToIntFunction<String> count) {
+        this.torches = count;
+    }
+
+    /** Whether a bot that knows tunnels and may still have a torch is there: by its inventory, else by its last report. */
+    private boolean torchHeld(long nowMs) {
+        for (BotRecord b : bots.values()) {
+            if (b.online && b.tunnels && (torches != null ? torches.applyAsInt(b.uuid) > 0 : nowMs >= b.noTorchUntilMs)) return true;
+        }
+        return false;
+    }
+
     /** Whether a bot knows tunnel sections: only then it gets any. */
     public void setTunnels(String botUuid, boolean knows) {
         BotRecord bot = bots.get(botUuid);
         if (bot != null) bot.tunnels = knows;
     }
 
-    /** The job's dig tasks that may be tunnels. Tasks that wait for others are no part of a tunnel with them. */
+    /** The job's dig tasks that may be tunnels, those that may run side by side in one phase. */
     private List<dev.manhattan.jobs.Tunnels.Task> tunnelTasks(FleetJob job) {
         List<dev.manhattan.jobs.Tunnels.Task> out = new ArrayList<>();
         ProjectMeta meta = projectMetaFor(job);
+        int phase = 0;
+        String kind = null;
         for (TaskMeta t : meta.tasks().values()) {
+            // as eligibleTasks waits: at another kind of work, a barrier, or a task that names others
+            if (!Boolean.FALSE.equals(t.waitForPrevious()) && (Boolean.TRUE.equals(t.waitForPrevious()) || kind != null && !kind.equalsIgnoreCase(t.kind()))
+                    || !t.requiresDone().isEmpty()) phase++;
+            kind = t.kind();
             if (!isDigTask(meta, t.id()) || t.id().startsWith("phase_") || !job.chunksByTask().containsKey(t.id())) continue;
             List<dev.manhattan.jobs.Work.Box> boxes = new ArrayList<>();
             for (var b : t.footprint()) {
                 if (b.east() - b.x() + 2 * t.expand() < 0 || b.south() - b.z() + 2 * t.expand() < 0) continue;
                 boxes.add(new dev.manhattan.jobs.Work.Box(b.x() - t.expand(), b.y(), b.z() - t.expand(), b.east() + t.expand(), b.top(), b.south() + t.expand()));
             }
-            boolean joins = t.requiresDone().isEmpty() && !Boolean.TRUE.equals(t.waitForPrevious());
-            out.add(new dev.manhattan.jobs.Tunnels.Task(t.id(), boxes, dev.manhattan.jobs.Tunnels.Mode.of(t.tunnel()), joins));
+            out.add(new dev.manhattan.jobs.Tunnels.Task(t.id(), boxes, dev.manhattan.jobs.Tunnels.Mode.of(t.tunnel()), phase));
         }
         return out;
     }
@@ -1351,8 +1371,10 @@ public final class FleetManager {
         if (ce.tunnel != null && outcome == ChunkState.DEFERRED && reason != null && reason.startsWith(TunnelJobs.NO_TORCHES)) {
             BotRecord holder = bots.get(botUuid);
             if (holder != null) holder.noTorchUntilMs = clockMs.getAsLong() + 60_000L;
-            if (++ce.supplyShort < TunnelJobs.DARK_LIMIT && bots.values().stream()
-                    .anyMatch(b -> b.online && b.tunnels && clockMs.getAsLong() >= b.noTorchUntilMs)) {
+            // two bots may carry all there were, with thirty others asking first: four of those say nothing then
+            boolean held = torchHeld(clockMs.getAsLong());
+            if (++ce.supplyShort < (torches != null && held ? TunnelJobs.DARK_LIMIT_HELD : TunnelJobs.DARK_LIMIT)
+                    && (held || torches != null)) {
                 clearChunkOwner(job, ce, ChunkState.PENDING);
                 ce.reason = reason;
                 ce.lastReportId = (msgId == null || msgId.isBlank()) ? null : msgId;
@@ -2372,7 +2394,7 @@ public final class FleetManager {
         // a tunnel is dug from its faces: no bands and no free chunk between bots (its lanes lie side by side)
         if (!own.isEmpty() && own.get(0).tunnel != null) {
             if (!bot.tunnels) return null;
-            return TunnelJobs.pick(job, task.taskId(), bot.x, bot.z, nowMs < bot.noTorchUntilMs, ce -> isFreeNow(ce, nowMs)
+            return TunnelJobs.pick(job, task.taskId(), bot.x, bot.z, nowMs < bot.noTorchUntilMs && (torches == null || torches.applyAsInt(bot.uuid) == 0), ce -> isFreeNow(ce, nowMs)
                     && distSq2D(bot.x, bot.z, ce.centerX, ce.centerZ) <= maxDistSq);
         }
 

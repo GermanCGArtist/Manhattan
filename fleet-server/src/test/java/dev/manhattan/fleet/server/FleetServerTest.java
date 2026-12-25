@@ -36,6 +36,7 @@ public final class FleetServerTest {
         testRetryFailedChunksAndReasons();
         passed += FleetQueueTest.runAll();
         passed += FleetReliabilityTest.runAll();
+        TunnelJobsTest.runAll();
         passed += RecordingCoordinatorTest.runAll();
         passed += WestsideTest.runAll();
         passed += RoadCoordinatorTest.runAll();

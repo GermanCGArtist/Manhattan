@@ -36,7 +36,7 @@ public class TunnelsTest {
     static Tunnels.Task task(String id, int... b) {
         List<Work.Box> boxes = new ArrayList<>();
         for (int i = 0; i < b.length; i += 6) boxes.add(Work.Box.of(Arrays.copyOfRange(b, i, i + 6)));
-        return new Tunnels.Task(id, boxes, Tunnels.Mode.AUTO, true);
+        return new Tunnels.Task(id, boxes, Tunnels.Mode.AUTO, 0);
     }
 
     static List<Tunnels.Part> plan(Tunnels.Cells w, Tunnels.Task... t) { return Tunnels.plan(List.of(t), w, null); }
@@ -80,6 +80,9 @@ public class TunnelsTest {
         var joined = plan(hill, copies);
         check("copies are one piece", joined.stream().mapToInt(p -> p.piece).distinct().count() == 1 && joined.stream().map(p -> p.task).distinct().count() == 4);
         check("copies: two faces", open(joined, Set.of()).cardinality() == 2);
+        var phases = Tunnels.plan(List.of(new Tunnels.Task("a", task("a", 0, 64, 0, 19, 67, 3).boxes(), Tunnels.Mode.AUTO, 0),
+                new Tunnels.Task("b", task("b", 20, 64, 0, 39, 67, 3).boxes(), Tunnels.Mode.AUTO, 1)), hill, null);
+        check("tasks of two phases are two pieces", phases.stream().mapToInt(p -> p.piece).distinct().count() == 2);
         var bend = plan(hill, task("b", 0, 64, 0, 23, 66, 2, 21, 64, 3, 23, 66, 20));
         check("a bend is a tunnel with one way in", !bend.isEmpty() && open(bend, Set.of()).cardinality() == 1);
         var cross = plan(hill, task("x", 0, 64, 0, 39, 66, 2, 18, 64, -15, 20, 66, 18));
@@ -93,8 +96,8 @@ public class TunnelsTest {
         check("a trench", plan(new World(0, 39, 67), task("t", 0, 64, 0, 39, 67, 3)).isEmpty());
         check("a pit", plan(hill, task("t", 0, 50, 0, 5, 63, 5)).isEmpty());
         check("a hall", plan(hill, task("t", 0, 64, 0, 19, 67, 15)).isEmpty());
-        check("switched off", Tunnels.plan(List.of(new Tunnels.Task("t", task("t", 0, 64, 0, 39, 67, 3).boxes(), Tunnels.Mode.NEVER, true)), hill, null).isEmpty());
-        check("switched on", !Tunnels.plan(List.of(new Tunnels.Task("t", task("t", 0, 64, 0, 39, 67, 3).boxes(), Tunnels.Mode.ALWAYS, true)), new World(0, 39, 67), null).isEmpty());
+        check("switched off", Tunnels.plan(List.of(new Tunnels.Task("t", task("t", 0, 64, 0, 39, 67, 3).boxes(), Tunnels.Mode.NEVER, 0)), hill, null).isEmpty());
+        check("switched on", !Tunnels.plan(List.of(new Tunnels.Task("t", task("t", 0, 64, 0, 39, 67, 3).boxes(), Tunnels.Mode.ALWAYS, 0)), new World(0, 39, 67), null).isEmpty());
 
         // buried: no way in; a cave under it does not count, one that leads out does
         var buried = plan(hill, task("t", 5, 64, 0, 34, 66, 2));

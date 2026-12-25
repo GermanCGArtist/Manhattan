@@ -231,7 +231,8 @@ where
                         );
                         break;
                     }
-                    if !info.is_passable() {
+                    // (air is no "passable" block: with that alone no drop of 2 or 3 was ever found)
+                    if !info.is_air() && !info.is_passable() {
                         break;
                     }
                 }
@@ -1121,6 +1122,40 @@ mod tests {
         }
         assert_eq!(pose.xyz[1], -60.0);
         assert!(!stepper.has_path());
+    }
+
+    /// A round tunnel with a ledge two blocks up on either side: from the one, where the bot set a torch, it has
+    /// to get near the other.
+    #[test]
+    fn leaves_the_ledge_of_a_round_tunnel() {
+        let mut world = flat_test_world();
+        for z in -8..=8 {
+            for x in 0..=10 {
+                for y in -60..=-52 {
+                    let low = if (3..=7).contains(&x) { -60 } else if x == 2 || x == 8 { -58 } else if x == 1 || x == 9 { -57 } else { 0 };
+                    if y < low {
+                        world.set_block(x, y, z, 9);
+                    }
+                }
+            }
+        }
+        let torch = crate::registry::find_block_by_name("torch").unwrap().start_id;
+        world.set_block(8, -58, 0, torch);
+        let near = |x: i32, y: i32, z: i32| {
+            (f64::from(x) - 2.0).powi(2) + (f64::from(y) + 1.62 + 57.5).powi(2) + f64::from(z).powi(2) <= 3.7 * 3.7
+        };
+        let path = find_path(&world, (8, -58, 0), near, |x, y, z| ((x - 2).abs() + (y + 58).abs() + z.abs()) * 10, 4000).unwrap();
+        let mut pose = Pose { xyz: [8.5, -58.0, 0.5], angles: [0.0, 0.0] };
+        for stride in [0.0, 1.5] {
+            let mut stepper = Stepper { on_ground: true, stride, ..Default::default() };
+            stepper.set_path(path.clone());
+            pose.xyz = [8.5, -58.0, 0.5];
+            for _ in 0..80 {
+                stepper.tick(&mut pose, &world);
+            }
+            let at = pose.block_pos();
+            assert!(near(at.0, at.1, at.2), "stride {stride}: at {at:?}, path {path:?}");
+        }
     }
 
     #[test]

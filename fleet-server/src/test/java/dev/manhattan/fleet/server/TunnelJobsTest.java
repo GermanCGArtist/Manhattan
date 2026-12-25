@@ -1,0 +1,187 @@
+package dev.manhattan.fleet.server;
+
+import dev.manhattan.fleet.server.FleetModels.*;
+import dev.manhattan.jobs.Tunnels;
+
+import java.util.*;
+import java.util.concurrent.atomic.AtomicLong;
+
+/** Tunnels in a Fleet job: who gets which section, and how a job without a way in, or without torches, ends. */
+final class TunnelJobsTest {
+    private TunnelJobsTest() {}
+
+    private static int passed;
+    private static final String DIM = "minecraft:overworld";
+
+    /** A hill of rock x 0..39, y 64..80 on flat ground; what is dug is open. */
+    private static final class Hill implements Tunnels.Cells {
+        final Set<Long> air = new HashSet<>();
+        final int x0, x1;
+
+        Hill(int x0, int x1) { this.x0 = x0; this.x1 = x1; }
+
+        @Override public boolean solid(int x, int y, int z) {
+            return !air.contains(Tunnels.key(x, y, z)) && (y <= 63 || y <= 80 && x >= x0 && x <= x1 && z > -30 && z < 30);
+        }
+        @Override public boolean fluid(int x, int y, int z) { return false; }
+        @Override public boolean outdoors(int x, int y, int z) {
+            for (int i = y; i <= 81; i++) if (solid(x, i, z)) return false;
+            return true;
+        }
+        void dig(List<int[]> boxes) {
+            for (int[] b : boxes) for (int x = b[0]; x <= b[3]; x++) for (int y = b[1]; y <= b[4]; y++) for (int z = b[2]; z <= b[5]; z++) air.add(Tunnels.key(x, y, z));
+        }
+    }
+
+    private static void check(boolean ok, String what) {
+        if (!ok) throw new AssertionError(what);
+        passed++;
+    }
+
+    static int runAll() {
+        passed = 0;
+        for (long seed = 1; seed <= 20; seed++) digsFromFacesOnly(seed);
+        endsWithoutAnOpening();
+        sharesTorches();
+        waitsForTheOneWithTorches();
+        oldWorkersGetNone();
+        System.out.println("TunnelJobsTest: " + passed + " checks passed.");
+        return passed;
+    }
+
+    private static FleetManager fleet(AtomicLong clock, Hill hill, int bots, boolean know) {
+        FleetManager fm = new FleetManager(new FleetConfig(), clock::get);
+        fm.setTunnelWorlds(d -> hill);
+        for (int i = 0; i < bots; i++) {
+            fm.registerBot("u" + i, "B" + i, ClientMode.WORKER, List.of(), null, DIM, i % 2 * 50 - 5, 64, 0);
+            fm.setTunnels("u" + i, know);
+        }
+        return fm;
+    }
+
+    /** A tunnel 40 long in four copies, each its own task, as an export comes. */
+    private static FleetJob submit(FleetManager fm, int from) {
+        StringBuilder areas = new StringBuilder(), tasks = new StringBuilder();
+        List<ChunkSpec> chunks = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            String c = i == 0 ? "" : ",";
+            areas.append(c).append("\"a%d\":[[%d,64,0,%d,68,8]]".formatted(i, from + 10 * i, from + 10 * i + 9));
+            tasks.append(c).append("{\"id\":\"t%d\",\"kind\":\"CLEAR_AREA\",\"areaName\":\"a%d\"}".formatted(i, i));
+            for (int x = Math.floorDiv(from + 10 * i, 16); x <= Math.floorDiv(from + 10 * i + 9, 16); x++) chunks.add(new ChunkSpec("t" + i + "/" + 16 * x + ",0", x, 0, 16 * x + 8, 8));
+        }
+        AssignmentPolicy policy = new AssignmentPolicy();
+        policy.maxBots = 64;
+        policy.maxDistance = 0;
+        return fm.submitJob("p", "P", "{\"id\":\"p\",\"places\":{\"areas\":{" + areas + "}},\"tasks\":[" + tasks + "]}", DIM, policy, chunks, List.of(), "Ed");
+    }
+
+    private static void digsFromFacesOnly(long seed) {
+        AtomicLong clock = new AtomicLong(10_000_000L);
+        Hill hill = new Hill(0, 39);
+        FleetManager fm = fleet(clock, hill, 6, true);
+        FleetJob job = submit(fm, 0);
+        Random r = new Random(seed);
+        Map<Integer, WorkGrant> held = new HashMap<>();
+        int most = 0;
+        for (int step = 0; step < 4000 && job.status == JobStatus.ACTIVE; step++) {
+            clock.addAndGet(500);
+            int b = r.nextInt(6);
+            WorkGrant g = held.get(b);
+            if (g == null) {
+                g = fm.claimWork("u" + b, DIM, b % 2 * 50 - 5, 64, 0, null);
+                if (g.idle) continue;
+                check(g.tunnel != null && !g.tunnel.ways.isEmpty(), "a tunnel section with a way in");
+                if (!g.tunnel.finish) {
+                    // some cell of it lies beside open air a bot can stand by
+                    boolean face = false;
+                    for (int[] c : g.tunnel.boxes) for (int y = c[1]; y <= c[4]; y++) for (int z = c[2]; z <= c[5]; z++) {
+                        face |= !hill.solid(c[0] - 1, y, z) || !hill.solid(c[3] + 1, y, z);
+                    }
+                    check(face, "dug from an open face: " + g.chunkKey);
+                }
+                held.put(b, g);
+                most = Math.max(most, held.size());
+                continue;
+            }
+            held.remove(b);
+            boolean fails = r.nextInt(12) == 0;
+            if (!fails) hill.dig(g.tunnel.boxes);
+            check(fm.reportChunk("u" + b, g.jobId, g.chunkKey, fails ? ChunkState.DEFERRED : ChunkState.DONE, fails ? "could not reach the chunk" : "cleared", g.leaseEpoch, null).accepted(), "report");
+        }
+        check(job.status == JobStatus.DONE, "the tunnel gets done, seed " + seed + ": " + job.status + " " + job.statusReason);
+        check(most >= 4, "several bots at once: " + most);
+    }
+
+    private static void endsWithoutAnOpening() {
+        AtomicLong clock = new AtomicLong(10_000_000L);
+        FleetManager fm = fleet(clock, new Hill(-20, 70), 2, true);
+        FleetJob job = submit(fm, 0);
+        for (int i = 0; i < 10; i++) {
+            clock.addAndGet(5000);
+            check(fm.claimWork("u0", DIM, 0, 64, 0, null).idle, "nothing to start");
+        }
+        check(job.status == JobStatus.INCOMPLETE && job.statusReason.contains("no opening"), "says why: " + job.status + " " + job.statusReason);
+    }
+
+    /** A section dug by a bot without torches goes to one that has some; with none at all it is done in the dark. */
+    private static void sharesTorches() {
+        AtomicLong clock = new AtomicLong(10_000_000L);
+        Hill hill = new Hill(0, 39);
+        FleetManager fm = fleet(clock, hill, 2, true);
+        FleetJob job = submit(fm, 0);
+        int lit = 0, dark = 0;
+        for (int step = 0; step < 2000 && job.status == JobStatus.ACTIVE; step++) {
+            clock.addAndGet(500);
+            String u = "u" + step % 2;
+            WorkGrant g = fm.claimWork(u, DIM, 0, 64, 0, null);
+            if (g.idle) continue;
+            hill.dig(g.tunnel.boxes);
+            boolean none = u.equals("u0") && !g.tunnel.torches.isEmpty();
+            if (none) dark++;
+            else if (!g.tunnel.torches.isEmpty()) lit++;
+            fm.reportChunk(u, g.jobId, g.chunkKey, none ? ChunkState.DEFERRED : ChunkState.DONE, none ? "no torches: 1 missing" : "cleared", g.leaseEpoch, null);
+        }
+        check(job.status == JobStatus.DONE && lit > 0 && dark > 0 && job.statusReason.isEmpty(), "all lit: " + lit + " " + dark + " " + job.statusReason);
+
+        hill = new Hill(0, 39);
+        fm = fleet(clock, hill, 2, true);
+        job = submit(fm, 0);
+        for (int step = 0; step < 2000 && job.status == JobStatus.ACTIVE; step++) {
+            clock.addAndGet(500);
+            WorkGrant g = fm.claimWork("u" + step % 2, DIM, 0, 64, 0, null);
+            if (g.idle) continue;
+            hill.dig(g.tunnel.boxes);
+            boolean none = !g.tunnel.torches.isEmpty();
+            fm.reportChunk("u" + step % 2, g.jobId, g.chunkKey, none ? ChunkState.DEFERRED : ChunkState.DONE, none ? "no torches: 1 missing" : "cleared", g.leaseEpoch, null);
+        }
+        check(job.status == JobStatus.DONE && job.statusReason.contains("no torches"), "done in the dark, and says so: " + job.status + " " + job.statusReason);
+    }
+
+    /** One of twelve bots holds all torches: the others asking first does not leave the tunnel dark. */
+    private static void waitsForTheOneWithTorches() {
+        AtomicLong clock = new AtomicLong(10_000_000L);
+        Hill hill = new Hill(0, 39);
+        FleetManager fm = fleet(clock, hill, 12, true);
+        fm.setTorches(u -> u.equals("u11") ? 64 : 0);
+        FleetJob job = submit(fm, 0);
+        for (int step = 0; step < 4000 && job.status == JobStatus.ACTIVE; step++) {
+            clock.addAndGet(500);
+            String u = "u" + step % 12;
+            WorkGrant g = fm.claimWork(u, DIM, 0, 64, 0, null);
+            if (g.idle) continue;
+            hill.dig(g.tunnel.boxes);
+            boolean none = !u.equals("u11") && !g.tunnel.torches.isEmpty();
+            fm.reportChunk(u, g.jobId, g.chunkKey, none ? ChunkState.DEFERRED : ChunkState.DONE, none ? "no torches: 1 missing" : "cleared", g.leaseEpoch, null);
+        }
+        check(job.status == JobStatus.DONE && job.statusReason.isEmpty(), "lit by the one that has torches: " + job.status + " " + job.statusReason);
+    }
+
+    private static void oldWorkersGetNone() {
+        AtomicLong clock = new AtomicLong(10_000_000L);
+        FleetManager fm = fleet(clock, new Hill(0, 39), 2, false);
+        FleetJob job = submit(fm, 0);
+        check(fm.claimWork("u0", DIM, 0, 64, 0, null).idle && job.status == JobStatus.ACTIVE, "waits for bots that know tunnels");
+        fm.setTunnels("u1", true);
+        check(!fm.claimWork("u1", DIM, 0, 64, 0, null).idle, "which get it");
+    }
+}

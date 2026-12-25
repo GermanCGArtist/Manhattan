@@ -3112,6 +3112,12 @@ impl WorkerState {
                     );
                 }
             }
+            // (water over a tunnel's roof: up to it on a pillar)
+            PlaceOutcome::TooFar if self.active_lease.as_ref().is_some_and(|l| l.tunnel.is_some()) => {
+                if self.chase_out_of_reach(tx_wire, cell).await? {
+                    give_up(self, "out of reach");
+                }
+            }
             PlaceOutcome::TooFar => {
                 self.walk_toward(cell);
             }

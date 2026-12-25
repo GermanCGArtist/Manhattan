@@ -52,8 +52,8 @@ public final class Tunnels {
         }
     }
 
-    /** A dig task: joins says whether it may be one tunnel with other tasks (it waits for none of them). */
-    public record Task(String id, List<Work.Box> boxes, Mode mode, boolean joins) {}
+    /** A dig task. Those of one phase may be one tunnel together (no work of another kind has to come between them). */
+    public record Task(String id, List<Work.Box> boxes, Mode mode, int phase) {}
 
     /** Openings of a slab. DARK: only through a cave. */
     public static final int CLOSED = 0, OPEN = 1, DARK = 2;
@@ -99,7 +99,9 @@ public final class Tunnels {
         Set<String> taken = new HashSet<>();
         // together first, then each task that is part of no tunnel on its own
         List<List<Task>> tries = new ArrayList<>();
-        tries.add(open.stream().filter(Task::joins).toList());
+        Map<Integer, List<Task>> phases = new LinkedHashMap<>();
+        for (Task t : open) phases.computeIfAbsent(t.phase(), k -> new ArrayList<>()).add(t);
+        tries.addAll(phases.values());
         for (Task t : open) tries.add(List.of(t));
         int piece = 0;
         for (List<Task> some : tries) {
@@ -317,7 +319,9 @@ public final class Tunnels {
                 List<Long> mine = slabs.get(id);
                 int[] opening = openings.of(mine);
                 int[] stand = opening != null ? new int[]{opening[0], opening[1], opening[2]} : middle(mine);
-                Map<String, Set<Long>> lanes = new TreeMap<>();
+                // (a slab over the border of two copies stays whole: its part behind the border is no open face)
+                Map<Integer, Set<Long>> lanes = new TreeMap<>();
+                Map<Integer, String> owner = new HashMap<>();
                 Set<Long> all = new HashSet<>();
                 int[] cut = lanes(mine, slice);
                 for (long c : mine) {
@@ -328,7 +332,8 @@ public final class Tunnels {
                         String t = cells.get(k);
                         if (t == null) continue;
                         all.add(k);
-                        lanes.computeIfAbsent(lane + " " + t, x -> new HashSet<>()).add(k);
+                        lanes.computeIfAbsent(lane, x -> new HashSet<>()).add(k);
+                        owner.putIfAbsent(lane, t);
                     }
                 }
                 Part fin = null;
@@ -336,8 +341,8 @@ public final class Tunnels {
                     Part p = new Part();
                     p.piece = piece;
                     p.slab = id;
-                    p.lane = Integer.parseInt(e.getKey().substring(0, e.getKey().indexOf(' ')));
-                    p.task = e.getKey().substring(e.getKey().indexOf(' ') + 1);
+                    p.lane = e.getKey();
+                    p.task = owner.get(e.getKey());
                     p.boxes = boxes(e.getValue());
                     p.opening = opening == null ? CLOSED : opening[3];
                     p.stand = stand;

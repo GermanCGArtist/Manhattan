@@ -1763,6 +1763,7 @@ final class GameBuiltins {
                         task.mineBlocks.add(str(val));
                     }
                 }
+                case "tunnel" -> task.tunnel = str(val);
                 case "collect_scaffold", "collectscaffoldafter" -> task.collectScaffoldAfter = Values.truthy(val);
                 case "pickup", "pickupafter" -> task.pickupAfter = Values.truthy(val);
                 case "dump", "dumpafter" -> task.dumpAfter = Values.truthy(val);

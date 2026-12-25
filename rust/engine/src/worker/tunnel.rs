@@ -100,7 +100,9 @@ impl WorkerState {
         let loaded = lease.boxes.iter().all(|b| self.world.is_box_loaded(b));
         let there = loaded
             && if t.arrived {
-                near <= 14
+                // (more than where it arrives: the way in may be at the far side of a wide tunnel, and a bot there
+                // went on "arriving" and "travelling" in turn for minutes)
+                near <= 24
             } else {
                 (near <= 6 && inside(&t.area, feet)) || t.ways.iter().any(|w| dist(w.1, feet) < 1.8)
             };

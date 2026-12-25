@@ -343,6 +343,8 @@ public final class ExperimentBridge implements ModInitializer {
         // mobs that keep away from the bots for 30 s are left alone ("mobs_left")
         boolean done = jobTicks > 0 && (!c.has("mobs") || acted.size() == actionCount()
                 && (mobsLeft(server) == 0 || caseTicks > Math.max(jobTicks, lastContact) + 600));
+        // (the light of the last torch spreads some ticks after it: read at once, lit cells counted as dark)
+        if (tunnel() && done && caseTicks < jobTicks + 40) done = false;
         boolean timeout = caseTicks > 20 * c.get("seconds").getAsInt();
         if (done || timeout) finish(server, fm, job, left, done);
     }

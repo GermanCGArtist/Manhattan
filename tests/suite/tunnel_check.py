@@ -17,6 +17,7 @@ sys.path.insert(0, HERE)
 import experiments  # noqa: E402
 import round as rounds  # noqa: E402
 import server_run  # noqa: E402
+import tunnel_sites  # noqa: E402
 
 ROOT = os.path.join(REPO, "tmp", "suite", "tunnels")
 STUCK_S = 120
@@ -60,7 +61,13 @@ class Tunnel(experiments.Ground):
         self.axis, self.p_, self.length = axis, PROFILES[profile], length
         self.setup, self.work, self.lo, self.hi = [], [], None, None
 
+    site = None
+
     def at(self, u, v, y):
+        if self.site:  # a place in a generated world
+            s, u = self.site, u * self.site["way"]
+            x, z = (u, v) if self.axis == "x" else (v, u)
+            return s["x"] + x - self.x, s["y"] + y - experiments.G, s["z"] + z
         x, z = (u, v) if self.axis == "x" else (v, u)
         return x + 40, y, z + 40
 
@@ -122,8 +129,9 @@ class Tunnel(experiments.Ground):
                 if copies:
                     a[i], c[i] = max(a[i], k * copies), min(c[i], k * copies + copies - 1)
                 groups.setdefault(k, []).append(self.box(tuple(a), tuple(c)))
-        for n, bs in enumerate(groups.values()):
-            t = "t%d" % n if copies else "t"
+        own = getattr(self, "case_tasks", None)
+        for n, bs in enumerate(own or groups.values()):
+            t = "t%d" % n if copies or own else "t"
             areas[t] = bs
             tasks.append(dict({"id": t, "kind": "CLEAR_AREA", "areaName": t}, **({"tunnel": tunnel} if tunnel else {})))
             sections += ["%s/%d,%d" % (t, x, z) for x, z in sorted({(chunk * i, chunk * j) for b in bs for i in range(b[0] // chunk, b[3] // chunk + 1)
@@ -140,18 +148,16 @@ class Tunnel(experiments.Ground):
                   "time set " + ("midnight" if night else "noon"), "weather clear", "?kill @e[type=!player]", "?forceload remove all"] + load + [
                   "?clear @a", "?effect clear @a", "effect give @a instant_health 1 5", "tp @a " + here, "spawnpoint @a " + here]
         after = []
-        if self.bots > 2 and self.flat:
+        if self.bots > 2 and not self.site:
             after.append("spreadplayers %d %d 1 9 false @a" % (self.x + start[0], start[2]))
         kit = TOOLS + (["give @a torch 64"] if torches else []) + (GEAR if gear else [])
         self.case = {"name": self.name, "seconds": self.seconds, "work": boxes, "checks": list(checks), "tunnel": True,
-                     "watch": [x0 - 12, self.x and (experiments.G if self.flat else self.floor) + min(self.lo[1], 0) - (4 if self.flat else 16), z0 - 12, x1 + 12,
-                               (experiments.G if self.flat else self.floor) + self.hi[1] + (8 if self.flat else 40), z1 + 12],
+                     "watch": [x0 - 12, experiments.G + (min(self.lo[1], 0) - 4 if not self.site else self.lo[1] - 10), z0 - 12, x1 + 12,
+                               experiments.G + self.hi[1] + (8 if not self.site else 24), z1 + 12],
                      "setup": before + self.setup + after + kit, "actions": list(actions), "sections": sections,
                      "project": {"id": self.name, "chunkSize": chunk, "places": dict({"areas": areas}, **(places or {})), "survival": sv, "tasks": tasks}}
         if open_:
             self.case["open"] = True
-
-    flat, floor = True, None
 
 
 # ---- the cases -------------------------------------------------------------------------------------------------------
@@ -307,7 +313,49 @@ def b_refuse(g, length, profile, axis, what, **more):
 
 
 def b_terrain(g, length, profile, axis, site, copies=0, **more):
-    raise NotImplementedError
+    """Through generated ground as it is (caves, water and all); in flat land a ramp leads down to the tunnel."""
+    g.site = site
+    g.begin(axis, profile, length)
+    w = width(g.p_)
+    g.dig(0, length - 1)
+    for i in range(site["ramp"] + 1):
+        # a step down each block, open to the sky
+        u = i - site["ramp"] - 1
+        y = site["ramp"] - i
+        g.put(u, 0, y, u, w - 1, site["ramp"] + 6, "air")
+        g.put(u, 0, y - 1, u, w - 1, y - 1, "stone")
+    s = site["start"]
+    start = (s[0] - g.x, s[1] - experiments.G, s[2])
+    g.setup.append("setblock %s stone" % g.p(start[0], start[1] - 1, start[2]))
+    g.finish(copies, start=start, **more)
+
+
+def b_real(g, length, profile, axis, which, **more):
+    """A tunnel the project really has, box by box as Heavymatica exported it, copy by copy its own task. The ground is
+    rebuilt from the export's counts: a copy that was all rock lies under a hill, one that was partly air is a dip whose
+    ground reaches as high into the tunnel as the count says (tunnel_real.json)."""
+    copies = json.load(open(os.path.join(HERE, "tunnel_real.json")))[which]
+    g.begin(axis, profile, length)
+    w, h = width(g.p_), height(g.p_)
+    for i, c in enumerate(copies):
+        rock, rows = 1 - c["air"] / c["cells"], [0] * h
+        for b in c["boxes"]:
+            for y in range(b[1], b[4] + 1):
+                rows[y] += (b[3] - b[0] + 1) * (b[5] - b[2] + 1)
+            g.work.append((g.at(b[2], b[0], b[1]), g.at(b[5], b[3], b[4])))
+        z0, z1 = min(b[2] for b in c["boxes"]), max(b[5] for b in c["boxes"])
+        if rock > 0.85:
+            top = h + 4 + (3 * i) % 7
+        else:
+            top, seen = -1, 0
+            while top < h - 1 and seen + rows[top + 1] / 2 < rock * sum(rows):
+                top += 1
+                seen += rows[top]
+        if top >= 0:
+            g.put(z0, -14, 0, z1, w + 13, top, "stone")
+            g.put(z0, -14, top, z1, w + 13, top, "grass_block")
+    g.case_tasks = [[g.box(g.at(b[2], b[0], b[1]), g.at(b[5], b[3], b[4])) for b in c["boxes"]] for c in copies]
+    g.finish(**more)
 
 
 def cases():
@@ -358,6 +406,9 @@ def cases():
         k = dict(base(i, lengths=(5, 5, 0)), cover=r.choice([3, 5]))
         what = ["death", "kick", "engine", "server", "chest", "empty_chest", "protected"][i % 7]
         add("trouble", b_trouble, what=what, want="no_torches" if what == "empty_chest" else "done", deaths=int(what == "death"), **k)
+    if os.path.isfile(tunnel_sites.SITES):
+        for i, s in enumerate(json.load(open(tunnel_sites.SITES))):
+            add("terrain", b_terrain, s["bots"], s["length"], s["profile"], seed=s["seed"], axis=s["axis"], site=s, copies=10 if i % 6 == 2 else 0)
     for i in range(20):
         what = ["buried", "trench", "pit", "old"][i % 4]
         k = dict(bots=r.choice([2, 4, 8]), axis="xz"[i // 4 % 2], profile=r.choice(["3x3", "4x4", "5x4", "5x5"]), length=r.choice([20, 24, 32]))
@@ -365,6 +416,9 @@ def cases():
             k["length"] = width(PROFILES[k["profile"]]) + 3
         add("refuse", b_refuse, what=what, want="untouched" if what in ("buried", "old") else "open", seconds=60 if what in ("buried", "old") else None,
             env={"MANHATTAN_NO_TUNNEL": "1"} if what == "old" else None, **k)
+    # over and above the 500
+    add("real", b_real, 16, 290, "metro", which="metro", axis="z")
+    add("real", b_real, 16, 280, "road", which="road", axis="z")
     return CASES
 
 
@@ -427,6 +481,11 @@ class Session(experiments.Session):
     def __init__(self, root, number, names, engine, java, template, env):
         first = CASES[names[0]]
         super().__init__(root, number, "A", engine, [(n, 0) for n in names], java, template, dict(env, **first["env"]))
+        if first["seed"] is not None:
+            shutil.copytree(tunnel_sites.world_dir(first["seed"]), os.path.join(self.dir, "world"))
+            p = os.path.join(self.dir, "server.properties")
+            text = open(p).read().replace("level-type=minecraft\\:flat", "level-type=minecraft\\:normal").replace("level-seed=\n", "level-seed=%d\n" % first["seed"])
+            open(p, "w").write(text)
         if first["monsters"]:
             p = os.path.join(self.dir, "server.properties")
             s = open(p).read().replace("spawn-monsters=false", "spawn-monsters=true")
@@ -475,6 +534,7 @@ def run(a, names):
     git = lambda *x: subprocess.run(["git", "-C", REPO] + list(x), capture_output=True, text=True).stdout.strip()
     meta = {"run": a.run, "started": time.strftime("%Y-%m-%d %H:%M"), "commit": git("rev-parse", "--short", "HEAD") + ("+" if git("status", "--porcelain", "-uno") else ""),
             "build": build_of(engine), "asked": names, "machine": experiments.machine()}
+    tunnel_sites.generate(sorted({CASES[n]["seed"] for n in names if CASES[n]["seed"] is not None}), a.java)
     todo = plan(names, a.per_server)
     print("%d cases on %d servers, %d bots and %d servers at once" % (len(names), len(todo), a.max_bots, a.servers), flush=True)
     t0, results, problems, cond = time.time(), [], [], threading.Condition()
