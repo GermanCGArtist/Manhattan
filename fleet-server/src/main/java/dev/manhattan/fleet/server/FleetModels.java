@@ -332,6 +332,8 @@ public final class FleetModels {
         public List<int[]> open = new ArrayList<>();
         /** Ways in, {x, y, z of the opening, x, y, z of the cell to go to in the tunnel}. */
         public List<int[]> ways = new ArrayList<>();
+        /** Every opening of the tunnel, also those that do not lead to the section: the way out from another part of it. */
+        public List<int[]> exits = new ArrayList<>();
         public List<int[]> seal = new ArrayList<>();
         public List<int[]> torches = new ArrayList<>();
     }

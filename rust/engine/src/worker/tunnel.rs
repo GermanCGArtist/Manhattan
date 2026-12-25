@@ -25,7 +25,12 @@ pub(super) struct TunnelWork {
     area: Vec<Box3>,
     /// Openings the section can be reached from, each with the cell to go to in the tunnel.
     ways: Vec<(Cell, Cell)>,
+    exits: Vec<Cell>,
     way: usize,
+    /// Out of the dead end the last section was in.
+    out: bool,
+    /// Out of a hole: up a pillar in this column to this height, and since when.
+    climb: Option<(Cell, i32, u64)>,
     /// Through the opening (or in the tunnel from the start): on to the section. None: not looked yet.
     through: Option<bool>,
     pub(super) arrived: bool,
@@ -46,6 +51,7 @@ impl TunnelWork {
             finish: g.finish,
             area: g.open.iter().chain(&g.boxes).map(|b| Box3::from_bounds(*b)).collect(),
             ways: g.ways.iter().map(|w| ((w[0], w[1], w[2]), (w[3], w[4], w[5]))).collect(),
+            exits: g.exits.iter().map(cell).collect(),
             way: usize::MAX,
             seal: g.seal.iter().map(cell).collect(),
             torches: g.torches.iter().map(cell).collect(),
@@ -81,6 +87,81 @@ fn roof(boxes: &[Box3]) -> crate::fasthash::FxHashMap<(i32, i32), (i32, i32)> {
 /// bot at the mouth of the tunnel's other end changed its goal with every step in and out, and never got away.
 fn goes_on(through: Option<bool>, indoors: bool, at_opening: bool, no_route: bool) -> bool {
     at_opening || through.unwrap_or(indoors) && !no_route
+}
+
+/// The opening to leave by when the dug part a bot is in does not lead to `to`. From the end of a long tunnel its mouth
+/// is out of sight, and no search finds the way round to the other end.
+fn exit_for(area: &[Box3], exits: &[Cell], feet: Cell, to: Cell) -> Option<Cell> {
+    let mut part: Vec<Box3> = close_to(area, feet, 0);
+    part = area.iter().copied().filter(|b| part.iter().any(|p| b.covers(p.x, p.y, p.z))).collect();
+    let mut i = 0;
+    while i < part.len() {
+        let p = part[i];
+        for b in area {
+            let touch = b.x <= p.east + 1 && b.east >= p.x - 1 && b.y <= p.top + 1 && b.top >= p.y - 1 && b.z <= p.south + 1 && b.south >= p.z - 1;
+            if touch && !part.iter().any(|q| q.bounds() == b.bounds()) {
+                part.push(*b);
+            }
+        }
+        i += 1;
+    }
+    if part.is_empty() || off(&part, to) <= 2 {
+        return None;
+    }
+    exits.iter().copied().filter(|e| off(&part, *e) <= 2).min_by(|a, b| (dist(*a, feet) + dist(*a, to)).total_cmp(&(dist(*b, feet) + dist(*b, to))))
+}
+
+/// Out of a hole nobody walks out of (a cave a bot fell into): the column to go up in on a pillar, and how high. The
+/// cell beside its top has to lead nearer to the goal than any in the hole.
+fn climb_spot(world: &World, start: Cell, goal: Cell) -> Option<(Cell, i32)> {
+    const HOLE: usize = 3000;
+    let stand = |c: Cell| movement::is_standable(world, c.0, c.1, c.2);
+    let h = |c: Cell| (c.0 - goal.0).abs() + (c.1 - goal.1).abs() + (c.2 - goal.2).abs();
+    let mut seen: std::collections::HashSet<Cell> = [start].into();
+    let mut hole = vec![start];
+    let mut i = 0;
+    while i < hole.len() {
+        let c = hole[i];
+        i += 1;
+        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            for dy in [1, 0, -1, -2, -3] {
+                let n = (c.0 + dx, c.1 + dy, c.2 + dz);
+                let clear = if dy > 0 {
+                    !world.is_solid(c.0, c.1 + 2, c.2)
+                } else {
+                    (n.1..=c.1 + 1).all(|y| !world.is_solid(n.0, y, n.2))
+                };
+                if clear && stand(n) && seen.insert(n) {
+                    hole.push(n);
+                }
+            }
+        }
+        if hole.len() > HOLE {
+            return None;
+        }
+    }
+    let best = hole.iter().map(|c| h(*c)).min()?;
+    let mut spots: Vec<(i32, Cell, i32, Cell)> = Vec::new();
+    for &c in &hole {
+        for up in 2..=24 {
+            if world.is_solid(c.0, c.1 + up + 1, c.2) || world.is_solid(c.0, c.1 + up, c.2) || world.is_solid(c.0, c.1 + 2, c.2) {
+                break;
+            }
+            for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let n = (c.0 + dx, c.1 + up, c.2 + dz);
+                if stand(n) && !seen.contains(&n) {
+                    spots.push((2 * up + (c.0 - start.0).abs() + (c.2 - start.2).abs(), c, c.1 + up, n));
+                }
+            }
+        }
+    }
+    spots.sort_unstable();
+    spots.into_iter().take(12).find_map(|(_, c, top, n)| {
+        let near = |x: i32, y: i32, z: i32| h((x, y, z)) < best;
+        let path = movement::find_path(world, n, near, |x, y, z| h((x, y, z)) * 10, 20_000)?;
+        let end = path.last().copied().unwrap_or(n);
+        (h(end) < best).then_some((c, top))
+    })
 }
 
 /// The parts of the boxes within `r` of a cell. (Of the whole dug tunnel, the end a bot had just left was as good as the
@@ -203,7 +284,15 @@ impl WorkerState {
         let at_opening = dist(way.0, feet) < 2.5 || off(&close_to(&t.area, way.0, BY_OPENING), feet) == 0;
         let through = goes_on(t.through, indoors, at_opening, short == Some(way.1));
         t.through = Some(through);
-        let goal = if through { way.1 } else { way.0 };
+        let mut goal = if through { way.1 } else { way.0 };
+        if through {
+            t.out = true;
+        } else if !t.out {
+            match exit_for(&t.area, &t.exits, feet, way.0) {
+                Some(e) if dist(e, feet) >= 2.5 && off(&close_to(&t.area, e, 3), feet) > 0 => goal = e,
+                _ => t.out = true,
+            }
+        }
         let d = dist(goal, feet);
         // on a route: it may lead away for a long time first, out at one end, round the hill and in at the other (that
         // counted as stuck, and the bots in the road tunnel dropped it on every tick). One that falls short counts too:
@@ -244,6 +333,9 @@ impl WorkerState {
         }
         let stalled = self.stall_ticks((goal.0, goal.1 + 8192, goal.2), d);
         self.expire_fallback_path();
+        if self.tunnel_climb(tx, feet, goal, stalled).await? {
+            return Ok(());
+        }
         if stalled > 200 && !on_route && !(self.stepper.has_path() && self.path_target.is_none()) {
             // in a hole: up on a pillar, or down from one. Rock is not dug (World::dig_only).
             self.stepper.clear_path();
@@ -266,6 +358,46 @@ impl WorkerState {
         };
         self.tunnel_walk(goal, &good);
         Ok(())
+    }
+
+    /// Out of a hole. True while at it.
+    async fn tunnel_climb(&mut self, tx: &mut WireWriter, feet: Cell, goal: Cell, stalled: u64) -> Result<bool> {
+        let now = self.tick_num;
+        if self.tunnel().climb.is_none() && stalled > 100 && stalled % 100 == 1 && !self.stepper.has_path() && self.inv.has_placeable_block(None) {
+            let spot = climb_spot(&self.world, nearest_standable(&self.world, feet), goal);
+            self.tunnel().climb = spot.map(|(c, top)| (c, top, now));
+            if spot.is_some() {
+                crate::ledger::emit(json!({"event":"tunnel_climb","worker":self.name,"pos":feet,"goal":goal,"spot":spot}));
+            }
+        }
+        let Some((c, top, since)) = self.tunnel().climb else { return Ok(false) };
+        if feet.1 >= top && self.stepper.on_ground || now > since + 800 {
+            self.tunnel().climb = None;
+            self.stepper.clear_path();
+            self.path_target = None;
+            self.chase = None;
+            return Ok(false);
+        }
+        if (feet.0, feet.2) == (c.0, c.2) {
+            self.stepper.clear_path();
+            let cell = self.pillar_target_cell(c.0, c.2);
+            self.try_place_block(tx, cell, None).await?;
+        } else if !self.stepper.has_path() {
+            let start = nearest_standable(&self.world, feet);
+            let path = movement::find_path(
+                &self.world,
+                start,
+                |x, _, z| (x, z) == (c.0, c.2),
+                |x, y, z| ((x - c.0).abs() + (y - c.1).abs() + (z - c.2).abs()) * 10,
+                20_000,
+            );
+            match path {
+                Some(p) if !p.is_empty() => self.stepper.set_path(p),
+                _ => self.tunnel().climb = None,
+            }
+        }
+        self.path_target = None;
+        Ok(true)
     }
 
     /// Walks to exactly this cell, or into one of the `good` boxes; after a search that fell short, the next one looks much further (round the hill).
@@ -354,6 +486,25 @@ impl WorkerState {
         let since = at.filter(|a| a.0 == cell).map_or(now, |a| a.1);
         self.tunnel().at = Some((cell, since));
         let mut drop_it = now > since + 3 * CELL_TICKS;
+        if !drop_it && stands_in(self.pose.xyz, cell) {
+            // out of the hole it is about to close, into the tunnel
+            if self.stepper.has_path() {
+                return Ok(true);
+            }
+            let boxes = &self.active_lease.as_ref().unwrap().boxes;
+            let path = movement::find_path(
+                &self.world,
+                nearest_standable(&self.world, self.pose.block_pos()),
+                |x, y, z| off(boxes, (x, y, z)) == 0 && (x, z) != (cell.0, cell.2),
+                |x, y, z| off(boxes, (x, y, z)) * 10,
+                4_000,
+            );
+            if let Some(p) = path.filter(|p| !p.is_empty()) {
+                self.stepper.set_path(p);
+                self.path_target = None;
+                return Ok(true);
+            }
+        }
         match self.try_place_block(tx, cell, Some("cobblestone")).await? {
             PlaceOutcome::Placed => {
                 // (it stays: not one of the pillars that are taken down)
@@ -473,6 +624,37 @@ mod tests {
         let near = close_to(&ends, (1, 64, -1), 8);
         assert_eq!(near.len(), 1);
         assert_eq!((off(&near, (1, 64, 7)), off(&near, (1, 64, 210)) > 0), (0, true));
+    }
+
+    #[test]
+    fn leaves_by_the_opening_of_its_own_part() {
+        let area = [Box3::from_bounds([0, 64, 0, 4, 67, 20]), Box3::from_bounds([0, 64, 100, 4, 67, 160]), Box3::from_bounds([0, 65, 161, 4, 68, 200])];
+        let exits = [(2, 64, -1), (2, 65, 201)];
+        assert_eq!(exit_for(&area, &exits, (2, 64, 100), (2, 64, -1)), Some((2, 65, 201)));
+        assert_eq!(exit_for(&area, &exits, (2, 64, 10), (2, 64, -1)), None, "its own opening");
+        assert_eq!(exit_for(&area, &exits, (30, 64, 50), (2, 64, -1)), None, "outside");
+    }
+
+    #[test]
+    fn climbs_out_where_the_hole_is_open() {
+        let mut w = World::default();
+        let rock = vec![crate::world::SectionStorage::Uniform(9); 24];
+        w.chunks.insert((0, 0), crate::world::ChunkColumn { min_y: -64, sections: rock });
+        for x in 2..=8 {
+            for y in -58..=-56 {
+                w.set_block(x, y, 5, 0); // the cave
+            }
+        }
+        for y in -55..=-46 {
+            w.set_block(7, y, 5, 0); // the shaft it fell down
+        }
+        for x in 7..=14 {
+            for y in -48..=-46 {
+                w.set_block(x, y, 5, 0); // the tunnel over it
+            }
+        }
+        let spot = climb_spot(&w, (3, -58, 5), (14, -48, 5));
+        assert_eq!(spot, Some(((7, -58, 5), -48)));
     }
 
     #[test]

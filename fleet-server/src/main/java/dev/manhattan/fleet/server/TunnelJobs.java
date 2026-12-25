@@ -211,6 +211,7 @@ final class TunnelJobs {
                 for (int m : at.next) if (dug.getOrDefault(m, false) && seen.add(m)) q.add(m);
             }
         }
+        for (Tunnels.Part o : slabs.values()) if (o.opening == Tunnels.OPEN || o.opening == Tunnels.DARK) g.exits.add(o.stand);
         // (dug at from above in a valley, the ground a way in stood on may be gone)
         Tunnels.Cells now = worlds == null ? null : worlds.apply(job.dimension);
         if (now != null) {

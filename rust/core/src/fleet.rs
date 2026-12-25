@@ -277,6 +277,8 @@ pub struct TunnelGrant {
     pub open: Vec<[i32; 6]>,
     /// Ways in: the opening's cell, then the cell to go to in the tunnel.
     pub ways: Vec<[i32; 6]>,
+    /// Every opening of the tunnel, also those that do not lead to the section: the way out from another part of it.
+    pub exits: Vec<[i32; 3]>,
     pub seal: Vec<[i32; 3]>,
     pub torches: Vec<[i32; 3]>,
 }

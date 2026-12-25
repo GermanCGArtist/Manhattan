@@ -2225,6 +2225,11 @@ impl WorkerState {
         if registry::block_info(state).is_unbreakable() || self.world.is_unbreakable(bx, by, bz) {
             return Ok(DigResult::Unbreakable);
         }
+        // a tunnel is dug from inside, not from the top of a jump over its roof
+        let feet = self.pose.block_pos();
+        if self.world.off_tunnel(feet.0, feet.1, feet.2) && !self.world.own_placed.contains(&target) {
+            return Ok(DigResult::OutOfReach);
+        }
         if self.world.let_out {
             self.opens_build(target);
         }
