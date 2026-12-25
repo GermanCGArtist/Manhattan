@@ -92,7 +92,8 @@ fn goes_on(through: Option<bool>, indoors: bool, at_opening: bool, no_route: boo
 /// The opening to leave by when the dug part a bot is in does not lead to `to`. From the end of a long tunnel its mouth
 /// is out of sight, and no search finds the way round to the other end.
 fn exit_for(area: &[Box3], exits: &[Cell], feet: Cell, to: Cell) -> Option<Cell> {
-    let mut part: Vec<Box3> = close_to(area, feet, 0);
+    // (it may stand in a slab another bot has dug and not reported yet)
+    let mut part: Vec<Box3> = close_to(area, feet, 5);
     part = area.iter().copied().filter(|b| part.iter().any(|p| b.covers(p.x, p.y, p.z))).collect();
     let mut i = 0;
     while i < part.len() {
@@ -239,7 +240,8 @@ impl WorkerState {
             && if t.arrived {
                 // (more than where it arrives: the way in may be at the far side of a wide tunnel, and a bot there
                 // went on "arriving" and "travelling" in turn for minutes)
-                near <= 24
+                // (nor is one gone that walks round to a ledge of it, which may lead further off for a moment)
+                near <= 24 || near <= 64 && self.stepper.has_path()
             } else {
                 (near <= 6 && inside(&t.area, feet)) || t.ways.iter().any(|w| dist(w.1, feet) < 1.8)
             };
@@ -282,7 +284,8 @@ impl WorkerState {
         // (within the opening, it goes on to the section whether or not that is inside the boxes)
         // (or where the walk to it may end: in the dug tunnel close by)
         let at_opening = dist(way.0, feet) < 2.5 || off(&close_to(&t.area, way.0, BY_OPENING), feet) == 0;
-        let through = goes_on(t.through, indoors, at_opening, short == Some(way.1));
+        // (a route that ends where the world is not loaded yet is one: it goes on from there)
+        let through = goes_on(t.through, indoors, at_opening, short == Some(way.1) && t.far);
         t.through = Some(through);
         let mut goal = if through { way.1 } else { way.0 };
         if through {
@@ -290,7 +293,8 @@ impl WorkerState {
         } else if !t.out {
             match exit_for(&t.area, &t.exits, feet, way.0) {
                 Some(e) if dist(e, feet) >= 2.5 && off(&close_to(&t.area, e, 3), feet) > 0 => goal = e,
-                _ => t.out = true,
+                Some(_) => t.out = true,
+                None => {}
             }
         }
         let d = dist(goal, feet);
