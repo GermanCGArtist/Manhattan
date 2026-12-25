@@ -56,6 +56,10 @@ pub(super) struct JobState {
     leaving: Option<u64>,
     /// The cells given up got their second chance.
     retried: bool,
+    /// The cell of water under rock the bot digs down to.
+    shaft: Option<Pos>,
+    /// No new way to that cell is looked for before this tick.
+    shaft_look: u64,
 }
 
 impl JobState {
@@ -149,6 +153,53 @@ fn next_fluid(
         Some((_, _, false)) if stick_ok => (stick, left),
         b => (b.map(|b| b.1), left),
     }
+}
+
+/// The top fluid cell of `c`'s column when there is rock over it, not sky.
+fn under_rock(world: &World, c: Pos) -> Option<Pos> {
+    let mut y = c.1;
+    while world.is_fluid(c.0, y + 1, c.2) {
+        y += 1;
+    }
+    world.is_solid(c.0, y + 1, c.2).then_some((c.0, y, c.2))
+}
+
+/// Rock on three sides or more, as at the bottom of a shaft.
+fn walled(world: &World, c: Pos) -> bool {
+    [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().filter(|d| world.is_solid(c.0 + d.0, c.1, c.2 + d.1)).count() >= 3
+}
+
+/// Dry cells to stand in from which `sup` is in reach, or from which digging straight down inside the area gets there
+/// without opening the water: a block is placed through rock, so a pocket is closed from above without swimming in it.
+fn shaft_stands(world: &World, area: &[Box3], sup: Pos, reach: f64) -> HashSet<Pos> {
+    let mut out = HashSet::new();
+    for (dx, dz) in (-3..=3).flat_map(|dx| (-3..=3).map(move |dz| (dx, dz))) {
+        let (x, z) = (sup.0 + dx, sup.2 + dz);
+        // whether the way down from here ends in reach, and how far the last floor is above
+        let (mut open, mut gap) = (false, 0);
+        for y in sup.1 - 3..=sup.1 + 140 {
+            if world.info(x, y, z).is_none() {
+                break;
+            }
+            let floor = world.is_solid(x, y - 1, z);
+            let near = dist_to_block(f64::from(x) + 0.5, f64::from(y) + 1.62, f64::from(z) + 0.5, sup.0, sup.1, sup.2) <= reach;
+            if near && floor {
+                (open, gap) = (true, 0);
+            } else if open && floor {
+                gap = 0;
+                open = in_any_box(area, x, y - 1, z)
+                    && !world.is_unbreakable(x, y - 1, z)
+                    && !world.touches_fluid_side_or_top(x, y - 1, z);
+            } else if open {
+                gap += 1;
+                open = gap <= 3 && !world.is_fluid(x, y - 1, z);
+            }
+            if open && movement::is_standable_dry(world, x, y, z) {
+                out.insert((x, y, z));
+            }
+        }
+    }
+    out
 }
 
 /// Cells beside or below the section where water would run out of the whole area. (Protected cells get no water, so
@@ -722,6 +773,11 @@ impl WorkerState {
             // the last clicks are answered and the fluid around has settled
             let since = calm.unwrap_or(now);
             self.job().calm_since = Some(since);
+            if !drain {
+                // the blocks that closed a shaft behind the bot stay
+                let world = &self.world;
+                self.own_placed.retain(|&c| !walled(world, c));
+            }
             if let Some(c) = self.next_teardown() {
                 return self.job_dig(tx, c).await;
             }
@@ -741,6 +797,7 @@ impl WorkerState {
             let why = self.skip_reasons();
             return self.finish_job(tx, "DEFERRED", format!("{left} fluid cell(s) left: {}", if why.is_empty() { "nothing to build against" } else { &why })).await;
         };
+        let cell = if drain { cell } else { self.rock_target(boxes, cell) };
         match self.try_place_block_opts(tx, cell, block.as_deref(), block.is_some()).await? {
             PlaceOutcome::Placed => {
                 // (a fill stays: the clear's teardown of this bot's own pillars must not open it again)
@@ -753,7 +810,11 @@ impl WorkerState {
                 }
             }
             PlaceOutcome::TooFar => {
-                if self.chase_out_of_reach(tx, cell).await? {
+                let given_up = match self.step_shaft(tx, cell).await? {
+                    Some(over) => over,
+                    None => self.chase_out_of_reach(tx, cell).await?,
+                };
+                if given_up {
                     self.job_skip(cell, "out of reach");
                 }
             }
@@ -779,6 +840,84 @@ impl WorkerState {
             PlaceOutcome::Cooldown => {}
         }
         Ok(())
+    }
+
+    /// Water under rock is closed from the top: the highest cell in reach first, else the cell the bot is digging down
+    /// to, else the top of `cell`'s column. Bottom up, the bot had to get to the floor of a flooded cave, and the way it
+    /// tried led down through the lake beside it (S1 Airport: nine drowned at one pocket). Water under the sky: `cell`.
+    fn rock_target(&mut self, boxes: &[Box3], cell: Pos) -> Pos {
+        let now = self.tick_num;
+        let eye = [self.pose.xyz[0], self.pose.xyz[1] + 1.62, self.pose.xyz[2]];
+        let j = &self.active_lease.as_ref().unwrap().job;
+        let usable = |c: Pos| !j.skipped.contains_key(&c) && j.later.get(&c).is_none_or(|t| *t <= now) && self.world.is_fluid(c.0, c.1, c.2);
+        let near = cells(boxes)
+            .filter(|&c| usable(c) && !body_in(self.pose.xyz, c))
+            .filter(|c| self.world.find_place_support(c.0, c.1, c.2).is_some_and(|(s, _)| dist_to_block(eye[0], eye[1], eye[2], s.0, s.1, s.2) <= dig_reach()))
+            .filter(|&c| under_rock(&self.world, c).is_some())
+            .max_by_key(|c| (c.1, *c));
+        if let Some(c) = near {
+            return c;
+        }
+        if let Some(c) = j.shaft.filter(|&c| usable(c)) {
+            return c;
+        }
+        let top = under_rock(&self.world, cell).filter(|&c| usable(c) && in_any_box(&j.area, c.0, c.1, c.2));
+        self.job().shaft = top;
+        self.job().shaft_look = 0;
+        top.unwrap_or(cell)
+    }
+
+    /// To water under rock: walk to a dry spot over it and dig down until it is in reach. None: this is no such cell, or
+    /// there is no such spot. True: given up after a minute without getting closer.
+    async fn step_shaft(&mut self, tx: &mut WireWriter, cell: Pos) -> Result<Option<bool>> {
+        if self.job().shaft != Some(cell) {
+            return Ok(None);
+        }
+        let Some((sup, _)) = self.world.find_place_support(cell.0, cell.1, cell.2) else { return Ok(None) };
+        let area = self.job().area.clone();
+        let stands = shaft_stands(&self.world, &area, sup, dig_reach() - 0.3);
+        if stands.is_empty() {
+            return Ok(None);
+        }
+        let here = self.grounded_block_pos();
+        let dist = dist_to_block(self.pose.xyz[0], self.pose.xyz[1] + 1.62, self.pose.xyz[2], sup.0, sup.1, sup.2);
+        if self.stall_ticks(cell, dist) > 1200 {
+            self.stepper.clear_path();
+            return Ok(Some(true));
+        }
+        if stands.contains(&here) && self.stepper.on_ground {
+            self.stepper.clear_path();
+            self.path_target = None;
+            self.drive_break(tx, (here.0, here.1 - 1, here.2)).await?;
+            return Ok(Some(false));
+        }
+        if self.stepper.has_path() || !(self.stepper.on_ground || self.stepper.in_water) {
+            return Ok(Some(false));
+        }
+        let now = self.tick_num;
+        if now >= self.job().shaft_look {
+            self.job().shaft_look = now + 40;
+            let start = nearest_standable(&self.world, here);
+            let path = movement::find_path(
+                &self.world,
+                start,
+                |x, y, z| stands.contains(&(x, y, z)),
+                |x, _, z| ((x - sup.0).abs() + (z - sup.2).abs() - 6).max(0) * 10,
+                WIDE_NODES,
+            );
+            // (part of a way is walked on dry land only)
+            if let Some(p) = path.filter(|p| p.last().is_some_and(|e| stands.contains(e) || !self.world.is_water(e.0, e.1 + 1, e.2))) {
+                self.path_target = Some(cell);
+                self.stepper.set_path(p);
+                return Ok(Some(false));
+            }
+        }
+        if walled(&self.world, here) && self.inv.has_placeable_block(None) {
+            // at the bottom of the last shaft: up again, closing it
+            self.unstick_toward(tx, [here.0, here.1 + 3, here.2], true, false).await?;
+            return Ok(Some(false));
+        }
+        Ok(None)
     }
 
     /// The cell holds what the schematic wants there. (A pillar block in the neighbour's wall that was the right one:
@@ -1523,6 +1662,34 @@ mod tests {
         assert!(!l.contains(&(2, 64, 0)));
         w.set_block(0, 63, 0, 0);
         assert!(leaks(&w, &section, &area).contains(&(0, 63, 0)));
+    }
+
+    #[test]
+    fn a_pocket_under_rock_is_reached_by_a_shaft() {
+        let (stone, water) = (state("stone", &[]), state("water", &[("level", "0")]));
+        let mut w = flat();
+        for (x, y, z) in cells(&[Box3::new(-8, 40, -8, 12, 62, 12).unwrap()]) {
+            w.set_block(x, y, z, stone);
+        }
+        for (x, y, z) in cells(&[Box3::new(0, 48, 0, 4, 50, 4).unwrap()]) {
+            w.set_block(x, y, z, water);
+        }
+        assert_eq!(under_rock(&w, (2, 48, 2)), Some((2, 50, 2)));
+        let area = [Box3::new(-8, 40, -8, 12, 70, 12).unwrap()];
+        let stands = shaft_stands(&w, &area, (2, 51, 2), 4.2);
+        // from the ground over it, not from the ground outside the job's area
+        assert!(stands.contains(&(2, 64, 2)));
+        assert!(shaft_stands(&w, &[Box3::new(40, 40, 40, 41, 70, 41).unwrap()], (2, 51, 2), 4.2).is_empty());
+        // on the way down every step is still one of them, down to where the ceiling is in reach
+        for y in (53..64).rev() {
+            w.set_block(2, y, 2, 0);
+        }
+        assert!(shaft_stands(&w, &area, (2, 51, 2), 4.2).contains(&(2, 53, 2)) && walled(&w, (2, 53, 2)));
+        // a lake under the sky is not under rock
+        for y in 51..64 {
+            w.set_block(4, y, 4, water);
+        }
+        assert_eq!(under_rock(&w, (4, 48, 4)), None);
     }
 
     #[test]
