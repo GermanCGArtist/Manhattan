@@ -6,6 +6,8 @@ use manhattan_core::fleet::TunnelGrant;
 
 /// No closer for this long: another way in, or the section goes back.
 const GIVE_UP: u64 = 1800;
+/// Out of the tunnel again after this many tries: there is no way through it.
+const MOST_TURNS: u32 = 4;
 /// Clicks for one hole. The server refuses a block where a mob stands, and each click looks like a success until then.
 const SEAL_TRIES: u32 = 12;
 /// Dug cells this close to an opening are as good as the opening.
@@ -43,6 +45,7 @@ pub(super) struct TunnelWork {
     pub(super) no_torch: u32,
     /// Holes left open for want of blocks.
     pub(super) no_blocks: u32,
+    turns: u32,
     /// Even the wide search found no cell nearer: from the end of a long tunnel the way leads out of it and round the hill.
     far: bool,
     tries: std::collections::HashMap<Cell, u32>,
@@ -104,6 +107,18 @@ fn door(world: &World, at: Cell, feet_y: i32) -> Option<Cell> {
     let up = (at.1 + 1).max((feet_y + 1).min(at.1 + 3));
     let col = (at.1..=up).rev().map(|y| (at.0, y, at.2));
     col.clone().any(plug).then(|| col.into_iter().find(|c| filled(*c))).flatten().filter(|c| !lava_by(world, *c))
+}
+
+/// From the water outside to the nearest open cell of the tunnel; None when the bot is not in water, or nothing is dug.
+fn step_in(world: &World, area: &[Box3], feet: Cell) -> Option<Cell> {
+    let wet = (0..=1).any(|d| world.is_fluid(feet.0, feet.1 + d, feet.2));
+    if !wet || off(area, feet) == 0 {
+        return None;
+    }
+    let open = |c: Cell| !world.is_solid(c.0, c.1, c.2);
+    let near = (-3..=3).flat_map(|x| (-3..=3).flat_map(move |y| (-3..=3).map(move |z| (feet.0 + x, feet.1 + y, feet.2 + z))));
+    near.filter(|c| off(area, *c) == 0 && open(*c) && open((c.0, c.1 + 1, c.2)) && !open((c.0, c.1 - 1, c.2)))
+        .min_by(|a, b| dist(*a, feet).total_cmp(&dist(*b, feet)))
 }
 
 /// Cobblestone in the dug tunnel right beside the bot, on the side of the goal: at head height first.
@@ -292,6 +307,8 @@ impl WorkerState {
             } else {
                 (near <= 6 && inside(&t.area, feet)) || t.ways.iter().any(|w| dist(w.1, feet) < 1.8)
             };
+        // (at an opening under water it is there once it is in: from outside it plugged the door it had just opened)
+        let there = there && (t.arrived || step_in(&self.world, &t.area, feet).is_none());
         if !there {
             self.tunnel().arrived = false;
             self.world.roof = None;
@@ -355,7 +372,14 @@ impl WorkerState {
         let at_opening = dist(way.0, feet) < 2.5 || off(&close_to(&t.area, way.0, BY_OPENING), feet) == 0;
         // (a route that ends where the world is not loaded yet is one: it goes on from there)
         let through = goes_on(t.through, indoors, at_opening, short == Some(way.1) && t.far);
+        if t.through == Some(true) && !through {
+            t.turns += 1;
+        }
         t.through = Some(through);
+        // (in and out again without arriving, over and over: each of the two walks looked like progress)
+        if t.turns >= MOST_TURNS {
+            return self.tunnel_give_up(tx, "no way on foot to the tunnel section: turned back too often").await;
+        }
         let mut goal = if through { way.1 } else { way.0 };
         if through {
             t.out = true;
@@ -365,6 +389,10 @@ impl WorkerState {
                 Some(_) => t.out = true,
                 None => {}
             }
+        }
+        if through && dist(way.1, feet) < 1.8 {
+            let t = self.active_lease.as_ref().and_then(|l| l.tunnel.as_ref()).unwrap();
+            goal = step_in(&self.world, &t.area, feet).unwrap_or(goal);
         }
         let d = dist(goal, feet);
         // on a route: it may lead away for a long time first, out at one end, round the hill and in at the other (that
@@ -788,6 +816,28 @@ mod tests {
         assert!(w.touches_fluid_side_or_top(6, 60, 5));
         w.set_block(5, 63, 5, water + 3); // and what comes in through the roof
         assert_eq!(w.adjacent_fluid_cells(5, 62, 5), vec![(5, 63, 5)]);
+    }
+
+    #[test]
+    fn at_an_opening_under_water_it_goes_in_first() {
+        let mut w = World::default();
+        let air = vec![crate::world::SectionStorage::Uniform(0); 24];
+        w.chunks.insert((0, 0), crate::world::ChunkColumn { min_y: -64, sections: air });
+        let water = registry::find_block_by_name("water").unwrap().start_id;
+        for x in 0..10 {
+            w.set_block(x, 59, 5, 9);
+        }
+        let area = [Box3::from_bounds([4, 60, 5, 9, 62, 5])];
+        assert_eq!(step_in(&w, &area, (3, 60, 5)), None); // dry
+        w.set_block(3, 60, 5, water);
+        assert_eq!(step_in(&w, &area, (3, 60, 5)), Some((4, 60, 5)));
+        assert_eq!(step_in(&w, &area, (4, 60, 5)), None); // in
+        for x in 4..8 {
+            w.set_block(x, 60, 5, 9);
+            w.set_block(x, 61, 5, 9);
+            w.set_block(x, 62, 5, 9);
+        }
+        assert_eq!(step_in(&w, &area, (3, 60, 5)), None); // nothing dug: that is done from outside
     }
 
     #[test]

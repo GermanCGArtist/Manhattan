@@ -589,14 +589,18 @@ public final class Tunnels {
     public static List<int[]> holes(List<int[]> boxes, List<int[]> all, Cells w) {
         List<int[]> out = new ArrayList<>();
         Set<Long> seen = new HashSet<>();
+        // water comes in from above: the whole roof then (closed cell by cell it ran on to the next one)
+        boolean wet = false;
+        for (int[] b : boxes) for (int x = b[0]; x <= b[3] && !wet; x++) for (int z = b[2]; z <= b[5] && !wet; z++) {
+            wet = w.fluid(x, b[4] + 1, z) && !covers(all, x, b[4] + 1, z);
+        }
         for (int[] b : boxes) for (int x = b[0]; x <= b[3]; x++) for (int y = b[1]; y <= b[4]; y++) for (int z = b[2]; z <= b[5]; z++) {
             if (x > b[0] && x < b[3] && y > b[1] && y < b[4] && z > b[2] && z < b[5]) continue;
             for (int[] s : SIDES) {
                 int nx = x + s[0], ny = y + s[1], nz = z + s[2];
                 if (!seen.add(key(nx, ny, nz)) || w.solid(nx, ny, nz) || covers(all, nx, ny, nz)) continue;
                 // (the floor is there to walk on: under a roof it is closed whatever light falls in from the side)
-                // (nor does a lake over the roof stay open)
-                if (s[1] < 0 ? w.outdoors(nx, ny, nz) : w.daylight(nx, ny, nz) && !(s[1] > 0 && w.fluid(nx, ny, nz))) continue;
+                if (s[1] < 0 ? w.outdoors(nx, ny, nz) : w.daylight(nx, ny, nz) && !(s[1] > 0 && wet)) continue;
                 out.add(new int[]{nx, ny, nz});
             }
         }
@@ -615,7 +619,8 @@ public final class Tunnels {
 
     /**
      * Which sections a bot may start now, by index: digs at an open face, and finishing where the digging is through.
-     * A slab whose only opening is a cave is finished (closed) last: until then it is a way in.
+     * A slab whose only opening is a cave is finished (closed) last: until then it is a way in. Once the open tunnel
+     * leads to it from an entrance the cave is not needed any more, and it is closed like any other.
      */
     public static BitSet open(List<Part> parts, List<State> states) {
         record Slab(int piece, int slab) {}
@@ -627,8 +632,7 @@ public final class Tunnels {
             Part p = parts.get(i);
             Slab s = new Slab(p.piece, p.slab);
             any.putIfAbsent(s, p);
-            // (one that is closed last of all cannot be waited for)
-            if (p.finish && p.gap && p.opening != DARK && (states.get(i) == State.TODO || states.get(i) == State.WORK)) falls.add(s);
+            if (p.finish && p.gap && (states.get(i) == State.TODO || states.get(i) == State.WORK)) falls.add(s);
             if (p.finish) continue;
             dug.merge(s, states.get(i) == State.DONE, Boolean::logicalAnd);
             pieceDug.merge(p.piece, states.get(i) == State.DONE, Boolean::logicalAnd);
@@ -636,9 +640,22 @@ public final class Tunnels {
         // (a pocket is no way in for a tunnel that has another one)
         Set<Integer> entered = new HashSet<>();
         for (Part p : any.values()) if (p.opening == OPEN || p.opening == DARK) entered.add(p.piece);
+        // the caves an entrance leads to
+        Set<Slab> joined = new HashSet<>();
+        ArrayDeque<Slab> q = new ArrayDeque<>();
+        for (var e : any.entrySet()) if (e.getValue().opening == OPEN && joined.add(e.getKey())) q.add(e.getKey());
+        while (!q.isEmpty()) {
+            Slab s = q.poll();
+            if (!dug.getOrDefault(s, true) || falls.contains(s)) continue;
+            for (int n : any.get(s).next) {
+                Slab o = new Slab(s.piece, n);
+                if (any.containsKey(o) && joined.add(o)) q.add(o);
+            }
+        }
+        // (one that is closed last of all cannot be waited for)
+        falls.removeIf(s -> any.get(s).opening == DARK && !joined.contains(s));
         // the open part of the tunnel, and the faces at its end
         Set<Slab> face = new HashSet<>();
-        ArrayDeque<Slab> q = new ArrayDeque<>();
         for (var e : any.entrySet()) {
             int by = e.getValue().opening;
             if (by != CLOSED && (by != POCKET || !entered.contains(e.getKey().piece)) && face.add(e.getKey())) q.add(e.getKey());
@@ -657,7 +674,7 @@ public final class Tunnels {
             Slab s = new Slab(p.piece, p.slab);
             if (states.get(i) != State.TODO || !face.contains(s)) continue;
             if (!p.finish) out.set(i);
-            else if (dug.getOrDefault(s, true) && (p.opening != DARK || pieceDug.get(p.piece))) out.set(i);
+            else if (dug.getOrDefault(s, true) && (p.opening != DARK || joined.contains(s) || pieceDug.get(p.piece))) out.set(i);
         }
         return out;
     }

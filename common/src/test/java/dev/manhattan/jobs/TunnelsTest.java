@@ -139,6 +139,10 @@ public class TunnelsTest {
         List<int[]> all = List.of(new int[]{0, 64, 0, 39, 67, 3});
         check("the cave's side is a hole", Tunnels.holes(all, all, cave).size() == 5 * 4);
         check("the ends are none", Tunnels.holes(all, all, hill).isEmpty());
+        World lake = new World(0, 39, 80).dig(10, 68, 0, 14, 81, 3);
+        check("a shaft to the sky stays open", Tunnels.holes(all, all, lake).isEmpty());
+        lake.water.add(Tunnels.key(10, 68, 0));
+        check("with water in it the whole of it is closed", Tunnels.holes(all, all, lake).size() == 5 * 4);
 
         // a cave under the floor with light from its side: closed, and nobody digs on behind it before
         World under = new World(0, 39, 80) {
@@ -156,6 +160,23 @@ public class TunnelsTest {
         BitSet before = open(over2, Set.of(dig)), after = open(over2, Set.of(dig, fin));
         check("no digging behind it before the floor is there", before.get(fin) && before.stream().noneMatch(i -> over2.get(i).slab == next)
                 && after.stream().anyMatch(i -> over2.get(i).slab == next));
+
+        // a slab with only a cave to it: closed once an entrance leads there, else last
+        List<Tunnels.Part> way = new ArrayList<>();
+        for (int i = 0; i < 4; i++) for (boolean f : new boolean[]{false, true}) {
+            var p = new Tunnels.Part();
+            p.slab = i;
+            p.finish = f;
+            p.opening = i == 0 ? Tunnels.OPEN : i == 2 ? Tunnels.DARK : Tunnels.CLOSED;
+            p.gap = i == 2;
+            for (int n : new int[]{i - 1, i + 1}) if (n >= 0 && n < 4) p.next.add(n);
+            way.add(p);
+        }
+        check("the cave stays a way in", !open(way, Set.of(4)).get(5) && open(way, Set.of(4)).get(6));
+        check("until the entrance leads there", open(way, Set.of(0, 2, 4)).get(5));
+        check("and nobody digs on over its gap", !open(way, Set.of(0, 2, 4)).get(6) && open(way, Set.of(0, 2, 4, 5)).get(6));
+        for (var p : way) if (p.slab == 0) p.opening = Tunnels.CLOSED;
+        check("with no entrance it is closed last", open(way, Set.of(4)).get(6) && !open(way, Set.of(0, 2, 4)).get(5) && open(way, Set.of(0, 2, 4, 6)).get(5));
 
         System.out.println("TunnelsTest: " + passes + " passed, " + fails + " failed.");
         if (fails > 0) System.exit(1);
