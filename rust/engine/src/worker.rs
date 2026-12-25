@@ -4373,7 +4373,10 @@ impl WorkerState {
                 }
             }
             _ => {
-                self.release_bow(tx_wire).await?;
+                // (the shield stays up: in a crowd the target changes all the time, and it takes 5 ticks to cover)
+                if self.bow_draw.is_some() {
+                    self.release_bow(tx_wire).await?;
+                }
                 self.shots_since_hit = 0;
                 self.fight = Some((mob.id, now, dist, now));
                 crate::ledger::emit(json!({"event":"fight","worker":self.name,"mob":mob.name,"dist":dist,"dy":mob.xyz[1] - self.pose.xyz[1],
@@ -4405,7 +4408,12 @@ impl WorkerState {
         }
         // (down for a hit, for a walk and against nobody near)
         let guard = use_shield() && (self.inv.shield_ready() || self.inv.shield_to_equip().is_some());
-        let hit_due = dist <= 3.25 && now >= self.lease_attack_tick + 13;
+        let hit_due = dist <= 3.15 && now >= self.lease_attack_tick + 13;
+        // (whoever stands next to the bot hits it: no step then, the shield stays up)
+        let close = guard && mob.name != "creeper" && self.entities.nearest_hostile(self.pose.xyz, 3.5).is_some();
+        if close {
+            self.stepper.clear_path();
+        }
         if self.bow_draw.is_some() || hit_due || self.stepper.has_path() || dist > 6.0 {
             self.release_bow(tx_wire).await?;
         }
@@ -4434,7 +4442,7 @@ impl WorkerState {
         // hit whatever comes into reach (3 to the box, 0.3 before its middle), on the way back too, and never walk into
         // the group: they come by themselves. Only one that has not come closer for 3 s is gone after.
         if crowd && (dist <= 3.25 || now < closer + 60) {
-            if dist <= 3.25 && self.tick_num >= last_atk + 13 {
+            if dist <= if guard { 3.15 } else { 3.25 } && self.tick_num >= last_atk + 13 {
                 tx_wire.send(SB_ATTACK, &encode_attack(mob.id)).await?;
                 tx_wire.send(SB_PUNCH, &[]).await?;
                 self.lease_attack_tick = self.tick_num;
@@ -4473,7 +4481,7 @@ impl WorkerState {
                     }
                 }
             }
-            if mob.name != "creeper" && dist > 2.2 {
+            if mob.name != "creeper" && dist > 2.2 && !close {
                 let goal = nearest_standable(
                     &self.world,
                     (tx.floor() as i32, mob.xyz[1].floor() as i32, tz.floor() as i32),
