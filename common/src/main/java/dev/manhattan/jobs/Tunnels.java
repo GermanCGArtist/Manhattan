@@ -36,6 +36,8 @@ public final class Tunnels {
         boolean fluid(int x, int y, int z);
         /** Tree leaves: no roof that makes a tunnel. */
         default boolean canopy(int x, int y, int z) { return false; }
+        /** Water to wade through (not lava). */
+        default boolean water(int x, int y, int z) { return false; }
         /** Nothing but sky over it. */
         boolean outdoors(int x, int y, int z);
         /** Daylight gets in here: the way out of a tunnel, no cave. */
@@ -460,7 +462,10 @@ public final class Tunnels {
 
             private boolean free(int x, int y, int z) { return !w.solid(x, y, z) && !w.fluid(x, y, z); }
 
-            private boolean stand(int x, int y, int z) { return free(x, y, z) && free(x, y + 1, z) && w.solid(x, y - 1, z); }
+            /** (with the feet in water too: the foot of a ramp by a river is one block under) */
+            private boolean stand(int x, int y, int z) { return feet(x, y, z) && free(x, y + 1, z) && w.solid(x, y - 1, z); }
+
+            private boolean feet(int x, int y, int z) { return free(x, y, z) || w.water(x, y, z); }
 
             /** {x, y, z, OPEN or DARK} of the best place to stand in or beside the slab, or null. */
             int[] of(List<Long> slab) {
@@ -487,7 +492,7 @@ public final class Tunnels {
                 return new int[]{x, y, z, kind, far};
             }
 
-            /** A bot gets from here to the open (and back) on foot, up and down 3 at most, digging nothing. */
+            /** A bot gets here from the open on foot, 1 up or 3 down at a time, digging nothing (looked for from here out). */
             private boolean reached(int x0, int y0, int z0) {
                 long start = key(x0, y0, z0);
                 Integer known = walkOf.get(start);
@@ -505,11 +510,11 @@ public final class Tunnels {
                     }
                     for (int[] d : DIRS) {
                         int nx = x + d[0], nz = z + d[1];
-                        for (int dy = 0; dy >= -3; dy--) {   // on, or down
-                            if (!free(nx, y + dy, nz) || dy == 0 && !free(nx, y + 1, nz)) break;
+                        for (int dy = 0; dy >= -1; dy--) {   // on, or a step up on the way in
+                            if (!feet(nx, y + dy, nz) || dy == 0 && !free(nx, y + 1, nz)) break;
                             if (visit(q, nx, y + dy, nz, id)) break;
                         }
-                        for (int dy = 1; dy <= 3 && free(x, y + dy + 1, z); dy++) {   // up
+                        for (int dy = 1; dy <= 3 && free(x, y + dy + 1, z); dy++) {   // down on the way in
                             if (visit(q, nx, y + dy, nz, id)) break;
                         }
                     }

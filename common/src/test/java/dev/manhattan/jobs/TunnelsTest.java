@@ -23,6 +23,7 @@ public class TunnelsTest {
             return this;
         }
         @Override public boolean fluid(int x, int y, int z) { return water.contains(Tunnels.key(x, y, z)); }
+        @Override public boolean water(int x, int y, int z) { return fluid(x, y, z); }
         @Override public boolean solid(int x, int y, int z) {
             long k = Tunnels.key(x, y, z);
             return !air.contains(k) && !water.contains(k) && (y <= 63 || y <= top && x >= x0 && x <= x1 && z > -40 && z < 40);
@@ -106,6 +107,14 @@ public class TunnelsTest {
         check("a closed cave is no way in", open(plan(cave, task("t", 5, 64, 0, 34, 66, 2)), Set.of()).isEmpty());
         World out = new World(0, 39, 80).dig(15, 64, 3, 19, 67, 45);
         var side = plan(out, task("t", 5, 64, 0, 34, 66, 2));
+        // from the outside a step of 3 up is no way in (the bots walk up 1), one of 1 up and then 3 down is
+        World high = new World(0, 39, 80).dig(15, 67, 3, 19, 70, 45);
+        check("three up is no way in", open(plan(high, task("t", 5, 65, 0, 34, 68, 2)), Set.of()).isEmpty());
+        World low = new World(0, 39, 80).dig(15, 65, 4, 19, 70, 45).dig(15, 62, 3, 19, 70, 3);
+        check("one up and three down is", !open(plan(low, task("t", 5, 62, 0, 34, 65, 2)), Set.of()).isEmpty());
+        World wet = new World(0, 39, 80).dig(15, 65, 3, 19, 67, 45);
+        for (int x = 15; x <= 19; x++) for (int z = 3; z <= 39; z++) wet.water.add(Tunnels.key(x, 64, z));
+        check("water to the ankles is a way in", !open(plan(wet, task("t", 5, 64, 0, 34, 66, 2)), Set.of()).isEmpty());
         check("a cave all over it: still a tunnel", !plan(new World(0, 39, 80).dig(2, 68, 0, 37, 70, 2), task("t", 0, 64, 0, 39, 67, 2)).isEmpty());
         var bridge = plan(new World(0, 39, 80).dig(15, 50, -40, 24, 80, 40), task("t", 0, 64, 0, 39, 66, 2));
         check("no torches in the air over a valley", !bridge.isEmpty() && bridge.stream().flatMap(p -> p.torches.stream()).noneMatch(t -> t[0] >= 15 && t[0] <= 24));

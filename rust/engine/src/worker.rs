@@ -2047,6 +2047,10 @@ impl WorkerState {
             && pmin_y < f64::from(target.1 + 1) + 0.02
             && pmax_z > f64::from(target.2)
             && pmin_z < f64::from(target.2 + 1);
+        // no pillar out through a tunnel's roof
+        if overlaps && self.world.over_roof(target.0, target.1 + 1, target.2) {
+            return Ok(PlaceOutcome::NoSupport);
+        }
         // (a torch goes in the cell the bot stands in)
         if overlaps && !(exact_only && preferred == Some("torch")) {
             if self.stepper.on_ground {
@@ -2749,8 +2753,19 @@ impl WorkerState {
             ((e.xyz[0] - me[0]).powi(2) + (e.xyz[1] - me[1]).powi(2) + (e.xyz[2] - me[2]).powi(2)).sqrt()
         };
         let skip = &self.mob_skip;
-        let fightable = |e: &&TrackedEntity| e.is_hostile && e.name != "creeper" && !skip.contains_key(&e.id);
-        let near = self.entities.nearest_hostile(me, 4.0).filter(|m| m.name != "creeper" && !skip.contains_key(&m.id));
+        // (an enderman does nothing to who leaves it alone)
+        let hurt_by = self.hurt_by.filter(|(_, t)| now < t + 300).map(|(id, _)| id);
+        let fightable = |e: &&TrackedEntity| {
+            e.is_hostile && e.name != "creeper" && (e.name != "enderman" || hurt_by == Some(e.id)) && !skip.contains_key(&e.id)
+        };
+        // (of all in reach: with a creeper or one to skip nearest, the zombie behind it hit the bot unanswered)
+        let near = self
+            .entities
+            .hostiles_near(me, 4.0)
+            .into_iter()
+            .filter(fightable)
+            .min_by(|a, b| d3(a).total_cmp(&d3(b)))
+            .cloned();
         let current = || {
             self.fight
                 .and_then(|(id, ..)| self.entities.by_id.get(&id))
@@ -2815,6 +2830,7 @@ impl WorkerState {
         outcome: String,
         reason: String,
     ) -> Result<()> {
+        self.world.roof = None;
         let msg_id = uuid::Uuid::new_v4().to_string();
         self.claim_serial += 1;
         let next_cid = format!("{}-{}", self.name, self.claim_serial);
@@ -3982,6 +3998,7 @@ impl WorkerState {
     }
 
     fn start_trip(&mut self, reason: String) {
+        self.world.roof = None;
         crate::ledger::emit(json!({"event":"trip_start","worker":self.name,"reason":reason,"free":self.inv.free_player_slots(),"food":self.food})
         );
         self.stepper.clear_path();

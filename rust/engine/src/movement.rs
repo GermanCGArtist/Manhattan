@@ -130,7 +130,7 @@ where
         if g > nodes.get(&cur).map_or(i32::MAX, |n| n.0) {
             continue;
         }
-        if goal_fn(cur.0, cur.1, cur.2) {
+        if goal_fn(cur.0, cur.1, cur.2) && (world.roof.is_none() || !world.over_roof(cur.0, cur.1, cur.2)) {
             return Some(reconstruct(&nodes, cur, start));
         }
         expanded += 1;
@@ -141,6 +141,10 @@ where
         let g = g + world.danger_cost(cur.0, cur.2);
 
         let (x, y, z) = cur;
+        // (not up on a tunnel's roof; from there it may go down)
+        if world.roof.is_some() && cur != start && world.over_roof(x, y, z) && !world.over_roof(start.0, start.1, start.2) {
+            continue;
+        }
         let cur_h = heuristic(x, y, z);
         if world.is_water(x, y + 1, z) {
             if cur_h < best_wet_h {
@@ -1155,6 +1159,30 @@ mod tests {
             }
             let at = pose.block_pos();
             assert!(near(at.0, at.1, at.2), "stride {stride}: at {at:?}, path {path:?}");
+        }
+    }
+
+    /// Onto the ledge at the mouth of a wide tunnel, from the ground before it.
+    #[test]
+    fn steps_up_on_the_ledge_at_a_mouth() {
+        let mut world = flat_test_world();
+        for z in 0..=15 {
+            for x in 8..=9 {
+                for y in -60..=-50 {
+                    if x == 9 || y == -60 || y > -55 {
+                        world.set_block(x, y, z, 9);
+                    }
+                }
+            }
+        }
+        for stride in [0.0, 1.5, 4.0] {
+            let mut pose = Pose { xyz: [8.5, -60.0, -0.5], angles: [0.0, 0.0] };
+            let mut stepper = Stepper { on_ground: true, stride, ..Default::default() };
+            stepper.set_path((0..=9).map(|z| (8, -59, z)).collect());
+            for _ in 0..90 {
+                stepper.tick(&mut pose, &world);
+            }
+            assert_eq!(pose.block_pos(), (8, -59, 9), "stride {stride}");
         }
     }
 

@@ -45,6 +45,10 @@ final class TunnelWorld implements Tunnels.Cells {
         return !at(x, y, z).getFluidState().isEmpty();
     }
 
+    @Override public boolean water(int x, int y, int z) {
+        return at(x, y, z).getFluidState().is(net.minecraft.tags.FluidTags.WATER);
+    }
+
     @Override public boolean canopy(int x, int y, int z) {
         BlockState s = at(x, y, z);
         return s.is(BlockTags.LEAVES) || s.is(BlockTags.LOGS);

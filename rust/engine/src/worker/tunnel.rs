@@ -6,6 +6,8 @@ use manhattan_core::fleet::TunnelGrant;
 
 /// No closer for this long: another way in, or the section goes back.
 const GIVE_UP: u64 = 1800;
+/// A bot that has a route is not given up on before this many ticks.
+const LONGEST_WAY: u64 = 6000;
 /// Ticks on one torch or hole at most.
 const CELL_TICKS: u64 = 400;
 
@@ -47,6 +49,24 @@ impl TunnelWork {
     }
 }
 
+/// The highest cell to stand in, by column, over the boxes and up to 5 beside them.
+fn roof(boxes: &[Box3]) -> crate::fasthash::FxHashMap<(i32, i32), i32> {
+    let mut top = crate::fasthash::FxHashMap::default();
+    for wide in [5, 0] {
+        let mut now: crate::fasthash::FxHashMap<(i32, i32), i32> = crate::fasthash::FxHashMap::default();
+        for b in boxes {
+            for x in b.x - wide..=b.east + wide {
+                for z in b.z - wide..=b.south + wide {
+                    now.entry((x, z)).and_modify(|t| *t = b.top.max(*t)).or_insert(b.top);
+                }
+            }
+        }
+        // (over the tunnel itself its own height counts, not that of the next part up a slope)
+        top.extend(now);
+    }
+    top
+}
+
 /// In one of the boxes, or just beside one (not over it: that is the hill).
 pub(super) fn inside(boxes: &[Box3], c: Cell) -> bool {
     boxes.iter().any(|b| {
@@ -84,6 +104,7 @@ impl WorkerState {
         let feet = self.pose.block_pos();
         let Some(lease) = self.active_lease.as_ref() else { return Ok(false) };
         let Some(t) = lease.tunnel.as_ref() else {
+            self.world.roof = None;
             // other work after a tunnel: the limit holds until the bot is out of it (through its opening, not its roof)
             if let Some((area, since)) = &self.left_tunnel {
                 if !inside(area, feet) || self.tick_num > since + 2400 {
@@ -99,6 +120,7 @@ impl WorkerState {
         let near = off(&lease.boxes, feet);
         let loaded = lease.boxes.iter().all(|b| self.world.is_box_loaded(b));
         let there = loaded
+            && !(t.arrived && self.world.over_roof(feet.0, feet.1, feet.2))
             && if t.arrived {
                 // (more than where it arrives: the way in may be at the far side of a wide tunnel, and a bot there
                 // went on "arriving" and "travelling" in turn for minutes)
@@ -108,6 +130,7 @@ impl WorkerState {
             };
         if !there {
             self.tunnel().arrived = false;
+            self.world.roof = None;
             self.tunnel_travel(tx, feet).await?;
             return Ok(true);
         }
@@ -120,6 +143,9 @@ impl WorkerState {
             self.chase = None;
             self.stepper.clear_path();
             self.path_target = None;
+        }
+        if self.world.roof.is_none() {
+            self.world.roof = Some(roof(&self.active_lease.as_ref().unwrap().tunnel.as_ref().unwrap().area));
         }
         self.tunnel_seal(tx).await
     }
@@ -140,9 +166,15 @@ impl WorkerState {
         // (within the opening, it goes on to the section whether or not that is inside the boxes)
         let goal = if indoors || dist(way.0, feet) < 2.5 { way.1 } else { way.0 };
         let d = dist(goal, feet);
+        // on a route that gets there: it may lead away for a long time first, out at one end, over the hill and in
+        // at the other (that counted as stuck, and the bots in the road tunnel dropped it on every tick)
+        let on_route = self.stepper.has_path() && self.path_target == Some(goal) && self.walk_short != Some(goal);
         let gave_up = {
             let l = self.active_lease.as_mut().unwrap();
             l.progress_tick = now;
+            if on_route && now < l.started_tick + LONGEST_WAY {
+                l.travel_best.1 = now;
+            }
             // the goal changes at the opening: the count starts again
             if d < l.travel_best.0 - 4.0 || (self.path_target != Some(goal) && d > l.travel_best.0 + 8.0) {
                 l.travel_best = (d, now);
@@ -165,7 +197,7 @@ impl WorkerState {
         }
         let stalled = self.stall_ticks((goal.0, goal.1 + 8192, goal.2), d);
         self.expire_fallback_path();
-        if stalled > 200 && !(self.stepper.has_path() && self.path_target.is_none()) {
+        if stalled > 200 && !on_route && !(self.stepper.has_path() && self.path_target.is_none()) {
             // in a hole: up on a pillar, or down from one. Rock is not dug (World::dig_only).
             self.stepper.clear_path();
             self.path_target = None;
@@ -347,6 +379,13 @@ impl WorkerState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_roof_follows_a_slope() {
+        let r = roof(&[Box3::from_bounds([0, 64, 0, 3, 67, 2]), Box3::from_bounds([4, 65, 0, 7, 68, 2])]);
+        assert_eq!((r[&(3, 1)], r[&(4, 1)], r[&(-5, 1)], r[&(3, -2)]), (67, 68, 67, 68));
+        assert!(!r.contains_key(&(-6, 1)));
+    }
 
     #[test]
     fn inside_is_not_on_top() {
