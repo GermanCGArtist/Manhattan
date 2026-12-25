@@ -595,6 +595,8 @@ struct WorkerState {
     /// mobs the bot could neither reach nor shoot: left alone until this tick (a bot in the trench walked
     /// under a skeleton on the rim it could not reach and was shot dead there)
     mob_skip: HashMap<i32, u64>,
+    /// Keeping away from a creeper until this tick.
+    creeper_until: u64,
     /// the mob being fought: id, since when, the closest it came, and when
     fight: Option<(i32, u64, f64, u64)>,
     /// a drawn bow: aimed at this mob since this tick
@@ -802,6 +804,7 @@ impl WorkerState {
             kite_until: 0,
             hurt_by: None,
             mob_skip: HashMap::new(),
+            creeper_until: 0,
             fight: None,
             bow_draw: None,
             shield_up: false,
@@ -2835,14 +2838,37 @@ impl WorkerState {
         };
         // a creeper first, whatever else is there: 10 of 14 deaths at night were blasts, with the bot at another mob
         // (three hits with a step back after each: its fuse takes 1.5 s and stops when the bot is away)
+        // (and one at hand until it is well away: at 5 blocks the bot turned to the next mob and back twice a second, and
+        // the creeper went off 3 blocks behind it: 7 of 9 blasts)
+        let at_one = self.fight.and_then(|f| self.entities.by_id.get(&f.0)).is_some_and(|e| e.name == "creeper") || now < self.creeper_until;
         let creeper = self
             .entities
-            .hostiles_near(me, 5.0)
+            .hostiles_near(me, if at_one { 8.0 } else { 5.0 })
             .into_iter()
             .filter(|e| e.name == "creeper" && clear_shot(&self.world, [e.xyz[0], e.xyz[1] + 1.0, e.xyz[2]], eye))
             .min_by(|a, b| d3(a).total_cmp(&d3(b)))
             .cloned();
-        if let Some(mob) = creeper.or(near).or_else(current).or_else(attacker).or_else(archer) {
+        let bang = creeper.clone();
+        let pick = creeper.or(near).or_else(current).or_else(attacker).or_else(archer);
+        // a blast 3 blocks off takes about 13 health in iron: with less, away from it (it is slower), for 10 s at most
+        if let Some(c) = bang.filter(|_| self.health < 15.0 && self.active_suite.is_none()) {
+            if now >= self.creeper_until + 200 {
+                self.creeper_until = now + 200;
+            }
+            let (dx, dz) = (me[0] - c.xyz[0], me[2] - c.xyz[2]);
+            let d = dx.hypot(dz).max(0.1);
+            let to = ((me[0] + dx / d * 8.0).floor() as i32, me[1].floor() as i32, (me[2] + dz / d * 8.0).floor() as i32);
+            let goal = nearest_standable(&self.world, to);
+            if now < self.creeper_until && !self.leads_into_cave(goal) {
+                self.release_bow(tx_wire).await?;
+                if self.walk_toward_exact(goal) || self.stepper.has_path() {
+                    self.fight = None;
+                    self.act = Some("flee");
+                    return Ok(true);
+                }
+            }
+        }
+        if let Some(mob) = pick {
             self.act = Some("fight");
             self.step_defend_mob(tx_wire, mob).await?;
             return Ok(true);
