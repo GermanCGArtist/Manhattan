@@ -9276,6 +9276,45 @@ mod tests {
         assert!(!super::only_own_water(&world, me, side));
     }
 
+    /// What a bot does on a one-block ledge high over the ground, on its way west with bridging off: the block it placed.
+    async fn off_the_ledge(blocks: bool, change: impl FnOnce(&mut World)) -> Option<(i32, i32, i32)> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = tokio::net::TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
+        let _server = listener.accept().await.unwrap();
+        let mut wire = super::WireWriter { compression: None, tx: client.into_split().1 };
+        let stone = crate::registry::find_block_by_name("stone").unwrap().start_id;
+        let mut bot = super::WorkerState::new("ledge".into(), None);
+        bot.world = world_with_floor();
+        bot.world.set_block(4, -21, 4, stone);
+        bot.world.set_block(4, -18, 4, stone);
+        change(&mut bot.world);
+        bot.pose.xyz = [4.5, -20.0, 4.5];
+        bot.stepper.on_ground = true;
+        bot.health = 20.0;
+        if blocks {
+            let item_id = crate::registry::find_item_by_name("cobblestone").unwrap().id;
+            bot.inv.slots[36] = Some(crate::inventory::SlotItem { item_id, count: 8, efficiency: 0 });
+        }
+        bot.unstick_toward(&mut wire, [1, -20, 4], false, false).await.unwrap();
+        assert!(bot.pending_places.len() <= 1);
+        bot.pending_places.first().map(|p| p.target)
+    }
+
+    #[tokio::test]
+    async fn a_ledge_gets_a_floor_block_only_with_no_other_way_off() {
+        let stone = crate::registry::find_block_by_name("stone").unwrap().start_id;
+        let floor = (3, -21, 4);
+        assert_eq!(off_the_ledge(true, |_| {}).await, Some(floor));
+        // a floor two under the step, a drop it survives, ground close under its own block: no block
+        assert_eq!(off_the_ledge(true, |w| { w.set_block(3, -23, 4, stone); }).await, None);
+        assert_eq!(off_the_ledge(true, |w| { w.set_block(3, -30, 4, stone); }).await, None);
+        assert_eq!(off_the_ledge(true, |w| { w.set_block(4, -23, 4, stone); }).await, None);
+        // never on protected or locked land, and none without blocks
+        let kept = Box3 { x: 3, y: -64, z: 4, east: 3, top: 300, south: 4 };
+        assert_eq!(off_the_ledge(true, |w| w.kept_boxes = vec![kept]).await, None);
+        assert_eq!(off_the_ledge(false, |_| {}).await, None);
+    }
+
     #[test]
     fn a_step_up_behind_a_block_is_shut() {
         let mut world = world_with_floor();
