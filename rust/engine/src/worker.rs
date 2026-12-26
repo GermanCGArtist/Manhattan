@@ -7152,6 +7152,9 @@ impl WorkerState {
             } else {
                 None
             };
+            let step_shut = (to_break.is_none() && target[1] > here.1)
+                .then(|| step_up_shut(&self.world, here, feet))
+                .flatten();
             let under = (here.0, here.1 - 1, here.2);
             let wet_under = (ahead_x, ahead_z) == (0, 0)
                 && target[1] < here.1
@@ -7164,6 +7167,22 @@ impl WorkerState {
                 if matches!(r, DigResult::Wet) {
                     // not with the water behind it: that blocked off first (it stood before the block until it gave up)
                     branch = format!("dry_off {block_pos:?} {:?}", self.dry_off(tx_wire, block_pos).await?);
+                }
+            } else if let Some(shut) = step_shut {
+                // the step up needs a block away that it may not dig (lava behind it): it stepped at it for 95 s. Up on a
+                // block of its own, or what runs in behind it blocked off
+                let cell = self.pillar_target_cell(here.0, here.2);
+                let open = !self.world.is_solid(here.0, here.1 + 2, here.2) && cell.1 >= here.1 - 1;
+                let r = if open && self.inv.has_placeable_block(None) {
+                    self.try_place_block(tx_wire, cell, None).await?
+                } else {
+                    PlaceOutcome::NoBlocks
+                };
+                branch = format!("over {shut:?} {r:?}");
+                if matches!(r, PlaceOutcome::Placed) {
+                    self.pillar_cells.insert(cell);
+                } else if !matches!(r, PlaceOutcome::NeedJumpWait | PlaceOutcome::Cooldown) {
+                    branch = format!("dry_off {shut:?} {:?}", self.dry_off(tx_wire, shut).await?);
                 }
             } else if wet_under {
                 branch = format!("dry_off {under:?} {:?}", self.dry_off(tx_wire, under).await?);
@@ -8307,6 +8326,16 @@ fn buried_in(world: &World, at: [f64; 3]) -> Option<(i32, i32, i32)> {
         .find(|c| world.is_solid(c.0, c.1, c.2) && world.is_falling(c.0, c.1, c.2))
 }
 
+/// What is in the way of a step up onto the block at `feet`, beside `here`: there, over there, or over its own head.
+fn step_up_shut(world: &World, here: (i32, i32, i32), feet: (i32, i32, i32)) -> Option<(i32, i32, i32)> {
+    if !world.is_solid(feet.0, feet.1, feet.2) {
+        return None;
+    }
+    [(feet.0, feet.1 + 1, feet.2), (feet.0, feet.1 + 2, feet.2), (here.0, here.1 + 2, here.2)]
+        .into_iter()
+        .find(|c| world.is_solid(c.0, c.1, c.2))
+}
+
 /// Whether a walk leads to one of these cells.
 fn way_to_any(world: &World, start: (i32, i32, i32), cells: &HashSet<(i32, i32, i32)>) -> bool {
     movement::find_path(world, start, |x, y, z| cells.contains(&(x, y, z)), |_, _, _| 0, 8000)
@@ -9201,6 +9230,18 @@ mod tests {
         // (a stair or a path it stands in is no burial)
         world.set_block(5, -60, 4, id("stone"));
         assert_eq!(super::buried_in(&world, [5.5, -60.0, 4.5]), None);
+    }
+
+    #[test]
+    fn a_step_up_behind_a_block_is_shut() {
+        let mut world = world_with_floor();
+        let stone = crate::registry::find_block_by_name("stone").unwrap().start_id;
+        let (here, feet) = ((4, -60, 4), (5, -60, 4));
+        assert_eq!(super::step_up_shut(&world, here, feet), None);
+        world.set_block(5, -60, 4, stone);
+        assert_eq!(super::step_up_shut(&world, here, feet), None);
+        world.set_block(5, -59, 4, stone);
+        assert_eq!(super::step_up_shut(&world, here, feet), Some((5, -59, 4)));
     }
 
     #[test]
