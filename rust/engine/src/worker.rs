@@ -3477,7 +3477,9 @@ impl WorkerState {
             // of its old blocks over the section, a bot found the tower's foot in the section, dug that first and began
             // again, each time with more left above: S1 Airport)
             let target = target.filter(|t| {
+                // (not the one it was sent to from its footing, below: the two took turns, and two bots stood still for good)
                 lease.kind != "CLEAR_AREA"
+                    || self.reach_goal == Some(*t)
                     || !self.own_placed.contains(t)
                     || !clear_candidates(&self.world, &lease.boxes, &[], None, &lease.skipped, true).iter().all(|c| self.own_placed.contains(&(c.0, c.1, c.2)))
             });
@@ -3574,7 +3576,9 @@ impl WorkerState {
         let under = (feet.0, feet.1 - 1, feet.2);
         let rides = self.own_placed.contains(&under) && self.world.is_solid(under.0, under.1, under.2) || self.lowering() == Some(under);
         let target = if kind == "CLEAR_AREA" && rides && (target.0, target.2) == (under.0, under.2) && target.1 < under.1 { under } else { target };
-        if kind == "CLEAR_AREA" && !self.stepper.in_water {
+        // (5 minutes with nothing dug: on to where the section is handed back)
+        let quiet = self.active_lease.as_ref().is_some_and(|l| self.tick_num > l.started_tick.max(l.progress_tick) + 6000);
+        if kind == "CLEAR_AREA" && !self.stepper.in_water && !quiet {
             let me = self.pose.xyz;
             if would_fall(&self.world, me, target, NO_HARM) {
                 // its own step or pillar, or the last of an island: what else is in reach first, then down with it, a block
