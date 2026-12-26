@@ -8064,6 +8064,32 @@ impl WireWriter {
     }
 }
 
+/// The blocks each bot placed when its connection broke off.
+fn left_standing() -> &'static std::sync::Mutex<HashMap<String, HashSet<(i32, i32, i32)>>> {
+    static LEFT: std::sync::OnceLock<std::sync::Mutex<HashMap<String, HashSet<(i32, i32, i32)>>>> = std::sync::OnceLock::new();
+    LEFT.get_or_init(Default::default)
+}
+
+/// A bot that lost its connection still knows its own pillar when it is back: the server stood still for 14 s, kicked one in
+/// its jump for flying, and the pillar's foot stayed beside the job.
+impl Drop for WorkerState {
+    fn drop(&mut self) {
+        if !self.done && !self.own_placed.is_empty() {
+            if let Ok(mut left) = left_standing().lock() {
+                left.insert(self.name.clone(), std::mem::take(&mut self.own_placed));
+            }
+        }
+    }
+}
+
+impl WorkerState {
+    fn take_back_own_blocks(&mut self) {
+        if let Some(own) = left_standing().lock().ok().and_then(|mut left| left.remove(&self.name)) {
+            self.own_placed.extend(own);
+        }
+    }
+}
+
 pub async fn run_worker(name: &str, port: u16) -> Result<()> {
     let (io, efficiency_ench_id) = connect_play(name, port, true).await?;
     let compression = io.compression;
@@ -8085,6 +8111,7 @@ pub async fn run_worker(name: &str, port: u16) -> Result<()> {
     });
 
     let mut state = WorkerState::new(name.to_owned(), efficiency_ench_id);
+    state.take_back_own_blocks();
     let mut tick = tokio::time::interval(Duration::from_millis(50));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
@@ -8169,6 +8196,22 @@ fn dig_down_safe(world: &World, feet: (i32, i32, i32)) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_bot_that_was_kicked_knows_its_own_blocks_again() {
+        let mut before = WorkerState::new("KickedBot".to_owned(), None);
+        before.own_placed.insert((8, 1, 2));
+        drop(before);
+        let mut back = WorkerState::new("KickedBot".to_owned(), None);
+        back.take_back_own_blocks();
+        assert!(back.own_placed.contains(&(8, 1, 2)));
+        // one that finished leaves nothing to know
+        back.done = true;
+        drop(back);
+        let mut next = WorkerState::new("KickedBot".to_owned(), None);
+        next.take_back_own_blocks();
+        assert!(next.own_placed.is_empty());
+    }
+
     #[test]
     fn counts_only_the_moves_the_server_has_not_answered() {
         let mut l = Lead::default();
