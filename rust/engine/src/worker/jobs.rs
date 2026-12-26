@@ -231,7 +231,8 @@ fn dry_way(world: &World, area: &[Box3], shut: &HashSet<Pos>, start: Pos, pillar
     // feet in water are fine: the bot swims at the top of it
     let feet = |c: Pos| if wet(c) { Some(15) } else { open_cost(world, area, shut, c) };
     let head = |c: Pos| open_cost(world, area, shut, c);
-    let floor = |c: Pos| wet(c) || world.is_solid(c.0, c.1 - 1, c.2);
+    // (nobody steps up on a fence: bots hovered beside one in a mineshaft until the server kicked them)
+    let floor = |c: Pos| wet(c) || world.holds(c.0, c.1 - 1, c.2);
     let mut open = std::collections::BinaryHeap::from([std::cmp::Reverse((guess(start), 0, start))]);
     // cost, where from, and whether the bot puts the floor there itself
     let mut from: HashMap<Pos, (i32, Pos, bool), crate::fasthash::FxBuild> = HashMap::default();
@@ -297,7 +298,7 @@ fn dry_way(world: &World, area: &[Box3], shut: &HashSet<Pos>, start: Pos, pillar
         } else {
             if let Some(a) = open_cost(world, area, shut, up(c, -1)) {
                 if let Some(d) = (1..=3).find(|&d| world.is_solid(c.0, c.1 - d - 1, c.2) || world.is_fluid(c.0, c.1 - d - 1, c.2)) {
-                    if world.is_solid(c.0, c.1 - d - 1, c.2) {
+                    if world.holds(c.0, c.1 - d - 1, c.2) {
                         next.push((up(c, -d), 5 + a + 3 * d, false));
                     }
                 }
@@ -2156,6 +2157,13 @@ mod tests {
         // water to close 40 up, from the bottom: a pillar beside it
         let up = way_to_work(&w, &area, &none, (0, 20, 0), (0, 60, 16), true).unwrap();
         assert!(up.last().unwrap().1 >= 54, "{up:?}");
+        // (a fence in the way is dug or gone round, never stood on)
+        let fence = state("oak_fence", &[]);
+        w.set_block(0, 20, 14, fence);
+        assert!(!movement::is_standable(&w, 0, 21, 14));
+        let way = way_out(&w, &area, &none, (0, 20, 13), true).unwrap();
+        assert!(way.iter().all(|c| !w.info(c.0, c.1 - 1, c.2).is_some_and(|b| b.tall)), "{way:?}");
+        w.set_block(0, 20, 14, 0);
         // a step on that wall is all a bot on it stands on
         w.set_block(0, 50, 14, stone);
         assert!(super::super::would_fall(&w, [0.5, 51.0, 14.5], (0, 50, 14)));

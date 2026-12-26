@@ -49,6 +49,8 @@ pub struct BlockInfo {
     pub flags: u8,
     pub tool: ToolKind,
     pub source_state_id: i32,
+    /// A fence, a closed gate or a wall: 1.5 high to a player, so nobody steps up on it.
+    pub tall: bool,
 }
 
 impl BlockInfo {
@@ -147,6 +149,7 @@ static FALLBACK_BLOCK: BlockInfo = BlockInfo {
     flags: 0,
     tool: ToolKind::None,
     source_state_id: -1,
+    tall: false,
 };
 
 fn blocks() -> &'static [BlockInfo] {
@@ -172,6 +175,7 @@ fn blocks() -> &'static [BlockInfo] {
                 flags,
                 tool,
                 source_state_id,
+                tall: name.ends_with("_fence") || name.ends_with("_fence_gate") || name.ends_with("_wall"),
             });
         }
         out

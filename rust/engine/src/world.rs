@@ -171,6 +171,11 @@ impl World {
         self.info(x, y, z).is_some_and(BlockInfo::is_solid)
     }
 
+    /// Solid and no fence or wall: a floor to stand on.
+    pub fn holds(&self, x: i32, y: i32, z: i32) -> bool {
+        self.info(x, y, z).is_some_and(|b| b.is_solid() && !b.tall)
+    }
+
     pub fn is_water(&self, x: i32, y: i32, z: i32) -> bool {
         self.info(x, y, z).is_some_and(BlockInfo::is_water)
     }

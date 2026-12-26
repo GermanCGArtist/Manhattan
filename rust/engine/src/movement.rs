@@ -29,12 +29,12 @@ pub fn is_open_for_body(world: &World, x: i32, y: i32, z: i32) -> bool {
 pub fn is_standable(world: &World, x: i32, y: i32, z: i32) -> bool {
     is_open_for_body(world, x, y, z)
         && is_open_for_body(world, x, y + 1, z)
-        && (world.is_solid(x, y - 1, z) || world.is_water(x, y, z) || world.is_water(x, y - 1, z))
+        && (world.holds(x, y - 1, z) || world.is_water(x, y, z) || world.is_water(x, y - 1, z))
 }
 
 #[allow(dead_code)]
 pub fn is_standable_dry(world: &World, x: i32, y: i32, z: i32) -> bool {
-    world.is_solid(x, y - 1, z) && world.is_passable(x, y, z) && world.is_passable(x, y + 1, z)
+    world.holds(x, y - 1, z) && world.is_passable(x, y, z) && world.is_passable(x, y + 1, z)
 }
 
 /// Whether the player's box at this position is free of blocks and lava.
