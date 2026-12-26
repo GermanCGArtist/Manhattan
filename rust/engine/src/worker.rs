@@ -280,6 +280,8 @@ struct ActiveLease {
     own_since: Option<u64>,
     /// Where the bot is headed (x, z) while the section is far off.
     aim: Option<(i32, i32)>,
+    /// The block the bot travels to.
+    heading: Option<(i32, i32, i32)>,
     /// The tick the lease was granted.
     started_tick: u64,
     /// The tick of the last 'held 60 s' skip.
@@ -1190,6 +1192,7 @@ impl WorkerState {
                     spared: HashMap::new(),
                     own_since: None,
                     aim: None,
+                    heading: None,
                     started_tick: self.tick_num,
                     held_skip_tick: 0,
                     progress_tick: 0,
@@ -3537,6 +3540,21 @@ impl WorkerState {
         let l = self.active_lease.as_mut().unwrap();
         l.travelling = travelling;
         l.own_since = own_since;
+        // (the same one while it is there: at the rim the nearest block was one or another with every step, each change began
+        // the count of time with no way anew, and four bots in a row paced above the section, never on their way down)
+        let next_target = match (travelling, next_target) {
+            (true, Some(t)) => {
+                let kept = l.heading.filter(|h| {
+                    self.world.is_solid(h.0, h.1, h.2) && in_any_box(&l.boxes, h.0, h.1, h.2) && !l.skipped.contains(h)
+                });
+                l.heading = kept.or(Some(t));
+                l.heading
+            }
+            (_, t) => {
+                l.heading = None;
+                t
+            }
+        };
         // a far section with work: travel to its next block, not the box top's centre (in the open trench
         // that is a cell in the air, no path ends there, and a 4-bot trench bot wandered 35 off for minutes)
         let center = match (travelling, next_target) {
