@@ -757,6 +757,10 @@ impl WorkerState {
 
     /// The first box to travel to: one not loaded, or all of them far away.
     fn far_box(&mut self, boxes: &[Box3]) -> Option<Pos> {
+        // done but for its own pillars, some of them 29 off: sent back at 20, it walked to and fro for good (S1 End portal)
+        if self.job().calm_since.is_some() && boxes.iter().all(|b| self.world.is_box_loaded(b)) {
+            return None;
+        }
         let (px, pz) = (self.pose.xyz[0], self.pose.xyz[2]);
         let dist = |b: &Box3| {
             let dx = (f64::from(b.x) - px).max(px - f64::from(b.east + 1)).max(0.0);
@@ -1030,12 +1034,14 @@ impl WorkerState {
         if let Some(c) = near {
             return c;
         }
-        if let Some(c) = j.shaft.filter(|&c| usable(c)) {
+        // (the top of a cave lake has air over it and water round it: nothing to build against, and no way was planned there)
+        let held = |c: Pos| usable(c) && self.world.find_place_support(c.0, c.1, c.2).is_some();
+        if let Some(c) = j.shaft.filter(|&c| held(c)) {
             return c;
         }
         // (in a hole in the ground the way to water under the sky is dug too)
         let top = under_rock(&self.world, cell);
-        let next = match top.filter(|&c| usable(c) && in_any_box(&j.area, c.0, c.1, c.2)) {
+        let next = match top.filter(|&c| held(c) && in_any_box(&j.area, c.0, c.1, c.2)) {
             Some(c) => Some(c),
             None => (top.is_some() || walled(&self.world, self.grounded_block_pos())).then_some(cell),
         };
