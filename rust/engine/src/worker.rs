@@ -2063,7 +2063,7 @@ impl WorkerState {
                         self.stepper.set_path(vec![self.pose.block_pos()]);
                         self.path_target = None;
                     }
-                } else if self.bots_in(target).iter().any(|p| p[1] > self.pose.xyz[1] + 0.01) {
+                } else if self.cell_taken(target) && self.bots_in(target).iter().any(|p| p[1] > self.pose.xyz[1] + 0.01) {
                     // another bot pillars in this cell: up together with it, on its next jump (each on its own jump, one
                     // of the two always stood in the cell, and the server refused every block: S1 Airport)
                 } else if !self.world.is_solid(target.0, self.pose.block_pos().1 + 2, target.2) {
@@ -2076,7 +2076,8 @@ impl WorkerState {
             return Ok(PlaceOutcome::NeedJumpWait);
         }
         let me = self.pose.block_pos();
-        if (me.0, me.2) == (target.0, target.2) && !self.bots_in(target).is_empty() {
+        // (one that waits for work there never jumps: it is asked to walk off. Two bots stood under such a one for minutes)
+        if (me.0, me.2) == (target.0, target.2) && self.cell_taken(target) {
             return Ok(PlaceOutcome::NeedJumpWait);
         }
         if self.world.info(target.0, target.1, target.2).is_some_and(|b| b.is_kelp()) {
@@ -2787,7 +2788,11 @@ impl WorkerState {
             ((e.xyz[0] - me[0]).powi(2) + (e.xyz[1] - me[1]).powi(2) + (e.xyz[2] - me[2]).powi(2)).sqrt()
         };
         let skip = &self.mob_skip;
-        let fightable = |e: &&TrackedEntity| e.is_hostile && e.name != "creeper" && !skip.contains_key(&e.id);
+        // (no dive after a drowned with a trident: seven bots died that way in one lake, they swim on)
+        let swims = self.stepper.in_water;
+        let fightable = |e: &&TrackedEntity| {
+            e.is_hostile && e.name != "creeper" && !skip.contains_key(&e.id) && !(swims && e.xyz[1] < me[1] - 3.0 && d3(e) > 4.0)
+        };
         let near = self.entities.nearest_hostile(me, 4.0).filter(|m| m.name != "creeper" && !skip.contains_key(&m.id));
         let current = || {
             self.fight
@@ -3027,6 +3032,9 @@ impl WorkerState {
             crate::ledger::emit(json!({"event":"make_room","worker":self.name,"pos":me,"to":p.last()}));
             self.stepper.set_path(p);
             self.path_target = None;
+        } else if self.stepper.on_ground {
+            // no room to walk off: up along with the other one, block by block
+            self.stepper.trigger_jump();
         }
     }
 
