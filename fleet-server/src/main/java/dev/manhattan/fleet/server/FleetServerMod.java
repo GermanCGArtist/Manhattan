@@ -98,6 +98,7 @@ public final class FleetServerMod implements ModInitializer {
         BotLogin.init(configPath.getParent());
         BotPackets.use(config.botPacketFilter ? engineBots : null);
         BotTracking.use(engineBots, config.botTrackingTicks);
+        BotDistances.use(engineBots, config.botSimulationDistance, config.botViewDistance);
 
         PayloadTypeRegistry.serverboundPlay().register(FleetPayload.TYPE, FleetPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(FleetPayload.TYPE, FleetPayload.CODEC);
@@ -196,6 +197,7 @@ public final class FleetServerMod implements ModInitializer {
 
     private void onServerTick(MinecraftServer server) {
         tickCounter++;
+        BotDistances.tick(server.getTickCount());
         ticksSinceSnapshot++;
         long now = System.currentTimeMillis();
 
@@ -318,14 +320,14 @@ public final class FleetServerMod implements ModInitializer {
                 String release = getStr(body, "release", "unknown");
                 if (!FleetWire.matches(release, getStr(body, "policy", ""), schema)) {
                     if (acceptedPeers.remove(uuid)) manager.disconnectBot(uuid);
-                    engineBots.forget(player.getUUID());
+                    if (engineBots.forget(player.getUUID())) BotDistances.recheck(player);
                     BotTracking.forget(player.getUUID());
                     sendError(player, "Client only. Installed " + release + ", Fleet requires "
                             + FleetWire.RELEASE + " and policy " + FleetWire.POLICY);
                     return;
                 }
                 acceptedPeers.add(uuid);
-                engineBots.hello(player.getUUID(), getStr(body, "client", ""));
+                if (engineBots.hello(player.getUUID(), getStr(body, "client", ""))) BotDistances.recheck(player);
                 manager.registerBot(uuid, name, mode, tags, localBed, dim,
                         player.getBlockX(), player.getBlockY(), player.getBlockZ(),
                         hasFlashback, flashbackVersion, recordingJobId, recordingSlotId, recordingElapsedSec);
@@ -1189,7 +1191,9 @@ public final class FleetServerMod implements ModInitializer {
                     manager.updateConfig(config);
                     WestsideState.setEnabled(config.westsideEnabled);
                     BotPackets.use(config.botPacketFilter ? engineBots : null);
-        BotTracking.use(engineBots, config.botTrackingTicks);
+                    BotTracking.use(engineBots, config.botTrackingTicks);
+                    BotDistances.use(engineBots, config.botSimulationDistance, config.botViewDistance);
+                    BotDistances.recheck(ctx.getSource().getServer());
                     BotLogin.reload();
                     BotLogin.kickStale(ctx.getSource().getServer(), "the bot list was reloaded");
                     ctx.getSource().sendSuccess(() -> Component.literal("[Fleet] Reloaded config/manhattan-fleet.json"), false);

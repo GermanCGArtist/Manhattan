@@ -114,11 +114,17 @@ next to the job files; the job files stay where they are.
 
 ## Load of many Engine bots
 
-Two settings in `config/manhattan-fleet.json` spare the server work for bots of the Rust Engine; players are not affected:
+These settings in `config/manhattan-fleet.json` spare the server work for bots of the Rust Engine; players are not affected:
 
 - `botPacketFilter` (true): bots are not sent what they only could see or hear (particles, sounds, swings, light, ...).
   With 64 bots the network threads went from 25 cores to 2.
 - `botTrackingTicks` (10): the pass over all entities that every move causes is done every 10 ticks for a bot.
+- `botSimulationDistance` (4) and `botViewDistance` (6): how many chunks around a bot tick and stay loaded. Without them
+  a bot counts like a player: at `view-distance=32` and `simulation-distance=16` one bot kept 4,489 chunks loaded and 1,089
+  ticking, with them 225 and 81 (C2ME 0.4.2-alpha.0.134). They only make the server's distances shorter, 0 turns one off,
+  and the view distance is never below the simulation distance. Where a player is near, the player's distances count.
+  Farms and furnaces that only a bot keeps running stop beyond 4 chunks. `/fleet reload` applies a change at once.
+  Checked by `tests/suite/bot_distance_check.py`.
 
 ## When chunks fail
 

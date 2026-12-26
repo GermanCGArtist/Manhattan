@@ -3,8 +3,12 @@
   "package": "dev.manhattan.fleet.mixin",
   "compatibilityLevel": "JAVA_25",
   "mixins": [
+    "BotChunksMixin",
     "BotPacketsMixin",
+    "BotTicketSourceMixin",
+    "BotTicketTrackerMixin",
     "BotTrackingMixin",
+    "BotViewMixin",
     "CraftingQuickMoveMixin",
     "PlayerListMixin",
     "ServerLoginPacketListenerMixin",

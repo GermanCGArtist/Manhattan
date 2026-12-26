@@ -1,0 +1,9 @@
+{
+  "required": false,
+  "package": "dev.manhattan.fleet.mixin.c2me",
+  "plugin": "dev.manhattan.fleet.mixin.c2me.C2mePlugin",
+  "compatibilityLevel": "JAVA_25",
+  "mixins": [
+    "BotLoaderMixin"
+  ]
+}

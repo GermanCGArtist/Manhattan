@@ -161,7 +161,9 @@ Manhattan's copy; `./gradlew fleetTest` compares both when the checkouts sit sid
   "maxChunkRetries": 3,
   "deferCooldownSeconds": 10,
   "recordingFailureCooldownSeconds": 60,
-  "westsideEnabled": true
+  "westsideEnabled": true,
+  "botSimulationDistance": 4,
+  "botViewDistance": 6
 }
 ```
 
