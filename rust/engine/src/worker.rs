@@ -3545,7 +3545,10 @@ impl WorkerState {
         let next_target = match (travelling, next_target) {
             (true, Some(t)) => {
                 let kept = l.heading.filter(|h| {
-                    self.world.is_solid(h.0, h.1, h.2) && in_any_box(&l.boxes, h.0, h.1, h.2) && !l.skipped.contains(h)
+                    // (its own pillars beside the section too: they are looked for up to 24 off, and with each step one came into
+                    // that and went out of it again, for four minutes)
+                    let ours = in_any_box(&l.boxes, h.0, h.1, h.2) || self.own_placed.contains(h);
+                    ours && self.world.is_solid(h.0, h.1, h.2) && !l.skipped.contains(h)
                 });
                 l.heading = kept.or(Some(t));
                 l.heading
