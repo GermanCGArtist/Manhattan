@@ -187,8 +187,15 @@ def main():
     def status(d):
         d = dict(d, updated=time.strftime("%Y-%m-%d %H:%M:%S"), run_dir=run_dir)
         tmp = status_path + ".tmp"
-        json.dump(d, open(tmp, "w"), indent=1)
-        os.replace(tmp, status_path)
+        with open(tmp, "w") as f:
+            json.dump(d, f, indent=1)
+        for _ in range(20):
+            try:
+                os.replace(tmp, status_path)
+                return
+            except PermissionError:  # Windows: somebody is reading status.json right now
+                time.sleep(0.25)
+        print("status.json is locked, this update is skipped", flush=True)
 
     status({"phase": "preflight"})
     level = mca.read_level(world)

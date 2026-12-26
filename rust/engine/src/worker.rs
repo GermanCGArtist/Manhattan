@@ -4373,7 +4373,24 @@ impl WorkerState {
                 None => {
                     // walk to the area until it is loaded
                     let b = src.1.iter().find(|b| !self.world.is_box_loaded(b)).copied().unwrap_or(src.1[0]);
-                    self.walk_toward(((b.x + b.east) / 2, b.top + 1, (b.z + b.south) / 2));
+                    let to = [(b.x + b.east) / 2, b.top + 1, (b.z + b.south) / 2];
+                    self.walk_toward((to[0], to[1], to[2]));
+                    // no way there on foot and 10 s at one place: it frees itself, as on the way to a chest in sight
+                    let (me, quiet) = (self.pose.xyz, self.server_quiet());
+                    let t = self.trip.as_mut().unwrap();
+                    if t.stood.1 == 0 || quiet || (t.stood.0[0] - me[0]).hypot(t.stood.0[1] - me[2]) > 3.0 {
+                        t.stood = ([me[0], me[2]], now);
+                    }
+                    let stood = now - t.stood.1;
+                    if stood > 200 && !self.stepper.has_path() {
+                        self.world.let_out = stood > 260;
+                        // up to the ground beside it first (aimed at the chest's height, it dug down and on through a tunnel)
+                        let me = self.grounded_block_pos();
+                        let up = [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)]
+                            .map(|d| over_ground(&self.world, (me.0 + d.0, me.1, me.2 + d.1), (to[0], to[1], to[2])));
+                        let to = [to[0], up.into_iter().max().unwrap_or(to[1]), to[2]];
+                        self.unstick_toward(tx_wire, to, true, false).await?;
+                    }
                     return Ok(());
                 }
             }
@@ -6965,6 +6982,8 @@ struct Trip {
     idx: usize,
     chest_since: u64,
     started: u64,
+    /// On the way to a base out of sight: where (x, z) it has been, within 3 blocks, and since when.
+    stood: ([f64; 2], u64),
     click_cd: u64,
     same_slot: (i16, u32),
     /// items the bot carried when it last clicked: the next click waits for the inventory to change (or

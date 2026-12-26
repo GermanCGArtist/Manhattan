@@ -350,6 +350,16 @@ fn in_the_open(world: &World, area: &[Box3], c: Pos) -> bool {
     !area.iter().any(|b| b.covers(c.0, c.1.clamp(b.y, b.top), c.2) && c.1 <= b.top)
         && !walled(world, c)
         && !(c.1 + 1..c.1 + 160).any(|y| world.is_solid(c.0, y, c.2))
+        && walks_off(world, area, c)
+}
+
+/// From `c` there is a walk of 5 blocks that ends beside the area. (A notch in the rim, two wide and two deep, has the sky
+/// over it: a bot stood in one until its trip timed out, three times, and the job waited for its pickaxe.)
+fn walks_off(world: &World, area: &[Box3], c: Pos) -> bool {
+    let off = |x: i32, y: i32, z: i32| {
+        (x - c.0).abs() + (z - c.2).abs() >= 5 && !area.iter().any(|b| b.covers(x, y.clamp(b.y, b.top), z) && y <= b.top)
+    };
+    movement::find_path(world, c, off, |_, _, _| 0, 600).is_some_and(|w| w.last().is_some_and(|l| off(l.0, l.1, l.2)))
 }
 
 /// `dry_way` into the open.
@@ -2274,6 +2284,25 @@ mod tests {
         let over = way_to_work(&w, &area, &none, (0, 62, 16), (2, 55, 12), false).unwrap();
         let end = *over.last().unwrap();
         assert!((55..=59).contains(&end.1) && end.2 <= 14, "{over:?}");
+    }
+
+    #[test]
+    fn a_notch_in_the_rim_is_not_the_open() {
+        let mut w = flat();
+        for (x, y, z) in cells(&[Box3::new(-15, 40, -15, 15, 70, 15).unwrap()]) {
+            w.set_block(x, y, z, state("dirt", &[]));
+        }
+        // the pit, and in its south rim a notch two wide and two deep
+        for (x, y, z) in cells(&[Box3::new(-15, 41, -15, 15, 70, 0).unwrap(), Box3::new(0, 69, 1, 1, 70, 1).unwrap()]) {
+            w.set_block(x, y, z, 0);
+        }
+        let (area, none) = ([Box3::new(-15, 41, -15, 15, 80, 0).unwrap()], HashSet::new());
+        assert!(!in_the_open(&w, &area, (0, 69, 1)));
+        assert!(in_the_open(&w, &area, (0, 71, 2)));
+        for start in [(0, 69, 1), (0, 41, 0)] {
+            let out = way_out(&w, &area, &none, start, true).unwrap();
+            assert!(in_the_open(&w, &area, *out.last().unwrap()) && out.last().unwrap().1 >= 70, "{out:?}");
+        }
     }
 
     #[test]
