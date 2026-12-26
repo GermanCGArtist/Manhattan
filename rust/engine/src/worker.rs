@@ -276,6 +276,8 @@ struct ActiveLease {
     plug_chase: Option<((i32, i32, i32), u64)>,
     /// Blocks somebody stands on high up, in `skipped` until then.
     spared: HashMap<(i32, i32, i32), u64>,
+    /// Since when nothing but the bot's own blocks is left of it.
+    own_since: Option<u64>,
     /// The tick the lease was granted.
     started_tick: u64,
     /// The tick of the last 'held 60 s' skip.
@@ -1184,6 +1186,7 @@ impl WorkerState {
                     plug_given_up: HashSet::new(),
                     plug_chase: None,
                     spared: HashMap::new(),
+                    own_since: None,
                     started_tick: self.tick_num,
                     held_skip_tick: 0,
                     progress_tick: 0,
@@ -3364,7 +3367,7 @@ impl WorkerState {
             }
         }
         let now_millis = now_ms();
-        let (loaded, center, kind, next_target, travelling) = {
+        let (loaded, center, kind, next_target, travelling, own_since) = {
             let lease = self.active_lease.as_ref().unwrap();
             if now_millis >= lease.assignment.expires_ms {
                 self.pending_break = None;
@@ -3476,15 +3479,21 @@ impl WorkerState {
             // only its own blocks left: with those above and beside the section from the top down, below. (Up a new tower to one
             // of its old blocks over the section, a bot found the tower's foot in the section, dug that first and began
             // again, each time with more left above: S1 Airport)
+            let only_own = loaded
+                && lease.kind == "CLEAR_AREA"
+                && target.is_none_or(|t| {
+                    self.own_placed.contains(&t)
+                        && clear_candidates(&self.world, &lease.boxes, &[], None, &lease.skipped, true).iter().all(|c| self.own_placed.contains(&(c.0, c.1, c.2)))
+                });
+            let since = if only_own { lease.own_since.unwrap_or(self.tick_num) } else { self.tick_num };
+            // (three minutes of that: what is left in the section, and done. The server's audit opens others again)
+            let long = self.tick_num > since + 3600;
             let target = target.filter(|t| {
                 // (not the one it was sent to from its footing, below: the two took turns, and two bots stood still for good)
-                lease.kind != "CLEAR_AREA"
-                    || self.reach_goal == Some(*t)
-                    || !self.own_placed.contains(t)
-                    || !clear_candidates(&self.world, &lease.boxes, &[], None, &lease.skipped, true).iter().all(|c| self.own_placed.contains(&(c.0, c.1, c.2)))
+                !only_own || long || self.reach_goal == Some(*t)
             });
             // the section is clear: take down this bot's own pillars and steps nearby, top first
-            let target = if target.is_none() && loaded {
+            let target = if target.is_none() && loaded && !long {
                 let feet = self.pose.block_pos();
                 self.own_placed
                     .iter()
@@ -3496,7 +3505,12 @@ impl WorkerState {
                             && (c.2 - feet.2).abs() <= 24
                             && !self.lock_boxes.iter().any(|l| l.protects(&self.work_world, c.0, c.2))
                     })
-                    .max_by_key(|c| (c.1, std::cmp::Reverse((c.0 - feet.0).abs() + (c.2 - feet.2).abs()), *c))
+                    // (those near it first: highest first everywhere, one went to and fro between two heaps 15 apart, over new
+                    // blocks each time: S1 End Portal)
+                    .max_by_key(|c| {
+                        let d = (c.0 - feet.0).abs() + (c.2 - feet.2).abs();
+                        (d <= 6, c.1, std::cmp::Reverse(d), *c)
+                    })
                     .copied()
             } else {
                 target
@@ -3512,9 +3526,11 @@ impl WorkerState {
             };
             // (a section with nothing left is done from afar: 9 in 10 of the trench's sections are)
             let loaded = loaded && !(far && target.is_some());
-            (loaded, center, lease.kind.clone(), target, far && target.is_some())
+            (loaded, center, lease.kind.clone(), target, far && target.is_some(), only_own.then_some(since))
         };
-        self.active_lease.as_mut().unwrap().travelling = travelling;
+        let l = self.active_lease.as_mut().unwrap();
+        l.travelling = travelling;
+        l.own_since = own_since;
         // a far section with work: travel to its next block, not the box top's centre (in the open trench
         // that is a cell in the air, no path ends there, and a 4-bot trench bot wandered 35 off for minutes)
         let center = match (travelling, next_target) {
