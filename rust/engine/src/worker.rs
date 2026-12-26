@@ -3049,6 +3049,27 @@ impl WorkerState {
         bot_positions().lock().map_or(Vec::new(), |m| m.iter().filter(|(n, p)| **n != self.name && stands_in(**p, cell)).map(|(_, p)| *p).collect())
     }
 
+    /// Another block of the section in reach that can be dug from here.
+    fn other_in_reach(&self, not: (i32, i32, i32)) -> Option<(i32, i32, i32)> {
+        let l = self.active_lease.as_ref()?;
+        let (f, p) = (self.pose.block_pos(), self.pose.xyz);
+        let mut best: Option<(f64, (i32, i32, i32))> = None;
+        for y in f.1 - 4..=f.1 + 6 {
+            for z in f.2 - 5..=f.2 + 5 {
+                for x in f.0 - 5..=f.0 + 5 {
+                    let d = dist_to_block(p[0], p[1] + 1.62, p[2], x, y, z);
+                    if (x, y, z) != not && d <= 4.3 && best.is_none_or(|b| d < b.0) && self.world.is_solid(x, y, z) && in_any_box(&l.boxes, x, y, z)
+                        && !l.skipped.contains(&(x, y, z)) && !self.world.touches_fluid_side_or_top(x, y, z)
+                        && !self.world.is_unbreakable(x, y, z) && !self.world.is_protected(x, y, z)
+                    {
+                        best = Some((d, (x, y, z)));
+                    }
+                }
+            }
+        }
+        best.map(|b| b.1)
+    }
+
     /// Another bot stands on this block and would not get over the fall.
     fn drops_a_bot(&self, c: (i32, i32, i32)) -> bool {
         let on = (c.0, c.1 + 1, c.2);
@@ -3533,17 +3554,31 @@ impl WorkerState {
         }
         if kind == "CLEAR_AREA" && !self.stepper.in_water {
             let me = self.pose.xyz;
-            if would_fall(&self.world, me, target, self.health) {
-                // its own step or pillar: dug from somewhere else (six bots dug the block under their feet and fell up to
-                // 34 deep: S1 Airport)
+            if would_fall(&self.world, me, target, NO_HARM) {
+                // its own step or pillar, or the last of an island: what else is in reach first, then down with it, a block
+                // under it each time. (Six bots dug the block under their feet and fell up to 34 deep; one that went to dig
+                // it from elsewhere went to and fro between the last two blocks for two hours: S1 Airport)
                 if self.pending_break.as_ref().is_some_and(|p| p.pos == target) {
                     self.pending_break = None;
                     self.maybe_abort_break(tx_wire, target).await?;
                 }
-                if !self.stepper.on_ground || self.step_work_way(tx_wire, target).await? {
+                if !self.stepper.on_ground {
                     return Ok(());
                 }
-                self.spare(target);
+                if let Some(c) = self.other_in_reach(target) {
+                    self.reach_goal = Some(c);
+                    return Ok(());
+                }
+                if self.step_lower(tx_wire, target).await? {
+                    return Ok(());
+                }
+                if would_fall(&self.world, me, target, self.health) {
+                    self.spare(target);
+                    return Ok(());
+                }
+            }
+            if self.stepper.on_ground && self.pending_places.iter().any(|p| p.target == (target.0, target.1 - 1, target.2)) && dug_from_under(&self.world, me, target, false) {
+                // (the block it is to land on: when the server has taken it)
                 return Ok(());
             }
             if dug_from_under(&self.world, me, target, self.stepper.on_ground) && self.tick_num >= self.pillar_jump_until {
@@ -6959,6 +6994,9 @@ static WANTED_CELLS: std::sync::OnceLock<std::sync::Mutex<HashMap<(i32, i32, i32
 fn wanted_cells() -> &'static std::sync::Mutex<HashMap<(i32, i32, i32), Instant>> {
     WANTED_CELLS.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
 }
+
+/// The health at which `would_fall` allows only a fall that does not hurt.
+const NO_HARM: f32 = 6.0;
 
 /// A player standing at `p` has nothing but `c` under it, and more than 3 to fall without.
 fn would_fall(world: &World, p: [f64; 3], c: (i32, i32, i32), health: f32) -> bool {
