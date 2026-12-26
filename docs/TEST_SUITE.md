@@ -379,6 +379,26 @@ dark, no bot stood still for two minutes and no bot died (mob cases: at most one
 A full round takes the same build for all cases; `status` counts clean rounds in a row. `tunnel_sites.py worlds` makes
 the generated worlds once, from fixed seeds.
 
+Two clean rounds in a row on 9cc4db3 (2026-12-26, 128 bots on 5 servers at once, `full3` and `full4`):
+
+| | full3 | full4 |
+|---|---|---|
+| cases passed | 502 of 502 | 502 of 502 |
+| blocks left, covered or outside blocks dug | 0 | 0 |
+| cases with a dark floor | 4 | 4 |
+| deaths in the 60 mob cases | 9 | 10 |
+| deaths the trouble cases cause on purpose | 5 | 5 |
+| metro tunnel, 16 bots | 273 s | 219 s |
+| road tunnel, 16 bots | 358 s | 512 s |
+
+The 4 dark cases are the trouble cases without torches in the chests: the job goes on and shows a warning.
+
+Before tunnel mode 1 of 24 smoke cases passed: 5 dug outside the job (208 blocks), 23 left a dark floor and 2 bots
+died (`base1`).
+
+Mob cases depend on luck: a case with 4 bots fails at the second death. In the two rounds before, on an earlier build,
+one mob case failed in each.
+
 ## Merged Engine: full runs (2026-12-22)
 
 `suite/rust-merged` joins `suite/rust-server`, `sim/dryrun` and `feat/port-old-jar-to-rust`.

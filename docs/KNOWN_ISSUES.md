@@ -32,7 +32,7 @@ the last record, not re-checked by running the game.
 | missing | Java clients in a fleet get no tunnel sections; the solo client keeps its own tunnel digging | FLEET.md, "Tunnels" |
 | missing | With an entrance, nobody digs on over a cave's open floor from the cave side: a long tunnel with a big cave in the middle has fewer faces for a while | `Tunnels.open` |
 | missing | What bots built in caves beside the tunnel, or more than 18 blocks from their section, may stay there | `rust/engine/src/worker/tunnel.rs` |
-| unverified | Bots still die to monsters: 8 to 13 deaths in the 60 mob cases with 2 to 32 bots | TEST_SUITE.md, "Tunnel checks" |
+| unverified | Bots still die to monsters: 7 to 13 deaths in the 60 mob cases with 2 to 32 bots | TEST_SUITE.md, "Tunnel checks" |
 | unverified | The two real tunnels are tested as rebuilt from their exports in a built hill, not in the real world. Nothing was tried on a real server | TEST_SUITE.md, "Tunnel checks" |
 
 ## Security and trust
