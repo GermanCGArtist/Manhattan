@@ -174,11 +174,14 @@ fn under_torch(world: &World, cell: Cell) -> Option<Cell> {
     (1..=6).map(|d| (cell.0, cell.1 - d, cell.2)).take_while(|c| !world.is_solid(c.0, c.1, c.2)).find(|c| world.find_place_support(c.0, c.1, c.2).is_some())
 }
 
+/// So near to the dug tunnel a bot counts as in it.
+const IN_REACH: i32 = 5;
+
 /// The opening to leave by when the dug part a bot is in does not lead to `to`. From the end of a long tunnel its mouth
 /// is out of sight, and no search finds the way round to the other end.
 fn exit_for(area: &[Box3], exits: &[Cell], feet: Cell, to: Cell) -> Option<Cell> {
     // (it may stand in a slab another bot has dug and not reported yet)
-    let mut part: Vec<Box3> = close_to(area, feet, 5);
+    let mut part: Vec<Box3> = close_to(area, feet, IN_REACH);
     part = area.iter().copied().filter(|b| part.iter().any(|p| b.covers(p.x, p.y, p.z))).collect();
     let mut i = 0;
     while i < part.len() {
@@ -195,6 +198,18 @@ fn exit_for(area: &[Box3], exits: &[Cell], feet: Cell, to: Cell) -> Option<Cell>
         return None;
     }
     exits.iter().copied().filter(|e| off(&part, *e) <= 2).min_by(|a, b| (dist(*a, feet) + dist(*a, to)).total_cmp(&(dist(*b, feet) + dist(*b, to))))
+}
+
+/// Where to go to get out of the dug part a bot is in: Some(None) when that part leads to `to` itself. None: it is out.
+fn way_out(area: &[Box3], exits: &[Cell], feet: Cell, to: Cell) -> Option<Option<Cell>> {
+    match exit_for(area, exits, feet, to) {
+        Some(e) if dist(e, feet) >= 2.5 && off(&close_to(area, e, 3), feet) > 0 => Some(Some(e)),
+        Some(_) => None,
+        // (out for good: on the hill over the tunnel it was in it at one step and out at the next, and two bots went
+        // to and fro between the exit and the opening for 15 minutes)
+        None if off(area, feet) > IN_REACH => None,
+        None => Some(None),
+    }
 }
 
 /// Out of a hole nobody walks out of (a cave a bot fell into): the column to go up in on a pillar, and how high. The
@@ -503,10 +518,9 @@ impl WorkerState {
         if through {
             t.out = true;
         } else if !t.out {
-            match exit_for(&t.area, &t.exits, feet, way.0) {
-                Some(e) if dist(e, feet) >= 2.5 && off(&close_to(&t.area, e, 3), feet) > 0 => goal = e,
-                Some(_) => t.out = true,
-                None => {}
+            match way_out(&t.area, &t.exits, feet, way.0) {
+                Some(e) => goal = e.unwrap_or(goal),
+                None => t.out = true,
             }
         }
         if through {
@@ -905,6 +919,10 @@ mod tests {
         assert_eq!(exit_for(&area, &exits, (2, 64, 100), (2, 64, -1)), Some((2, 65, 201)));
         assert_eq!(exit_for(&area, &exits, (2, 64, 10), (2, 64, -1)), None, "its own opening");
         assert_eq!(exit_for(&area, &exits, (30, 64, 50), (2, 64, -1)), None, "outside");
+        assert_eq!(way_out(&area, &exits, (2, 64, 100), (2, 64, -1)), Some(Some((2, 65, 201))));
+        assert_eq!(way_out(&area, &exits, (2, 64, 10), (2, 64, -1)), Some(None), "in, but the right part");
+        assert_eq!(way_out(&area, &exits, (2, 65, 200), (2, 64, -1)), None, "at the exit");
+        assert_eq!(way_out(&area, &exits, (30, 64, 50), (2, 64, -1)), None, "outside it is out, not undecided");
     }
 
     #[test]
