@@ -1625,6 +1625,9 @@ impl WorkerState {
             return Ok(());
         }
         self.tick_num += 1;
+        if let Ok(mut m) = bot_health().lock() {
+            m.insert(self.name.clone(), self.health);
+        }
         if let Ok(mut m) = bot_positions().lock() {
             m.insert(self.name.clone(), self.pose.xyz);
         }
@@ -3046,6 +3049,18 @@ impl WorkerState {
         bot_positions().lock().map_or(Vec::new(), |m| m.iter().filter(|(n, p)| **n != self.name && stands_in(**p, cell)).map(|(_, p)| *p).collect())
     }
 
+    /// Another bot stands on this block and would not get over the fall.
+    fn drops_a_bot(&self, c: (i32, i32, i32)) -> bool {
+        let on = (c.0, c.1 + 1, c.2);
+        let bots: Vec<(String, [f64; 3])> = bot_positions().lock().map_or(Vec::new(), |m| {
+            m.iter().filter(|(n, p)| **n != self.name && stands_in(**p, on)).map(|(n, p)| (n.clone(), *p)).collect()
+        });
+        bots.iter().any(|(n, p)| {
+            let health = bot_health().lock().ok().and_then(|m| m.get(n).copied()).unwrap_or(20.0);
+            would_fall(&self.world, *p, c, health)
+        })
+    }
+
     /// Another bot of this Engine stands in the cell: asks it to move off.
     fn cell_taken(&self, cell: (i32, i32, i32)) -> bool {
         let taken = bot_positions().lock().is_ok_and(|m| m.iter().any(|(n, p)| *n != self.name && stands_in(*p, cell)));
@@ -3518,7 +3533,7 @@ impl WorkerState {
         }
         if kind == "CLEAR_AREA" && !self.stepper.in_water {
             let me = self.pose.xyz;
-            if would_fall(&self.world, me, target) {
+            if would_fall(&self.world, me, target, self.health) {
                 // its own step or pillar: dug from somewhere else (six bots dug the block under their feet and fell up to
                 // 34 deep: S1 Airport)
                 if self.pending_break.as_ref().is_some_and(|p| p.pos == target) {
@@ -3536,7 +3551,7 @@ impl WorkerState {
                 // (down its pillar: the next block when it has landed on it, or the falls add up)
                 return Ok(());
             }
-            if self.bots_in((target.0, target.1 + 1, target.2)).iter().any(|p| would_fall(&self.world, *p, target)) {
+            if self.drops_a_bot(target) {
                 self.spare(target);
                 return Ok(());
             }
@@ -6947,7 +6962,7 @@ fn wanted_cells() -> &'static std::sync::Mutex<HashMap<(i32, i32, i32), Instant>
 }
 
 /// A player standing at `p` has nothing but `c` under it, and more than 3 to fall without.
-fn would_fall(world: &World, p: [f64; 3], c: (i32, i32, i32)) -> bool {
+fn would_fall(world: &World, p: [f64; 3], c: (i32, i32, i32), health: f32) -> bool {
     let y = (p[1] - 0.01).floor() as i32;
     if y != c.1 || p[1] - f64::from(c.1 + 1) > 0.3 {
         return false;
@@ -6957,13 +6972,21 @@ fn would_fall(world: &World, p: [f64; 3], c: (i32, i32, i32)) -> bool {
     if !under.contains(&(c.0, c.2)) || under.iter().any(|&(x, z)| (x, z) != (c.0, c.2) && world.is_solid(x, y, z)) {
         return false;
     }
-    !under.iter().any(|&(x, z)| (1..=3).any(|d| world.is_solid(x, y - d, z)) || (1..=30).find(|&d| !world.is_passable(x, y - d, z) || world.is_fluid(x, y - d, z)).is_some_and(|d| world.is_fluid(x, y - d, z)))
+    // (a fall it gets over with 3 hearts left is taken: a bot waited for work on one block 11 up, and two in a row stood two
+    // minutes each before that last block of their section)
+    let far = 3 + (health - 6.0).max(0.0) as i32;
+    !under.iter().any(|&(x, z)| (1..=far).any(|d| world.is_solid(x, y - d, z)) || (1..=30).find(|&d| !world.is_passable(x, y - d, z) || world.is_fluid(x, y - d, z)).is_some_and(|d| world.is_fluid(x, y - d, z)))
 }
 
 /// A player standing at `p` has its body in the cell.
 fn stands_in(p: [f64; 3], c: (i32, i32, i32)) -> bool {
     let near = |v: f64, lo: i32| v + 0.3 > f64::from(lo) && v - 0.3 < f64::from(lo + 1);
     near(p[0], c.0) && near(p[2], c.2) && p[1] < f64::from(c.1 + 1) && p[1] + 1.8 > f64::from(c.1)
+}
+
+fn bot_health() -> &'static std::sync::Mutex<HashMap<String, f32>> {
+    static HEALTH: std::sync::OnceLock<std::sync::Mutex<HashMap<String, f32>>> = std::sync::OnceLock::new();
+    HEALTH.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
 }
 
 fn bot_positions() -> &'static std::sync::Mutex<HashMap<String, [f64; 3]>> {

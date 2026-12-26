@@ -1279,7 +1279,7 @@ impl WorkerState {
 
     /// One block out of a `dry_way`; one that will not go is kept off the next way.
     async fn dig_way(&mut self, tx: &mut WireWriter, c: Pos) -> Result<()> {
-        if self.bots_in((c.0, c.1 + 1, c.2)).iter().any(|p| super::would_fall(&self.world, *p, c)) {
+        if self.drops_a_bot(c) {
             return Ok(());
         }
         if matches!(self.drive_break(tx, c).await?, DigResult::Unbreakable | DigResult::Wet | DigResult::OutOfReach) {
@@ -2169,12 +2169,16 @@ mod tests {
         w.set_block(0, 20, 14, 0);
         // a step on that wall is all a bot on it stands on
         w.set_block(0, 50, 14, stone);
-        assert!(super::super::would_fall(&w, [0.5, 51.0, 14.5], (0, 50, 14)));
-        assert!(!super::super::would_fall(&w, [0.5, 51.0, 14.9], (0, 50, 14)), "the wall holds it");
-        assert!(!super::super::would_fall(&w, [0.5, 51.0, 14.5], (0, 50, 13)));
+        assert!(super::super::would_fall(&w, [0.5, 51.0, 14.5], (0, 50, 14), 20.0));
+        assert!(!super::super::would_fall(&w, [0.5, 51.0, 14.9], (0, 50, 14), 20.0), "the wall holds it");
+        assert!(!super::super::would_fall(&w, [0.5, 51.0, 14.5], (0, 50, 13), 20.0));
         w.set_block(0, 49, 14, stone);
-        assert!(!super::super::would_fall(&w, [0.5, 51.0, 14.5], (0, 50, 14)), "a pillar goes down block by block");
+        assert!(!super::super::would_fall(&w, [0.5, 51.0, 14.5], (0, 50, 14), 20.0), "a pillar goes down block by block");
         w.set_block(0, 49, 14, 0);
+        w.set_block(0, 39, 14, stone);
+        assert!(!super::super::would_fall(&w, [0.5, 51.0, 14.5], (0, 50, 14), 20.0), "11 down it gets over");
+        assert!(super::super::would_fall(&w, [0.5, 51.0, 14.5], (0, 50, 14), 10.0), "not with half its health");
+        w.set_block(0, 39, 14, 0);
         w.set_block(0, 50, 14, 0);
         // down the sheer wall from its rim, on blocks set against it
         let down = way_to_work(&w, &area, &none, (0, 63, 15), (3, 19, 13), true).unwrap();
