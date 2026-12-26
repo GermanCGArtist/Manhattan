@@ -22,6 +22,7 @@ Only the Rust Engine changed. The client mod and the Fleet server do the same as
   never on protected or locked land or in the area of another job the bots know, and no sea or river).
 - Fixed: bots dug from inside a pool beside the job, 25 times slower, instead of getting out first.
 - Fixed: a bot in a hole beside the pit gave up on every drop one by one. It climbs out now.
+- Fixed: a bot that gravel or sand fell on stood in it until it suffocated. It digs itself free now.
 
 ### Tested
 - 13 new situations on copies of a real world (full bots, full chests, random starts, mobs, water, lava, deaths),

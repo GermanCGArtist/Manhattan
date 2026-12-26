@@ -2691,6 +2691,17 @@ impl WorkerState {
         Ok(DigResult::Breaking)
     }
 
+    /// Gravel or sand has come down on the bot and it stands in it: that dug away first. Its pillar's cell counted as built
+    /// (it is solid) and it waited 50 s to rise, then suffocated under the next one. True when it used the tick.
+    async fn dig_free(&mut self, tx_wire: &mut WireWriter) -> Result<bool> {
+        let Some(c) = buried_in(&self.world, self.pose.xyz) else { return Ok(false) };
+        let r = self.drive_break(tx_wire, c).await?;
+        if self.tick_num % 20 == 0 {
+            crate::ledger::emit(json!({"event":"dig_free","worker":self.name,"cell":[c.0,c.1,c.2],"pos":self.pose.xyz,"result":format!("{r:?}")}));
+        }
+        Ok(matches!(r, DigResult::Breaking | DigResult::Done))
+    }
+
     /// Lava has run onto the bot: drop everything and step to the nearest cell clear of it. True while it burns.
     async fn leave_lava(&mut self, tx_wire: &mut WireWriter) -> Result<bool> {
         let [x, y, z] = self.pose.xyz;
@@ -2771,6 +2782,9 @@ impl WorkerState {
     /// Under water: swim up, and short of air mine the block over the head. True when it used the tick.
     async fn drown_guard(&mut self, tx_wire: &mut WireWriter) -> Result<bool> {
         if self.leave_lava(tx_wire).await? {
+            return Ok(true);
+        }
+        if self.dig_free(tx_wire).await? {
             return Ok(true);
         }
         let feet = self.pose.block_pos();
@@ -8284,6 +8298,15 @@ fn pick_lease_plug_cell(
     best.map(|b| b.1)
 }
 
+/// The gravel or sand the bot stands in: over its eyes first, then at its feet.
+fn buried_in(world: &World, at: [f64; 3]) -> Option<(i32, i32, i32)> {
+    let (x, z) = (at[0].floor() as i32, at[2].floor() as i32);
+    [at[1] + 1.62, at[1]]
+        .into_iter()
+        .map(|y| (x, y.floor() as i32, z))
+        .find(|c| world.is_solid(c.0, c.1, c.2) && world.is_falling(c.0, c.1, c.2))
+}
+
 /// Whether a walk leads to one of these cells.
 fn way_to_any(world: &World, start: (i32, i32, i32), cells: &HashSet<(i32, i32, i32)>) -> bool {
     movement::find_path(world, start, |x, y, z| cells.contains(&(x, y, z)), |_, _, _| 0, 8000)
@@ -9162,6 +9185,22 @@ mod tests {
         assert!(c.is_some_and(|c| c.0 <= 6), "no more upstream");
         given_up.insert((9, y, 4));
         assert!(pick(&world, &given_up, false).is_some_and(|c| c.0 <= 6), "out of reach: what runs in");
+    }
+
+    #[test]
+    fn gravel_that_came_down_on_the_bot_is_dug_first() {
+        let mut world = world_with_floor();
+        let id = |n: &str| crate::registry::find_block_by_name(n).unwrap().start_id;
+        assert_eq!(super::buried_in(&world, [4.5, -60.0, 4.5]), None);
+        world.set_block(4, -61, 4, id("gravel"));
+        assert_eq!(super::buried_in(&world, [4.5, -60.0, 4.5]), None);
+        world.set_block(4, -60, 4, id("gravel"));
+        assert_eq!(super::buried_in(&world, [4.5, -60.0, 4.5]), Some((4, -60, 4)));
+        world.set_block(4, -59, 4, id("sand"));
+        assert_eq!(super::buried_in(&world, [4.5, -60.0, 4.5]), Some((4, -59, 4)));
+        // (a stair or a path it stands in is no burial)
+        world.set_block(5, -60, 4, id("stone"));
+        assert_eq!(super::buried_in(&world, [5.5, -60.0, 4.5]), None);
     }
 
     #[test]
