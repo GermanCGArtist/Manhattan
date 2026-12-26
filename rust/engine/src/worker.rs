@@ -1769,7 +1769,7 @@ impl WorkerState {
                 if !self.survive(tx_wire).await? {
                     if self.trip.is_some() {
                         self.step_trip(tx_wire).await?;
-                    } else {
+                    } else if !self.step_off_island(tx_wire).await? {
                         self.make_room();
                     }
                 }
@@ -3546,8 +3546,7 @@ impl WorkerState {
                 self.spare(target);
                 return Ok(());
             }
-            let below = (target.0, target.2) == (self.pose.block_pos().0, self.pose.block_pos().2) && f64::from(target.1) < me[1];
-            if below && !self.stepper.on_ground && self.tick_num >= self.pillar_jump_until {
+            if dug_from_under(&self.world, me, target, self.stepper.on_ground) && self.tick_num >= self.pillar_jump_until {
                 // (down its pillar: the next block when it has landed on it, or the falls add up)
                 return Ok(());
             }
@@ -6976,6 +6975,15 @@ fn would_fall(world: &World, p: [f64; 3], c: (i32, i32, i32), health: f32) -> bo
     // minutes each before that last block of their section)
     let far = 3 + (health - 6.0).max(0.0) as i32;
     !under.iter().any(|&(x, z)| (1..=far).any(|d| world.is_solid(x, y - d, z)) || (1..=30).find(|&d| !world.is_passable(x, y - d, z) || world.is_fluid(x, y - d, z)).is_some_and(|d| world.is_fluid(x, y - d, z)))
+}
+
+/// `c` is below a bot that is in the air, or whose floor it has just dug: many digs go out in one tick, and the bot is only
+/// moved after them. (All 40 blocks of a pillar went that way in one tick.)
+fn dug_from_under(world: &World, p: [f64; 3], c: (i32, i32, i32), on_ground: bool) -> bool {
+    let y = (p[1] - 0.01).floor() as i32;
+    let span = |v: f64| (v - 0.3).floor() as i32..=(v + 0.299).floor() as i32;
+    let under: Vec<(i32, i32)> = span(p[0]).flat_map(|x| span(p[2]).map(move |z| (x, z))).collect();
+    under.contains(&(c.0, c.2)) && c.1 <= y && (!on_ground || !under.iter().any(|&(x, z)| world.is_solid(x, y, z)))
 }
 
 /// A player standing at `p` has its body in the cell.
