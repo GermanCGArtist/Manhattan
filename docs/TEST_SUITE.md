@@ -399,6 +399,9 @@ died (`base1`).
 Mob cases depend on luck: a case with 4 bots fails at the second death. In the two rounds before, on an earlier build,
 one mob case failed in each.
 
+The existing suite on the same Engine and server jars: one clean round with 512 bots, 3,076 of 3,076 cases and 37 of 37
+job checks (`t1`, 16 min).
+
 ## Merged Engine: full runs (2026-12-22)
 
 `suite/rust-merged` joins `suite/rust-server`, `sim/dryrun` and `feat/port-old-jar-to-rust`.
