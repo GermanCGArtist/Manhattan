@@ -18,6 +18,8 @@ Update the Fleet server mod and the Engine together.
   item in use" went out with the number of "drop one item".
 - Fixed: a mob a bot had given up on was ignored for 30 s, also while it hit the bot.
 - Fixed: creepers went off next to a bot that had turned to another mob.
+- Fixed: a baby zombie riding a chicken killed bots that never hit back: they believed it far away.
+- Bots go for a witch before any other mob that is not right beside them.
 - Fixed: with one own block 24 away and another 26, a bot ran to and fro between them for minutes.
 
 ## 3.3.0 – faster, more reliable Rust Engine with up to 512 bots (2026-12-24)
