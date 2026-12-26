@@ -1745,7 +1745,10 @@ impl WorkerState {
                 }
                 // a base trip comes before the next section (batchBaseTrips: everything in one go)
                 if self.positioned && self.trip.is_none() && self.tick_num % 20 == 0 {
-                    if let Some(reason) = self.trip_reason(false) {
+                    // (not out of the pit only to empty the pockets once there has been no section for a while: the
+                    // pillar up stood in a section done long ago, 22 times in the S1 Airport's last nine minutes)
+                    let stay = self.idle_streak >= 5 && self.shut_in();
+                    if let Some(reason) = self.trip_reason(false).filter(|r| !stay || r != "dump") {
                         self.start_trip(reason);
                     }
                 }

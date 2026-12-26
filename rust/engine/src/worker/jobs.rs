@@ -1140,6 +1140,12 @@ impl WorkerState {
 
     /// Down under rock where the bot dug itself in, with no way to walk out: it digs one. True while it does. (Bots that
     /// went for more dirt from the bottom of a shaft stood there until the trip ran out: S1 Airport.)
+    /// Whether the bot stands in the area a job digs dry, not on its open ground.
+    pub(super) fn shut_in(&self) -> bool {
+        let here = self.grounded_block_pos();
+        in_any_box(&self.dry.area, here.0, here.1, here.2) && !in_the_open(&self.world, &self.dry.area, here)
+    }
+
     pub(super) async fn step_way_out(&mut self, tx: &mut WireWriter) -> Result<bool> {
         let here = self.grounded_block_pos();
         let now = self.tick_num;
