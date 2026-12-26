@@ -1622,6 +1622,9 @@ impl WorkerState {
             return Ok(());
         }
         self.tick_num += 1;
+        if let Ok(mut m) = bot_positions().lock() {
+            m.insert(self.name.clone(), self.pose.xyz);
+        }
         if let Some(accept) = self.late_accept.take() {
             self.accept_tick = Some(self.tick_num);
             tx_wire.send(SB_ACCEPT_TELEPORTATION, &accept).await?;
@@ -2054,6 +2057,9 @@ impl WorkerState {
                         self.stepper.set_path(vec![self.pose.block_pos()]);
                         self.path_target = None;
                     }
+                } else if self.bots_in(target).iter().any(|p| p[1] > self.pose.xyz[1] + 0.01) {
+                    // another bot pillars in this cell: up together with it, on its next jump (each on its own jump, one
+                    // of the two always stood in the cell, and the server refused every block: S1 Airport)
                 } else if !self.world.is_solid(target.0, self.pose.block_pos().1 + 2, target.2) {
                     // (with a block over the head the jump cannot rise: no jump, and no hold on breaking
                     // that block either)
@@ -2061,6 +2067,10 @@ impl WorkerState {
                     self.pillar_jump_until = self.tick_num + 12;
                 }
             }
+            return Ok(PlaceOutcome::NeedJumpWait);
+        }
+        let me = self.pose.block_pos();
+        if (me.0, me.2) == (target.0, target.2) && !self.bots_in(target).is_empty() {
             return Ok(PlaceOutcome::NeedJumpWait);
         }
         if self.world.info(target.0, target.1, target.2).is_some_and(|b| b.is_kelp()) {
@@ -3012,6 +3022,11 @@ impl WorkerState {
             self.stepper.set_path(p);
             self.path_target = None;
         }
+    }
+
+    /// Where this Engine's other bots are that have their body in the cell.
+    fn bots_in(&self, cell: (i32, i32, i32)) -> Vec<[f64; 3]> {
+        bot_positions().lock().map_or(Vec::new(), |m| m.iter().filter(|(n, p)| **n != self.name && stands_in(**p, cell)).map(|(_, p)| *p).collect())
     }
 
     /// Another bot of this Engine stands in the cell: asks it to move off.
