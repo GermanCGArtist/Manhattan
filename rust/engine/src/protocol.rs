@@ -245,6 +245,20 @@ pub fn encode_swap_to_hotbar(state_id: i32, inv_slot: i16, hotbar_slot: i8) -> V
     out
 }
 
+/// Asks for the player's whole inventory: the server sends it after a click with an old state number, and this click
+/// (outside the window, with nothing on the cursor) does nothing else.
+pub fn encode_resync(state_id: i32) -> Vec<u8> {
+    let mut out = Vec::with_capacity(16);
+    out.extend(var(0)); // player containerId = 0
+    out.extend(var_i32((state_id + 1000) & 0x7fff));
+    out.extend((-999i16).to_be_bytes());
+    out.push(0); // left button
+    out.extend(var(0)); // ContainerInput::PICKUP = 0
+    out.extend(var(0)); // changedSlots map len = 0
+    out.push(0); // carriedItem empty
+    out
+}
+
 pub fn encode_container_quick_move(container_id: i32, state_id: i32, slot: i16) -> Vec<u8> {
     let mut out = Vec::with_capacity(16);
     out.extend(var(container_id as u32 as usize));

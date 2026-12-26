@@ -5,7 +5,7 @@ use crate::inventory::{decode_login_entity_id, Inventory, SlotChoice};
 use crate::movement::{self, is_standable, look_at, Stepper};
 use crate::protocol::{
     encode_attack, encode_container_close, encode_container_quick_move, encode_container_swap, encode_move_pos, encode_move_pos_rot, encode_move_rot, encode_move_status,
-    encode_player_action, encode_player_command, encode_player_input, encode_set_carried_item, encode_swap_to_hotbar,
+    encode_player_action, encode_player_command, encode_player_input, encode_resync, encode_set_carried_item, encode_swap_to_hotbar,
     encode_use_item, encode_use_item_on, Direction, PlayerActionKind, Pose, CB_ADD_ENTITY,
     CB_BLOCK_CHANGED_ACK, CB_BLOCK_UPDATE, CB_CHUNK_BATCH_FINISHED, CB_CONTAINER_CLOSE, CB_CONTAINER_SET_CONTENT,
     CB_CONTAINER_SET_SLOT, CB_CUSTOM_PAYLOAD, CB_DAMAGE_EVENT, CB_DISCONNECT, CB_ENTITY_POSITION_SYNC,
@@ -664,6 +664,8 @@ struct WorkerState {
     /// following the way to air (drown_guard)
     to_air: bool,
     dry: jobs::DryWay,
+    /// Placements the server refused in a row.
+    refused_run: u32,
     path_target: Option<(i32, i32, i32)>,
     repath_cooldown_until: u64,
     /// the last walk search toward this target fell short: the next gets WIDE_NODES
@@ -834,6 +836,7 @@ impl WorkerState {
             acted_now: false,
             to_air: false,
             dry: jobs::DryWay::default(),
+            refused_run: 0,
             path_target: None,
             walk_short: None,
             repath_cooldown_until: 0,
@@ -1939,7 +1942,10 @@ impl WorkerState {
             if self.trace_clicks {
                 crate::ledger::emit(json!({"event":"place_settled","worker":self.name,"seq":p.seq,"target":p.target,"accepted":accepted}));
             }
-            if !accepted {
+            if accepted {
+                self.refused_run = 0;
+            } else {
+                self.refused_run += 1;
                 self.inv.give_back_hotbar(p.hotbar, p.item);
             }
         }
@@ -1965,6 +1971,17 @@ impl WorkerState {
             return Ok(PlaceOutcome::Cooldown);
         }
         let now = self.tick_num;
+        if self.refused_run >= 4 && self.pending_places.is_empty() && self.inv.open_container.is_none() {
+            // nothing goes down any more, wherever: the bot holds something else than it thinks (a stack counted one too
+            // many: each refused click gave the block back that was not there)
+            self.refused_run = 0;
+            self.held_slot = -1;
+            tx_wire.send(SB_CONTAINER_CLICK, &encode_resync(self.inv.state_id)).await?;
+            crate::ledger::emit(json!({"event":"resync","worker":self.name,"target":[target.0,target.1,target.2],"held":self.inv.held_hotbar,
+                "count":self.inv.slots[36 + usize::from(self.inv.held_hotbar.min(8))].as_ref().map(|i| i.count)}));
+            self.place_cooldown_until = now + 10;
+            return Ok(PlaceOutcome::Cooldown);
+        }
         if self.pending_places.iter().any(|p| now >= p.sent_tick + ACTION_ACK_TICKS) {
             for p in self.pending_places.iter().filter(|p| now >= p.sent_tick + ACTION_ACK_TICKS) {
                 if let Some(before) = p.ahead_of {

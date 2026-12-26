@@ -1217,7 +1217,10 @@ impl WorkerState {
         self.entities
             .by_id
             .values()
-            .find(|e| !e.is_item && !matches!(e.name, "player" | "villager" | "falling_block") && body_in(e.xyz, c))
+            .find(|e| {
+                let at = |i: usize, c: i32, half: f64| (e.xyz[i] - f64::from(c) - 0.5).abs() < 0.5 + half;
+                (e.is_hostile || crate::entities::is_fish(e.name)) && at(0, c.0, 0.4) && at(2, c.2, 0.4) && (-0.8..1.0).contains(&(e.xyz[1] - f64::from(c.1)))
+            })
             .map(|e| (e.id, e.name))
     }
 
@@ -1235,6 +1238,9 @@ impl WorkerState {
                 self.job_skip(c, "a mob in it");
             }
         } else if self.tick_num >= self.lease_attack_tick + 13 {
+            if let Some(weapon) = self.inv.best_weapon() {
+                self.select_slot_choice(tx, weapon).await?;
+            }
             crate::ledger::emit(json!({"event":"hit_in_cell","worker":self.name,"mob":name,"cell":[c.0,c.1,c.2]}));
             tx.send(SB_ATTACK, &encode_attack(id)).await?;
             tx.send(SB_PUNCH, &[]).await?;

@@ -17,6 +17,11 @@ pub struct TrackedEntity {
     pub xyz: [f64; 3],
 }
 
+/// Swims in a pond and is nobody's pet (axolotls, turtles and dolphins may be).
+pub fn is_fish(name: &str) -> bool {
+    matches!(name, "salmon" | "cod" | "tropical_fish" | "pufferfish" | "squid" | "glow_squid")
+}
+
 #[derive(Default, Debug)]
 pub struct EntityTracker {
     pub by_id: HashMap<i32, TrackedEntity>,
@@ -73,7 +78,8 @@ impl EntityTracker {
             None => ("unknown", false, false),
         };
         // falling blocks too: a clear step must not end while sand it loosened is still in the air
-        if is_item || is_hostile || name == "falling_block" {
+        // and fish: the server puts no block where one swims
+        if is_item || is_hostile || name == "falling_block" || is_fish(name) {
             self.by_id.insert(
                 id,
                 TrackedEntity {
