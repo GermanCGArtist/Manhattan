@@ -349,9 +349,11 @@ fn in_the_open(world: &World, area: &[Box3], c: Pos) -> bool {
 fn way_out(world: &World, area: &[Box3], shut: &HashSet<Pos>, start: Pos, pillar: bool) -> Option<Vec<Pos>> {
     let ground = |x: i32, z: i32| (start.1..start.1 + 160).filter(|&y| world.is_solid(x, y, z)).last().unwrap_or(start.1) + 1;
     // (in an open pit nothing is overhead: it is as high as its lowest rim. Taken as no climb at all, the search spread
-    // over the whole pit and ran out: S1 Airport, bots at its bottom never got to their chests)
+    // over the whole pit and ran out: S1 Airport, bots at its bottom never got to their chests. A rim that is not loaded is
+    // left out: 106 off, it was taken for no rim at all)
     let rim = area.iter().filter(|b| b.covers(start.0, start.1.clamp(b.y, b.top), start.2)).filter_map(|b| {
-        [(b.x - 1, start.2), (b.east + 1, start.2), (start.0, b.z - 1), (start.0, b.south + 1)].iter().map(|c| ground(c.0, c.1)).min()
+        [(b.x - 1, start.2), (b.east + 1, start.2), (start.0, b.z - 1), (start.0, b.south + 1)].iter()
+            .filter(|c| world.info(c.0, start.1, c.1).is_some()).map(|c| ground(c.0, c.1)).min()
     });
     let top = ground(start.0, start.2).max(rim.max().unwrap_or(start.1));
     // how far it is to the side
@@ -359,7 +361,7 @@ fn way_out(world: &World, area: &[Box3], shut: &HashSet<Pos>, start: Pos, pillar
         let inside = area.iter().filter(|b| b.covers(c.0, c.1.clamp(b.y, b.top), c.2));
         inside.map(|b| (c.0 - b.x).min(b.east - c.0).min(c.2 - b.z).min(b.south - c.2) + 1).max().unwrap_or(0)
     };
-    dry_way(world, area, shut, start, pillar, |c| in_the_open(world, area, c), |c| (top - c.1).max(0) * 30 + side(c) * 10)
+    dry_way(world, area, shut, start, pillar, |c| in_the_open(world, area, c), |c| (top - c.1).max(0) * 40 + side(c) * 10)
 }
 
 /// Cells beside or below the section where water would run out of the whole area. (Protected cells get no water, so
@@ -2157,6 +2159,12 @@ mod tests {
         let (area, none) = ([Box3::new(-14, 20, -14, 14, 70, 14).unwrap()], HashSet::new());
         let out = way_out(&w, &area, &none, (0, 20, 0), true).unwrap();
         assert!(in_the_open(&w, &area, *out.last().unwrap()), "{out:?}");
+        // (its far end is not loaded, and the rim here is 6 higher than the lowest)
+        let long = [Box3::new(-120, 20, -14, 14, 139, 14).unwrap()];
+        set(&mut w, Box3::new(-4, 64, 15, 4, 69, 15).unwrap(), stone);
+        let far = way_out(&w, &long, &none, (0, 20, 14), true).unwrap();
+        assert!(far.len() < 65, "{far:?}");
+        set(&mut w, Box3::new(-4, 64, 15, 4, 69, 15).unwrap(), 0);
         // water to close 40 up, from the bottom: a pillar beside it
         let up = way_to_work(&w, &area, &none, (0, 20, 0), (0, 60, 16), true).unwrap();
         assert!(up.last().unwrap().1 >= 54, "{up:?}");
