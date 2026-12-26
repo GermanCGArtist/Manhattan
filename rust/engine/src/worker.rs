@@ -278,6 +278,8 @@ struct ActiveLease {
     spared: HashMap<(i32, i32, i32), u64>,
     /// Since when nothing but the bot's own blocks is left of it.
     own_since: Option<u64>,
+    /// Where the bot is headed (x, z) while the section is far off.
+    aim: Option<(i32, i32)>,
     /// The tick the lease was granted.
     started_tick: u64,
     /// The tick of the last 'held 60 s' skip.
@@ -1187,6 +1189,7 @@ impl WorkerState {
                     plug_chase: None,
                     spared: HashMap::new(),
                     own_since: None,
+                    aim: None,
                     started_tick: self.tick_num,
                     held_skip_tick: 0,
                     progress_tick: 0,
@@ -3543,7 +3546,14 @@ impl WorkerState {
         // from far off over ground, a section that is not loaded yet too: aimed at one 40 down, the way led through the caves
         // between the base and it (S1 End Portal, a dozen bots)
         let far_off = (f64::from(center.0) - self.pose.xyz[0]).hypot(f64::from(center.2) - self.pose.xyz[2]) > 64.0;
-        let center = if far_off { (center.0, over_ground(&self.world, self.pose.block_pos(), center), center.2) } else { center };
+        // (and at one place all the way: 100 off the section came into sight and went out of it again every few steps, its next
+        // block one way and its middle the other, and a bot ran to and fro there for minutes)
+        let l = self.active_lease.as_mut().unwrap();
+        l.aim = if far_off { l.aim.or(Some((center.0, center.2))) } else { None };
+        let center = match l.aim {
+            Some((x, z)) => (x, over_ground(&self.world, self.pose.block_pos(), (x, center.1, z)), z),
+            None => center,
+        };
 
         if !loaded {
             return self.step_travel(tx_wire, center).await;
