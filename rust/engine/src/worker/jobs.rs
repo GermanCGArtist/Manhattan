@@ -1230,6 +1230,9 @@ impl WorkerState {
             if matches!(self.try_place_block_opts(tx, step, None, false).await?, PlaceOutcome::NoBlocks | PlaceOutcome::NoSupport | PlaceOutcome::TooFar) {
                 self.dry.cells.clear();
             }
+        } else if self.pending_places.iter().any(|p| p.target == step || p.target == (here.0, here.1 - 1, here.2)) {
+            // not onto a step the server has not answered for: refused by a server far behind, it was air, and the bot fell
+            // to the bottom of the pit
         } else {
             self.stepper.set_path(vec![n]);
             self.path_target = None;
