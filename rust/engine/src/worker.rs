@@ -274,6 +274,8 @@ struct ActiveLease {
     plug_given_up: HashSet<(i32, i32, i32)>,
     /// The fluid cell being plugged and the tick the bot started on it.
     plug_chase: Option<((i32, i32, i32), u64)>,
+    /// Blocks somebody stands on high up, in `skipped` until then.
+    spared: HashMap<(i32, i32, i32), u64>,
     /// The tick the lease was granted.
     started_tick: u64,
     /// The tick of the last 'held 60 s' skip.
@@ -1181,6 +1183,7 @@ impl WorkerState {
                     skipped: HashSet::new(),
                     plug_given_up: HashSet::new(),
                     plug_chase: None,
+                    spared: HashMap::new(),
                     started_tick: self.tick_num,
                     held_skip_tick: 0,
                     progress_tick: 0,
@@ -3024,6 +3027,20 @@ impl WorkerState {
         }
     }
 
+    /// Leaves a block of the section alone for 10 s.
+    fn spare(&mut self, c: (i32, i32, i32)) {
+        let until = self.tick_num + 200;
+        if let Some(l) = &mut self.active_lease {
+            l.skipped.insert(c);
+            // (two minutes with nothing dug: given up like any other, the server's audit opens the section again)
+            if self.tick_num < l.started_tick.max(l.progress_tick) + 2400 {
+                l.spared.insert(c, until);
+            }
+        }
+        self.reach_goal = None;
+        self.chase = None;
+    }
+
     /// Where this Engine's other bots are that have their body in the cell.
     fn bots_in(&self, cell: (i32, i32, i32)) -> Vec<[f64; 3]> {
         bot_positions().lock().map_or(Vec::new(), |m| m.iter().filter(|(n, p)| **n != self.name && stands_in(**p, cell)).map(|(_, p)| *p).collect())
@@ -3294,6 +3311,14 @@ impl WorkerState {
             return Ok(());
         }
 
+        let now = self.tick_num;
+        if let Some(l) = self.active_lease.as_mut().filter(|l| !l.spared.is_empty()) {
+            let over: Vec<_> = l.spared.iter().filter(|(_, t)| **t <= now).map(|(c, _)| *c).collect();
+            for c in over {
+                l.spared.remove(&c);
+                l.skipped.remove(&c);
+            }
+        }
         let now_millis = now_ms();
         let (loaded, center, kind, next_target, travelling) = {
             let lease = self.active_lease.as_ref().unwrap();
@@ -3448,7 +3473,7 @@ impl WorkerState {
         }
 
         let Some(target) = next_target else {
-            if self.tick_num < self.settle_until_tick {
+            if self.tick_num < self.settle_until_tick || !self.active_lease.as_ref().unwrap().spared.is_empty() {
                 return Ok(());
             }
             // Dry blocks are all mined. Fluid in the boxes (a lava pool in the trench) and the blocks beside
@@ -3485,6 +3510,31 @@ impl WorkerState {
             let now = self.tick_num;
             self.active_lease.as_mut().unwrap().held_skip_tick = now;
             return Ok(());
+        }
+        if kind == "CLEAR_AREA" && !self.stepper.in_water {
+            let me = self.pose.xyz;
+            if would_fall(&self.world, me, target) {
+                // its own step or pillar: dug from somewhere else (six bots dug the block under their feet and fell up to
+                // 34 deep: S1 Airport)
+                if self.pending_break.as_ref().is_some_and(|p| p.pos == target) {
+                    self.pending_break = None;
+                    self.maybe_abort_break(tx_wire, target).await?;
+                }
+                if !self.stepper.on_ground || self.step_work_way(tx_wire, target).await? {
+                    return Ok(());
+                }
+                self.spare(target);
+                return Ok(());
+            }
+            let below = (target.0, target.2) == (self.pose.block_pos().0, self.pose.block_pos().2) && f64::from(target.1) < me[1];
+            if below && !self.stepper.on_ground && self.tick_num >= self.pillar_jump_until {
+                // (down its pillar: the next block when it has landed on it, or the falls add up)
+                return Ok(());
+            }
+            if self.bots_in((target.0, target.1 + 1, target.2)).iter().any(|p| would_fall(&self.world, *p, target)) {
+                self.spare(target);
+                return Ok(());
+            }
         }
         // the water beside the section is closed in passing, while the wall is in reach: once the section was dug the bot
         // stood 10 under it
@@ -6889,6 +6939,20 @@ static WANTED_CELLS: std::sync::OnceLock<std::sync::Mutex<HashMap<(i32, i32, i32
 
 fn wanted_cells() -> &'static std::sync::Mutex<HashMap<(i32, i32, i32), Instant>> {
     WANTED_CELLS.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+/// A player standing at `p` has nothing but `c` under it, and more than 3 to fall without.
+fn would_fall(world: &World, p: [f64; 3], c: (i32, i32, i32)) -> bool {
+    let y = (p[1] - 0.01).floor() as i32;
+    if y != c.1 || p[1] - f64::from(c.1 + 1) > 0.3 {
+        return false;
+    }
+    let span = |v: f64| (v - 0.3).floor() as i32..=(v + 0.299).floor() as i32;
+    let under: Vec<(i32, i32)> = span(p[0]).flat_map(|x| span(p[2]).map(move |z| (x, z))).collect();
+    if !under.contains(&(c.0, c.2)) || under.iter().any(|&(x, z)| (x, z) != (c.0, c.2) && world.is_solid(x, y, z)) {
+        return false;
+    }
+    !under.iter().any(|&(x, z)| (1..=3).any(|d| world.is_solid(x, y - d, z)) || (1..=30).find(|&d| !world.is_passable(x, y - d, z) || world.is_fluid(x, y - d, z)).is_some_and(|d| world.is_fluid(x, y - d, z)))
 }
 
 /// A player standing at `p` has its body in the cell.

@@ -1275,6 +1275,9 @@ impl WorkerState {
 
     /// One block out of a `dry_way`; one that will not go is kept off the next way.
     async fn dig_way(&mut self, tx: &mut WireWriter, c: Pos) -> Result<()> {
+        if self.bots_in((c.0, c.1 + 1, c.2)).iter().any(|p| super::would_fall(&self.world, *p, c)) {
+            return Ok(());
+        }
         if matches!(self.drive_break(tx, c).await?, DigResult::Unbreakable | DigResult::Wet | DigResult::OutOfReach) {
             self.dry.shut.insert(c);
             self.dry.cells.clear();
@@ -2153,6 +2156,15 @@ mod tests {
         // water to close 40 up, from the bottom: a pillar beside it
         let up = way_to_work(&w, &area, &none, (0, 20, 0), (0, 60, 16), true).unwrap();
         assert!(up.last().unwrap().1 >= 54, "{up:?}");
+        // a step on that wall is all a bot on it stands on
+        w.set_block(0, 50, 14, stone);
+        assert!(super::super::would_fall(&w, [0.5, 51.0, 14.5], (0, 50, 14)));
+        assert!(!super::super::would_fall(&w, [0.5, 51.0, 14.9], (0, 50, 14)), "the wall holds it");
+        assert!(!super::super::would_fall(&w, [0.5, 51.0, 14.5], (0, 50, 13)));
+        w.set_block(0, 49, 14, stone);
+        assert!(!super::super::would_fall(&w, [0.5, 51.0, 14.5], (0, 50, 14)), "a pillar goes down block by block");
+        w.set_block(0, 49, 14, 0);
+        w.set_block(0, 50, 14, 0);
         // down the sheer wall from its rim, on blocks set against it
         let down = way_to_work(&w, &area, &none, (0, 63, 15), (3, 19, 13), true).unwrap();
         assert!(down.last().unwrap().1 <= 24 && down.windows(2).all(|s| s[0].1 - s[1].1 <= 4), "{down:?}");
