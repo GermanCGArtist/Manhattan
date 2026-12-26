@@ -333,7 +333,10 @@ fn way_to_water(world: &World, area: &[Box3], shut: &HashSet<Pos>, start: Pos, t
 /// `dry_way` to firm, dry ground that has `sup` in reach.
 fn way_to_work(world: &World, area: &[Box3], shut: &HashSet<Pos>, start: Pos, sup: Pos, pillar: bool) -> Option<Vec<Pos>> {
     let dist = |c: Pos| dist_to_block(f64::from(c.0) + 0.5, f64::from(c.1) + 1.62, f64::from(c.2) + 0.5, sup.0, sup.1, sup.2);
-    let goal = |c: Pos| dist(c) <= 4.1 && !world.is_water(c.0, c.1, c.2) && c != sup && (c.0, c.1 + 1, c.2) != sup && (c.0, c.1 - 1, c.2) != sup;
+    // (not from on top of it either: a bot that was to take down its pillar built it one higher each time, and fell 18)
+    let goal = |c: Pos| {
+        dist(c) <= 4.1 && !world.is_water(c.0, c.1, c.2) && c != sup && (c.0, c.1 + 1, c.2) != sup && ((c.0, c.2) != (sup.0, sup.2) || c.1 < sup.1)
+    };
     dry_way(world, area, shut, start, pillar, goal, |c| ((dist(c) - 4.1).max(0.0) * 30.0) as i32)
 }
 
@@ -2180,6 +2183,8 @@ mod tests {
         assert!(super::super::would_fall(&w, [0.5, 51.0, 14.5], (0, 50, 14), 20.0));
         assert!(!super::super::would_fall(&w, [0.5, 51.0, 14.9], (0, 50, 14), 20.0), "the wall holds it");
         assert!(!super::super::would_fall(&w, [0.5, 51.0, 14.5], (0, 50, 13), 20.0));
+        let off = way_to_work(&w, &area, &none, (0, 51, 14), (0, 50, 14), true).unwrap();
+        assert_ne!((off.last().unwrap().0, off.last().unwrap().2), (0, 14), "{off:?}");
         w.set_block(0, 49, 14, stone);
         assert!(!super::super::would_fall(&w, [0.5, 51.0, 14.5], (0, 50, 14), 20.0), "a pillar goes down block by block");
         w.set_block(0, 49, 14, 0);
