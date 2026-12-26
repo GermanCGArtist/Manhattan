@@ -2,6 +2,28 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## 3.3.1 – bots collect what they dig, and get out of trouble by themselves (2026-12-25)
+Only the Rust Engine changed. The client mod and the Fleet server do the same as in 3.3.0.
+
+### Rust Engine
+- New: Fleet bots pick up the items they dug before a section is reported done, and take them to the dump chests.
+  The project's `pickupEnabled` turns it off. It costs time, most of all when the chests are far away.
+- New: bots with a full inventory put their surplus away, or swap a stack of junk for the tool they need.
+- New: a missing shovel, axe or sword is fetched when the digging it saves is worth the walk.
+- Fixed: chests are kept free, protected areas hold between sections, and covered chests are tried last.
+- Fixed: a waiting bot stood still for good after it died.
+- Fixed: bots drowned between seagrass and kelp, and got stuck in water, in lava, in deep shafts and under a floor
+  they may not break.
+- Fixed: drops of a bot that died are collected. No more trips to dump chests that are full or nearly full.
+- Fixed: after a death the server ignored where a bot went for 3 s, and could kick it for floating.
+- Fixed: bots walked back and forth for their own helper blocks, crept along pools, stood under a wet block, and two
+  bots with bows blocked each other. Water is now stopped at its sources first.
+
+### Tested
+- 13 new situations on copies of a real world (full bots, full chests, random starts, mobs, water, lava, deaths),
+  see the private repository Manhattan-Testing.
+- Not tried on a real server or against an anti-cheat.
+
 ## 3.3.0 – faster, more reliable Rust Engine with up to 512 bots (2026-12-24)
 Update the Fleet server mod and the Engine together.
 
