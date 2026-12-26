@@ -17,7 +17,11 @@ Only the Rust Engine changed. The client mod and the Fleet server do the same as
 - Fixed: drops of a bot that died are collected. No more trips to dump chests that are full or nearly full.
 - Fixed: after a death the server ignored where a bot went for 3 s, and could kick it for floating.
 - Fixed: bots walked back and forth for their own helper blocks, crept along pools, stood under a wet block, and two
-  bots with bows blocked each other. Water is now stopped at its sources first.
+  bots with bows blocked each other.
+- Changed: water is stopped at its sources first, also those up to 8 blocks outside the job (at most 96 blocks a section,
+  never on protected or locked land or in the area of another job the bots know, and no sea or river).
+- Fixed: bots dug from inside a pool beside the job, 25 times slower, instead of getting out first.
+- Fixed: a bot in a hole beside the pit gave up on every drop one by one. It climbs out now.
 
 ### Tested
 - 13 new situations on copies of a real world (full bots, full chests, random starts, mobs, water, lava, deaths),

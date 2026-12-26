@@ -92,6 +92,10 @@ pub struct World {
     pub let_out: bool,
     /// The boxes of the Fleet section under way or done last: only in them a container is dug. None outside Fleet work.
     pub work_boxes: Option<Vec<Box3>>,
+    /// The areas of other jobs: no water is plugged there.
+    pub foreign: Vec<Box3>,
+    /// While a source outside the job is being plugged: nothing is dug but in these boxes.
+    pub dig_only: Option<Vec<Box3>>,
 }
 
 /// A block that holds items, which would be lost or strewn about.
@@ -202,6 +206,7 @@ impl World {
     /// So is a container outside the section's boxes: bots on their way dug through the chests they had just used.
     pub fn is_kept(&self, x: i32, y: i32, z: i32) -> bool {
         self.is_protected(x, y, z)
+            || self.dig_only.as_ref().is_some_and(|w| !w.iter().any(|b| b.covers(x, y, z)))
             || self.work_boxes.as_ref().is_some_and(|w| {
                 !w.iter().any(|b| b.covers(x, y, z)) && self.block_name(x, y, z).is_some_and(holds_items)
             })
