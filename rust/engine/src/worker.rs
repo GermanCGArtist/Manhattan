@@ -1725,7 +1725,8 @@ impl WorkerState {
                 }
             }
         } else {
-            if self.active_lease.is_none() && self.trip.is_none() {
+            // (only with a job about: after a walk that ended in water it swam off before the server had looked where it was)
+            if self.server_has_active_jobs && self.active_lease.is_none() && self.trip.is_none() {
                 self.leave_water();
             }
             if self.active_lease.is_none()
