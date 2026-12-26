@@ -35,6 +35,10 @@ pub(super) struct TunnelWork {
     way: usize,
     /// Out of the dead end the last section was in.
     out: bool,
+    /// The hole it stands under, to go up to it on a pillar.
+    under: Option<Cell>,
+    /// No way to a hole: when to look again.
+    seal_look: u64,
     /// Out of a hole: up a pillar in this column to this height, and since when.
     climb: Option<(Cell, i32, u64)>,
     /// On a route out of a cave, chosen by tunnel_in.
@@ -172,6 +176,11 @@ fn into_cave(world: &World, area: &[Box3], from: Cell, to: Cell) -> bool {
 /// The lowest cell to fill so that a torch stands: its floor, or what that rests on.
 fn under_torch(world: &World, cell: Cell) -> Option<Cell> {
     (1..=6).map(|d| (cell.0, cell.1 - d, cell.2)).take_while(|c| !world.is_solid(c.0, c.1, c.2)).find(|c| world.find_place_support(c.0, c.1, c.2).is_some())
+}
+
+/// Whether a bot with its feet in this cell can click that block, with a little to spare.
+fn clicks_from(c: Cell, block: Cell) -> bool {
+    dist_to_block(f64::from(c.0) + 0.5, f64::from(c.1) + 1.62, f64::from(c.2) + 0.5, block.0, block.1, block.2) <= super::dig_reach() - 0.3
 }
 
 /// So near to the dug tunnel a bot counts as in it.
@@ -725,6 +734,59 @@ impl WorkerState {
         })
     }
 
+    /// To a hole out of reach on the tunnel's own floor: where it can be clicked, or else beside the column under it, for
+    /// a pillar. True while walking. (The chase wants to be within 3.7 of a block. The floor is farther than that from a
+    /// roof 5 high, the floor of a cave beside it was not: the bot went round through the cave to close the hole from
+    /// outside, was fetched back in and went again, until the section failed.)
+    fn seal_walk(&mut self, cell: Cell) -> bool {
+        let feet = self.pose.block_pos();
+        let now = self.tick_num;
+        let t = self.active_lease.as_ref().and_then(|l| l.tunnel.as_ref()).unwrap();
+        if off(&t.area, feet) > 0 || now < t.seal_look {
+            return false;
+        }
+        if self.stepper.has_path() && self.path_target == Some(cell) {
+            return true;
+        }
+        let beside = |x: i32, z: i32| (x - cell.0).abs() <= 1 && (z - cell.2).abs() <= 1;
+        if t.under == Some(cell) && beside(feet.0, feet.2) {
+            return false;
+        }
+        let Some((sup, _)) = self.world.find_place_support(cell.0, cell.1, cell.2) else { return false };
+        let start = nearest_standable(&self.world, feet);
+        let area = &t.area;
+        let clicks = |x: i32, y: i32, z: i32| off(area, (x, y, z)) == 0 && clicks_from((x, y, z), sup);
+        let under = |x: i32, y: i32, z: i32| off(area, (x, y, z)) == 0 && beside(x, z);
+        let far = |x: i32, _: i32, z: i32| ((x - cell.0).abs() + (z - cell.2).abs() - 6).max(0) * 10;
+        let to_click = movement::find_path(&self.world, start, clicks, far, 8_000)
+            .filter(|p| p.last().is_some_and(|c| clicks(c.0, c.1, c.2)));
+        let way = to_click.or_else(|| {
+            movement::find_path(&self.world, start, under, far, 8_000).filter(|p| p.last().is_none_or(|c| under(c.0, c.1, c.2)))
+        });
+        let t = self.tunnel();
+        match way {
+            Some(p) if !p.is_empty() => {
+                t.under = None;
+                self.stepper.set_path(p);
+                self.path_target = Some(cell);
+                true
+            }
+            Some(_) => {
+                t.under = Some(cell);
+                false
+            }
+            None => {
+                t.seal_look = now + 40;
+                false
+            }
+        }
+    }
+
+    /// Whether the bot stands under this hole to go up to it: no walk to a better place (see `seal_walk`).
+    pub(super) fn under_hole(&self, cell: Cell) -> bool {
+        self.active_lease.as_ref().and_then(|l| l.tunnel.as_ref()).is_some_and(|t| t.under == Some(cell))
+    }
+
     /// True while a hole is being closed.
     async fn tunnel_seal(&mut self, tx: &mut WireWriter) -> Result<bool> {
         let (at, open) = {
@@ -788,7 +850,11 @@ impl WorkerState {
                 drop_it = *n >= SEAL_TRIES;
                 self.chase = None;
             }
-            PlaceOutcome::TooFar => drop_it |= self.chase_out_of_reach(tx, cell).await?,
+            PlaceOutcome::TooFar => {
+                if !self.seal_walk(cell) {
+                    drop_it |= self.chase_out_of_reach(tx, cell).await?;
+                }
+            }
             PlaceOutcome::NoSupport => drop_it = true,
             PlaceOutcome::NoBlocks => {
                 if !self.fetch_drop_for_blocks() && now > since + 40 {
@@ -919,6 +985,8 @@ mod tests {
         assert_eq!(exit_for(&area, &exits, (2, 64, 100), (2, 64, -1)), Some((2, 65, 201)));
         assert_eq!(exit_for(&area, &exits, (2, 64, 10), (2, 64, -1)), None, "its own opening");
         assert_eq!(exit_for(&area, &exits, (30, 64, 50), (2, 64, -1)), None, "outside");
+        assert!(clicks_from((2, 64, 10), (2, 69, 10)), "a roof 5 high from the floor");
+        assert!(!clicks_from((2, 64, 10), (2, 72, 10)));
         assert_eq!(way_out(&area, &exits, (2, 64, 100), (2, 64, -1)), Some(Some((2, 65, 201))));
         assert_eq!(way_out(&area, &exits, (2, 64, 10), (2, 64, -1)), Some(None), "in, but the right part");
         assert_eq!(way_out(&area, &exits, (2, 65, 200), (2, 64, -1)), None, "at the exit");

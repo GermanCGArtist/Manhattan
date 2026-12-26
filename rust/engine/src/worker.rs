@@ -5924,6 +5924,9 @@ impl WorkerState {
         if self.stepper.has_path() && self.path_target == Some(target) {
             return true;
         }
+        if self.under_hole(target) {
+            return false;
+        }
         if self.path_target == Some(target) && self.tick_num < self.repath_cooldown_until {
             return false;
         }
