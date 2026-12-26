@@ -14,6 +14,8 @@ type Pos = (i32, i32, i32);
 const QUIET_TICKS: u64 = 6000;
 /// Clicks at one cell before it is given up.
 const MAX_TRIES: u32 = 6;
+/// From the eye to the cell with a mob to hit (the server allows 3 to the mob).
+const HIT_REACH: f64 = 2.4;
 
 /// What a job lease keeps between ticks.
 #[derive(Default)]
@@ -741,7 +743,10 @@ impl WorkerState {
         let l = self.active_lease.as_mut().unwrap();
         l.travelling = near > if l.travelling { 12.0 } else { 20.0 };
         let b = if l.travelling { boxes.first() } else { boxes.iter().find(|b| !self.world.is_box_loaded(b)) }?;
-        Some(((b.x + b.east).div_euclid(2), b.top.saturating_add(1), (b.z + b.south).div_euclid(2)))
+        let (x, z) = ((b.x + b.east).div_euclid(2), (b.z + b.south).div_euclid(2));
+        // over ground: aimed at a section 40 down, the way led through the caves on the way there, and their mobs
+        let ground = (b.top..320).rev().find(|&y| self.world.is_solid(x, y, z) || self.world.is_fluid(x, y, z));
+        Some((x, ground.unwrap_or(self.pose.block_pos().1).max(b.top) + 1, z))
     }
 
     /// Walk to where `ok` holds for the eye; the fallbacks (pillar, steps) when no path leads there. True when the
@@ -915,8 +920,13 @@ impl WorkerState {
         let cell = if drain { cell } else { self.rock_target(boxes, cell) };
         if let Some(me) = self.shuts_in(cell) {
             // a bot is under water there, and this is its way to air: that bot first
-            self.surfacing |= me;
+            if me {
+                self.go_to_air();
+            }
             self.job().later.insert(cell, now + 40);
+            return Ok(());
+        }
+        if self.job().tries.get(&cell).is_some_and(|t| *t > 1) && self.hit_in_cell(tx, cell).await? {
             return Ok(());
         }
         match self.try_place_block_opts(tx, cell, block.as_deref(), block.is_some()).await? {
@@ -930,7 +940,6 @@ impl WorkerState {
                 if tries > 1 {
                     // (somebody stands in it: a moment for them to go)
                     self.job().later.insert(cell, now + 20);
-                    self.hit_in_cell(tx, cell).await?;
                 }
                 if tries > MAX_TRIES {
                     self.job_skip(cell, "refused by the server");
@@ -945,7 +954,16 @@ impl WorkerState {
                     self.job_skip(cell, "out of reach");
                 }
             }
-            PlaceOutcome::NoSupport => self.job_skip(cell, "locked or without support"),
+            PlaceOutcome::NoSupport => {
+                // (with water all round it, it has one once the cells beside it are filled)
+                let tries = self.job().tries.entry(cell).or_default();
+                *tries += 1;
+                if *tries > 3 * MAX_TRIES {
+                    self.job_skip(cell, "locked or without support");
+                } else {
+                    self.job().later.insert(cell, now + 60);
+                }
+            }
             PlaceOutcome::NeedJumpWait => {
                 // floating in the cell it wants to fill: another one first, and out of this one
                 if self.stepper.in_water || !self.stepper.on_ground {
@@ -1010,12 +1028,9 @@ impl WorkerState {
         }
         let Some((sup, _)) = self.world.find_place_support(cell.0, cell.1, cell.2) else { return Ok(None) };
         let here = self.grounded_block_pos();
-        if self.stepper.in_water && self.world.is_water(here.0, here.1 + 1, here.2) && !self.surfacing {
-            // work under rock is done from the dry side
-            if movement::path_to_air(&self.world, here).is_some() {
-                self.surfacing = true;
-                return Ok(Some(false));
-            }
+        // work under rock is done from the dry side (in shallow running water the eyes are over it: the air says so)
+        if self.air_supply < 280 && self.world.is_water(here.0, here.1 + 1, here.2) && self.go_to_air() {
+            return Ok(Some(false));
         }
         if self.follow_way(tx).await? {
             return Ok(Some(false));
@@ -1024,8 +1039,24 @@ impl WorkerState {
             return Ok(Some(true));
         }
         let (start, pillar) = self.way_start(here);
-        let way = way_to_water(&self.world, &self.dry.area, &self.dry.shut, start, cell, sup, dig_reach() - 0.4, pillar);
+        let reach = if self.mob_in_cell(cell).is_some() { HIT_REACH } else { dig_reach() - 0.4 };
+        let way = way_to_water(&self.world, &self.dry.area, &self.dry.shut, start, cell, sup, reach, pillar);
         Ok(Some(!self.take_way(way, [cell.0, cell.1, cell.2], here)))
+    }
+
+    /// Under water: the way to air, at once. False when there is none, or the head is out already.
+    fn go_to_air(&mut self) -> bool {
+        if self.to_air && self.stepper.has_path() {
+            return true;
+        }
+        let way = movement::path_to_air(&self.world, self.pose.block_pos()).filter(|w| !w.is_empty());
+        if let Some(way) = way {
+            self.stepper.set_path(way);
+            self.path_target = None;
+            self.to_air = true;
+            return true;
+        }
+        false
     }
 
     fn way_start(&self, here: Pos) -> (Pos, bool) {
@@ -1181,23 +1212,35 @@ impl WorkerState {
         shut
     }
 
-    /// The server puts no block where a mob is: a fish in the last water of a hole kept it open. Hit it.
-    async fn hit_in_cell(&mut self, tx: &mut WireWriter, c: Pos) -> Result<()> {
-        let eye = [self.pose.xyz[0], self.pose.xyz[1] + 1.62, self.pose.xyz[2]];
-        let mob = self
-            .entities
+    /// A mob in `c`: the server puts no block there. A fish in the last water of a hole kept it open.
+    fn mob_in_cell(&self, c: Pos) -> Option<(i32, &'static str)> {
+        self.entities
             .by_id
             .values()
-            .filter(|e| !e.is_item && !matches!(e.name, "player" | "villager" | "falling_block"))
-            .find(|e| body_in(e.xyz, c) && (0..3).map(|i| (e.xyz[i] - eye[i]).powi(2)).sum::<f64>() <= 9.5)
-            .map(|e| (e.id, e.name));
-        if let Some((id, name)) = mob.filter(|_| self.tick_num >= self.lease_attack_tick + 13) {
+            .find(|e| !e.is_item && !matches!(e.name, "player" | "villager" | "falling_block") && body_in(e.xyz, c))
+            .map(|e| (e.id, e.name))
+    }
+
+    /// Hit the mob in `c`, from near enough. True while there is one and the bot is at it.
+    async fn hit_in_cell(&mut self, tx: &mut WireWriter, c: Pos) -> Result<bool> {
+        let Some((id, name)) = self.mob_in_cell(c) else { return Ok(false) };
+        let p = self.pose.xyz;
+        if dist_to_block(p[0], p[1] + 1.62, p[2], c.0, c.1, c.2) > HIT_REACH + 0.3 {
+            if self.job().shaft != Some(c) {
+                self.job().shaft = Some(c);
+                self.dry.cells.clear();
+                self.dry.tries = 0;
+            }
+            if self.step_shaft(tx, c).await? == Some(true) {
+                self.job_skip(c, "a mob in it");
+            }
+        } else if self.tick_num >= self.lease_attack_tick + 13 {
             crate::ledger::emit(json!({"event":"hit_in_cell","worker":self.name,"mob":name,"cell":[c.0,c.1,c.2]}));
             tx.send(SB_ATTACK, &encode_attack(id)).await?;
             tx.send(SB_PUNCH, &[]).await?;
             self.lease_attack_tick = self.tick_num;
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Out of the water to the nearest dry ground, for a bot with nothing to do: floating in a hole it kept the last cell
