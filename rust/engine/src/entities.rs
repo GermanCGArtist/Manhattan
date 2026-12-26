@@ -17,6 +17,10 @@ pub struct TrackedEntity {
     pub xyz: [f64; 3],
 }
 
+/// Harmless mobs that monsters ride. (A baby zombie on a chicken stayed where it was first seen, 50 blocks off, and beat a
+/// bot to death that never hit back.)
+const MOUNTS: [&str; 7] = ["chicken", "horse", "skeleton_horse", "camel", "nautilus", "strider", "pig"];
+
 #[derive(Default, Debug)]
 pub struct EntityTracker {
     pub by_id: HashMap<i32, TrackedEntity>,
@@ -73,7 +77,8 @@ impl EntityTracker {
             None => ("unknown", false, false),
         };
         // falling blocks too: a clear step must not end while sand it loosened is still in the air
-        if is_item || is_hostile || name == "falling_block" {
+        // and what a monster rides, harmless itself: only the mount's moves are sent (see carry)
+        if is_item || is_hostile || name == "falling_block" || MOUNTS.contains(&name) {
             self.by_id.insert(
                 id,
                 TrackedEntity {
@@ -295,6 +300,31 @@ mod tests {
         t.apply_set_passengers(&[1, 0]).unwrap();
         t.apply_move_entity(&mv).unwrap();
         assert_eq!(t.by_id[&2].xyz, [1.0, 1.5, -1.0]);
+    }
+
+    #[test]
+    fn a_zombie_on_a_chicken_goes_where_the_chicken_goes() {
+        let add = |id: usize, name: &str, x: f64| {
+            let t = (0u32..300).find(|&i| entity_info(i).is_some_and(|e| e.name == name)).unwrap();
+            let mut b = var(id);
+            b.extend([0u8; 16]);
+            b.extend(var(t as usize));
+            for v in [x, 1.0, 0.0] {
+                b.extend(v.to_be_bytes());
+            }
+            b
+        };
+        let mut t = EntityTracker::default();
+        t.apply_add_entity(&add(1, "chicken", 50.0)).unwrap();
+        t.apply_add_entity(&add(2, "zombie", 50.0)).unwrap();
+        t.apply_set_passengers(&[1, 1, 2]).unwrap();
+        let mut mv = vec![1, 0]; // id, one plain step
+        for d in [-4096i16, 0, 0] {
+            mv.extend(d.to_be_bytes());
+        }
+        t.apply_move_entity(&mv).unwrap();
+        assert_eq!(t.by_id[&2].xyz, [49.0, 1.5, 0.0]);
+        assert!(!t.by_id[&1].is_hostile, "the chicken itself is left alone");
     }
 
     #[test]
