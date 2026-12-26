@@ -133,7 +133,7 @@ def cases(tmp):
           area=a.box((1, 0, 1), (10, 1, 5)), places={"protectedAreas": {"keep": [a.box((6, 0, 0), (12, 9, 9))]}})
     a = At("floating_column")
     # what others leave of their pillars: the last bot on it comes down with it, unhurt
-    a.add({"kind": "CLEAR_AREA"}, [a.fill((3, 25, 3), (3, 30, 3), "dirt"), a.fill((5, 22, 5), (5, 28, 6), "dirt"), "give @a dirt 64", "give @a dirt 64",
+    a.add({"kind": "CLEAR_AREA"}, [a.fill((3, 25, 3), (3, 30, 3), "stone"), a.fill((5, 22, 5), (5, 28, 6), "dirt"), "give @a dirt 64", "give @a dirt 64",
                                    "tp @a %d.5 %d 3.5" % (a.x + 3, G + 31)],
           a.gone((1, 0, 1), (7, 32, 7)), area=a.box((1, 0, 1), (7, 32, 7)), seconds=200)
     a = At("tool_chest")

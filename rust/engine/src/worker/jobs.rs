@@ -1268,6 +1268,12 @@ impl WorkerState {
         Ok(!matches!(self.try_place_block_opts(tx, below, None, false).await?, PlaceOutcome::NoBlocks | PlaceOutcome::NoSupport | PlaceOutcome::TooFar))
     }
 
+    /// The block under its feet, while it comes down with it (`step_lower`).
+    pub(super) fn lowering(&self) -> Option<Pos> {
+        let here = self.pose.block_pos();
+        self.dry.lower.map(|l| l.0).filter(|u| *u == (here.0, here.1 - 1, here.2) && self.world.is_solid(u.0, u.1, u.2))
+    }
+
     /// Waiting for work on a block with nothing under it: down to the ground, block by block. True while it does.
     /// (Nobody dug the block from under it, and the section it was in failed: S1 Airport.)
     pub(super) async fn step_off_island(&mut self, tx: &mut WireWriter) -> Result<bool> {

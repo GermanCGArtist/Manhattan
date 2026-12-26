@@ -3567,6 +3567,13 @@ impl WorkerState {
             self.active_lease.as_mut().unwrap().held_skip_tick = now;
             return Ok(());
         }
+        // on its own pillar, or on its way down with one: the block it stands on, none further down. (It dug the pillar away
+        // under that one, had to put a block back to get down, dug that in the same tick and put it back, 160 times in ten
+        // seconds: S1 Airport)
+        let feet = self.pose.block_pos();
+        let under = (feet.0, feet.1 - 1, feet.2);
+        let rides = self.own_placed.contains(&under) && self.world.is_solid(under.0, under.1, under.2) || self.lowering() == Some(under);
+        let target = if kind == "CLEAR_AREA" && rides && (target.0, target.2) == (under.0, under.2) && target.1 < under.1 { under } else { target };
         if kind == "CLEAR_AREA" && !self.stepper.in_water {
             let me = self.pose.xyz;
             if would_fall(&self.world, me, target, NO_HARM) {
