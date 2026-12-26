@@ -7252,7 +7252,14 @@ impl WorkerState {
                     let r = self.drive_break(tx_wire, (here.0, here.1 - 1, here.2)).await?;
                     branch = format!("ledge_down {r:?}");
                 } else {
-                    branch = format!("step_in ledge {step:?}");
+                    // no floor, no safe way down and no other way tried: a floor block there, stepped on next (dug out of
+                    // the ground over a deep pit, a bot stood on its ledge for the whole 5 minutes)
+                    let floor = (step.0, step.1 - 1, step.2);
+                    let r = self.try_place_block(tx_wire, floor, None).await?;
+                    if matches!(r, PlaceOutcome::Placed) {
+                        self.bridge_step = Some((floor, self.tick_num + 60));
+                    }
+                    branch = format!("step_in ledge {step:?} {r:?}");
                 }
             } else {
                 branch = format!("carve_nothing head={head:?} feet={feet:?}");

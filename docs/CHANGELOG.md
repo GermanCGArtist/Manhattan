@@ -25,6 +25,7 @@ Only the Rust Engine changed. The client mod and the Fleet server do the same as
 - Fixed: a bot that gravel or sand fell on stood in it until it suffocated. It digs itself free now.
 - Fixed: a bot stepped at a block with lava behind it for over a minute. It goes over it on a block of its own.
 - Fixed: a bot standing in water did not dig the block beside it, because of that same water.
+- Fixed: a bot on a ledge over a deep drop stood there for good. It lays a floor block and goes on.
 
 ### Tested
 - 13 new situations on copies of a real world (full bots, full chests, random starts, mobs, water, lava, deaths),
