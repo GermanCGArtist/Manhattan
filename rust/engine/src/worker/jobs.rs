@@ -298,15 +298,23 @@ fn way_to_water(world: &World, area: &[Box3], shut: &HashSet<Pos>, start: Pos, t
     dry_way(world, area, shut, start, pillar, goal, |c| ((dist(c) - reach).max(0.0) * 30.0) as i32)
 }
 
-/// Under the sky, and not in a hole one block wide.
-fn in_the_open(world: &World, c: Pos) -> bool {
-    !walled(world, c) && !(c.1 + 1..c.1 + 160).any(|y| world.is_solid(c.0, y, c.2))
+/// Beside the area or over it, under the sky, and not in a hole one block wide. (Inside, the bottom of a pit the bots dug
+/// is under the sky too, and nobody walks out of it.)
+fn in_the_open(world: &World, area: &[Box3], c: Pos) -> bool {
+    !area.iter().any(|b| b.covers(c.0, c.1.clamp(b.y, b.top), c.2) && c.1 <= b.top)
+        && !walled(world, c)
+        && !(c.1 + 1..c.1 + 160).any(|y| world.is_solid(c.0, y, c.2))
 }
 
 /// `dry_way` into the open.
 fn way_out(world: &World, area: &[Box3], shut: &HashSet<Pos>, start: Pos, pillar: bool) -> Option<Vec<Pos>> {
     let top = (start.1..start.1 + 160).filter(|&y| world.is_solid(start.0, y, start.2)).last().unwrap_or(start.1) + 1;
-    dry_way(world, area, shut, start, pillar, |c| in_the_open(world, c), |c| (top - c.1).max(0) * 25)
+    // how far it is to the side
+    let side = |c: Pos| {
+        let inside = area.iter().filter(|b| b.covers(c.0, c.1.clamp(b.y, b.top), c.2));
+        inside.map(|b| (c.0 - b.x).min(b.east - c.0).min(c.2 - b.z).min(b.south - c.2) + 1).max().unwrap_or(0)
+    };
+    dry_way(world, area, shut, start, pillar, |c| in_the_open(world, area, c), |c| (top - c.1).max(0) * 25 + side(c) * 10)
 }
 
 /// Cells beside or below the section where water would run out of the whole area. (Protected cells get no water, so
@@ -1053,11 +1061,11 @@ impl WorkerState {
                 return Ok(false);
             }
             self.dry.look = now + 40;
-            if in_the_open(&self.world, here) {
+            if in_the_open(&self.world, &self.dry.area, here) {
                 return Ok(false);
             }
             let world = &self.world;
-            let open = |x, y, z| in_the_open(world, (x, y, z));
+            let open = |x, y, z| in_the_open(world, &self.dry.area, (x, y, z));
             let walk = movement::find_path(world, nearest_standable(world, here), open, |_, _, _| 0, TRAVEL_NODES);
             if walk.is_some_and(|w| w.last().is_none_or(|c| open(c.0, c.1, c.2))) {
                 return Ok(false);
@@ -1066,7 +1074,7 @@ impl WorkerState {
             self.dry.tries = 0;
             self.dry.cells.clear();
         }
-        if in_the_open(&self.world, here) && (self.stepper.on_ground || self.stepper.in_water) {
+        if in_the_open(&self.world, &self.dry.area, here) && (self.stepper.on_ground || self.stepper.in_water) {
             self.dry.out = false;
             self.dry.cells.clear();
             return Ok(false);
@@ -1099,6 +1107,15 @@ impl WorkerState {
         let next = self.dry.cells.front().copied();
         let near = |n: &Pos| (n.0 - here.0).abs() + (n.2 - here.2).abs() <= 1 && (-3..=1).contains(&(n.1 - here.1));
         let Some(n) = next.filter(near) else { return Ok(!steady) };
+        // the block begun is finished first (afloat, the feet's cell changes with every wave, and the block to dig with it:
+        // each dig broke off the other)
+        let begun = self.pending_break.as_ref().map(|p| p.pos).filter(|p| {
+            self.world.is_solid(p.0, p.1, p.2) && (p.0 - here.0).abs() + (p.2 - here.2).abs() <= 1 && (-1..=3).contains(&(p.1 - here.1))
+        });
+        if let Some(c) = begun {
+            self.dig_way(tx, c).await?;
+            return Ok(true);
+        }
         if (n.0, n.2) == (here.0, here.2) && n.1 > here.1 && !self.world.is_water(here.0, here.1, here.2) {
             // up: a block under the feet, in the air too
             let over = (here.0, here.1 + 2, here.2);
@@ -1971,7 +1988,7 @@ mod tests {
         for pillar in [true, false] {
             assert!(way_to_water(&w, &area, &none, (-6, 44, -6), target, sup, 4.1, pillar).is_some());
             let out = way_out(&w, &area, &none, (-6, 44, -6), pillar).unwrap();
-            assert!(in_the_open(&w, *out.last().unwrap()) && out.last().unwrap().1 >= 64, "{out:?}");
+            assert!(in_the_open(&w, &area, *out.last().unwrap()) && out.last().unwrap().1 >= 64, "{out:?}");
         }
     }
 

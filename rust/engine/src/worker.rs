@@ -2498,7 +2498,12 @@ impl WorkerState {
 
     /// The head in a block (gravel that came down, a block somebody placed): dig it out. True when it used the tick.
     async fn buried_guard(&mut self, tx_wire: &mut WireWriter) -> Result<bool> {
-        let e = self.eye_cell();
+        let mut e = self.eye_cell();
+        let f = self.pose.block_pos();
+        if self.world.is_solid(f.0, f.1, f.2) && self.world.is_falling(f.0, f.1, f.2) {
+            // (up to the knees in gravel no step leads out either)
+            e = f;
+        }
         if !self.world.is_solid(e.0, e.1, e.2) || self.world.is_kept(e.0, e.1, e.2) {
             return Ok(false);
         }
