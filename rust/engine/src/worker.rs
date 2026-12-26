@@ -2932,8 +2932,12 @@ impl WorkerState {
             }
             // arrived (or the path was dropped): pick from here
             self.reach_walk_until = 0;
-            self.reach_search_after = self.tick_num + 10;
-            return false;
+            // (in a tunnel look again at once: in those 10 ticks the walk to the pick's own block had taken the bot 40
+            // blocks out of the far end, and this search called it back)
+            if self.active_lease.as_ref().is_none_or(|l| l.tunnel.is_none()) {
+                self.reach_search_after = self.tick_num + 10;
+                return false;
+            }
         }
         let feet = self.pose.block_pos();
         if self.reach_pillar.is_some_and(|(x, z, t)| t == target && x == feet.0 && z == feet.2) {
@@ -2978,6 +2982,15 @@ impl WorkerState {
             if p.is_empty() {
                 // in reach of a candidate already: that one next (the pick's own may be out of reach)
                 self.reach_goal = Some(*c);
+                // (in a tunnel at once: the walk to the pick's own led out at the far end, over the hill and through a
+                // cave to its other side, and on the way there this search called the bot back, for ten minutes)
+                let l = self.active_lease.as_ref().unwrap();
+                if l.tunnel.is_some() && *c != target && !l.skipped.contains(c) && !self.world.touches_fluid_side_or_top(c.0, c.1, c.2) {
+                    self.chase = None;
+                    self.stepper.clear_path();
+                    self.path_target = None;
+                    return true;
+                }
             }
         }
         // standing in reach of a candidate already (the pick prefers another): no pillar walk either,

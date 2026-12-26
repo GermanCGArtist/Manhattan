@@ -146,12 +146,15 @@ where
             continue;
         }
         let cur_h = heuristic(x, y, z);
+        // (half a way that leaves the tunnel ends on the hill over the target: the bot was called back and went again,
+        // for ten minutes)
+        let leaves = world.roof.is_some() && !world.by_tunnel(x, z) && world.by_tunnel(start.0, start.2);
         if world.is_water(x, y + 1, z) {
-            if cur_h < best_wet_h {
+            if !leaves && cur_h < best_wet_h {
                 best_wet_h = cur_h;
                 best_wet = cur;
             }
-        } else if cur != start && cur_h < best_partial_h {
+        } else if !leaves && cur != start && cur_h < best_partial_h {
             best_partial_h = cur_h;
             best_partial = cur;
         }
@@ -1381,6 +1384,20 @@ mod tests {
                 &trail[..trail.len().min(12)]
             );
         }
+    }
+
+    #[test]
+    fn half_a_way_stays_in_the_tunnel() {
+        let mut world = flat_test_world();
+        let (sx, sy, sz) = (5, -60, 5);
+        let goal = (14, sy + 20, 5);
+        let far = |w: &World| {
+            let h = |x: i32, y: i32, z: i32| ((x - goal.0).abs() + (y - goal.1).abs() + (z - goal.2).abs()) * 10;
+            find_path(w, (sx, sy, sz), |x, y, z| (x, y, z) == goal, h, 5000).and_then(|p| p.last().map(|c| c.0))
+        };
+        assert_eq!(far(&world), Some(14));
+        world.roof = Some((0..=8).flat_map(|x| (0..=10).map(move |z| ((x, z), (sy - 2, sy + 4)))).collect());
+        assert_eq!(far(&world), Some(8));
     }
 
     #[test]

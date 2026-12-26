@@ -175,6 +175,11 @@ impl World {
             .is_some_and(|b| b.is_air() || b.is_passable())
     }
 
+    /// In a column of the tunnel being worked in, or up to 5 beside it.
+    pub fn by_tunnel(&self, x: i32, z: i32) -> bool {
+        self.roof.as_ref().is_some_and(|r| r.contains_key(&(x, z)))
+    }
+
     pub fn off_tunnel(&self, x: i32, y: i32, z: i32) -> bool {
         self.roof.as_ref().is_some_and(|r| r.get(&(x, z)).is_some_and(|(low, top)| y < *low || y > *top))
     }
