@@ -3473,6 +3473,14 @@ impl WorkerState {
             } else {
                 None
             };
+            // only its own blocks left: with those above and beside the section from the top down, below. (Up a new tower to one
+            // of its old blocks over the section, a bot found the tower's foot in the section, dug that first and began
+            // again, each time with more left above: S1 Airport)
+            let target = target.filter(|t| {
+                lease.kind != "CLEAR_AREA"
+                    || !self.own_placed.contains(t)
+                    || !clear_candidates(&self.world, &lease.boxes, &[], None, &lease.skipped, true).iter().all(|c| self.own_placed.contains(&(c.0, c.1, c.2)))
+            });
             // the section is clear: take down this bot's own pillars and steps nearby, top first
             let target = if target.is_none() && loaded {
                 let feet = self.pose.block_pos();
