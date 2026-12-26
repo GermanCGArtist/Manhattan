@@ -608,6 +608,8 @@ struct WorkerState {
     shots_since_hit: u32,
     /// low on health under an archer it cannot hit: walking away until this tick
     flee_until: u64,
+    /// Nowhere to flee to: it fights until then.
+    stand_until: u64,
     /// water steps tried at one cell without a block placed; none until the tick after (a bot in shallow
     /// water under a low roof waited 9 minutes for a jump it had no room for)
     water_step_tries: ((i32, i32, i32), u32),
@@ -810,6 +812,7 @@ impl WorkerState {
             shield_up: false,
             shots_since_hit: 0,
             flee_until: 0,
+            stand_until: 0,
             water_step_tries: ((0, i32::MIN, 0), 0),
             water_step_off_until: 0,
             base: None,
@@ -2719,7 +2722,7 @@ impl WorkerState {
                 } else {
                     !clear_shot(&self.world, [m.xyz[0], m.xyz[1] + 1.5, m.xyz[2]], eye)
                 };
-                if (slow || d > 3.0) && d < 20.0 && !(away && self.food < 20) {
+                if (slow || d > 3.0) && d < 20.0 && !(away && self.food < 20) && self.tick_num >= self.stand_until {
                     if self.tick_num >= self.flee_until {
                         self.flee_until = self.tick_num + 100;
                         self.fight = None;
@@ -2734,8 +2737,10 @@ impl WorkerState {
                     );
                     let goal = nearest_standable(&self.world, away);
                     if self.leads_into_cave(goal) || !self.walk_toward_exact(goal) && !self.stepper.has_path() {
-                        // nowhere to go that way: stand and fight
+                        // nowhere to go that way: stand and fight, for some seconds (looked at again on every tick it put
+                        // the bow away on every tick, and the bot was shot ten times without an answer)
                         self.flee_until = 0;
+                        self.stand_until = self.tick_num + 100;
                     } else {
                         self.act = Some("flee");
                         return Ok(true);
