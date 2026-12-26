@@ -8,6 +8,8 @@ Manhattan is mainly a personal tool, but changes are welcome. This page is the s
 - A recent stable Rust toolchain for `rust/`.
 - [Liskov](https://github.com/GermanCGArtist/Liskov) published to Maven Local. The CI workflow builds the pinned commit
   (see `.github/workflows/build.yml`); run `./gradlew build` once online to fill the caches.
+- The tests: a checkout of the private [Manhattan-Testing](https://github.com/GermanCGArtist/Manhattan-Testing) repository
+  beside this one, named `manhattan-testing` (or `MANHATTAN_TESTING=<folder>`). Without it `./gradlew build` only builds the mods.
 - Python 3.9+ for the test harnesses (standard library only).
 - Node.js for `mcp/`.
 
@@ -19,11 +21,12 @@ Manhattan is mainly a personal tool, but changes are welcome. This page is the s
 | Shared code or fleet server | `./gradlew :common:workTest :fleet-server:fleetTest` |
 | JavaScript worker | `./gradlew :scriptCompilerTest :client:javascript:engineTest` |
 | Rust | `cargo test --locked --manifest-path rust/Cargo.toml --workspace` |
-| MCP bridge | `node mcp/test.mjs` |
-| Test generator or runner | `cd tests/suite && python -m unittest` |
-| Behaviour in the game | `tests\ingame\run.bat <test names>` on Windows, or a Deming spec; see [docs/TESTING.md](docs/TESTING.md) |
+| MCP bridge | `node ../manhattan-testing/mcp/test.mjs` |
+| Test generator or runner | `cd ../manhattan-testing/tests/suite && python -m unittest` |
+| Behaviour in the game | `..\manhattan-testing\tests\ingame\run.bat <test names>` on Windows, or a Deming spec; see [docs/TESTING.md](https://github.com/GermanCGArtist/Manhattan-Testing/blob/main/docs/TESTING.md) |
 
-CI runs `./gradlew build` on Windows, Linux and macOS. It does not run the Rust tests or the in-game tests.
+CI here runs `./gradlew build` on Windows, Linux and macOS, which builds but does not test: the tests are not public. The
+Manhattan-Testing repository runs the offline Java checks and the Rust tests against this one every night and on its own pushes.
 
 ## Conventions
 
@@ -33,7 +36,7 @@ CI runs `./gradlew build` on Windows, Linux and macOS. It does not run the Rust 
   and bump the protocol version if the format changes.
 - Add a regression case for each fixed gameplay bug: a generated-suite family parameter, a Deming scenario or an in-game
   test. See [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) for bugs that still lack one.
-- Do not commit machine-specific paths. `install.bat` and `tests/suite/run_rust.py` still contain some; do not copy that.
+- Do not commit machine-specific paths. `install.bat` still contains some; do not copy that.
 - Keep documentation in English and in UTF-8.
 
 ## Where things are

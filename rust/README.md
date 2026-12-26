@@ -28,10 +28,10 @@ the dynamic server port. Its normal Minecraft provisioning may need downloads.
 ```powershell
 $env:MANHATTAN_ENGINE = (Resolve-Path rust/target/debug/manhattan-engine.exe).Path
 $deming = (Resolve-Path ../Deming/target/debug/deming.exe).Path
-& $deming --config ../Deming/target/deming-test-config.json run submit tests/deming/bench-rust-join-4.json
-& $deming --config ../Deming/target/deming-test-config.json run submit tests/deming/bench-rust-fleet-4.json
-& $deming --config ../Deming/target/deming-test-config.json run submit tests/deming/bench-rust-leases-4.json
-& $deming --config ../Deming/target/deming-test-config.json run submit tests/deming/bench-rust-clear-4.json
+& $deming --config ../Deming/target/deming-test-config.json run submit ../manhattan-testing/tests/deming/bench-rust-join-4.json
+& $deming --config ../Deming/target/deming-test-config.json run submit ../manhattan-testing/tests/deming/bench-rust-fleet-4.json
+& $deming --config ../Deming/target/deming-test-config.json run submit ../manhattan-testing/tests/deming/bench-rust-leases-4.json
+& $deming --config ../Deming/target/deming-test-config.json run submit ../manhattan-testing/tests/deming/bench-rust-clear-4.json
 ```
 
 All four scenarios schedule two Engine processes with two identities each. Use
@@ -62,7 +62,7 @@ takes none from there. A section that cannot be finished ends `DEFERRED` or `FAI
 (`supplies short: ...`, `could not reach ...`), never as `DONE`. A job without progress for 20 s logs a `job_waits`
 event with what it is at.
 
-`python tests/suite/job_check.py --run NAME` runs one small real job of every kind on local servers (under 3 minutes).
+`python tests/suite/job_check.py --run NAME` in Manhattan-Testing runs one small real job of every kind on local servers (under 3 minutes).
 
 Not implemented: online Microsoft authentication, encrypted non-loopback servers, and live Fleet
 submission/monitoring in Studio.

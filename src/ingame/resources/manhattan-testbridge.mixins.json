@@ -1,7 +1,0 @@
-{
-  "required": true,
-  "package": "dev.manhattan.mixin",
-  "compatibilityLevel": "JAVA_21",
-  "client": ["WindowNoFocusMixin", "MouseNoGrabMixin"],
-  "injectors": { "defaultRequire": 1 }
-}

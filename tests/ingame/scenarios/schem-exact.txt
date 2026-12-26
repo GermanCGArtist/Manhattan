@@ -1,3 +1,0 @@
-// schem: a Litematica placement built with Midtown's builder, exact mode (set up by run_tests.py)
-let left = schem_build(1, "exact")
-print("TEST schem left={left}")

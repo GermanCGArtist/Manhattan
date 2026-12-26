@@ -1,7 +1,7 @@
 name: build
 
-# Builds the mod and runs the offline checks (language, scripts, Midtown, chunking, ImGui natives) on all three
-# desktop platforms, so the ImGui workspace's native loading is proven on Windows, Linux and macOS (Apple Silicon; the dylib is universal).
+# Builds the mods on all three desktop platforms. The tests are in the private Manhattan-Testing repository, whose own
+# workflow runs them against this one.
 on:
   push:
   pull_request:
@@ -30,7 +30,7 @@ jobs:
         working-directory: tmp/liskov
         shell: bash
         run: bash gradlew publishToMavenLocal --stacktrace
-      - name: Build and check
+      - name: Build
         shell: bash
         run: ./gradlew build --stacktrace
       - uses: actions/upload-artifact@v4

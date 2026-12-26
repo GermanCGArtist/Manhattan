@@ -50,9 +50,9 @@ tasks, **K** for places.
 | [Changelog](docs/CHANGELOG.md) | changes per version |
 | [Known issues](docs/KNOWN_ISSUES.md) | open bugs, unverified areas, missing features, doc and setup defects |
 
-For developers: [architecture overview](docs/ARCHITECTURE.md), [the Rust workspace](docs/RUST.md), [branches](docs/BRANCHES.md), [contributing](CONTRIBUTING.md), [how the code is built](docs/DESIGN.md), [testing](docs/TESTING.md),
+For developers: [architecture overview](docs/ARCHITECTURE.md), [the Rust workspace](docs/RUST.md), [branches](docs/BRANCHES.md), [contributing](CONTRIBUTING.md), [how the code is built](docs/DESIGN.md), [testing](https://github.com/GermanCGArtist/Manhattan-Testing/blob/main/docs/TESTING.md),
 [Heavymatica API](docs/HEAVYMATICA_API.md), [Midtown roadmap](docs/MIDTOWN_ROADMAP.md),
-[Deming benchmarks](docs/DEMING_BENCHMARKS.md).
+[Deming benchmarks](https://github.com/GermanCGArtist/Manhattan-Testing/blob/main/docs/DEMING_BENCHMARKS.md).
 
 Example scripts are in [scripts/](scripts/), for example [water-job.txt](scripts/water-job.txt) (fill an area's
 water bottom-up, then mine two areas).
@@ -75,7 +75,7 @@ water bottom-up, then mine two areas).
 ## Building
 
 Needs JDK 25. `build.bat` (Windows) or `./build.sh` (Linux/macOS) builds `build/libs/manhattan-<version>.jar`
-and runs the offline tests (language, script parsing, Midtown, chunking). It uses a portable JDK in `tools/jdk-25*` if present, otherwise `JAVA_HOME`.
+and, with a checkout of the test repository beside this one, runs the offline tests (language, script parsing, Midtown, chunking). It uses a portable JDK in `tools/jdk-25*` if present, otherwise `JAVA_HOME`.
 
 ```
 build.bat
@@ -85,8 +85,8 @@ install.bat
 `install.bat` copies the jar into the "Bestes_projekt_1.26.3" Modrinth profile and moves older copies, Baritone and the old
 addon jars to `mods-disabled`. It refuses while that profile is running.
 
-In-game tests start the game on the "Manhatten Testing" profile, run scripts, check the world and close it:
-`tests\ingame\run.bat`. See [docs/TESTING.md](docs/TESTING.md).
+The tests are in the private [Manhattan-Testing](https://github.com/GermanCGArtist/Manhattan-Testing) repository. Its in-game tests start the game on the "Manhatten Testing" profile, run scripts, check the world and close it:
+`tests\ingame\run.bat`. See [docs/TESTING.md](https://github.com/GermanCGArtist/Manhattan-Testing/blob/main/docs/TESTING.md).
 
 ## License
 

@@ -131,7 +131,7 @@ blocks, highest-then-nearest visible block first, drops picked up along the way,
   (`src/test/.../LangTest.java`: the language through the real parser and interpreter; `ParseFile`: every
   `scripts/*.txt` parses).
 - `tests\ingame\run.bat` – the in-game tests on the "Manhatten Testing" profile, driven through the test-only
-  bridge mod in `src/ingame` (see [TESTING.md](TESTING.md)).
+  bridge mod in `src/ingame` (see [TESTING.md](https://github.com/GermanCGArtist/Manhattan-Testing/blob/main/docs/TESTING.md)).
 - `install.bat` – into the "Bestes_projekt_1.26.3" Modrinth profile; refuses while that profile runs. Older jars go to
   `mods-disabled`.
 - Compiler: Mojang marks `hasChunkAt` and `blocksMotion` deprecated (internal use); they are used on purpose.

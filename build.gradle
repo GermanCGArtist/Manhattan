@@ -2,6 +2,8 @@ plugins {
     id 'net.fabricmc.fabric-loom' version "${loom_version}"
 }
 
+ext.testingDir = file(findProperty('testingDir') ?: System.getenv('MANHATTAN_TESTING') ?: '../manhattan-testing')
+
 version = project.mod_version
 group = project.maven_group
 
@@ -18,29 +20,6 @@ dependencies {
     implementation "dev.liskov:liskov:${project.liskov_version}"
 }
 
-// The test bridge for tests/ingame: its own jar (build/libs/manhattan-testbridge-<version>.jar), only ever
-// installed into the "Manhatten Testing" profile. Same package as the mod, so it can start scripts directly.
-sourceSets {
-    ingame {
-        compileClasspath += sourceSets.main.compileClasspath + sourceSets.main.output
-        runtimeClasspath += sourceSets.main.runtimeClasspath + sourceSets.main.output
-    }
-}
-processIngameResources {
-    def version = project.version
-    inputs.property "version", version
-    filesMatching("fabric.mod.json") {
-        expand "version": version
-    }
-}
-tasks.register('testBridgeJar', Jar) {
-    group = 'build'
-    description = 'Builds the test-only bridge mod for tests/ingame.'
-    archiveBaseName = 'manhattan-testbridge'
-    from sourceSets.ingame.output
-}
-tasks.named('assemble') { dependsOn 'testBridgeJar' }
-
 processResources {
     def version = project.version
     inputs.property "version", version
@@ -55,133 +34,7 @@ tasks.withType(JavaCompile).configureEach {
     options.compilerArgs += ['-Xlint:unchecked']   // (Mojang marks hasChunkAt / blocksMotion deprecated as "internal"; vanilla uses them too)
 }
 
-// Offline checks, no Minecraft needed: the language tests (src/test) and a parse check of every script in scripts/.
-// Both run with "build" (via check); on their own: gradlew langTest / gradlew parseScripts
-tasks.register('langTest', JavaExec) {
-    group = 'verification'
-    description = 'Runs the script language through the real parser and interpreter.'
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'dev.manhattan.LangTest'
-}
-tasks.register('parseScripts', JavaExec) {
-    group = 'verification'
-    description = 'Checks that every shipped script and in-game test scenario parses.'
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'dev.manhattan.ParseFile'
-    def scripts = fileTree('scripts') { include '*.txt' } + fileTree('tests/ingame/scenarios') { include '*.txt' }
-    inputs.files scripts
-    argumentProviders.add({ scripts.files.collect { it.absolutePath } } as CommandLineArgumentProvider)
-}
-tasks.register('midtownTest', JavaExec) {
-    group = 'verification'
-    description = 'Runs Midtown offline unit tests and assertions.'
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'dev.midtown.MidtownTest'
-}
-tasks.register('chunkGridTest', JavaExec) {
-    group = 'verification'
-    description = 'Runs ChunkGrid offline unit tests.'
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'dev.manhattan.ChunkGridTest'
-}
-tasks.register('tunnelPlanTest', JavaExec) {
-    group = 'verification'
-    description = 'Runs TunnelPlan offline unit tests (tunnel detection, way in, digging order).'
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'dev.manhattan.TunnelPlanTest'
-}
-tasks.register('chunkRunnerTest', JavaExec) {
-    group = 'verification'
-    description = 'Runs ChunkRunner offline unit tests.'
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'dev.manhattan.ChunkRunnerTest'
-}
-tasks.register('midtownBodyTest', JavaExec) {
-    group = 'verification'
-    description = 'Runs RuntimeBus, MotorLease, and HotbarController offline unit tests.'
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'dev.midtown.MidtownBodyTest'
-}
-tasks.register('projectQueueTest', JavaExec) {
-    group = 'verification'
-    description = 'Runs Project, TaskQueue, LogisticsPlanner, and PriorityScheduler offline unit tests.'
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'dev.manhattan.ProjectQueueTest'
-}
-tasks.register('telemetryIncidentTest', JavaExec) {
-    group = 'verification'
-    description = 'Runs RuntimeEvent, RuntimeBus telemetry, TelemetryProfiler, and IncidentBundle offline unit tests.'
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'dev.midtown.TelemetryIncidentTest'
-}
-tasks.register('midtownPeerTest', JavaExec) {
-    group = 'verification'
-    description = 'Offline checks of multi-bot awareness in Midtown (peer costs, protection, yielding).'
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'dev.midtown.MidtownPeerTest'
-}
-tasks.register('fleetClientTest', JavaExec) {
-    group = 'verification'
-    description = 'Runs Fleet client protocol, bedPool, and ChunkRunner lease provider offline unit tests.'
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'dev.manhattan.FleetClientTest'
-}
-tasks.register('worldOverlayTest', JavaExec) {
-    group = 'verification'
-    description = 'Runs WorldOverlay marker collection, deduplication, and live verification transition tests.'
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'dev.manhattan.WorldOverlayTest'
-}
-tasks.register('safetyGuardTest', JavaExec) {
-    group = 'verification'
-    description = 'Runs missing-bed respawn safety guard and fleet safety halt unit tests.'
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'dev.survivalkit.SafetyGuardTest'
-}
-tasks.register('harlemTest', JavaExec) {
-    group = 'verification'
-    description = 'Runs the Harlem road database, router and walk recorder offline unit tests.'
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'dev.harlem.HarlemTest'
-}
-tasks.register('replayRecorderTest', JavaExec) {
-    group = 'verification'
-    description = 'Runs FlashbackBridge, ReplayRecorderService, and FleetProtocol recording unit tests.'
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'dev.manhattan.ReplayRecorderTest'
-}
-tasks.register('jobPresetTest', JavaExec) {
-    group = 'verification'
-    description = 'Runs JobPreset, VillagerTradeCatalog, JobPresetCompiler, and JobPresetStore offline unit tests.'
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'dev.manhattan.JobPresetTest'
-}
-tasks.register('vitruviusImportTest', JavaExec) {
-    group = 'verification'
-    description = 'Runs the Vitruvius job importer, sync/refresh, and CampProfileStore offline unit tests.'
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'dev.manhattan.VitruviusImportTest'
-}
-tasks.register('tradeSpecTest', JavaExec) {
-    group = 'verification'
-    description = 'Runs TradeSpec parsing, cache-key, and matching offline unit tests.'
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'dev.manhattan.TradeSpecTest'
-}
-tasks.register('craftRecipeTest', JavaExec) {
-    group = 'verification'
-    description = 'Runs the crafting grid planning offline unit tests.'
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'dev.manhattan.CraftRecipeTest'
-}
-tasks.register('westsideTest', JavaExec) {
-    group = 'verification'
-    description = 'Runs the Westside craft planner and ledger offline unit tests.'
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'dev.westside.WestsidePlannerTest'
-}
-tasks.named('check') { dependsOn 'langTest', 'parseScripts', 'midtownTest', 'midtownBodyTest', 'midtownPeerTest', 'projectQueueTest', 'telemetryIncidentTest', 'chunkGridTest', 'tunnelPlanTest', 'chunkRunnerTest', 'fleetClientTest', 'worldOverlayTest', 'safetyGuardTest', 'replayRecorderTest', 'jobPresetTest', 'vitruviusImportTest', 'tradeSpecTest', 'craftRecipeTest', 'westsideTest', 'harlemTest' }
-tasks.named('test') { failOnNoDiscoveredTests = false }   // the tests above are plain programs, not JUnit
+tasks.named('test') { failOnNoDiscoveredTests = false }   // the tests are plain programs, not JUnit
 
 java {
     sourceCompatibility = JavaVersion.VERSION_25
@@ -194,8 +47,7 @@ evaluationDependsOn(':client:javascript')
 tasks.named('processResources') {
     from project(':client:javascript').tasks.named('engine')
 }
-tasks.register('scriptCompilerTest', JavaExec) {
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'dev.manhattan.ScriptCompilerTest'
-}
-tasks.named('check') { dependsOn 'scriptCompilerTest' }
+
+// The tests are in the Manhattan-Testing repository. With a checkout of it beside this one (or -PtestingDir=... or
+// MANHATTAN_TESTING), its tasks are here too: check, testBridgeJar, benchBridgeJar. Without it only the mods are built.
+if (testingDir.isDirectory()) apply from: new File(testingDir, 'gradle/client.gradle')

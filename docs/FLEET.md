@@ -192,4 +192,4 @@ path, which the fleet server relays (path intents, at most 4 a second, within 16
 - Tests: `FleetServerTest` / `FleetReliabilityTest` in the server repo (including a seeded chaos simulation of up
   to 32 bots with message loss, duplication, reordering, disconnects, deaths, stalls and server restarts),
   `FleetClientTest` and `MidtownPeerTest` here, and the Deming fleet scenarios (`tests/deming/bench-fleet-*.json`,
-  see [DEMING_BENCHMARKS.md](DEMING_BENCHMARKS.md)).
+  see [DEMING_BENCHMARKS.md](https://github.com/GermanCGArtist/Manhattan-Testing/blob/main/docs/DEMING_BENCHMARKS.md)).

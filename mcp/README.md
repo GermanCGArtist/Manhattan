@@ -36,5 +36,5 @@ Point `MANHATTAN_PROFILE_DIR` to your Minecraft or Modrinth profile folder:
 ## Self-Test
 
 ```bash
-node mcp/test.mjs
+node ../manhattan-testing/mcp/test.mjs
 ```
