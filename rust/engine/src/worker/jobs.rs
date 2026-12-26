@@ -2215,6 +2215,10 @@ mod tests {
         let out = way_out(&w, &area, &none, (0, 20, 0), true).unwrap();
         assert!(in_the_open(&w, &area, *out.last().unwrap()), "{out:?}");
         // (its far end is not loaded, and the rim here is 6 higher than the lowest)
+        // from far off: over ground, whether the place is loaded or not, and up out of a cave
+        assert_eq!(super::super::over_ground(&w, (0, 64, 15), (-400, 32, 0)), 64);
+        assert_eq!(super::super::over_ground(&w, (25, 30, 25), (-400, 32, 0)), 64);
+        assert_eq!(super::super::over_ground(&w, (0, 20, 0), (25, 32, 25)), 64);
         let long = [Box3::new(-120, 20, -14, 14, 139, 14).unwrap()];
         set(&mut w, Box3::new(-4, 64, 15, 4, 69, 15).unwrap(), stone);
         let far = way_out(&w, &long, &none, (0, 20, 14), true).unwrap();

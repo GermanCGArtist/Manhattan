@@ -3500,14 +3500,13 @@ impl WorkerState {
         // a far section with work: travel to its next block, not the box top's centre (in the open trench
         // that is a cell in the air, no path ends there, and a 4-bot trench bot wandered 35 off for minutes)
         let center = match (travelling, next_target) {
-            // (from far off over ground: aimed at a section 40 down, the way led through the caves between the base and it)
-            (true, Some(t)) if (f64::from(t.0) - self.pose.xyz[0]).hypot(f64::from(t.2) - self.pose.xyz[2]) > 64.0 => {
-                let ground = (t.1..320).rev().find(|&y| self.world.is_solid(t.0, y, t.2) || self.world.is_fluid(t.0, y, t.2));
-                (t.0, ground.map_or(t.1, |y| y + 1).max(self.pose.block_pos().1), t.2)
-            }
             (true, Some(t)) => (t.0, t.1, t.2),
             _ => center,
         };
+        // from far off over ground, a section that is not loaded yet too: aimed at one 40 down, the way led through the caves
+        // between the base and it (S1 End Portal, a dozen bots)
+        let far_off = (f64::from(center.0) - self.pose.xyz[0]).hypot(f64::from(center.2) - self.pose.xyz[2]) > 64.0;
+        let center = if far_off { (center.0, over_ground(&self.world, self.pose.block_pos(), center), center.2) } else { center };
 
         if !loaded {
             return self.step_travel(tx_wire, center).await;
@@ -6993,6 +6992,16 @@ static WANTED_CELLS: std::sync::OnceLock<std::sync::Mutex<HashMap<(i32, i32, i32
 
 fn wanted_cells() -> &'static std::sync::Mutex<HashMap<(i32, i32, i32), Instant>> {
     WANTED_CELLS.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+/// How high to aim for a far place: over the ground there and the ground over the bot (out of a cave it is in).
+fn over_ground(world: &World, me: (i32, i32, i32), to: (i32, i32, i32)) -> i32 {
+    let ground = |c: (i32, i32, i32)| {
+        let y = (c.1..320).rev().find(|&y| world.is_solid(c.0, y, c.2) || world.is_fluid(c.0, y, c.2))?;
+        // (the Nether's roof is no ground)
+        (world.block_name(c.0, y, c.2) != Some("bedrock")).then_some(y + 1)
+    };
+    ground(to).unwrap_or(to.1).max(ground(me).unwrap_or(me.1)).max(me.1)
 }
 
 /// The health at which `would_fall` allows only a fall that does not hurt.
