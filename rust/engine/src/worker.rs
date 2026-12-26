@@ -1163,6 +1163,9 @@ impl WorkerState {
                 crate::ledger::emit(json!({"event":"lease_claimed","worker":self.name,"jobId":job_id,"chunkKey":chunk_key,"epoch":grant.lease_epoch})
                 );
                 self.world.work_boxes = Some(work.boxes.clone());
+                if kind_upper == "CLEAR_AREA" {
+                    self.set_way_area(work.area_boxes.clone());
+                }
                 // (the wait for work is no time stuck: a bot dug down on the spot the moment it got its next section)
                 self.moved_at = (self.pose.xyz, self.tick_num);
                 self.chase = None;
@@ -3095,6 +3098,7 @@ impl WorkerState {
             if near_only {
                 let eye = (self.pose.xyz[0], self.pose.xyz[1] + 1.62, self.pose.xyz[2]);
                 if dist_to_block(eye.0, eye.1, eye.2, cell.0, cell.1, cell.2) > 4.0 {
+                    self.active_lease.as_mut().unwrap().plug_chase = None;
                     return Ok(false);
                 }
             }
@@ -3134,8 +3138,21 @@ impl WorkerState {
                     );
                 }
             }
+            PlaceOutcome::TooFar | PlaceOutcome::NoBlocks if near_only => {
+                self.active_lease.as_mut().unwrap().plug_chase = None;
+                return Ok(false);
+            }
             PlaceOutcome::TooFar => {
-                self.walk_toward(cell);
+                // (no walk leads to a cell 10 up the wall: bots stood under the lake beside S1 Airport's pit, a minute a cell)
+                let sup = self.world.find_place_support(cell.0, cell.1, cell.2).map_or(cell, |s| s.0);
+                let stuck = self.tick_num > since + 100 && !self.stepper.has_path();
+                if self.dry.on_the_way() || (!self.walk_toward(cell) && !self.stepper.has_path()) || stuck {
+                    if self.step_work_way(tx_wire, sup).await? {
+                        // every step of a long climb counts
+                        let l = self.active_lease.as_mut().unwrap();
+                        l.plug_chase = Some((cell, since.max(self.tick_num.saturating_sub(900))));
+                    }
+                }
             }
             PlaceOutcome::NoBlocks if self.fetch_drop_for_blocks() => {}
             PlaceOutcome::NoSupport => give_up(self, "no support"),
@@ -3431,6 +3448,18 @@ impl WorkerState {
             return Ok(());
         };
 
+        // the water beside the section is closed in passing, while the wall is in reach: once the section was dug the bot
+        // stood 10 under it
+        if kind == "CLEAR_AREA" && self.pending_break.is_none() && self.stepper.on_ground && self.inv.has_placeable_block(None) {
+            let closing = self.active_lease.as_ref().is_some_and(|l| l.plug_chase.is_some());
+            if (closing || self.tick_num % 10 == 0) && self.step_lease_plug(tx_wire, true).await? {
+                return Ok(());
+            }
+            if self.step_on_work_way(tx_wire).await? {
+                return Ok(());
+            }
+        }
+
         // swimming with the target out of reach: plug the water in reach first, a floor to stand and pillar
         // on (16-bot trench: bots in a water pit under the floor carved at its walls for 10+ minutes; the
         // plug came only once no dry block was left, and the dry ones were out of reach from the water)
@@ -3446,6 +3475,10 @@ impl WorkerState {
             {
                 // (a tree job leaves the ponds in its boxes alone but for the block it stands on)
                 if kind == "CLEAR_AREA" && self.step_lease_plug(tx_wire, true).await? {
+                    return Ok(());
+                }
+                // out of the water to dry ground by the target
+                if kind == "CLEAR_AREA" && self.step_work_way(tx_wire, target).await? {
                     return Ok(());
                 }
                 // a pit under the job (water at y62, the boxes from 69): no plug cell; a block in the water
