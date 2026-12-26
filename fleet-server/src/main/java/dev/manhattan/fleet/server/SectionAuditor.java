@@ -34,6 +34,10 @@ final class SectionAuditor implements FleetManager.SectionAudit {
     @Override
     public int left(FleetJob job, String chunkKey) {
         if (job.projectJson == null || chunkKey == null) return 0;
+        FleetModels.ChunkEntry ce = job.chunks.get(chunkKey);
+        // (the finishing part of a slab holds all of its cells: they are counted once, with it)
+        dev.manhattan.jobs.Tunnels.Part tunnel = ce == null ? null : ce.tunnel;
+        if (tunnel != null && tunnel.finish != (ce.state == FleetModels.ChunkState.DONE)) return 0;
         if (!job.projectJson.equals(parsedFor)) {
             project = JsonParser.parseString(job.projectJson).getAsJsonObject();
             parsedFor = job.projectJson;
@@ -75,6 +79,25 @@ final class SectionAuditor implements FleetManager.SectionAudit {
             if (l.dimension().identifier().toString().equals(job.dimension)) level = l;
         }
         if (level == null) return 0;
+        if (tunnel != null) {
+            int left = 0;
+            BlockPos.MutableBlockPos p = new BlockPos.MutableBlockPos();
+            for (int[] b : tunnel.boxes) for (int x = b[0]; x <= b[3]; x++) for (int z = b[2]; z <= b[5]; z++) for (int y = b[1]; y <= b[4]; y++) {
+                BlockState st = level.getBlockState(p.set(x, y, z));
+                if (TunnelWorld.isNothing(st) || st.is(Blocks.BEDROCK) || preserve.contains(BuiltInRegistries.BLOCK.getKey(st.getBlock()).toString())) continue;
+                left++;
+            }
+            // sand and gravel still on the way down from the roof (it landed just after the job was closed)
+            for (int[] b : tunnel.boxes) {
+                left += level.getEntitiesOfClass(net.minecraft.world.entity.item.FallingBlockEntity.class,
+                        new net.minecraft.world.phys.AABB(b[0], b[1], b[2], b[3] + 1, b[4] + 24, b[5] + 1)).size();
+            }
+            // a torch gone since (water, a creeper) is set again; the floor may be gone with it, that is closed first
+            if (ce.reason == null || !ce.reason.startsWith(TunnelJobs.NO_TORCHES)) {
+                for (int[] t : tunnel.torches) if (level.getBlockState(p.set(t[0], t[1], t[2])).isAir()) left++;
+            }
+            return left;
+        }
         Set<Long> seen = new HashSet<>();
         BlockPos.MutableBlockPos q = new BlockPos.MutableBlockPos();
         int n = 0;

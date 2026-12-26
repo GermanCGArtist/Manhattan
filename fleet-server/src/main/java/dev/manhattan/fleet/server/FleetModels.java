@@ -140,6 +140,8 @@ public final class FleetModels {
         public int unreached;
         /** Hand-backs because the bot's base ran out of materials ("supplies short: ..."); they use no retry either. */
         public int supplyShort;
+        /** A tunnel section whose floor is closed; its walls and roof wait until the tunnel is dug. */
+        public boolean wallsLater;
         /** Hand-backs that found the same blocks still left next to water as the last one; they use no retry. */
         public int wetUnchanged;
         /** Times a later dig over the same ground opened this water-fill chunk again (bounded, see FleetManager). */
@@ -158,6 +160,8 @@ public final class FleetModels {
         public long leaseStartMs;
         /** What happened on the last {@link FailureLog#MAX_ATTEMPTS} leases of this chunk, oldest first. */
         public List<Attempt> attempts = new ArrayList<>();
+        /** A section of a tunnel (see TunnelJobs); null for every other chunk. */
+        public dev.manhattan.jobs.Tunnels.Part tunnel;
 
         public ChunkEntry() {}
 
@@ -197,8 +201,12 @@ public final class FleetModels {
         public String recordingSessionId = "";
         public int nextSegmentSeq = 1;
         public List<RecordingSlot> activeRecorders = new ArrayList<>();
+        /** Why its dig tasks are or are not tunnels (for the log). */
+        public transient String tunnelNote = "";
         /** Audits of the finished job's boxes so far (see FleetConfig.auditRounds). */
         public int auditRound;
+        /** When a tunnel section was last reported. */
+        public transient long tunnelReportMs;
         /** {@link #chunks} by task id, in their order; chunks are only ever added, so the size tells a stale index. */
         private transient Map<String, List<ChunkEntry>> byTask;
         private transient int byTaskSize;
@@ -214,6 +222,11 @@ public final class FleetModels {
                 byTaskSize = chunks.size();
             }
             return byTask;
+        }
+
+        /** The chunk map got other entries (the index by task goes by its size). */
+        void chunksReplaced() {
+            byTask = null;
         }
 
         public void ensureInitialized() {
@@ -239,6 +252,12 @@ public final class FleetModels {
         public ClientMode mode = ClientMode.LOCAL;
         public List<String> tags = new ArrayList<>();
         public boolean online;
+        /** Knows tunnel sections (said in its hello). */
+        public transient boolean tunnels;
+        /** Until when it gets no tunnel section that needs torches: it had none, and the base none for it. */
+        public transient long noTorchUntilMs;
+        /** Had no blocks to close a tunnel's holes with: it digs first until then. */
+        public transient long noBlocksUntilMs;
         public String dimension = "minecraft:overworld";
         public int x;
         public int y;
@@ -300,12 +319,29 @@ public final class FleetModels {
          * bot that did not finish them does not bridge or pillar over a finished trench.
          */
         public List<String> doneChunkKeys = new ArrayList<>();
+        /** Only with a section of a tunnel. */
+        public TunnelGrant tunnel;
 
         public static WorkGrant idle() {
             WorkGrant g = new WorkGrant();
             g.idle = true;
             return g;
         }
+    }
+
+    /** A section of a tunnel: the bot digs nothing but its boxes and what lies in the open part. */
+    public static final class TunnelGrant {
+        /** false: dig the boxes; true: close the holes, clear what is left, set the torches. */
+        public boolean finish;
+        public List<int[]> boxes = new ArrayList<>();
+        /** The dug part of the tunnel. */
+        public List<int[]> open = new ArrayList<>();
+        /** Ways in, {x, y, z of the opening, x, y, z of the cell to go to in the tunnel}. */
+        public List<int[]> ways = new ArrayList<>();
+        /** Every opening of the tunnel, also those that do not lead to the section: the way out from another part of it. */
+        public List<int[]> exits = new ArrayList<>();
+        public List<int[]> seal = new ArrayList<>();
+        public List<int[]> torches = new ArrayList<>();
     }
 
     public static final class ChestRecord {

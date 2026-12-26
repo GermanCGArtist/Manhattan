@@ -124,6 +124,11 @@ public final class FleetServerMod implements ModInitializer {
 
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
             manager.setSectionAudit(new SectionAuditor(server));
+            manager.setTunnelWorlds(TunnelWorld.of(server));
+            manager.setTorches(id -> {
+                ServerPlayer p = server.getPlayerList().getPlayer(UUID.fromString(id));
+                return p == null ? 0 : p.getInventory().countItem(net.minecraft.world.item.Items.TORCH);
+            });
             Path statePath = server.getWorldPath(LevelResource.ROOT).resolve("data").resolve("manhattan-fleet.json");
             acceptedPeers.clear();
             engineBots.clear();
@@ -329,6 +334,7 @@ public final class FleetServerMod implements ModInitializer {
                 manager.registerBot(uuid, name, mode, tags, localBed, dim,
                         player.getBlockX(), player.getBlockY(), player.getBlockZ(),
                         hasFlashback, flashbackVersion, recordingJobId, recordingSlotId, recordingElapsedSec);
+                manager.setTunnels(uuid, getBool(body, "tunnels", false));
 
                 JsonObject welcome = new JsonObject();
                 welcome.add("locks",GSON.toJsonTree(locks));
@@ -388,6 +394,7 @@ public final class FleetServerMod implements ModInitializer {
                 FleetJob job = manager.submitJob(projectId, projectName, projectJson, jobDim,
                         assignment, chunks, bedPool, name, recording);
                 LOG.info("[Fleet] {} submitted {} '{}' ({} chunks).", name, job.jobId, job.projectName, job.chunks.size());
+                if (!job.tunnelNote.isEmpty()) LOG.info("[Fleet] {} {}", job.jobId, job.tunnelNote);
                 if (job.waitForPrevious && job.statusReason.startsWith("covers the same chunks")) {
                     LOG.warn("[Fleet] {} {}", job.jobId, job.statusReason);
                     player.sendSystemMessage(Component.literal("[Fleet] " + job.jobId + " " + job.statusReason

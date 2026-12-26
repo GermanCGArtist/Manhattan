@@ -77,7 +77,8 @@ pub enum PlayerActionKind {
     ChangeDestroyDirection = 1,
     AbortDestroyBlock = 2,
     StopDestroyBlock = 3,
-    ReleaseUseItem = 5,
+    // (4 drops the stack in hand, 5 one of it)
+    ReleaseUseItem = 6,
 }
 
 #[repr(u8)]

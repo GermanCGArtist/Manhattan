@@ -353,6 +353,55 @@ What they found in the Engine (2026-12-22):
 - **A finished bot in its neighbour's wall.** Idle bots now move out of cells another bot of the same Engine wants.
 - **A hole in the neighbour's section.** A bot that digs its way out of a build also closes what it opened there.
 
+## Tunnel checks (`tests/suite/tunnel_check.py`)
+
+    python tests/suite/tunnel_check.py list [--group hill]
+    python tests/suite/tunnel_check.py run --run NAME [--smoke | --group a,b | --only REGEX | --failed RUN] [--engine EXE]
+    python tests/suite/tunnel_check.py report NAME
+    python tests/suite/tunnel_check.py status
+
+500 Fleet jobs that dig a tunnel ([FLEET.md](FLEET.md#tunnels)) with 2 to 32 bots, plus two tunnels a project really has.
+
+| Group | Cases | What |
+|---|---|---|
+| hill | 120 | straight tunnels of every profile and length (16 to 290) through built hills |
+| terrain | 120 | generated ground: mountains, hills, desert, forest, under water; 120 fixed places in `tunnel_sites.json` |
+| cave | 60 | caves and valleys across the tunnel |
+| ground | 60 | water, lava, gravel and sand |
+| mobs | 60 | night, dark caves, placed groups of monsters |
+| bend | 30 | bends, slopes, crossings |
+| trouble | 30 | deaths, disconnects, a server restart, empty chests, protected land |
+| refuse | 20 | nothing may be dug (buried), or not as a tunnel (trench, pit) |
+| real | 2 | the metro and the road tunnel, rebuilt from their Heavymatica exports (`tunnel_real.json`), 16 bots |
+
+A case passes when nothing is left, no block outside was dug, no covered block was dug from above, no floor cell is
+dark, no bot stood still for two minutes and no bot died (mob cases: at most one death per four bots, at least one).
+A full round takes the same build for all cases; `status` counts clean rounds in a row. `tunnel_sites.py worlds` makes
+the generated worlds once, from fixed seeds.
+
+Two clean rounds in a row on 9cc4db3 (2026-12-26, 128 bots on 5 servers at once, `full3` and `full4`):
+
+| | full3 | full4 |
+|---|---|---|
+| cases passed | 502 of 502 | 502 of 502 |
+| blocks left, covered or outside blocks dug | 0 | 0 |
+| cases with a dark floor | 4 | 4 |
+| deaths in the 60 mob cases | 9 | 10 |
+| deaths the trouble cases cause on purpose | 5 | 5 |
+| metro tunnel, 16 bots | 273 s | 219 s |
+| road tunnel, 16 bots | 358 s | 512 s |
+
+The 4 dark cases are the trouble cases without torches in the chests: the job goes on and shows a warning.
+
+Before tunnel mode 1 of 24 smoke cases passed: 5 dug outside the job (208 blocks), 23 left a dark floor and 2 bots
+died (`base1`).
+
+Mob cases depend on luck: a case with 4 bots fails at the second death. In the two rounds before, on an earlier build,
+one mob case failed in each.
+
+The existing suite on the same Engine and server jars: one clean round with 512 bots, 3,076 of 3,076 cases and 37 of 37
+job checks (`t1`, 16 min).
+
 ## Merged Engine: full runs (2026-12-22)
 
 `suite/rust-merged` joins `suite/rust-server`, `sim/dryrun` and `feat/port-old-jar-to-rust`.
