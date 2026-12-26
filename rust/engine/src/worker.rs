@@ -1699,6 +1699,9 @@ impl WorkerState {
                 }
             }
         } else {
+            if self.active_lease.is_none() && self.trip.is_none() {
+                self.leave_water();
+            }
             if self.active_lease.is_none()
                 && self.pending_report.is_none()
                 && self.pending_claim.is_none()
