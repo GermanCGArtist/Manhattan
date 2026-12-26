@@ -3106,17 +3106,13 @@ impl WorkerState {
         let (cell, since) = {
             let lease = self.active_lease.as_ref().unwrap();
             let stick = lease.plug_chase.map(|c| c.0);
-            let Some(cell) = pick_lease_plug_cell(&self.world, &lease.boxes, &lease.plug_given_up, &self.pose, stick)
+            let Some(cell) = pick_lease_plug_cell(&self.world, &lease.boxes, &lease.plug_given_up, &self.pose, stick, near_only)
             else {
+                if near_only {
+                    self.active_lease.as_mut().unwrap().plug_chase = None;
+                }
                 return Ok(false);
             };
-            if near_only {
-                let eye = (self.pose.xyz[0], self.pose.xyz[1] + 1.62, self.pose.xyz[2]);
-                if dist_to_block(eye.0, eye.1, eye.2, cell.0, cell.1, cell.2) > 4.0 {
-                    self.active_lease.as_mut().unwrap().plug_chase = None;
-                    return Ok(false);
-                }
-            }
             let since = match lease.plug_chase {
                 Some((c, t)) if c == cell => t,
                 _ => self.tick_num,
@@ -3425,6 +3421,15 @@ impl WorkerState {
                     .copied()
             } else {
                 target
+            };
+            // (one of its own blocks may stand far from the section: it is the block that has to be near. A bot stood beside
+            // one for minutes, on its way there)
+            let far = match target {
+                Some(t) if !in_any_box(&lease.boxes, t.0, t.1, t.2) => {
+                    let d = (f64::from(t.0) + 0.5 - px).hypot(f64::from(t.2) + 0.5 - pz);
+                    d > if lease.travelling { 4.0 } else { 20.0 }
+                }
+                _ => far,
             };
             // (a section with nothing left is done from afar: 9 in 10 of the trench's sections are)
             let loaded = loaded && !(far && target.is_some());
@@ -7330,16 +7335,23 @@ fn pick_lease_plug_cell(
     given_up: &HashSet<(i32, i32, i32)>,
     pose: &Pose,
     stick: Option<(i32, i32, i32)>,
+    near_only: bool,
 ) -> Option<(i32, i32, i32)> {
+    let eye = [pose.xyz[0], pose.xyz[1] + 1.62, pose.xyz[2]];
+    // (as near as a planned way ends, which is up to the support: measured to the cell and only for the best one, a bot on
+    // its pillar beside the lake had nothing to close, dug the pillar as part of the section and began again)
+    let held = |c: (i32, i32, i32)| {
+        world.find_place_support(c.0, c.1, c.2).is_some_and(|(s, _)| !near_only || dist_to_block(eye[0], eye[1], eye[2], s.0, s.1, s.2) <= 4.3)
+    };
     if let Some(c) = stick {
-        if world.is_fluid(c.0, c.1, c.2) && !given_up.contains(&c) && world.find_place_support(c.0, c.1, c.2).is_some() {
+        if world.is_fluid(c.0, c.1, c.2) && !given_up.contains(&c) && held(c) {
             return Some(c);
         }
     }
     let (px, py, pz) = (pose.xyz[0], pose.xyz[1], pose.xyz[2]);
     let mut best: Option<(f64, (i32, i32, i32))> = None;
     let mut consider = |c: (i32, i32, i32)| {
-        if given_up.contains(&c) || !world.is_fluid(c.0, c.1, c.2) || world.find_place_support(c.0, c.1, c.2).is_none() {
+        if given_up.contains(&c) || !world.is_fluid(c.0, c.1, c.2) || !held(c) {
             return;
         }
         let d2 = (f64::from(c.0) + 0.5 - px).powi(2)
