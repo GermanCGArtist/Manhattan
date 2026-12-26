@@ -593,6 +593,8 @@ struct WorkerState {
     /// The next try to get out of a pool beside the job, and whether it is on its way out.
     ashore_until: u64,
     ashore_walk: bool,
+    /// the block it may dig though its own water is beside it (see `only_own_water`)
+    wade: Option<(i32, i32, i32)>,
     /// The climb's highest feet y and the tick it got there.
     reach_pillar_rise: (i32, u64),
     /// The reach search found nothing while the bot stood on a block it placed (a pillar top).
@@ -830,6 +832,7 @@ impl WorkerState {
             plug_far_until: 0,
             ashore_until: 0,
             ashore_walk: false,
+            wade: None,
             reach_pillar_rise: (i32::MIN, 0),
             moved_at: ([0.0; 3], 0),
             reach_search_after: 0,
@@ -2446,7 +2449,7 @@ impl WorkerState {
                 .any(|d| self.world.info(bx + d.0, by + d.1, bz + d.2).is_some_and(|b| b.is_lava()));
         // (nor its own pillar out of the basin it floods)
         let own_in_basin = self.own_placed.contains(&target) && self.active_lease.as_ref().is_some_and(|l| l.kind == "FLOOD");
-        if self.active_lease.is_some() && !pond_log && !own_in_basin && !self.shut_in(target) && self.world.touches_fluid_side_or_top(bx, by, bz) {
+        if self.active_lease.is_some() && !pond_log && !own_in_basin && !self.shut_in(target) && self.wade != Some(target) && self.world.touches_fluid_side_or_top(bx, by, bz) {
             if let Some(old) = self.pending_break.take() {
                 self.maybe_abort_break(tx_wire, old.pos).await?;
             }
@@ -7162,11 +7165,16 @@ impl WorkerState {
                 && self.world.is_solid(under.0, under.1, under.2)
                 && self.world.touches_fluid_side_or_top(under.0, under.1, under.2);
             if let Some(block_pos) = to_break {
-                let r = self.drive_break(tx_wire, block_pos).await?;
+                // wet only from the water it stands in, which it cannot block off: it stood there for 45 s
+                self.wade = Some(block_pos).filter(|&b| only_own_water(&self.world, self.pose.block_pos(), b));
+                let r = self.drive_break(tx_wire, block_pos).await;
+                self.wade = None;
+                let r = r?;
                 branch = format!("carve {block_pos:?} {r:?}");
                 if matches!(r, DigResult::Wet) {
                     // not with the water behind it: that blocked off first (it stood before the block until it gave up)
-                    branch = format!("dry_off {block_pos:?} {:?}", self.dry_off(tx_wire, block_pos).await?);
+                    let dry = self.dry_off(tx_wire, block_pos).await?;
+                    branch = format!("dry_off {block_pos:?} {dry:?}");
                 }
             } else if let Some(shut) = step_shut {
                 // the step up needs a block away that it may not dig (lava behind it): it stepped at it for 95 s. Up on a
@@ -8317,6 +8325,18 @@ fn pick_lease_plug_cell(
     best.map(|b| b.1)
 }
 
+/// Whether the only fluid at the sides and the top of a block beside the bot is the water in the bot's own two cells.
+/// Never a block of the floor: that would let the water down.
+fn only_own_water(world: &World, me: (i32, i32, i32), b: (i32, i32, i32)) -> bool {
+    let own = |c: (i32, i32, i32)| (c.0, c.2) == (me.0, me.2) && (0..=1).contains(&(c.1 - me.1));
+    b.1 >= me.1
+        && [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, 0, 1), (0, 0, -1)]
+            .into_iter()
+            .map(|(dx, dy, dz)| (b.0 + dx, b.1 + dy, b.2 + dz))
+            .filter(|c| world.is_fluid(c.0, c.1, c.2))
+            .all(|c| own(c) && world.is_water(c.0, c.1, c.2))
+}
+
 /// The gravel or sand the bot stands in: over its eyes first, then at its feet.
 fn buried_in(world: &World, at: [f64; 3]) -> Option<(i32, i32, i32)> {
     let (x, z) = (at[0].floor() as i32, at[2].floor() as i32);
@@ -9230,6 +9250,23 @@ mod tests {
         // (a stair or a path it stands in is no burial)
         world.set_block(5, -60, 4, id("stone"));
         assert_eq!(super::buried_in(&world, [5.5, -60.0, 4.5]), None);
+    }
+
+    #[test]
+    fn the_water_it_stands_in_does_not_hold_the_bot() {
+        let mut world = world_with_floor();
+        let id = |n: &str| crate::registry::find_block_by_name(n).unwrap().start_id;
+        let (me, side) = ((4, -60, 4), (5, -60, 4));
+        world.set_block(4, -60, 4, id("water"));
+        world.set_block(5, -60, 4, id("stone"));
+        assert!(super::only_own_water(&world, me, side));
+        // not the floor, not with other water behind it, never with lava
+        assert!(!super::only_own_water(&world, me, (4, -61, 4)));
+        world.set_block(6, -60, 4, id("water"));
+        assert!(!super::only_own_water(&world, me, side));
+        world.set_block(6, -60, 4, 0);
+        world.set_block(4, -60, 4, id("lava"));
+        assert!(!super::only_own_water(&world, me, side));
     }
 
     #[test]
