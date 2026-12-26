@@ -10,9 +10,4 @@ tasks.register('engine', Zip) {
     from tasks.jar
 }
 tasks.named('test') { enabled = false }
-tasks.register('engineTest', JavaExec) {
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'dev.manhattan.js.EngineTest'
-    maxHeapSize = '128m'
-}
-tasks.named('check') { dependsOn 'engineTest' }
+if (rootProject.ext.testingDir.isDirectory()) apply from: new File(rootProject.ext.testingDir, 'gradle/javascript.gradle')

@@ -59,5 +59,5 @@ The exact release check is a compatibility handshake, not client attestation.
 
 For inexpensive iteration use ./gradlew --offline :common:workTest :projectQueueTest :fleet-server:fleetTest.
 Use :scriptCompilerTest and :client:javascript:engineTest for JavaScript changes.
-Run node mcp/test.mjs for project validation changes. Build :jar and :testBridgeJar before live tests.
-Run python tests/ingame/run_tests.py -j 1 phase_protection workspace to check the UI and work scopes.
+Run node ../manhattan-testing/mcp/test.mjs for project validation changes. Build :jar and :testBridgeJar before live tests.
+In Manhattan-Testing, run python tests/ingame/run_tests.py -j 1 phase_protection workspace to check the UI and work scopes.

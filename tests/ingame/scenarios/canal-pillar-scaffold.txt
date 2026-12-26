@@ -1,8 +1,0 @@
-// PILLAR test (not a canal dig): a stone patch floating 4 blocks above the grass (run_tests.py places it 4 blocks above the grass). clear_area() reaches it by
-// building up with dirt; collect_scaffold() must take that dirt down again.
-stall(1)     // a Midtown task with no progress for 1 minute is skipped: a stuck test fails fast
-select(pos(103, -56, 103), pos(105, -56, 105))
-clear_area()
-print("TEST scaffold sel cleared")
-collect_scaffold()
-print("TEST scaffold done")

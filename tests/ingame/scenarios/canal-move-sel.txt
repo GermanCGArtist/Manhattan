@@ -1,3 +1,0 @@
-// selects a box for /queue area save (run_tests.py canal_move)
-select(pos(100, -60, 100), pos(102, -59, 102))
-print("TEST selected")

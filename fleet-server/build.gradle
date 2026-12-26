@@ -26,56 +26,17 @@ processResources {
     }
 }
 
-// Server-side benchmark bridge for Deming fleet scenarios (tests/deming in Manhattan): its own jar,
-// build/libs/manhattan-fleet-benchbridge-<version>.jar. Never install it on a real server.
-sourceSets {
-    benchmark {
-        compileClasspath += sourceSets.main.compileClasspath + sourceSets.main.output
-        runtimeClasspath += sourceSets.main.runtimeClasspath + sourceSets.main.output
-    }
-}
-processBenchmarkResources {
-    def version = project.version
-    inputs.property "version", version
-    filesMatching("fabric.mod.json") {
-        expand "version": version
-    }
-}
-tasks.register('benchBridgeJar', Jar) {
-    group = 'build'
-    description = 'Builds the server-side fleet benchmark bridge (test only).'
-    archiveBaseName = 'manhattan-fleet-benchbridge'
-    from sourceSets.benchmark.output
-}
-tasks.named('assemble') { dependsOn 'benchBridgeJar' }
-
 tasks.withType(JavaCompile).configureEach {
     options.release = 25
     options.compilerArgs += ['-Xlint:unchecked']
-}
-
-// Offline pure-Java unit tests for FleetManager, SleepCoordinator, ChestCoordinator, and FleetStore.
-tasks.register('fleetTest', JavaExec) {
-    group = 'verification'
-    description = 'Runs offline unit tests for Manhattan Fleet Server coordination logic.'
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'dev.manhattan.fleet.server.FleetServerTest'
-}
-
-tasks.register('dumpRegistries263', JavaExec) {
-    group = 'verification'
-    description = 'Dumps MC 26.3 block/item registries and packet IDs for the Rust engine.'
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'dev.manhattan.fleet.server.DumpRegistries263'
 }
 
 tasks.named('test') {
     enabled = false
 }
 
-tasks.named('check') {
-    dependsOn 'fleetTest'
-}
-
 dependencies { implementation project(':common') }
 tasks.named('jar') { from project(':common').sourceSets.main.output }
+
+// tests and the benchmark bridge: see the root build.gradle
+if (rootProject.ext.testingDir.isDirectory()) apply from: new File(rootProject.ext.testingDir, 'gradle/fleet.gradle')

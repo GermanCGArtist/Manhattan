@@ -44,7 +44,7 @@ cargo run   --locked --manifest-path rust/studio/Cargo.toml        # the Studio 
 `cargo test` runs 40 unit tests (core 9, engine 28 plus 1 ignored benchmark, studio 2 for the draft editor) in well under a second once
 compiled. They cover packet decoding, block registry data, tool and break-time maths, pathfinding cases, inventory
 handling, Fleet framing and project splitting. They do **not** talk to a Minecraft server; behaviour against a real
-server is covered by the Deming scenarios and the suite runners described in [TESTING.md](TESTING.md).
+server is covered by the Deming scenarios and the suite runners described in [TESTING.md](https://github.com/GermanCGArtist/Manhattan-Testing/blob/main/docs/TESTING.md).
 
 ## Running the engine
 
@@ -86,8 +86,8 @@ with a decompression size limit). The fleet server treats an engine bot like any
 | What | Where | Result recorded in |
 |---|---|---|
 | Join, fleet, lease and 4-bot clear scenarios | `tests/deming/bench-rust-*.json` | [rust/README.md](../rust/README.md) |
-| The autobahn trench (48 and 97 jobs, 4 to 64 bots) | `tests/suite/real_run.py` | [TEST_SUITE.md](TEST_SUITE.md), "Real job" |
-| Generated suite cases against one server | `tests/suite/run_rust.py`, `server_run.py`, `server_cases.py` | [TEST_SUITE.md](TEST_SUITE.md) |
+| The autobahn trench (48 and 97 jobs, 4 to 64 bots) | `tests/suite/real_run.py` | [TEST_SUITE.md](https://github.com/GermanCGArtist/Manhattan-Testing/blob/main/docs/TEST_SUITE.md), "Real job" |
+| Generated suite cases against one server | `tests/suite/run_rust.py`, `server_run.py`, `server_cases.py` | [TEST_SUITE.md](https://github.com/GermanCGArtist/Manhattan-Testing/blob/main/docs/TEST_SUITE.md) |
 
 The trench runs cleared 218,484 solid blocks with no block left, at about 95 blocks a minute per bot. Four bots take
 roughly four times as long as sixteen. Times vary by about a third between runs.

@@ -16,7 +16,7 @@ the Java client: the script language, the workspace UI, `clear_area` and `fill_w
 | **Rust core** | `rust/core` | Rust | 1.3k lines | Rust copy of the shared geometry, project schema and Fleet v5 wire contract |
 | **Studio** | `rust/studio` | Rust (egui) | 0.2k lines | Offline editor for excavation drafts; exports project JSON or a Fleet `submit_job` request |
 | **MCP bridge** | `mcp/` | Node.js | `server.mjs` | Local MCP server that lets an AI assistant read projects, ledgers, telemetry and incident bundles |
-| **Tests and harnesses** | `src/test`, `src/ingame`, `tests/` | Java, Python | | See [TESTING.md](TESTING.md) and [TEST_SUITE.md](TEST_SUITE.md) |
+| **Tests and harnesses** | the Manhattan-Testing repository (`java/`, `tests/`); Rust unit tests are in `rust/` | Java, Python | | See [TESTING.md](https://github.com/GermanCGArtist/Manhattan-Testing/blob/main/docs/TESTING.md) and [TEST_SUITE.md](https://github.com/GermanCGArtist/Manhattan-Testing/blob/main/docs/TEST_SUITE.md) |
 
 Versions pinned in the build: Minecraft 26.3, Fabric Loader 0.20.1, Fabric API 0.167.0+26.3, Liskov 0.4.4+mc26.3,
 Java 25. The Rust engine speaks Minecraft protocol 777. Client and server speak Fleet protocol 5 (`FleetWire`); a peer
@@ -91,6 +91,6 @@ grants). The checks cover immediate neighbours for fluids and falling blocks; lo
 | use the mod | [GETTING_STARTED.md](GETTING_STARTED.md), [MANHATTAN3.md](MANHATTAN3.md), [SCRIPTING.md](SCRIPTING.md) |
 | run many bots | [FLEET.md](FLEET.md), [RUST.md](RUST.md) |
 | understand the client internals | [DESIGN.md](DESIGN.md), [MIDTOWN_ROADMAP.md](MIDTOWN_ROADMAP.md) |
-| run or extend the tests | [TESTING.md](TESTING.md), [TEST_SUITE.md](TEST_SUITE.md), [VALIDATION.md](VALIDATION.md) |
+| run or extend the tests | [TESTING.md](https://github.com/GermanCGArtist/Manhattan-Testing/blob/main/docs/TESTING.md), [TEST_SUITE.md](https://github.com/GermanCGArtist/Manhattan-Testing/blob/main/docs/TEST_SUITE.md), [VALIDATION.md](https://github.com/GermanCGArtist/Manhattan-Testing/blob/main/docs/VALIDATION.md) |
 | know what is broken or unverified | [KNOWN_ISSUES.md](KNOWN_ISSUES.md) |
 | know which branch holds what | [BRANCHES.md](BRANCHES.md) |

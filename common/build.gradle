@@ -1,8 +1,4 @@
 plugins { id 'java-library' }
 java { sourceCompatibility = JavaVersion.VERSION_25 }
-tasks.register('workTest', JavaExec) {
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'dev.manhattan.jobs.WorkTest'
-}
 tasks.named('test') { enabled = false }
-tasks.named('check') { dependsOn 'workTest' }
+if (rootProject.ext.testingDir.isDirectory()) apply from: new File(rootProject.ext.testingDir, 'gradle/common.gradle')

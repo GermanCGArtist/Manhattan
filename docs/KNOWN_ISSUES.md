@@ -1,7 +1,7 @@
 # Known issues and open work
 
 Collected on **2026-12-21** from the repository (version 3.1.1): the "still open" sections of
-[TEST_SUITE.md](TEST_SUITE.md), [VALIDATION.md](VALIDATION.md), [REWRITE.md](REWRITE.md) and [MANHATTAN3.md](MANHATTAN3.md),
+[TEST_SUITE.md](https://github.com/GermanCGArtist/Manhattan-Testing/blob/main/docs/TEST_SUITE.md), [VALIDATION.md](https://github.com/GermanCGArtist/Manhattan-Testing/blob/main/docs/VALIDATION.md), [REWRITE.md](REWRITE.md) and [MANHATTAN3.md](MANHATTAN3.md),
 the README of the Rust workspace, and a read of the code. Each entry names where it comes from. "Open" means open in
 the last record, not re-checked by running the game.
 

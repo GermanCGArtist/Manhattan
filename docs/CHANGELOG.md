@@ -554,7 +554,7 @@ blocks standing everywhere while its chunks counted as done.
 - Capture: a second `dump` place becomes an extra dump chest instead of replacing the first; new role `dump_area`.
 
 ## 2.16.11 – fixes from the generated test suite (2026-11-28)
-Fixes found by the new generated test suite (about 2900 Deming cases, see [TEST_SUITE.md](TEST_SUITE.md)).
+Fixes found by the new generated test suite (about 2900 Deming cases, see [TEST_SUITE.md](https://github.com/GermanCGArtist/Manhattan-Testing/blob/main/docs/TEST_SUITE.md)).
 - Schematic builds: the final count waits for the last placements to settle and goes up to 3 more rounds for
   blocks that came back, so a build no longer reports "everything is as it should be" with cells still empty.
   Cells the server turned down are queued again.

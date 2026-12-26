@@ -59,7 +59,7 @@ Script VM (Runner / Fiber / Actions)
 | 4 | native script functions, the `#` shim, Baritone removed from the build | done |
 
 The Deming benchmarks that compared both engines now run Midtown only and pass or fail
-([DEMING_BENCHMARKS.md](DEMING_BENCHMARKS.md)).
+([DEMING_BENCHMARKS.md](https://github.com/GermanCGArtist/Manhattan-Testing/blob/main/docs/DEMING_BENCHMARKS.md)).
 
 ## Still open
 
