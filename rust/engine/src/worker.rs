@@ -2819,7 +2819,9 @@ impl WorkerState {
                 .by_id
                 .values()
                 .filter(fightable)
-                .filter(|e| matches!(e.name, "pillager" | "skeleton" | "stray" | "bogged"))
+                // (a witch first: one that was left alone threw from 10 blocks off, and 11 of 32 bots that died in the
+                // tunnel cases were down to a few hearts from her poison)
+                .filter(|e| matches!(e.name, "pillager" | "skeleton" | "stray" | "bogged" | "witch"))
                 .map(|e| ((e.xyz[0] - me[0]).hypot(e.xyz[2] - me[2]), e))
                 .filter(|(d, e)| {
                     *d <= 16.0
@@ -2833,7 +2835,7 @@ impl WorkerState {
                             < 2
                         && clear_shot(&self.world, [e.xyz[0], e.xyz[1] + 1.5, e.xyz[2]], eye)
                 })
-                .min_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
+                .min_by(|a, b| (a.1.name != "witch").cmp(&(b.1.name != "witch")).then(a.0.total_cmp(&b.0)))
                 .map(|(_, e)| e.clone())
         };
         // a creeper first, whatever else is there: 10 of 14 deaths at night were blasts, with the bot at another mob
@@ -2853,7 +2855,11 @@ impl WorkerState {
             .min_by(|a, b| d3(a).total_cmp(&d3(b)))
             .cloned();
         let bang = creeper.clone();
-        let pick = creeper.or(near).or_else(current).or_else(attacker).or_else(archer);
+        let witch = || {
+            let at_one = current().filter(|e| e.name == "witch");
+            at_one.or_else(|| archer().filter(|e| e.name == "witch"))
+        };
+        let pick = creeper.or(near).or_else(witch).or_else(current).or_else(attacker).or_else(archer);
         // a blast 3 blocks off takes about 13 health in iron: with less, away from it (it is slower), for 10 s at most
         if let Some(c) = bang.filter(|_| self.health < 15.0 && self.active_suite.is_none()) {
             if now >= self.creeper_until + 200 {
