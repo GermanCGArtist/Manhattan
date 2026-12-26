@@ -3165,7 +3165,16 @@ impl WorkerState {
 
     /// One tick of the way to a far section; hands it back after 3 minutes without getting closer.
     async fn step_travel(&mut self, tx_wire: &mut WireWriter, center: (i32, i32, i32)) -> Result<()> {
-        if self.step_way_out(tx_wire).await? {
+        // (in the pit the job digs, the next section is across its floor or down its wall, not out of it and in again)
+        let clear = self.active_lease.as_ref().is_some_and(|l| l.kind == "CLEAR_AREA");
+        if self.step_on_work_way(tx_wire).await? {
+            let now = self.tick_num;
+            let l = self.active_lease.as_mut().unwrap();
+            l.progress_tick = now;
+            l.travel_best.1 = now;
+            return Ok(());
+        }
+        if (!clear || self.dry.leaving()) && self.step_way_out(tx_wire).await? {
             return Ok(());
         }
         // no closer for 5 s (no way out of the pit the job dug: the walls are higher than a step):
@@ -3199,6 +3208,9 @@ impl WorkerState {
         }
         let stalled = self.stall_ticks((center.0, center.1 + 8192, center.2), d);
         self.expire_fallback_path();
+        if clear && stalled > 60 && d < 130.0 && (self.step_work_way(tx_wire, center).await? || self.step_way_out(tx_wire).await?) {
+            return Ok(());
+        }
         let reached = if stalled > 100 {
             if !(self.stepper.has_path() && self.path_target.is_none()) {
                 self.stepper.clear_path();
@@ -3448,14 +3460,17 @@ impl WorkerState {
             return Ok(());
         };
 
+        if kind == "CLEAR_AREA" && self.step_on_work_way(tx_wire).await? {
+            // (the way is no time held up)
+            let now = self.tick_num;
+            self.active_lease.as_mut().unwrap().held_skip_tick = now;
+            return Ok(());
+        }
         // the water beside the section is closed in passing, while the wall is in reach: once the section was dug the bot
         // stood 10 under it
         if kind == "CLEAR_AREA" && self.pending_break.is_none() && self.stepper.on_ground && self.inv.has_placeable_block(None) {
             let closing = self.active_lease.as_ref().is_some_and(|l| l.plug_chase.is_some());
             if (closing || self.tick_num % 10 == 0) && self.step_lease_plug(tx_wire, true).await? {
-                return Ok(());
-            }
-            if self.step_on_work_way(tx_wire).await? {
                 return Ok(());
             }
         }
@@ -3702,6 +3717,11 @@ impl WorkerState {
                 }
             }
             DigResult::OutOfReach => {
+                // no closer for 3 s: down the wall, up it or through what is left standing
+                let held = self.chase.is_some_and(|c| c.0 == target && self.tick_num > c.2 + 60);
+                if held && kind == "CLEAR_AREA" && self.stepper.on_ground && self.step_work_way(tx_wire, target).await? {
+                    return Ok(());
+                }
                 if self.chase_out_of_reach(tx_wire, target).await? {
                     self.log_skip(target, "out of reach");
                     // (what is in reach meanwhile: one bot gave up block after block on top of a section, 22 s each,

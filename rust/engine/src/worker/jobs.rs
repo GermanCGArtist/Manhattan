@@ -84,6 +84,11 @@ impl DryWay {
     pub(super) fn on_the_way(&self) -> bool {
         self.work.is_some() && !self.cells.is_empty()
     }
+
+    /// On its way out into the open.
+    pub(super) fn leaving(&self) -> bool {
+        self.out
+    }
 }
 
 impl JobState {
@@ -228,8 +233,9 @@ fn dry_way(world: &World, area: &[Box3], shut: &HashSet<Pos>, start: Pos, pillar
     let head = |c: Pos| open_cost(world, area, shut, c);
     let floor = |c: Pos| wet(c) || world.is_solid(c.0, c.1 - 1, c.2);
     let mut open = std::collections::BinaryHeap::from([std::cmp::Reverse((guess(start), 0, start))]);
-    let mut from: HashMap<Pos, (i32, Pos), crate::fasthash::FxBuild> = HashMap::default();
-    from.insert(start, (0, start));
+    // cost, where from, and whether the bot puts the floor there itself
+    let mut from: HashMap<Pos, (i32, Pos, bool), crate::fasthash::FxBuild> = HashMap::default();
+    from.insert(start, (0, start, false));
     let mut looked = 0;
     while let Some(std::cmp::Reverse((_, g, c))) = open.pop() {
         // (the longer of two equal ways first: a pillar is followed to its top before the next one is begun)
@@ -250,51 +256,63 @@ fn dry_way(world: &World, area: &[Box3], shut: &HashSet<Pos>, start: Pos, pillar
         if looked > 60_000 {
             return None;
         }
-        let mut next: Vec<(Pos, i32)> = Vec::new();
+        let mut next: Vec<(Pos, i32, bool)> = Vec::new();
         for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
             let n = (c.0 + dx, c.1, c.2 + dz);
             if let (Some(a), Some(b)) = (feet(n), head(up(n, 1))) {
                 // on the level, or down over an edge (4 costs half a heart: over the wall of a lake into the pit behind it)
+                let mut lands = false;
                 for drop in 0..=4 {
                     let d = up(n, -drop);
                     if drop > 0 && !wet(d) && !world.is_passable(d.0, d.1, d.2) {
                         break;
                     }
                     if floor(d) {
-                        next.push((d, 10 + a + b + if drop > 3 { 60 } else { 3 * drop }));
+                        next.push((d, 10 + a + b + if drop > 3 { 60 } else { 3 * drop }, false));
+                        lands = true;
                         break;
+                    }
+                }
+                // down a sheer wall: a block against it 2 or 1 lower, to step onto
+                if pillar && !lands && a == 0 {
+                    let air = |c: Pos| world.info(c.0, c.1, c.2).is_some_and(|b| !b.is_solid() && !b.is_fluid());
+                    let step = [2, 1].into_iter().find(|&d| {
+                        (1..=d + 1).all(|k| air(up(n, -k))) && world.find_place_support(n.0, n.1 - d - 1, n.2).is_some()
+                    });
+                    if let Some(d) = step {
+                        next.push((up(n, -d), 40 + b + 3 * d, true));
                     }
                 }
             }
             if let (Some(a), Some(b), Some(o)) = (feet(up(n, 1)), head(up(n, 2)), head(up(c, 2))) {
                 if floor(up(n, 1)) {
-                    next.push((up(n, 1), 18 + a + b + o));
+                    next.push((up(n, 1), 18 + a + b + o, false));
                 }
             }
         }
         if wet(c) {
             if wet(up(c, 1)) {
-                next.push((up(c, 1), 10));
+                next.push((up(c, 1), 10, false));
             }
         } else {
             if let Some(a) = open_cost(world, area, shut, up(c, -1)) {
                 if let Some(d) = (1..=3).find(|&d| world.is_solid(c.0, c.1 - d - 1, c.2) || world.is_fluid(c.0, c.1 - d - 1, c.2)) {
                     if world.is_solid(c.0, c.1 - d - 1, c.2) {
-                        next.push((up(c, -d), 5 + a + 3 * d));
+                        next.push((up(c, -d), 5 + a + 3 * d, false));
                     }
                 }
             }
             // (on a pillar it has just built there is a floor too)
-            if pillar && (floor(c) || from[&c].1 == up(c, -1)) {
+            if pillar && (floor(c) || from[&c].2) {
                 if let Some(o) = head(up(c, 2)) {
-                    next.push((up(c, 1), 30 + o));
+                    next.push((up(c, 1), 30 + o, true));
                 }
             }
         }
-        for (n, cost) in next {
+        for (n, cost, built) in next {
             let g = g + cost;
             if from.get(&n).is_none_or(|f| g < f.0) {
-                from.insert(n, (g, c));
+                from.insert(n, (g, c, built));
                 open.push(std::cmp::Reverse((g + guess(n), -g, n)));
             }
         }
@@ -1203,8 +1221,14 @@ impl WorkerState {
             let y = n.1.max(here.1);
             dig.extend([(n.0, y + 1, n.2), (n.0, y, n.2)]);
         }
+        let step = (n.0, n.1 - 1, n.2);
         if let Some(&c) = dig.iter().find(|c| self.world.is_solid(c.0, c.1, c.2)) {
             self.dig_way(tx, c).await?;
+        } else if (n.0, n.2) != (here.0, here.2) && self.world.is_passable(step.0, step.1, step.2) && !self.world.is_fluid(n.0, n.1, n.2) && !self.world.is_fluid(step.0, step.1, step.2) {
+            // a step against the wall, on the way down it
+            if matches!(self.try_place_block_opts(tx, step, None, false).await?, PlaceOutcome::NoBlocks | PlaceOutcome::NoSupport | PlaceOutcome::TooFar) {
+                self.dry.cells.clear();
+            }
         } else {
             self.stepper.set_path(vec![n]);
             self.path_target = None;
@@ -2129,6 +2153,10 @@ mod tests {
         // water to close 40 up, from the bottom: a pillar beside it
         let up = way_to_work(&w, &area, &none, (0, 20, 0), (0, 60, 16), true).unwrap();
         assert!(up.last().unwrap().1 >= 54, "{up:?}");
+        // down the sheer wall from its rim, on blocks set against it
+        let down = way_to_work(&w, &area, &none, (0, 63, 15), (3, 19, 13), true).unwrap();
+        assert!(down.last().unwrap().1 <= 24 && down.windows(2).all(|s| s[0].1 - s[1].1 <= 4), "{down:?}");
+        assert_eq!(way_to_work(&w, &area, &none, (0, 63, 15), (3, 19, 13), false), None);
         // afloat in the lake, the block to dig on the other side of the wall: over it, 4 down
         set(&mut w, Box3::new(-14, 20, 10, 14, 58, 14).unwrap(), stone);
         let over = way_to_work(&w, &area, &none, (0, 62, 16), (2, 55, 12), false).unwrap();
