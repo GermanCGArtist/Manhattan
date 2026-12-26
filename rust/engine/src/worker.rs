@@ -4052,16 +4052,16 @@ impl WorkerState {
             return Ok(());
         };
         let now = self.tick_num;
-        if self.step_way_out(tx_wire).await? {
-            self.trip.as_mut().unwrap().chest_since = 0;
-            return Ok(());
-        }
         let (stage, started) = {
             let t = self.trip.as_ref().unwrap();
             (t.stage, t.started)
         };
         if now >= started + 6000 {
             return self.end_trip(tx_wire, "timeout").await;
+        }
+        if self.step_way_out(tx_wire).await? {
+            self.trip.as_mut().unwrap().chest_since = 0;
+            return Ok(());
         }
         if stage > 0 && self.trip.as_ref().is_some_and(|t| t.only == Some(TripPart::Dump)) {
             return self.end_trip(tx_wire, "done").await;
