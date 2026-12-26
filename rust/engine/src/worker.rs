@@ -663,6 +663,7 @@ struct WorkerState {
     acted_now: bool,
     /// following the way to air (drown_guard)
     to_air: bool,
+    dry: jobs::DryWay,
     path_target: Option<(i32, i32, i32)>,
     repath_cooldown_until: u64,
     /// the last walk search toward this target fell short: the next gets WIDE_NODES
@@ -832,6 +833,7 @@ impl WorkerState {
             gone_ahead: Vec::new(),
             acted_now: false,
             to_air: false,
+            dry: jobs::DryWay::default(),
             path_target: None,
             walk_short: None,
             repath_cooldown_until: 0,
@@ -2214,7 +2216,10 @@ impl WorkerState {
                 .any(|d| self.world.info(bx + d.0, by + d.1, bz + d.2).is_some_and(|b| b.is_lava()));
         // (nor its own pillar out of the basin it floods)
         let own_in_basin = self.own_placed.contains(&target) && self.active_lease.as_ref().is_some_and(|l| l.kind == "FLOOD");
-        if self.active_lease.is_some() && !kelp && !pond_log && !own_in_basin && self.world.touches_fluid_side_or_top(bx, by, bz) {
+        // (short of air, or with the head in a block, the bot digs itself free whatever is beside it)
+        let free = (self.surfacing || target == self.eye_cell())
+            && ![(1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 1, 0)].iter().any(|d| self.world.is_lava(bx + d.0, by + d.1, bz + d.2));
+        if self.active_lease.is_some() && !free && !kelp && !pond_log && !own_in_basin && self.world.touches_fluid_side_or_top(bx, by, bz) {
             if let Some(old) = self.pending_break.take() {
                 self.maybe_abort_break(tx_wire, old.pos).await?;
             }
@@ -2486,6 +2491,20 @@ impl WorkerState {
         Ok(true)
     }
 
+    fn eye_cell(&self) -> (i32, i32, i32) {
+        let p = self.pose.xyz;
+        (p[0].floor() as i32, (p[1] + 1.62).floor() as i32, p[2].floor() as i32)
+    }
+
+    /// The head in a block (gravel that came down, a block somebody placed): dig it out. True when it used the tick.
+    async fn buried_guard(&mut self, tx_wire: &mut WireWriter) -> Result<bool> {
+        let e = self.eye_cell();
+        if !self.world.is_solid(e.0, e.1, e.2) || self.world.is_kept(e.0, e.1, e.2) {
+            return Ok(false);
+        }
+        Ok(matches!(self.drive_break(tx_wire, e).await?, DigResult::Breaking | DigResult::Done))
+    }
+
     /// Under water: swim up, and short of air mine the block over the head. True when it used the tick.
     async fn drown_guard(&mut self, tx_wire: &mut WireWriter) -> Result<bool> {
         if self.leave_lava(tx_wire).await? {
@@ -2623,7 +2642,7 @@ impl WorkerState {
     /// it used the tick.
     async fn survive(&mut self, tx_wire: &mut WireWriter) -> Result<bool> {
         // drowning: 6 bots drowned in the 64-bot trench where it crosses water (only suite steps had this)
-        if self.drown_guard(tx_wire).await? {
+        if self.drown_guard(tx_wire).await? || (self.active_suite.is_none() && self.buried_guard(tx_wire).await?) {
             self.act = Some("escape");
             return Ok(true);
         }
@@ -3107,6 +3126,9 @@ impl WorkerState {
 
     /// One tick of the way to a far section; hands it back after 3 minutes without getting closer.
     async fn step_travel(&mut self, tx_wire: &mut WireWriter, center: (i32, i32, i32)) -> Result<()> {
+        if self.step_way_out(tx_wire).await? {
+            return Ok(());
+        }
         // no closer for 5 s (no way out of the pit the job dug: the walls are higher than a step):
         // goto's fallbacks, carve steps or pillar, toward the lease. The 64-bot trench ended with
         // dozens of bots standing in the pit with no path to their next lease.
@@ -4025,6 +4047,10 @@ impl WorkerState {
             return Ok(());
         };
         let now = self.tick_num;
+        if self.step_way_out(tx_wire).await? {
+            self.trip.as_mut().unwrap().chest_since = 0;
+            return Ok(());
+        }
         let (stage, started) = {
             let t = self.trip.as_ref().unwrap();
             (t.stage, t.started)
