@@ -133,7 +133,7 @@ there; the Litematica printer is never installed.
 ## How it works
 
 ### The testing profile
-`C:\Users\PC-Julian\AppData\Roaming\ModrinthApp\profiles\Manhatten Testing` (spelled that way). `mc.install()`
+`%APPDATA%\ModrinthApp\profiles\Manhatten Testing` (spelled that way). `mc.install()`
 keeps exactly this in its `mods` folder, copying only when a file changed:
 
 | jar | from |

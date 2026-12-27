@@ -289,6 +289,23 @@ mod tests {
     use super::*;
     use crate::wire::var;
 
+    /// The Fleet server hides from Engine bots what they do not keep (BotView): it has to know the harmless ones they do.
+    #[test]
+    fn the_server_shows_the_harmless_mobs_we_keep() {
+        let java = include_str!("../../../fleet-server/src/main/java/dev/manhattan/fleet/server/BotView.java");
+        let list = java.split_once("HARMLESS = Set.of(").unwrap().1.split_once(");").unwrap().0;
+        let mut shown: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
+        let table = include_str!("../data/mc26_3_entities.tsv");
+        let mut kept: Vec<&str> = table
+            .lines()
+            .filter_map(|l| l.split('\t').nth(1))
+            .filter(|n| is_fish(n) || MOUNTS.contains(n))
+            .collect();
+        shown.sort_unstable();
+        kept.sort_unstable();
+        assert_eq!(shown, kept);
+    }
+
     #[test]
     fn a_rider_goes_where_its_mount_goes() {
         let mob = |id, name: &'static str| TrackedEntity { id, type_id: 0, name, is_item: false, is_hostile: true, xyz: [0.0, 1.0, 0.0] };

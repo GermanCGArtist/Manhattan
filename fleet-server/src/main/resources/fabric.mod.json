@@ -13,7 +13,8 @@
     ]
   },
   "mixins": [
-    "manhattan-fleet.mixins.json"
+    "manhattan-fleet.mixins.json",
+    "manhattan-fleet.c2me.mixins.json"
   ],
   "depends": {
     "fabricloader": ">=0.19.3",

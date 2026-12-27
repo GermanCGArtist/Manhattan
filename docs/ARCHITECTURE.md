@@ -10,9 +10,9 @@ the Java client: the script language, the workspace UI, `clear_area` and `fill_w
 |---|---|---|---|---|
 | **Client mod** | `src/main/java` | Java 25 | 224 files, 81k lines | The Fabric client mod: script language, workspace UI, Jobs, Midtown path engine, survival helpers, Fleet client |
 | **Common** | `common/` | Java | 4 files, 0.5k lines | Code shared by client and server: `Work` geometry, `Protection` locks, the Fleet wire contract (`FleetWire`) |
-| **Fleet server** | `fleet-server/` | Java | 34 files, 13.6k lines | Server-side Fabric mod that hands chunks of a job to many bots as leases |
+| **Fleet server** | `fleet-server/` | Java | 49 files, 9.3k lines | Server-side Fabric mod that hands chunks of a job to many bots as leases |
 | **JavaScript worker** | `client/javascript/` | Java + GraalJS | 2 files | Runs trusted job scripts in a separate process (128 MiB heap, 200,000 statements, 12 s) |
-| **Rust engine** | `rust/engine` | Rust | 10.3k lines | A headless Minecraft client (protocol 777) that works Fleet jobs without a game window; see [RUST.md](RUST.md) |
+| **Rust engine** | `rust/engine` | Rust | 22k lines | A headless Minecraft client (protocol 777) that works Fleet jobs without a game window; see [RUST.md](RUST.md) |
 | **Rust core** | `rust/core` | Rust | 1.3k lines | Rust copy of the shared geometry, project schema and Fleet v5 wire contract |
 | **Studio** | `rust/studio` | Rust (egui) | 0.2k lines | Offline editor for excavation drafts; exports project JSON or a Fleet `submit_job` request |
 | **MCP bridge** | `mcp/` | Node.js | `server.mjs` | Local MCP server that lets an AI assistant read projects, ledgers, telemetry and incident bundles |

@@ -1,6 +1,6 @@
 # Known issues and open work
 
-Collected on **2026-12-21** from the repository (version 3.1.1): the "still open" sections of
+Collected on **2026-12-21** (version 3.1.1), with the Rust, tooling and docs parts brought up to date on **2026-12-27** (3.4.0), from the repository: the "still open" sections of
 [TEST_SUITE.md](TEST_SUITE.md), [VALIDATION.md](VALIDATION.md), [REWRITE.md](REWRITE.md) and [MANHATTAN3.md](MANHATTAN3.md),
 the README of the Rust workspace, and a read of the code. Each entry names where it comes from. "Open" means open in
 the last record, not re-checked by running the game.
@@ -47,10 +47,12 @@ the last record, not re-checked by running the game.
 
 | Status | Issue | Source |
 |---|---|---|
-| missing | The engine does not do schematic builds, drain and flood tasks, or chest and base logistics. It supports `CLEAR_AREA`, `CLEAR_TREES`, `FILL_WATER` and `MINE` only | `rust/engine/src/worker.rs` |
+| bug | Beside an open pit (not a tunnel) bots dig a little outside the job: 63 to 199 blocks a run in two real pits. Protected and locked land is left alone | CHANGELOG.md, 3.4.0 |
+| bug | A bot on a ledge without a block to place can get stuck | CHANGELOG.md, 3.4.0 |
+| bug | Bots sometimes go up and down for a dropped item for about a minute | CHANGELOG.md, 3.4.0 |
+| unverified | Not tried on a real server or against an anti-cheat; the tests run on local servers | CHANGELOG.md |
+| unverified | The unit tests do not talk to a server. Pillars, bridges, swimming and falls are covered mostly by the server suite (`tests/suite/round.py`), which CI does not run | `rust/` |
 | missing | Online (Microsoft) authentication, encrypted or non-loopback servers, scripts, and live Fleet submission or monitoring in Studio | rust/README.md |
-| unverified | `worker.rs` is about 6,000 lines and has 6 unit tests; the 40 Rust tests do not run against a server. Pathfinding has 10 tests, but pillar, bridge, swim and fall behaviour is mostly covered only by slow server runs | `rust/` |
-| docs | `rust/README.md` says only excavation is implemented and that mining, tree clearing and fluid fill are not; the code handles `CLEAR_TREES`, `FILL_WATER` and `MINE` | `rust/README.md` vs `worker.rs` |
 | docs | `rust/README.md` gives PowerShell commands only | `rust/README.md` |
 
 ## Test harness and tooling
@@ -67,13 +69,11 @@ the last record, not re-checked by running the game.
 
 | Status | Issue | Source |
 |---|---|---|
-| docs | `install.bat` and `tests/suite/run_rust.py` contain a hard-coded Windows user path (`C:\Users\PC-Julian\...`), and `docs/TESTING.md` quotes one. They only work on the author's machine unless edited | `install.bat`, `run_rust.py`, TESTING.md |
 | docs | Several docs and scripts assume Windows and Modrinth profile names (`Bestes_projekt_1.26.3`, `Manhatten Testing` with that spelling). `build.sh` exists, but the in-game test runner (`tests\ingame\run.bat`) and `install.bat` are Windows-only | README.md, TESTING.md |
 | docs | The README and `FLEET.md` link to a standalone `manhattan-fleet-server` repository, while the same code is in `fleet-server/` here. It is not clear which is the source of truth | README.md, FLEET.md |
 | docs | The in-game test table in `docs/TESTING.md` lists 13 tests; `tests/ingame/run_tests.py` defines about 85 (many more fill-water shapes, trading, crafting, Westside, schematics, canal, tunnel and tree tests) | TESTING.md, `run_tests.py` |
 | docs | `CHANGELOG.md` still says "Tested means seen working in game on the 26.1.1 AFK profile"; the build targets 26.3 | CHANGELOG.md |
 | docs | `docs/MANHATTAN3.md` and `docs/REWRITE.md` were written while the rewrite was on a branch; they now carry a status note. Older reference pages still describe the legacy `#`-line workflow | MANHATTAN3.md, REWRITE.md |
-| fixed here | A swallowed `\r` split the text `tests\ingame\run.bat` over two lines in `DESIGN.md` and `TESTING.md`; the README had a non-UTF-8 dash; the Minecraft version in `DESIGN.md`, `GETTING_STARTED.md`, `HEAVYMATICA_API.md` and `tests/deming/README.md` said 26.1.1; the README named Liskov 0.2.3 while the build uses 0.2.4 | this change |
 
 ## Suggested order of work
 
@@ -81,6 +81,5 @@ the last record, not re-checked by running the game.
    `combo_build/5ef94605aa`, which already reproduce.
 2. Cover the Rust worker with unit tests on recorded worlds (like `rust/engine/testdata/trench_hill_3412.txt`) before
    adding new task kinds.
-3. Replace the hard-coded paths with environment variables or a config file.
-4. Decide where the fleet server lives and remove the other copy of its docs.
-5. Merge `sim/dryrun`, then check what `codex/manhattan-rust` still adds (see [BRANCHES.md](BRANCHES.md)).
+3. Decide where the fleet server lives and remove the other copy of its docs.
+4. Go through the branches that still hold work of their own (see [BRANCHES.md](BRANCHES.md)).

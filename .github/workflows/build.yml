@@ -1,26 +1,33 @@
 name: build
 
-# Builds the mod and runs the offline checks (language, scripts, Midtown, chunking, ImGui natives) on all three
-# desktop platforms, so the ImGui workspace's native loading is proven on Windows, Linux and macOS (Apple Silicon; the dylib is universal).
+# Builds the mod and runs the offline checks (language, scripts, Midtown, chunking, ImGui natives) on Windows and Linux,
+# and the Rust tests. macOS has its own workflow (build-macos.yml): GitHub often has no runner for it.
 on:
   push:
   pull_request:
   workflow_dispatch:
 
+# A newer push to a branch replaces its build; main and tags always finish.
+concurrency:
+  group: build-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
+
 jobs:
   build:
+    # A branch of this repository is already built by its push; pull requests only add the ones from forks.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '25'
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: GermanCGArtist/Liskov
           ref: 034462f4c13ba4f6bf8dfc9b37c91aea0e18187b
@@ -33,15 +40,27 @@ jobs:
       - name: Build and check
         shell: bash
         run: ./gradlew build --stacktrace
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: matrix.os == 'ubuntu-latest'
         with:
           name: manhattan-client
           path: build/libs/manhattan-3.4.0.jar
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: matrix.os == 'ubuntu-latest'
         with:
           name: manhattan-fleet-server
           path: fleet-server/build/libs/manhattan-fleet-server-1.0.0.jar
           if-no-files-found: error
+
+  rust:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test the Rust workspace
+        run: cargo test --locked --manifest-path rust/Cargo.toml --workspace

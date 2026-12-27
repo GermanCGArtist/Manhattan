@@ -15,8 +15,10 @@ import sys
 import time
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
-DEFAULT_DEMING = pathlib.Path(r"C:\Users\PC-Julian\.codex\worktrees\rust-client\Deming\target\debug\deming.exe")
-DEFAULT_DEMING_CONFIG = pathlib.Path(r"C:\Users\PC-Julian\.codex\worktrees\rust-client\Deming\target\deming-test-config.json")
+# A Deming checkout beside this one, or wherever MANHATTAN_DEMING_DIR points.
+DEMING_DIR = pathlib.Path(os.environ.get("MANHATTAN_DEMING_DIR") or REPO_ROOT.parent / "Deming")
+DEFAULT_DEMING = DEMING_DIR / "target" / "debug" / "deming.exe"
+DEFAULT_DEMING_CONFIG = DEMING_DIR / "target" / "deming-test-config.json"
 
 SUITE_RESULT_RE = re.compile(
     r"SUITE_RESULT\s+id=(\S+)\s+family=(\S+)\s+pass=(\S+)\s+script_pass=(\S+)\s+"

@@ -54,6 +54,31 @@ have leaked, run `/fleet bots rotate`.
 Checks: `python tests/suite/bot_login_check.py`, `bot_login_launcher_check.py` (the launcher's bots) and
 `bot_walk_check.py` (16 bots with nothing walk from world spawn and do a real job).
 
+## Many bots on one server
+
+An Engine says in its hello that it is one, and the Fleet server then leaves out what an Engine would throw away. Every
+other client is treated as before, also a Java client that works for the fleet and an Engine older than this. The
+switches are in `config/manhattan-fleet.json`; the first two are on by default, the third is off:
+
+| Switch | On |
+|---|---|
+| `botEntityFilter` | Engine bots are sent only items, hostile mobs and what those ride, fish and falling blocks: no players, other animals, arrows or minecarts. |
+| `botLeanSnapshots` | Engine bots get the job states when they change (and every 10 s), not the full snapshot, chests, stock, roads and hazards. |
+| `botDropsToInventory` | What an Engine bot breaks goes straight into its inventory, and what does not fit falls to the ground. |
+
+After an edit run `/fleet reload`; a restart is not needed, and off is what the server did before. `/fleet perf` shows
+the number of Engine bots, the tick time over the last 100 ticks, the items lying about and the switches.
+
+The first two only change what is sent to an Engine bot. `botDropsToInventory` is **not vanilla for the bots**: they
+need not walk to their items. It needs all three: an Engine bot, mode `WORKER`, and a live lease on the section with
+the block. Fortune, Silk Touch, tool wear, hunger, statistics and ore experience stay as they are. The contents of a
+chest, falling sand and torches that pop off still land on the ground. Pistons, explosions, farms and dupers do not go
+through it.
+
+Check: `python tests/suite/bot_view_check.py --old-engine EXE [--mods FOLDER]` (what 16 bots and a normal client are
+sent, with the switches on and off; where the drops of the same blocks go; TNT, carpet and rail dupers both ways). Load: `experiments.py --arm`, see
+[EXPERIMENTS.md](EXPERIMENTS.md).
+
 ## The queue (fleet server 0.3.0+, Manhattan 2.23.0+)
 
 Jobs run **in order, top first**. The top job takes every bot it can use (up to its *max bots*, and only as long
@@ -114,11 +139,17 @@ next to the job files; the job files stay where they are.
 
 ## Load of many Engine bots
 
-Two settings in `config/manhattan-fleet.json` spare the server work for bots of the Rust Engine; players are not affected:
+These settings in `config/manhattan-fleet.json` spare the server work for bots of the Rust Engine; players are not affected:
 
 - `botPacketFilter` (true): bots are not sent what they only could see or hear (particles, sounds, swings, light, ...).
   With 64 bots the network threads went from 25 cores to 2.
 - `botTrackingTicks` (10): the pass over all entities that every move causes is done every 10 ticks for a bot.
+- `botSimulationDistance` (4) and `botViewDistance` (6): how many chunks around a bot tick and stay loaded. Without them
+  a bot counts like a player: at `view-distance=32` and `simulation-distance=16` one bot kept 4,489 chunks loaded and 1,089
+  ticking, with them 225 and 81 (C2ME 0.4.2-alpha.0.134). They only make the server's distances shorter, 0 turns one off,
+  and the view distance is never below the simulation distance. Where a player is near, the player's distances count.
+  Farms and furnaces that only a bot keeps running stop beyond 4 chunks. `/fleet reload` applies a change at once.
+  Checked by `tests/suite/bot_distance_check.py`.
 
 ## Tunnels
 

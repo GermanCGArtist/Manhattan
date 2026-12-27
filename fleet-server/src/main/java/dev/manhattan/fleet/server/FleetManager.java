@@ -35,6 +35,9 @@ public final class FleetManager {
     private final Map<String, FleetJob> jobs = new LinkedHashMap<>();
     private final Map<String, BotRecord> bots = new LinkedHashMap<>();
     private final Map<String, ProjectMeta> projectMetaCache = new HashMap<>();
+    /** By job object, so a job that is loaded again starts afresh; ended jobs fall out by themselves. */
+    private final Map<FleetJob, OpenTasks> openTasksCache = new java.util.WeakHashMap<>();
+    private long endedVersion;
     private final List<RecordingCoordinator.RecordingOrder> pendingRecordingOrders = new ArrayList<>();
     private int jobCounter = 1;
     private boolean dirty = false;
@@ -357,6 +360,28 @@ public final class FleetManager {
         return m == null ? List.of() : new ArrayList<>(m.values());
     }
 
+    /**
+     * Whether this bot, as a WORKER, holds a live lease on a section that contains the block. A task with an area counts
+     * the boxes of the section; one without (a schematic) the section's whole columns.
+     */
+    boolean leaseCovers(String uuid, String dimension, int x, int y, int z) {
+        BotRecord bot = bots.get(uuid);
+        LinkedHashMap<String, OwnedRef> held = owned.get(uuid);
+        if (bot == null || !bot.online || bot.mode != ClientMode.WORKER || held == null) return false;
+        long now = clockMs.getAsLong();
+        for (OwnedRef r : held.values()) {
+            if (r.ce.state != ChunkState.CLAIMED || r.ce.leaseExpiresAtMs <= now || !r.job.dimension.equals(dimension)) continue;
+            ProjectMeta meta = projectMetaFor(r.job);
+            String taskId = taskIdOf(r.ce.chunkKey);
+            TaskMeta task = meta.tasks().get(taskId);
+            if (task == null) continue;
+            for (var box : chunkBoxes(meta, taskId, r.ce.chunkKey, task.footprint().isEmpty())) {
+                if (box.covers(x, y, z)) return true;
+            }
+        }
+        return false;
+    }
+
     /** Distinct owners of chunks of {@code job}, not counting {@code exceptUuid}. */
     private int ownersOf(FleetJob job, String exceptUuid) {
         int n = 0;
@@ -372,7 +397,7 @@ public final class FleetManager {
         return n;
     }
 
-    /** Checks the owner index against the chunk states (tests). Returns null when they agree. */
+    /** Checks the owner index and the cached open tasks against the chunk states (tests). Returns null when they agree. */
     String verifyOwnerIndex() {
         int indexed = 0;
         for (var m : owned.values()) indexed += m.size();
@@ -390,6 +415,12 @@ public final class FleetManager {
                     return "index misses " + job.jobId + "/" + ce.chunkKey + " of " + ce.ownerName;
                 }
             }
+        }
+        for (var e : openTasksCache.entrySet()) {
+            OpenTasks known = e.getValue();
+            if (known.version != endedVersion || known.chunks != e.getKey().chunks.size()) continue;
+            OpenTasks real = computeOpenTasks(e.getKey(), known.meta);
+            if (!known.equals(real)) return "cached open tasks of " + e.getKey().jobId + " are " + known + ", states say " + real;
         }
         return indexed == actual ? null : "index holds " + indexed + " chunk(s), states say " + actual;
     }
@@ -2272,14 +2303,9 @@ public final class FleetManager {
 
     private ChunkEntry pickChunkForBot(BotRecord bot, FleetJob job, long nowMs, boolean anyDistance) {
         ProjectMeta meta = projectMetaFor(job);
-        List<EligibleTask> eligible = eligibleTasks(job, meta);
-        Set<String> complete = new HashSet<>();
-        for (var e : job.chunksByTask().entrySet()) {
-            boolean all = true;
-            for (ChunkEntry c : e.getValue()) if (c.state != ChunkState.DONE) { all = false; break; }
-            if (all) complete.add(e.getKey());
-        }
-        for (EligibleTask task : eligible) {
+        OpenTasks open = openTasks(job, meta);
+        Set<String> complete = open.complete();
+        for (EligibleTask task : open.eligible()) {
             // nothing free in it (all done, failed or in work): no need to rank its bands. With 112 tasks of 100
             // chunks and 256 bots the ranking of every task on every claim took 60% of the server thread
             boolean free = false;
@@ -2297,6 +2323,32 @@ public final class FleetManager {
             if (picked != null) return picked;
         }
         return null;
+    }
+
+    /** The tasks a job can hand out from and those that are all DONE, for one state of its chunks and project. */
+    private record OpenTasks(long version, int chunks, ProjectMeta meta, List<EligibleTask> eligible, Set<String> complete) {}
+
+    private static boolean ended(ChunkState s) {
+        return s == ChunkState.DONE || s == ChunkState.FAILED;
+    }
+
+    /** Every claim and idle look of every bot asks this, and it changes only when a chunk ends or is opened again. */
+    private OpenTasks openTasks(FleetJob job, ProjectMeta meta) {
+        OpenTasks known = openTasksCache.get(job);
+        if (known != null && known.version == endedVersion && known.chunks == job.chunks.size() && known.meta == meta) return known;
+        OpenTasks now = computeOpenTasks(job, meta);
+        openTasksCache.put(job, now);
+        return now;
+    }
+
+    private OpenTasks computeOpenTasks(FleetJob job, ProjectMeta meta) {
+        Set<String> complete = new HashSet<>();
+        for (var e : job.chunksByTask().entrySet()) {
+            boolean all = true;
+            for (ChunkEntry c : e.getValue()) if (c.state != ChunkState.DONE) { all = false; break; }
+            if (all) complete.add(e.getKey());
+        }
+        return new OpenTasks(endedVersion, job.chunks.size(), meta, eligibleTasks(job, meta), complete);
     }
 
     /**
@@ -2854,7 +2906,9 @@ public final class FleetManager {
         resetChunk(ce, newState);
     }
 
-    private static void resetChunk(ChunkEntry ce, ChunkState newState) {
+    /** The only way a chunk becomes DONE or FAILED, or stops being it: what {@link #openTasks} is cached on. */
+    private void resetChunk(ChunkEntry ce, ChunkState newState) {
+        if (ce.state != newState && (ended(ce.state) || ended(newState))) endedVersion++;
         ce.state = newState;
         ce.ownerUuid = null;
         ce.ownerName = null;
