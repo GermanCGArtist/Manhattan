@@ -50,6 +50,10 @@ public final class FleetConfig {
     public boolean botPacketFilter = true;
     /** An Engine bot's moves make the server look for entities to show it at most every this many ticks (1: every move). */
     public int botTrackingTicks = 10;
+    /** The server ticks this many chunks around an Engine bot (0: its simulation-distance), see {@link BotDistances}. */
+    public int botSimulationDistance = 4;
+    /** The server loads this many chunks around an Engine bot (0: its view-distance), never less than it ticks. */
+    public int botViewDistance = 6;
 
     public void ensureInitialized() {
         if (editors == null) editors = new ArrayList<>();
@@ -65,6 +69,8 @@ public final class FleetConfig {
         if (wetCooldownSeconds < 0) wetCooldownSeconds = 0;
         if (recordingFailureCooldownSeconds < 5) recordingFailureCooldownSeconds = 60;
         if (auditRounds < 0) auditRounds = 0;
+        if (botSimulationDistance < 0) botSimulationDistance = 0;
+        if (botViewDistance < 0) botViewDistance = 0;
     }
 
     public boolean isEditorWhitelisted(UUID uuid, String name) {
