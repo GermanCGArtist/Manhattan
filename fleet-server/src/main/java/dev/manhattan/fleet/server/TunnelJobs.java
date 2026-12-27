@@ -243,6 +243,8 @@ final class TunnelJobs {
         for (ChunkEntry ce : job.chunksByTask().getOrDefault(task, List.of())) if (ce.tunnel != null) mine.add(ce.tunnel.piece);
         ChunkEntry dig = null, finish = null;
         int backlog = 0;
+        Map<Integer, int[]> doors = new HashMap<>();
+        Integer in = mineAt(job, x, y, z, doors);
         double digD = Double.MAX_VALUE, finishD = Double.MAX_VALUE;
         for (ChunkEntry ce : open(job, false)) {
             if (noTorch && ce.tunnel.finish && !ce.tunnel.torches.isEmpty()) continue;
@@ -250,7 +252,7 @@ final class TunnelJobs {
             if (ce.tunnel.finish) backlog++;
             // (in a mine by the way a bot walks: another level is a long way round)
             int[] at = ce.tunnel.stand;
-            double d = ce.tunnel.strip ? Math.abs(at[0] - x) + Math.abs(at[2] - z) + 8 * Math.abs(at[1] - y) : Math.hypot(ce.centerX - x, ce.centerZ - z);
+            double d = ce.tunnel.strip ? walk(x, y, z, at, in == null || in == ce.tunnel.piece ? null : doors.get(in), in != null && in == ce.tunnel.piece ? null : doors.get(ce.tunnel.piece)) : Math.hypot(ce.centerX - x, ce.centerZ - z);
             if (ce.tunnel.finish) {
                 if (d < finishD) { finish = ce; finishD = d; }
             } else if (d < digD) { dig = ce; digD = d; }
@@ -260,6 +262,30 @@ final class TunnelJobs {
         // (a mine has many faces: each bot lights and closes what it has just dug)
         if (dig != null && finish != null && finish.tunnel.strip) return finishD <= digD + 2 * Tunnels.LANE ? finish : dig;
         return dig == null || finish != null && backlog >= BACKLOG ? finish : dig;
+    }
+
+    /** The strip mine a bot is in, or null; {@code doors} gets the entrance of each. */
+    private static Integer mineAt(FleetJob job, int x, int y, int z, Map<Integer, int[]> doors) {
+        Integer in = null;
+        for (ChunkEntry ce : job.chunks.values()) {
+            Tunnels.Part p = ce.tunnel;
+            if (p == null || !p.strip || p.finish) continue;
+            if (p.opening != Tunnels.CLOSED) { doors.put(p.piece, p.stand); continue; }
+            if (in != null || ce.state != ChunkState.DONE) continue;
+            for (int[] b : p.boxes) if (x >= b[0] - 1 && x <= b[3] + 1 && z >= b[2] - 1 && z <= b[5] + 1 && y >= b[1] - 2 && y <= b[4] + 1) { in = p.piece; break; }
+        }
+        return in;
+    }
+
+    /** How far a bot walks to {@code to}: out through one mine's entrance and in through the other's, where it must. */
+    private static double walk(int x, int y, int z, int[] to, int[] out, int[] into) {
+        double d = 0;
+        for (int[] door : new int[][]{out, into}) {
+            if (door == null) continue;
+            d += Math.abs(door[0] - x) + Math.abs(door[2] - z) + 2 * Math.abs(door[1] - y);
+            x = door[0]; y = door[1]; z = door[2];
+        }
+        return d + Math.abs(to[0] - x) + Math.abs(to[2] - z) + 8 * Math.abs(to[1] - y);
     }
 
     /** Gives up on sections nobody will ever get to: no way in, or a failed section in the way. Returns how many. */
