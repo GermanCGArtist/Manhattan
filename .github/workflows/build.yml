@@ -1,7 +1,7 @@
 name: build
 
-# Builds the mod and runs the offline checks (language, scripts, Midtown, chunking, ImGui natives) on all three
-# desktop platforms, so the ImGui workspace's native loading is proven on Windows, Linux and macOS (Apple Silicon; the dylib is universal).
+# Builds the mod and runs the offline checks (language, scripts, Midtown, chunking, ImGui natives) on Windows and Linux,
+# and the Rust tests. macOS has its own workflow (build-macos.yml): GitHub often has no runner for it.
 on:
   push:
   pull_request:
@@ -16,12 +16,10 @@ jobs:
   build:
     # A branch of this repository is already built by its push; pull requests only add the ones from forks.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
-    # GitHub often has no macOS runner to give: that must not turn the whole build red.
-    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7

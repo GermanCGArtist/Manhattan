@@ -23,7 +23,7 @@ Manhattan is mainly a personal tool, but changes are welcome. This page is the s
 | Test generator or runner | `cd tests/suite && python -m unittest` |
 | Behaviour in the game | `tests\ingame\run.bat <test names>` on Windows, or a Deming spec; see [docs/TESTING.md](docs/TESTING.md) |
 
-CI runs `./gradlew build` on Windows, Linux and macOS (macOS may fail without failing the build) and the Rust tests on
+CI runs `./gradlew build` on Windows and Linux, on macOS in a workflow of its own (GitHub often has no runner for it), and the Rust tests on
 Windows and Linux. It does not run the in-game tests or the server suite.
 
 ## Conventions
