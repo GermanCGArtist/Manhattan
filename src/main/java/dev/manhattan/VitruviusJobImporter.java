@@ -365,7 +365,7 @@ public final class VitruviusJobImporter {
             case DRAIN -> 15;
             case CLEAR_TREES -> 20;
             case CLEAR_AREA -> 30;
-            case MINE -> 35;
+            case MINE, STRIP_MINE -> 35;
             case SCHEM_BUILD -> 40;
             case FLOOD -> 50;
             case RESTOCK -> 60;

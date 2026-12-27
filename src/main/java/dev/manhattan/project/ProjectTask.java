@@ -23,6 +23,8 @@ public final class ProjectTask {
         FLOOD,
         DRAIN,
         MINE,
+        /** Fleet only: a shaft, levels and 1x2 branches; of the ore ({@link ProjectTask#mineBlocks}) only what comes to light. */
+        STRIP_MINE,
         DUMP,
         RESTOCK,
         SCRIPT

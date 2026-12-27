@@ -99,7 +99,7 @@ final class JavaScriptJobs {
                 p.tasks.add(t);
                 continue;
             }
-            if (!Set.of(ProjectTask.Kind.CLEAR_AREA,ProjectTask.Kind.MINE,ProjectTask.Kind.CLEAR_TREES,
+            if (!Set.of(ProjectTask.Kind.CLEAR_AREA,ProjectTask.Kind.MINE,ProjectTask.Kind.STRIP_MINE,ProjectTask.Kind.CLEAR_TREES,
                     ProjectTask.Kind.FLOOD,ProjectTask.Kind.DRAIN).contains(kind))
                 throw new IllegalArgumentException("Unsupported operation");
             keys(op,"kind","area","minY","maxY","phaseSize","after","blocks","preserve");
@@ -119,7 +119,7 @@ final class JavaScriptJobs {
             var phases = Work.plan(bounds,List.of(),size==null?4:size.get(0).getAsInt(),size==null?4:size.get(1).getAsInt());
             if (phases.size()+p.tasks.size()>4096) throw new IllegalArgumentException("Too many phases");
             List<String> blocks = new ArrayList<>();
-            if (kind==ProjectTask.Kind.MINE) {
+            if (kind==ProjectTask.Kind.MINE || kind==ProjectTask.Kind.STRIP_MINE) {
                 for (var id : op.getAsJsonArray("blocks")) blocks.add(id.getAsString());
                 if (blocks.isEmpty()) throw new IllegalArgumentException("Missing mining targets");
             } else if (op.has("blocks")) throw new IllegalArgumentException("Use mine() for selective mining");

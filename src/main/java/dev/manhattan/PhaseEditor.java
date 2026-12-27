@@ -29,6 +29,7 @@ final class PhaseEditor {
     static {
         operations.put(ProjectTask.Kind.CLEAR_AREA,"Dig");
         operations.put(ProjectTask.Kind.MINE,"Mine");
+        operations.put(ProjectTask.Kind.STRIP_MINE,"Strip mine");
         operations.put(ProjectTask.Kind.FILL_WATER,"Fill water");
         operations.put(ProjectTask.Kind.CLEAR_TREES,"Clear trees");
         operations.put(ProjectTask.Kind.SCHEM_BUILD,"Build");
@@ -190,6 +191,7 @@ final class PhaseEditor {
         if (card("Build","From a schematic",draft.kind==ProjectTask.Kind.SCHEM_BUILD,cw)) kind(ProjectTask.Kind.SCHEM_BUILD);
         ImGui.sameLine(0,gap);
         if (card("Drain or flood","Take water out or let it in",water,cw) && !water) kind(ProjectTask.Kind.DRAIN);
+        if (card("Strip mine","Shaft and branches, by a fleet",draft.kind==ProjectTask.Kind.STRIP_MINE,cw)) kind(ProjectTask.Kind.STRIP_MINE);
         Ui.gap(8);
         Ui.heading("Details");
         if (water) {
@@ -203,7 +205,7 @@ final class PhaseEditor {
             text("Keep these blocks","none, or block names",keep,col);
             if (Ui.check("Collect drops",draft.pickup)) draft.pickup=!draft.pickup;
         }
-        if (draft.kind==ProjectTask.Kind.MINE) text("Blocks to mine","iron_ore, diamond_ore",blocks,col);
+        if (named()) text(draft.kind==ProjectTask.Kind.MINE?"Blocks to mine":"Ores to take","iron_ore, deepslate_iron_ore",blocks,col);
         if (draft.kind==ProjectTask.Kind.FILL_WATER) text("Fill with","dirt",fill,col);
         if (draft.kind==ProjectTask.Kind.CLEAR_AREA || draft.kind==ProjectTask.Kind.CLEAR_TREES || draft.kind==ProjectTask.Kind.MINE) {
             if (Ui.check("Unload after each section",draft.dump)) draft.dump=!draft.dump;
@@ -366,13 +368,15 @@ final class PhaseEditor {
         }
         return (x1-x0+1)+" x "+(z1-z0+1)+" blocks, "+(y1-y0+1)+" high, "+volume+" blocks in all";
     }
+    /** Work on blocks the player names. */
+    private static boolean named() { return draft.kind==ProjectTask.Kind.MINE || draft.kind==ProjectTask.Kind.STRIP_MINE; }
     private static void validateOptions() {
         if (draft.title.isBlank()) throw new IllegalArgumentException("Give the job a name first.");
         if (draft.workers<1) throw new IllegalArgumentException("At least one bot is needed.");
         if (!draft.base.isEmpty() && camps.byId(draft.base)==null) throw new IllegalArgumentException("That base camp is gone; choose another.");
-        var list=PhaseDraft.ids(draft.kind==ProjectTask.Kind.MINE?draft.targets:
+        var list=PhaseDraft.ids(named()?draft.targets:
                 draft.kind==ProjectTask.Kind.CLEAR_AREA?draft.preserve:"");
-        if (draft.kind==ProjectTask.Kind.MINE && list.isEmpty()) throw new IllegalArgumentException("Name the blocks to mine.");
+        if (named() && list.isEmpty()) throw new IllegalArgumentException("Name the blocks to mine.");
         for (String s:list) {
             var id=Identifier.tryParse(s);
             if (id==null || !BuiltInRegistries.BLOCK.containsKey(id)) throw new IllegalArgumentException("Unknown block: "+s);
@@ -392,7 +396,7 @@ final class PhaseEditor {
             chunks+=part.phase().chunks().size();
         }
         line("Job",target==null?draft.title:owner.name+", new steps: "+draft.title,col);
-        line("What",operations.get(draft.kind)+(draft.kind==ProjectTask.Kind.MINE?": "+draft.targets:draft.kind==ProjectTask.Kind.FILL_WATER?" with "+draft.fill
+        line("What",operations.get(draft.kind)+(named()?": "+draft.targets:draft.kind==ProjectTask.Kind.FILL_WATER?" with "+draft.fill
                 :build?": "+("all".equals(draft.placement)?"everything that is switched on":draft.placement):""),col);
         if (draft.kind==ProjectTask.Kind.CLEAR_AREA && !draft.preserve.isBlank()) line("Keeps",draft.preserve,col);
         if (!build) {
