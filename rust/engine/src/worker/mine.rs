@@ -209,7 +209,15 @@ impl WorkerState {
             off(&area, (x, y, z)) == 0
                 && todo.iter().any(|c| dist_to_block(e[0], e[1], e[2], c.0, c.1, c.2) <= dig_reach() - 0.3 && visible(&self.world, e, *c))
         };
-        match movement::find_path(&self.world, start, goal, |_, _, _| 0, 2_500) {
+        // on the edge of a stair it sees less than from the middle of its cell
+        let edge = (eye[0] - f64::from(start.0) - 0.5).abs().max((eye[2] - f64::from(start.2) - 0.5).abs()) > 0.2
+            || self.pose.block_pos().1 != start.1;
+        let path = if edge && goal(start.0, start.1, start.2) {
+            Some(vec![start])
+        } else {
+            movement::find_path(&self.world, start, |x, y, z| (x, y, z) != start && goal(x, y, z), |_, _, _| 0, 2_500)
+        };
+        match path {
             Some(p) if p.last().is_some_and(|c| goal(c.0, c.1, c.2)) => {
                 self.stepper.set_path(p);
                 self.path_target = None;
