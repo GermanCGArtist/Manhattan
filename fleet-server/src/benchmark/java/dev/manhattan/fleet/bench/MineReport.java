@@ -48,7 +48,8 @@ final class MineReport {
             if (!seen) {
                 blind++;
                 if (ore) blindOres++;
-                if (told++ < 40) LOG.info("[Real] REAL_BLIND bot={} at={} block={} pos={}", p.getGameProfile().name(), p.position(), id, pos.toShortString());
+                if (told++ < 40) LOG.info("[Real] REAL_BLIND bot={} at={} block={} pos={} behind={}", p.getGameProfile().name(), p.position(), id, pos.toShortString(),
+                        behind(level, p, pos));
             }
             return true;
         });
@@ -56,6 +57,12 @@ final class MineReport {
 
     private static String id(BlockState st) {
         return BuiltInRegistries.BLOCK.getKey(st.getBlock()).getPath();
+    }
+
+    /** What the middle of the block is hidden by. */
+    private static String behind(net.minecraft.world.level.Level level, ServerPlayer p, BlockPos pos) {
+        var hit = level.clip(new ClipContext(p.getEyePosition(), Vec3.atCenterOf(pos), ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, p));
+        return hit.getBlockPos().toShortString() + " " + id(level.getBlockState(hit.getBlockPos()));
     }
 
     /** Whether the player could aim at a face of the block from where it stands. */

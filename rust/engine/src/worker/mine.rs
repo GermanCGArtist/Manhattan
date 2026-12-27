@@ -47,6 +47,11 @@ fn beside(c: Cell, d: Cell) -> Cell {
     (c.0 + d.0, c.1 + d.1, c.2 + d.2)
 }
 
+/// The floor of the section beside this cell.
+fn floor(own: &[Box3], c: Cell) -> i32 {
+    own.iter().min_by_key(|b| (b.x - c.0).max(c.0 - b.east).max(0) + (b.z - c.2).max(c.2 - b.south).max(0)).map_or(i32::MIN, |b| b.y)
+}
+
 /// Whether an eye there sees a face of this block: what a player could aim at.
 fn visible(world: &World, eye: [f64; 3], c: Cell) -> bool {
     let mid = [f64::from(c.0) + 0.5, f64::from(c.1) + 0.5, f64::from(c.2) + 0.5];
@@ -99,7 +104,9 @@ impl WorkerState {
             }
             for d in SIDES {
                 let c = beside(at, d);
-                if m.found.contains(&c) || new.contains(&c) || off(&m.own, c) == 0 || off(&m.own, c) > VEIN {
+                // (one deep in the floor at most: out of a hole of two nobody walks, and 11 bots stood in theirs)
+                let pit = c.1 < floor(&m.own, c) - 1;
+                if m.found.contains(&c) || new.contains(&c) || off(&m.own, c) == 0 || off(&m.own, c) > VEIN || pit {
                     continue;
                 }
                 let ore = self.world.block_name(c.0, c.1, c.2).is_some_and(|n| m.ores.iter().any(|o| o == n));
