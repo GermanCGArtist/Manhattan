@@ -169,6 +169,18 @@ async fn main() -> Result<()> {
             }
         }
     });
+    // for tests: fast mode switched off so long after the first dig, as the launcher's button does
+    if let Some(secs) = std::env::var("MANHATTAN_FAST_OFF_AFTER").ok().and_then(|v| v.parse().ok()) {
+        tokio::spawn(async move {
+            while !worker::DUG.load(std::sync::atomic::Ordering::Relaxed) {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            ledger::emit(serde_json::json!({"event":"first_dig"}));
+            tokio::time::sleep(Duration::from_secs(secs)).await;
+            worker::set_fast(false);
+            ledger::emit(serde_json::json!({"event":"fast_off"}));
+        });
+    }
     let mut args = std::env::args().skip(1);
     let mode = match args.next().as_deref() {
         Some("join-probe") => Mode::JoinProbe,

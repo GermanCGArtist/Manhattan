@@ -89,6 +89,11 @@ impl DryWay {
         self.work.is_some() && !self.cells.is_empty()
     }
 
+    /// In the area the job digs.
+    pub(super) fn in_area(&self, c: Pos) -> bool {
+        in_any_box(&self.area, c.0, c.1, c.2)
+    }
+
     /// On its way out into the open.
     pub(super) fn leaving(&self) -> bool {
         self.out
