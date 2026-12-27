@@ -49,6 +49,10 @@ pub struct BlockInfo {
     pub flags: u8,
     pub tool: ToolKind,
     pub source_state_id: i32,
+    /// A fence, a closed gate or a wall: 1.5 high to a player, so nobody steps up on it.
+    pub tall: bool,
+    /// Which of its states (counted from the first) are water, and what they are then.
+    wet: Option<(fn(u32) -> bool, Box<BlockInfo>)>,
 }
 
 impl BlockInfo {
@@ -75,6 +79,12 @@ impl BlockInfo {
     #[inline]
     pub fn is_fluid(&self) -> bool {
         (self.flags & (FLAG_WATER | FLAG_LAVA)) != 0
+    }
+
+    /// Water with a plant in it that takes no other block: it is broken first, and leaves water.
+    #[inline]
+    pub fn is_kelp(&self) -> bool {
+        matches!(self.name, "kelp" | "kelp_plant")
     }
 
     #[inline]
@@ -141,6 +151,8 @@ static FALLBACK_BLOCK: BlockInfo = BlockInfo {
     flags: 0,
     tool: ToolKind::None,
     source_state_id: -1,
+    tall: false,
+    wet: None,
 };
 
 fn blocks() -> &'static [BlockInfo] {
@@ -158,7 +170,7 @@ fn blocks() -> &'static [BlockInfo] {
             let flags: u8 = cols.next().unwrap().parse().unwrap();
             let tool = ToolKind::parse(cols.next().unwrap());
             let source_state_id: i32 = cols.next().unwrap().parse().unwrap();
-            out.push(BlockInfo {
+            let row = BlockInfo {
                 start_id,
                 end_id,
                 name,
@@ -166,7 +178,18 @@ fn blocks() -> &'static [BlockInfo] {
                 flags,
                 tool,
                 source_state_id,
-            });
+                tall: name.ends_with("_fence") || name.ends_with("_fence_gate") || name.ends_with("_wall"),
+                wet: None,
+            };
+            // Water with such a plant in it runs out like any other and takes a block like seagrass does: water, state by
+            // state. (One lichen beside S1 End Portal's pit let 1,600 cells of water into it.)
+            let wet: Option<fn(u32) -> bool> = match name {
+                "glow_lichen" => Some(|i| i & 2 == 0),
+                "hanging_roots" => Some(|i| i == 0),
+                _ => None,
+            };
+            let wet = wet.map(|is| (is, Box::new(BlockInfo { flags: FLAG_WATER, ..row.clone() })));
+            out.push(BlockInfo { wet, ..row });
         }
         out
     })
@@ -209,7 +232,10 @@ pub fn block_info(state: u32) -> &'static BlockInfo {
     let idx = table.partition_point(|b| b.end_id < state);
     if let Some(b) = table.get(idx) {
         if state >= b.start_id && state <= b.end_id {
-            return b;
+            return match &b.wet {
+                Some((is, water)) if is(state - b.start_id) => water,
+                _ => b,
+            };
         }
     }
     &FALLBACK_BLOCK
@@ -347,7 +373,7 @@ pub fn break_ticks(
     in_water: bool,
 ) -> u64 {
     let block = block_info(state);
-    if block.is_air() || block.is_fluid() {
+    if block.is_air() || (block.is_fluid() && !block.is_kelp()) {
         return 0;
     }
     let damage = break_progress(state, tool_item, efficiency_lvl, haste_amp, fatigue_amp, on_ground, in_water);
@@ -433,6 +459,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_plant_in_water_is_water() {
+        let mut seen = [0, 0];
+        for state in 0..40_000 {
+            let b = block_info(state);
+            if matches!(b.name, "glow_lichen" | "hanging_roots") {
+                let wet = state_values(state).contains(&("waterlogged", "true"));
+                assert_eq!(b.is_water(), wet, "{} {state}", b.name);
+                assert!(!b.is_solid());
+                seen[usize::from(wet)] += 1;
+            }
+        }
+        assert_eq!(seen, [65, 65]);
+    }
+
+    #[test]
     fn block_classifications_match_vanilla_26_3() {
         assert!(block_info(0).is_air());
         assert!(!block_info(0).is_solid());
@@ -460,6 +501,11 @@ mod tests {
         assert!(!water.is_solid());
         assert!(water.is_fluid_source(water.source_state_id as u32));
         assert!(!water.is_fluid_source((water.source_state_id + 1) as u32));
+        // plants that only grow in water are water: bots with their head in tall seagrass drowned, sure they had air
+        for name in ["seagrass", "tall_seagrass", "kelp", "kelp_plant", "bubble_column"] {
+            let plant = find_block_by_name(name).unwrap();
+            assert!(plant.is_water() && !plant.is_solid(), "{name}");
+        }
 
         let lava = find_block_by_name("lava").unwrap();
         assert!(lava.is_lava());

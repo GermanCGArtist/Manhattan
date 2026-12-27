@@ -132,7 +132,7 @@ def main():
     props = real_run.PROPERTIES % {
         "port": port, "view": a.view, "sim": a.sim, "bots": a.bots, "start": a.start, "timeout": a.minutes * 60,
         "project": ";".join(real_run.esc(os.path.abspath(j)) for j in a.job), "retries": 3, "drops": "true",
-        "entity_range": a.entity_range, "raid": 0, "kit": a.kit, "difficulty": a.difficulty, "keep": "true"}
+        "entity_range": a.entity_range, "raid": 0, "kit": a.kit, "difficulty": a.difficulty, "keep": "true", "restock": "false"}
     props += "network-compression-threshold=-1\nallow-flight=true\nmanhattan-real-supply=%s\n" % str(a.supply).lower()
     open(os.path.join(run, "server.properties"), "w").write(props)
     tmp = os.path.join(REPO, "tmp", "jt")

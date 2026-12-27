@@ -152,6 +152,7 @@ def main():
     ap.add_argument("--view", type=int, default=8)
     ap.add_argument("--sim", type=int, default=6)
     ap.add_argument("--entity-range", type=int, default=100)
+    ap.add_argument("--restock", action="store_true", help="add wanted items to the chests when they nearly run out (counted)")
     ap.add_argument("--detach", action="store_true", help="run in a process of its own and return at once")
     a = ap.parse_args()
 
@@ -186,8 +187,15 @@ def main():
     def status(d):
         d = dict(d, updated=time.strftime("%Y-%m-%d %H:%M:%S"), run_dir=run_dir)
         tmp = status_path + ".tmp"
-        json.dump(d, open(tmp, "w"), indent=1)
-        os.replace(tmp, status_path)
+        with open(tmp, "w") as f:
+            json.dump(d, f, indent=1)
+        for _ in range(20):
+            try:
+                os.replace(tmp, status_path)
+                return
+            except PermissionError:  # Windows: somebody is reading status.json right now
+                time.sleep(0.25)
+        print("status.json is locked, this update is skipped", flush=True)
 
     status({"phase": "preflight"})
     level = mca.read_level(world)
@@ -239,7 +247,7 @@ def main():
 
     real_run.run_job(run_dir, world, job, a.bots, a.start, a.minutes, engine=a.engine, java=a.java, drops=drops,
                      kit=a.kit, entity_range=a.entity_range, view=a.view, sim=a.sim, server_ram_mb=a.server_ram_mb,
-                     difficulty=difficulty, keep_inventory=keep_inventory, extra_mods=mods, status=status, clean=False)
+                     difficulty=difficulty, keep_inventory=keep_inventory, extra_mods=mods, status=status, clean=False, restock=a.restock)
     status({"phase": "census after the run"})
     try:
         json.dump(job_census.census(os.path.join(run_dir, "world"), project, world),

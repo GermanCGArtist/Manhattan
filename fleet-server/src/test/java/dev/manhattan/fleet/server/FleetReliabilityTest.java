@@ -148,6 +148,20 @@ final class FleetReliabilityTest {
             check(rounds <= 10, "audit rounds are bounded");
         }
         check(rounds == new FleetConfig().auditRounds + 1, "one pass plus auditRounds re-opens: " + rounds);
+        // less left each time: goes on past auditRounds until nothing is
+        FleetManager fm3 = oneJob(clock, 1, "A");
+        int[] still = {9};
+        fm3.setSectionAudit((j, key) -> still[0]);
+        int better = 0;
+        while (true) {
+            WorkGrant g = fm3.claimWork("u0", "minecraft:overworld", 0, 64, 0, null);
+            if (g.idle) break;
+            still[0]--;
+            fm3.reportChunk("u0", g.jobId, g.chunkKey, ChunkState.DONE, "", g.leaseEpoch, "s" + better);
+            better++;
+            check(better <= 12, "audits that find less are bounded");
+        }
+        check(better == 9 && still[0] == 0, "audited until nothing is left: " + better);
         passed++;
     }
 

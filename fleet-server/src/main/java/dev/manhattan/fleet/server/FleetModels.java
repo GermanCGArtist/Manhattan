@@ -199,6 +199,10 @@ public final class FleetModels {
         public List<RecordingSlot> activeRecorders = new ArrayList<>();
         /** Audits of the finished job's boxes so far (see FleetConfig.auditRounds). */
         public int auditRound;
+        /** Audits that found less than every one before them: they don't count as rounds, up to a limit. */
+        public int auditsBetter;
+        /** The fewest blocks an audit found left, 0 before the first. */
+        public int auditLeast;
         /** {@link #chunks} by task id, in their order; chunks are only ever added, so the size tells a stale index. */
         private transient Map<String, List<ChunkEntry>> byTask;
         private transient int byTaskSize;

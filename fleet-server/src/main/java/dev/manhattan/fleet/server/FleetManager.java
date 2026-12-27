@@ -51,6 +51,9 @@ public final class FleetManager {
 
     private static final int DEFAULT_CHUNK_SIZE = 16;
 
+    /** Audits a job may have on top of auditRounds while each finds less left than the ones before. */
+    private static final int MAX_BETTER_AUDITS = 16;
+
     /** Counts the blocks still to be done in one chunk of a job (the server mod reads the world). */
     public interface SectionAudit {
         int left(FleetJob job, String chunkKey);
@@ -2612,6 +2615,7 @@ public final class FleetManager {
         if (audit != null && job.auditRound < config.auditRounds) {
             job.auditRound++;
             int reopened = 0;
+            int total = 0;
             ProjectMeta meta = projectMetaFor(job);
             for (ChunkEntry ce : job.chunks.values()) {
                 // a FAILED chunk ran out of retries on a block or two: the audit gives it fresh ones
@@ -2632,10 +2636,18 @@ public final class FleetManager {
                     resetChunk(ce, ChunkState.PENDING);
                     ce.reason = "audit " + job.auditRound + ": " + left + " block(s) left";
                     reopened++;
+                    total += left;
                 }
             }
             if (reopened > 0) {
-                job.statusReason = "audit " + job.auditRound + " opened " + reopened + " chunk(s) again";
+                int number = job.auditRound + job.auditsBetter;
+                // less left than ever: that round is free (S1 Airport: 902, 109, 60, then 24 left by the last round)
+                if (job.auditLeast > 0 && total < job.auditLeast && job.auditsBetter < MAX_BETTER_AUDITS) {
+                    job.auditRound--;
+                    job.auditsBetter++;
+                }
+                job.auditLeast = job.auditLeast > 0 ? Math.min(job.auditLeast, total) : total;
+                job.statusReason = "audit " + number + " opened " + reopened + " chunk(s) again";
                 dirty = true;
                 return;
             }

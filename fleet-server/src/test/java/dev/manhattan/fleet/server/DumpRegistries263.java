@@ -94,9 +94,12 @@ public final class DumpRegistries263 {
             if (def.isAir()) flags |= 1;
             boolean isWater = block == Blocks.WATER;
             boolean isLava = block == Blocks.LAVA;
-            if (isWater) flags |= 4;
+            // (plants that only grow in water, and bubble columns, are water to a swimmer and to a fill)
+            boolean inWater = block == Blocks.SEAGRASS || block == Blocks.TALL_SEAGRASS || block == Blocks.KELP
+                    || block == Blocks.KELP_PLANT || block == Blocks.BUBBLE_COLUMN;
+            if (isWater || inWater) flags |= 4;
             if (isLava) flags |= 8;
-            if (!def.isAir() && !isWater && !isLava
+            if (!def.isAir() && !isWater && !inWater && !isLava
                     && def.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).isEmpty()) {
                 flags |= 2;
             }

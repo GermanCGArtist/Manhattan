@@ -171,6 +171,11 @@ impl World {
         self.info(x, y, z).is_some_and(BlockInfo::is_solid)
     }
 
+    /// Solid and no fence or wall: a floor to stand on.
+    pub fn holds(&self, x: i32, y: i32, z: i32) -> bool {
+        self.info(x, y, z).is_some_and(|b| b.is_solid() && !b.tall)
+    }
+
     pub fn is_water(&self, x: i32, y: i32, z: i32) -> bool {
         self.info(x, y, z).is_some_and(BlockInfo::is_water)
     }
@@ -258,6 +263,36 @@ impl World {
         [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, 0, 1), (0, 0, -1)]
             .into_iter()
             .any(|(dx, dy, dz)| self.is_fluid(x + dx, y + dy, z + dz))
+    }
+
+    /// A change at `c` (its block dug, or one placed) brings sand or gravel down that hangs beside it with nothing under
+    /// it, as it often does in a cave's wall, and with that opens a fluid: a bot dug one gravel block of a wall, the
+    /// rest of it fell, and the pond behind ran into the finished pit (S1 End Portal: 4,000 cells of water).
+    pub fn loosens_fluid(&self, c: (i32, i32, i32), dug: bool) -> bool {
+        let mut gone = Vec::new();
+        if dug {
+            gone.push(c);
+        }
+        let mut open = vec![c];
+        while let Some(p) = open.pop() {
+            for (dx, dy, dz) in [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)] {
+                let n = (p.0 + dx, p.1 + dy, p.2 + dz);
+                let under = (n.0, n.1 - 1, n.2);
+                if !self.is_falling(n.0, n.1, n.2)
+                    || gone.contains(&n)
+                    || (self.is_solid(under.0, under.1, under.2) || under == c && !dug) && !gone.contains(&under)
+                {
+                    continue;
+                }
+                // (more than that comes down: nobody knows what it opens)
+                if self.touches_fluid_side_or_top(n.0, n.1, n.2) || gone.len() > 200 {
+                    return true;
+                }
+                gone.push(n);
+                open.push(n);
+            }
+        }
+        false
     }
 
     pub fn adjacent_fluid_cells(&self, x: i32, y: i32, z: i32) -> Vec<(i32, i32, i32)> {
