@@ -16,7 +16,7 @@ policy strings are injected into the Rust build by `rust/core/build.rs`, and the
 
 ## What the engine can do today
 
-As of 3.4.0:
+As of 3.5.0:
 
 - **Connect:** offline-mode login to a server on the loopback interface (`127.0.0.1`), Minecraft protocol 777. There
   is no Microsoft login and no encryption. Bots without an account are described in [FLEET.md](FLEET.md).

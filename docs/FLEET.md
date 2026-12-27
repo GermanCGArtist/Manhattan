@@ -198,6 +198,9 @@ every level, and 1x2 branches to both sides. Only bots of the Rust Engine dig it
   blocks from the branch, one deep in the floor. The plan never looks at ore either: a branch through empty rock is dug to its end.
 - **How the work is shared.** Every branch is a face of its own, so one shaft keeps dozens of bots busy once its corridors
   are open. The first minutes are slow: one bot can dig the shaft. Each bot lights and closes what it has dug.
+- **Between two levels.** Ore that another level walks on is left, or a hole would cut its corridor. A hole that is there all the
+  same gets a floor of cobblestone from the first bot that comes to it.
+- **Several mines.** A bot goes on in the mine it is in until that one is done: the next one is all the way up and down again.
 - **Water and caves.** Bots close water behind the face and lay the floor over a cave. A branch that takes them more than 45 seconds
   of that is left where it stands, like one that fails; the job ends as done and says how many branches end early.
 - **Storage.** What is dug goes to the job's dump chests, cobblestone too: about 19 blocks for one ore. At the end of the job each
