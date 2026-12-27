@@ -751,6 +751,8 @@ struct WorkerState {
     mine_haul: bool,
     /// Since when it is on its way to the next cell of it.
     mine_leg: ((i32, i32, i32), u64),
+    /// When it last walked on it.
+    mine_leg_at: u64,
     /// Lease clear: pillar blocks the bot stands on, the column it may ride down when stuck on top.
     pillar_cells: HashSet<(i32, i32, i32)>,
     /// Server position corrections received (debug).
@@ -948,6 +950,7 @@ impl WorkerState {
             mine_way: Vec::new(),
             mine_haul: false,
             mine_leg: ((0, 0, 0), 0),
+            mine_leg_at: 0,
             job_need: Vec::new(),
             pillar_cells: HashSet::new(),
             teleports: 0,

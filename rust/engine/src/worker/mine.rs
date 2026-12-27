@@ -508,7 +508,10 @@ impl WorkerState {
     /// One tick toward a cell of the way. True: it does not get there.
     async fn mine_leg(&mut self, tx: &mut WireWriter, goal: Cell, feet: Cell) -> Result<bool> {
         let now = self.tick_num;
-        if self.mine_leg.0 != goal || self.mine_leg.1 == 0 {
+        // (also when it did something else meanwhile: a bot that had waited was lost on its first step)
+        let paused = now > self.mine_leg_at + 20;
+        self.mine_leg_at = now;
+        if self.mine_leg.0 != goal || self.mine_leg.1 == 0 || paused {
             self.mine_leg = (goal, now);
             self.stepper.clear_path();
             self.path_target = None;
