@@ -13,7 +13,7 @@ type Cell = (i32, i32, i32);
 const VEIN: i32 = 3;
 /// So long on one leg of the way: another way is tried, then the section is handed back.
 const LEG_HELP: u64 = 300;
-const LEG_LOST: u64 = 1500;
+const LEG_LOST: u64 = 900;
 /// So many ticks in a row with nothing dug or placed: the general digging step has a try, or a branch ends there.
 const IDLE: u64 = 300;
 /// So many ticks in one section with nothing dug, for water or a cave: the branch ends there.
@@ -424,6 +424,9 @@ impl WorkerState {
                 }
             }
         }
+        if self.tick_num % 40 < 5 && !matches!(placed, PlaceOutcome::Placed | PlaceOutcome::Cooldown) {
+            crate::ledger::emit(json!({"event":"mine_gap","worker":self.name,"cell":[c.0,c.1-1,c.2],"pos":self.pose.xyz,"why":format!("{placed:?}")}));
+        }
         Ok(matches!(placed, PlaceOutcome::Placed | PlaceOutcome::Cooldown))
     }
 
@@ -526,7 +529,8 @@ impl WorkerState {
                 &self.world,
                 start,
                 |x, y, z| (x, z) == (goal.0, goal.2) && (y - goal.1).abs() <= 1,
-                |x, y, z| ((x - goal.0).abs() + (y - goal.1).abs() + (z - goal.2).abs()) * 10,
+                // (right over the goal is far from it: half a way ends on its level, at the hole)
+                |x, y, z| ((x - goal.0).abs() + 6 * (y - goal.1).abs() + (z - goal.2).abs()) * 10,
                 6_000,
             );
             let there = path.as_ref().and_then(|p| p.last()).is_some_and(|c| (c.0, c.2) == (goal.0, goal.2) && (c.1 - goal.1).abs() <= 1);
@@ -536,7 +540,7 @@ impl WorkerState {
                 let own: Vec<Box3> = self.active_lease.as_ref().and_then(|l| l.tunnel.as_ref()).map_or(Vec::new(), |t| {
                     t.area().iter().filter(|b| b.y == y && off(std::slice::from_ref(b), feet) <= 24).copied().collect()
                 });
-                if !own.is_empty() && self.lay_floor(tx, &own).await? {
+                if !own.is_empty() && (self.lay_floor(tx, &own).await? || self.stepper.has_path()) {
                     return Ok(false);
                 }
             }
