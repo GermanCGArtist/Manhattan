@@ -7,6 +7,15 @@ Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 ### Fleet server
 - New: `botSimulationDistance` (4) and `botViewDistance` (6): the server ticks and loads fewer chunks around Engine bots,
   also with C2ME. On by default, 0 turns one off. See "Load of many Engine bots" in [FLEET.md](FLEET.md).
+- New: the server knows which clients are Engine bots and sends them only the entities they use: items, hostile mobs and
+  falling blocks. Players and Java clients still see everything. Switch: `botEntityFilter`.
+- New: Engine bots get only the job states, when they change, in place of the full fleet snapshot and the chest, stock,
+  road and hazard records. Switch: `botLeanSnapshots`.
+- New, off by default: `botDropsToInventory` puts what an Engine bot breaks in its leased section straight into its
+  inventory. What does not fit falls to the ground. Not vanilla for the bots; players and dupers are not affected.
+- New: `/fleet perf` shows the Engine bots, tick time, items lying about and the switches.
+- Faster: which tasks a job can hand out is worked out only when a section ends or opens again, not on every claim.
+- `botEntityFilter` and `botLeanSnapshots` are on by default. All work through `/fleet reload`. An older Engine works as before, without the gain.
 
 ### Tested
 - Local servers with and without C2ME 0.4.2-alpha.0.134, and one idle Engine bot. Not with VMP, and not during a job.

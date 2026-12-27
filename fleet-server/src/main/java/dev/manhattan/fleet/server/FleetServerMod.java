@@ -76,6 +76,7 @@ public final class FleetServerMod implements ModInitializer {
 
     private final java.util.Set<String> acceptedPeers = new java.util.HashSet<>();
     private final EngineBots engineBots = new EngineBots();
+    private final EngineSnapshot engineSnapshot = new EngineSnapshot();
     private final Map<String, long[]> intentRate = new HashMap<>();
     private final FleetWire.PacketReassembler packetReassembler = new FleetWire.PacketReassembler();
 
@@ -99,6 +100,8 @@ public final class FleetServerMod implements ModInitializer {
         BotPackets.use(config.botPacketFilter ? engineBots : null);
         BotTracking.use(engineBots, config.botTrackingTicks);
         BotDistances.use(engineBots, config.botSimulationDistance, config.botViewDistance);
+        BotView.use(engineBots, config.botEntityFilter);
+        useBotDrops();
 
         PayloadTypeRegistry.serverboundPlay().register(FleetPayload.TYPE, FleetPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(FleetPayload.TYPE, FleetPayload.CODEC);
@@ -325,14 +328,14 @@ public final class FleetServerMod implements ModInitializer {
                 String release = getStr(body, "release", "unknown");
                 if (!FleetWire.matches(release, getStr(body, "policy", ""), schema)) {
                     if (acceptedPeers.remove(uuid)) manager.disconnectBot(uuid);
-                    if (engineBots.forget(player.getUUID())) BotDistances.recheck(player);
+                    if (engineBots.forget(player.getUUID())) recheckBot(player);
                     BotTracking.forget(player.getUUID());
                     sendError(player, "Client only. Installed " + release + ", Fleet requires "
                             + FleetWire.RELEASE + " and policy " + FleetWire.POLICY);
                     return;
                 }
                 acceptedPeers.add(uuid);
-                if (engineBots.hello(player.getUUID(), getStr(body, "client", ""))) BotDistances.recheck(player);
+                if (engineBots.hello(player.getUUID(), getStr(body, "client", ""))) recheckBot(player);
                 manager.registerBot(uuid, name, mode, tags, localBed, dim,
                         player.getBlockX(), player.getBlockY(), player.getBlockZ(),
                         hasFlashback, flashbackVersion, recordingJobId, recordingSlotId, recordingElapsedSec);
@@ -348,14 +351,20 @@ public final class FleetServerMod implements ModInitializer {
                 welcome.addProperty("editorAllowed", isEditorAllowed(player));
                 welcome.addProperty("clearErrors", true);   // worker_control "clear_errors" is relayed
                 welcome.addProperty("worldId", server.getWorldData().getLevelName());
-                welcome.add("snapshot", GSON.toJsonTree(manager.snapshot()));
-                welcome.add("hazards", GSON.toJsonTree(manager.hazards()));
-                welcome.add("chests", GSON.toJsonTree(manager.chestCoordinator().snapshot()));
+                boolean lean = lean(player);
+                if (lean) {
+                    welcome.add("snapshot", EngineSnapshot.of(manager.orderedJobs()));
+                    engineSnapshot.sendNext();
+                } else {
+                    welcome.add("snapshot", GSON.toJsonTree(manager.snapshot()));
+                    welcome.add("hazards", GSON.toJsonTree(manager.hazards()));
+                    welcome.add("chests", GSON.toJsonTree(manager.chestCoordinator().snapshot()));
+                }
                 if (WestsideState.enabled()) {
                     welcome.add(WestsideWire.WELCOME_KEY, westsideCapabilities(player));
                 }
                 send(player, FleetWire.WELCOME, welcome);
-                if (version >= 4) send(player, FleetWire.ROAD_SYNC, roads.syncBody());
+                if (version >= 4 && !lean) send(player, FleetWire.ROAD_SYNC, roads.syncBody());
                 snapshotDirty = true;
             }
 
@@ -919,18 +928,44 @@ public final class FleetServerMod implements ModInitializer {
         }
     }
 
-    private void broadcastSnapshot(MinecraftServer server) {
-        snapshotDirty = false;
-        ticksSinceSnapshot = 0;
-        JsonElement snap = GSON.toJsonTree(manager.snapshot());
-        broadcastToConnected(server, FleetWire.FLEET_SNAPSHOT, snap);
+    /** The server learned that this player is an Engine bot, or no longer one: its chunks and entities are looked at again. */
+    private static void recheckBot(ServerPlayer player) {
+        BotDistances.recheck(player);
+        BotView.recheck(player);
     }
 
+    private void broadcastSnapshot(MinecraftServer server) {
+        int passed = ticksSinceSnapshot;
+        snapshotDirty = false;
+        ticksSinceSnapshot = 0;
+        List<ServerPlayer> engines = new java.util.ArrayList<>(), others = new java.util.ArrayList<>();
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) (lean(p) ? engines : others).add(p);
+        if (!engines.isEmpty()) {
+            JsonObject states = engineSnapshot.due(manager.orderedJobs(), passed);
+            if (states != null) sendAll(engines, FleetWire.FLEET_SNAPSHOT, states);
+        }
+        // the full one is only built when someone reads it
+        others.removeIf(p -> !ServerPlayNetworking.canSend(p, FleetPayload.TYPE));
+        if (!others.isEmpty()) sendAll(others, FleetWire.FLEET_SNAPSHOT, GSON.toJsonTree(manager.snapshot()));
+    }
+
+    /** Whether this player is an Engine bot that gets only the job states ({@link EngineSnapshot}). */
+    private boolean lean(ServerPlayer player) {
+        return config.botLeanSnapshots && engineBots.contains(player.getUUID());
+    }
+
+    /** Chests, stock, roads and hazards: records the Java clients share and the Engine ignores. */
     private void broadcastToConnected(MinecraftServer server, String type, JsonElement body) {
+        List<ServerPlayer> readers = new java.util.ArrayList<>();
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) if (!lean(p)) readers.add(p);
+        if (!readers.isEmpty()) sendAll(readers, type, body);
+    }
+
+    private static void sendAll(List<ServerPlayer> players, String type, JsonElement body) {
         List<String> frames = FleetWire.frameForWire(encodeEnvelope(type, body));
         List<FleetPayload> payloads = new java.util.ArrayList<>(frames.size());
         for (String f : frames) payloads.add(new FleetPayload(f));
-        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+        for (ServerPlayer player : players) {
             if (ServerPlayNetworking.canSend(player, FleetPayload.TYPE)) {
                 for (FleetPayload p : payloads) {
                     ServerPlayNetworking.send(player, p);
@@ -975,6 +1010,11 @@ public final class FleetServerMod implements ModInitializer {
                                     + ", Hazards: " + manager.hazards().size()
                                     + (snap.designatedSleeperName != null ? ", Sleeper: " + snap.designatedSleeperName : "")),
                             false);
+                    return 1;
+                }))
+                .then(Commands.literal("perf").executes(ctx -> {
+                    String text = perf(ctx.getSource().getServer());
+                    ctx.getSource().sendSuccess(() -> Component.literal("[Fleet] " + text), false);
                     return 1;
                 }))
                 .then(Commands.literal("pause")
@@ -1201,12 +1241,42 @@ public final class FleetServerMod implements ModInitializer {
                     BotTracking.use(engineBots, config.botTrackingTicks);
                     BotDistances.use(engineBots, config.botSimulationDistance, config.botViewDistance);
                     BotDistances.recheck(ctx.getSource().getServer());
+                    if (BotView.on() != config.botEntityFilter) {
+                        BotView.use(engineBots, config.botEntityFilter);
+                        for (ServerPlayer p : ctx.getSource().getServer().getPlayerList().getPlayers()) {
+                            if (engineBots.contains(p.getUUID())) BotView.recheck(p);
+                        }
+                    }
+                    useBotDrops();
+                    engineSnapshot.sendNext();
                     BotLogin.reload();
                     BotLogin.kickStale(ctx.getSource().getServer(), "the bot list was reloaded");
                     ctx.getSource().sendSuccess(() -> Component.literal("[Fleet] Reloaded config/manhattan-fleet.json"), false);
                     return 1;
                 }))
         );
+    }
+
+    /** An Engine bot, a WORKER, and a live lease that contains the block: all three, or the drops fall as usual. */
+    private void useBotDrops() {
+        BotDrops.use(!config.botDropsToInventory ? null : (player, pos) -> engineBots.contains(player.getUUID())
+                && manager.leaseCovers(player.getUUID().toString(), player.level().dimension().identifier().toString(),
+                        pos.getX(), pos.getY(), pos.getZ()));
+    }
+
+    /** The /fleet perf line: Engine bots, tick time over the last 100 ticks, item entities, and the bot switches. */
+    private String perf(MinecraftServer server) {
+        long[] ticks = server.getTickTimesNanos().clone();
+        java.util.Arrays.sort(ticks);
+        int items = 0;
+        for (var level : server.getAllLevels()) {
+            for (var e : level.getAllEntities()) if (e instanceof net.minecraft.world.entity.item.ItemEntity) items++;
+        }
+        return String.format(java.util.Locale.ROOT, "%d Engine bots of %d players; tick %.1f ms, 95th percentile %.1f ms; %d items; "
+                        + "botEntityFilter %s, botLeanSnapshots %s, botDropsToInventory %s",
+                engineBots.size(), server.getPlayerCount(), java.util.Arrays.stream(ticks).average().orElse(0) / 1e6,
+                ticks[ticks.length * 95 / 100] / 1e6, items, BotView.on() ? "on" : "off", config.botLeanSnapshots ? "on" : "off",
+                BotDrops.on() ? "on" : "off");
     }
 
     /** One change to the bot roster; the text it returns is the answer. */

@@ -9,11 +9,15 @@
     "BotTicketTrackerMixin",
     "BotTrackingMixin",
     "BotChunkViewMixin",
+    "BotDropsMixin",
+    "BotViewMixin",
+    "ChunkMapAccessor",
     "CraftingQuickMoveMixin",
     "PlayerListMixin",
     "ServerLoginPacketListenerMixin",
     "ShapedRecipeAccessor",
-    "ShapelessRecipeAccessor"
+    "ShapelessRecipeAccessor",
+    "TrackedEntityInvoker"
   ],
   "server": [
     "DedicatedPlayerListMixin"

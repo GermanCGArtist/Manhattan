@@ -8,6 +8,7 @@ Everything a script does can also be done by hand with chat commands. Any of the
 - [/survival: eat, sleep, fight, restock, death and reconnect](#survival)
 - [/buildtools: water, scaffolding, safe areas](#buildtools)
 - [/loadchest: emptying the inventory, picking up drops](#loadchest)
+- [/fleet perf: what the bots cost the server](#fleet-perf-fleet-server)
 
 ## /queue
 
@@ -183,3 +184,9 @@ Everything a script does can also be done by hand with chat commands. Any of the
 | `/loadchest pickup on\|mined\|all\|off` | picks up drops by itself: only from blocks it broke (`mined`), or every item (`all`) |
 | `/loadchest batch <n>` / `wait <seconds>` / `radius <blocks>` | when and how far to pick up |
 | `/loadchest status` / `stop` / `debug on\|off` | |
+
+## /fleet perf (Fleet server)
+
+`/fleet perf` shows what the bots cost the server: the number of Engine bots, the tick time over the last 100 ticks
+(mean and 95th percentile), the items lying about, and whether `botEntityFilter`, `botLeanSnapshots` and
+`botDropsToInventory` are on. Like the other `/fleet` commands it needs operator level 2. See "Many bots on one server" in [FLEET.md](FLEET.md).

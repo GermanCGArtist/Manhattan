@@ -24,6 +24,8 @@ processResources {
     filesMatching("fabric.mod.json") {
         expand "version": version
     }
+    // which entities the Engine keeps: its own table, so the two cannot differ (BotView)
+    from(rootProject.file('rust/engine/data/mc26_3_entities.tsv')) { into 'manhattan-fleet' }
 }
 
 // Server-side benchmark bridge for Deming fleet scenarios (tests/deming in Manhattan): its own jar,
