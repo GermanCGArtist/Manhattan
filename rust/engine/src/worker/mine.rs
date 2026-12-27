@@ -162,7 +162,7 @@ impl WorkerState {
             }))
             .collect();
         if todo.is_empty() {
-            return Ok(false);
+            return Ok(self.mine_wet(tx).await?.unwrap_or(false));
         }
         if first {
             self.tunnel().mine.as_mut().unwrap().dug = now;
@@ -233,12 +233,60 @@ impl WorkerState {
                 if left > 0 {
                     crate::ledger::emit(json!({"event":"ore_left","worker":self.name,"count":left,"pos":self.pose.xyz}));
                 }
-                if left == 0 {
+                if left > 0 {
+                    return Ok(true);
+                }
+                if let Some(on) = self.mine_wet(tx).await? {
+                    return Ok(on);
+                }
+                if now % 40 == 0 {
                     crate::ledger::emit(json!({"event":"mine_no_view","worker":self.name,"pos":self.pose.xyz,"start":start,"todo":todo.len(),"first":todo[0]}));
                 }
                 Ok(true)
             }
         }
+    }
+
+    /// Water or lava behind the face: up to it and close it, then the digging goes on. None: there is none. (The general
+    /// step looked for a way round to what lies behind the water, 77 cells through the next branch.)
+    async fn mine_wet(&mut self, tx: &mut WireWriter) -> Result<Option<bool>> {
+        let now = self.tick_num;
+        let eye = self.eye();
+        let far = |c: &Cell| dist_to_block(eye[0], eye[1], eye[2], c.0, c.1, c.2);
+        let l = self.active_lease.as_ref().unwrap();
+        let t = l.tunnel.as_ref().unwrap();
+        let wet = t.mine.as_ref().unwrap().own.iter()
+            .flat_map(|b| (b.x..=b.east).flat_map(move |x| (b.z..=b.south).flat_map(move |z| (b.y..=b.top).map(move |y| (x, y, z)))))
+            .filter(|c| self.world.is_solid(c.0, c.1, c.2) && self.world.touches_fluid_side_or_top(c.0, c.1, c.2))
+            .min_by(|a, b| far(a).total_cmp(&far(b)));
+        let Some(w) = wet else { return Ok(None) };
+        if self.stepper.has_path() {
+            return Ok(Some(true));
+        }
+        if far(&w) > 2.5 {
+            if now % 5 != 0 {
+                return Ok(Some(true));
+            }
+            let area: Vec<Box3> = t.area().iter().chain(&l.boxes).copied().collect();
+            let by = |x: i32, y: i32, z: i32| {
+                off(&area, (x, y, z)) == 0
+                    && dist_to_block(f64::from(x) + 0.5, f64::from(y) + 1.62, f64::from(z) + 0.5, w.0, w.1, w.2) <= 2.2
+            };
+            let start = nearest_standable(&self.world, self.pose.block_pos());
+            if let Some(p) = movement::find_path(&self.world, start, by, |_, _, _| 0, 2_500).filter(|p| p.last().is_some_and(|c| by(c.0, c.1, c.2))) {
+                self.stepper.set_path(p);
+                self.path_target = None;
+                return Ok(Some(true));
+            }
+        }
+        if self.step_lease_plug(tx, true).await? {
+            self.tunnel().mine.as_mut().unwrap().dug = now;
+            return Ok(Some(true));
+        }
+        if now % 40 == 0 {
+            crate::ledger::emit(json!({"event":"mine_wet","worker":self.name,"pos":self.pose.xyz,"at":w}));
+        }
+        Ok(Some(false))
     }
 
     /// At its section, which begins a few blocks before the way ends: the way back has all of its cells all the same.
