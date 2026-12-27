@@ -480,4 +480,60 @@ mod tests {
         assert_eq!(shared(&[], &a), 0);
         assert_eq!(shared(&a, &[(9, 0, 0)]), 0);
     }
+
+    /// Rock from y -60 up, x 0..15, z 0..15, with a branch along x at z 4, dug up to x 6.
+    fn branch() -> (World, u32) {
+        let mut world = super::super::tests::world_with_floor();
+        let stone = crate::registry::find_block_by_name("stone").unwrap().start_id as u32;
+        let ore = crate::registry::find_block_by_name("copper_ore").unwrap().start_id as u32;
+        for x in 0..16 {
+            for z in 0..16 {
+                for y in -60..-54 {
+                    let dug = z == 4 && x <= 6 && (-59..=-58).contains(&y);
+                    world.set_block(x, y, z, if dug { 0 } else { stone });
+                }
+            }
+        }
+        (world, ore)
+    }
+
+    const EYE: [f64; 3] = [4.5, -59.0 + 1.62, 4.5];
+
+    #[test]
+    fn sees_ore_in_the_wall_but_none_behind_it() {
+        let (mut world, ore) = branch();
+        for c in [(5, -58, 5), (5, -58, 6), (5, -60, 4), (7, -58, 4), (8, -58, 4)] {
+            world.set_block(c.0, c.1, c.2, ore);
+        }
+        assert!(visible(&world, EYE, (5, -58, 5)), "in the wall");
+        assert!(visible(&world, EYE, (5, -60, 4)), "in the floor");
+        assert!(visible(&world, EYE, (7, -58, 4)), "at the end");
+        assert!(!visible(&world, EYE, (5, -58, 6)), "one behind the wall");
+        assert!(!visible(&world, EYE, (8, -58, 4)), "one behind the end");
+        // once the one before it is taken, the next is in sight
+        world.set_block(5, -58, 5, 0);
+        assert!(visible(&world, [5.5, EYE[1], 4.5], (5, -58, 6)));
+    }
+
+    #[test]
+    fn does_not_see_round_a_corner() {
+        let (mut world, ore) = branch();
+        // a side branch at x 6 going to z 9: from x 1 its far wall is out of sight, from the crossing it is not
+        for z in 5..=9 {
+            for y in -59..=-58 {
+                world.set_block(6, y, z, 0);
+            }
+        }
+        world.set_block(5, -58, 8, ore);
+        assert!(!visible(&world, [1.5, EYE[1], 4.5], (5, -58, 8)));
+        // (a step before it: along the wall the ray keeps some room to it)
+        assert!(visible(&world, [6.5, EYE[1], 7.5], (5, -58, 8)));
+    }
+
+    #[test]
+    fn the_floor_is_that_of_the_nearest_piece() {
+        let own = [Box3 { x: 0, y: 10, z: 0, east: 2, top: 12, south: 0 }, Box3 { x: 3, y: 8, z: 0, east: 5, top: 10, south: 0 }];
+        assert_eq!(floor(&own, (1, 9, 1)), 10);
+        assert_eq!(floor(&own, (5, 7, 1)), 8);
+    }
 }

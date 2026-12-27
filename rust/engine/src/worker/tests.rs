@@ -134,7 +134,7 @@ fn counts_the_blocks_a_bridge_takes() {
 use super::*;
 use crate::world::{ChunkColumn, SectionStorage};
 
-fn world_with_floor() -> World {
+pub(super) fn world_with_floor() -> World {
     let mut world = World::default();
     for cx in 0..=1 {
         for cz in 0..=1 {
