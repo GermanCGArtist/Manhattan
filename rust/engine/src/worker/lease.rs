@@ -854,7 +854,7 @@ impl WorkerState {
         if self.step_job_lease(tx_wire).await? {
             return Ok(());
         }
-        if self.step_tunnel(tx_wire).await? {
+        if self.mine_deadly(tx_wire).await? || self.step_tunnel(tx_wire).await? {
             return Ok(());
         }
         if self.step_mine(tx_wire).await? {

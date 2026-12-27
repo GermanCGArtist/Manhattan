@@ -2,6 +2,34 @@
 
 use super::*;
 
+/// Dump chests a bot of this Engine found without room, and until when that counts.
+static FULL: std::sync::LazyLock<std::sync::Mutex<HashMap<[i32; 3], i64>>> = std::sync::LazyLock::new(Default::default);
+
+/// Puts the dump chest to try next at `idx`: the nearest that is not known to be full, one on the bot's own floor before
+/// one on another. (In a tower of 3,360 chests 100 bots opened the same full ones by the door, one after another and
+/// floor up, floor down, until their five minutes were over.)
+fn nearest_with_room(chests: &mut [[i32; 3]], idx: usize, me: [f64; 3], name: &str) {
+    if chests.len() < 32 {
+        return; // (a few: in the order they are in)
+    }
+    let now = now_ms();
+    let full = FULL.lock().map(|f| f.iter().filter(|(_, t)| **t > now).map(|(c, _)| *c).collect::<HashSet<_>>()).unwrap_or_default();
+    // (not all of them to the same one: each bot has its own idea of which is a little nearer)
+    let bot = name.bytes().fold(7i32, |h, b| h.wrapping_mul(31).wrapping_add(i32::from(b)));
+    let cost = |c: &[i32; 3]| {
+        let d = |i: usize| (f64::from(c[i]) + 0.5 - me[i]).abs();
+        let own = (c[0].wrapping_mul(7) ^ c[1].wrapping_mul(13) ^ c[2].wrapping_mul(29) ^ bot).rem_euclid(6);
+        d(0) + d(2) + 6.0 * (d(1) - 2.0).max(0.0) + f64::from(own)
+    };
+    let best = (idx..chests.len()).min_by(|a, b| {
+        let (a, b) = (&chests[*a], &chests[*b]);
+        full.contains(a).cmp(&full.contains(b)).then(cost(a).total_cmp(&cost(b)))
+    });
+    if let Some(b) = best {
+        chests.swap(idx, b);
+    }
+}
+
 impl WorkerState {
     /// What the bot should take on a base trip: the project's `want` kinds below their count (with `fill`)
     /// or low (without: no tool of the kind, food or a keep block under a quarter), then `keep` blocks.
@@ -453,7 +481,6 @@ impl WorkerState {
                 }
             }
         }
-        let me = self.pose.xyz;
         // the ones under a solid block last: they do not open, and each costs 20 s to find out
         let covered = |c: &[i32; 3]| {
             self.world.is_solid(c[0], c[1] + 1, c[2])
@@ -466,6 +493,7 @@ impl WorkerState {
                     .block_name(c[0], c[1] + 1, c[2])
                     .is_some_and(|n| n.ends_with("chest"))
         };
+        let me = self.pose.xyz;
         out.sort_by(|a, b| {
             let d = |c: &[i32; 3]| (f64::from(c[0]) - me[0]).powi(2) + (f64::from(c[1]) - me[1]).powi(2) + (f64::from(c[2]) - me[2]).powi(2);
             covered(a).cmp(&covered(b)).then(d(a).partial_cmp(&d(b)).unwrap_or(std::cmp::Ordering::Equal))
@@ -563,7 +591,11 @@ impl WorkerState {
             }
             if t.chest_since == 0 {
                 t.chest_since = now;
+                if stage == 0 {
+                    nearest_with_room(t.chests.as_mut().unwrap(), t.idx, self.pose.xyz, &self.name);
+                }
             }
+            let chests = t.chests.as_ref().unwrap();
             (chests[t.idx], t.chest_since)
         };
         let next_chest = |t: &mut Trip| {
@@ -610,6 +642,11 @@ impl WorkerState {
             self.inv.best_container_take(&kinds)
         };
         let Some((cid, sid, slot, name)) = pick else {
+            if stage == 0 && self.inv.has_trip_dumpable(&keep) {
+                if let Ok(mut full) = FULL.lock() {
+                    full.insert(chest, now_ms() + 600_000);
+                }
+            }
             self.close_container_if_open(tx_wire).await?;
             self.lease_chest_open_tick = 0;
             next_chest(self.trip.as_mut().unwrap());
@@ -717,5 +754,23 @@ impl WorkerState {
             }
         }
         Ok(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dumps_on_its_own_floor_and_not_into_a_full_chest() {
+        let mut chests: Vec<[i32; 3]> = (0..60).map(|i| [900 + i % 20, 70 + 4 * (i / 20), 900]).collect();
+        let me = [901.5, 74.0, 901.5];
+        nearest_with_room(&mut chests, 0, me, "T001");
+        let first = chests[0];
+        assert_eq!(first[1], 74, "{first:?}");
+        FULL.lock().unwrap().extend((900..920).map(|x| ([x, 74, 900], now_ms() + 60_000)));
+        nearest_with_room(&mut chests, 1, me, "T001");
+        assert_ne!(chests[1][1], 74, "{:?}", chests[1]);
+        assert_eq!(chests.iter().collect::<HashSet<_>>().len(), 60);
     }
 }

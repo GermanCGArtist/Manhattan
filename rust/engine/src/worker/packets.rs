@@ -551,6 +551,7 @@ impl WorkerState {
                     if let Some(l) = self.active_lease.as_mut().filter(|l| l.kind == "CLEAR_AREA" && l.tunnel.is_none() && l.boxes.iter().any(there)) {
                         l.collect.back = Some((at, 0));
                     }
+                    self.mine_died();
                     self.spawn_bed = None;
                     self.hurt_by = None;
                     self.fight = None;

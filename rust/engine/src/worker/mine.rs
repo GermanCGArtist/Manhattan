@@ -37,6 +37,8 @@ pub(super) struct Mine {
     /// Ticks without a block dug, in all.
     stuck: u64,
     plugs: HashMap<Cell, u32>,
+    /// Times the bot died at it.
+    died: u32,
 }
 
 impl Mine {
@@ -108,6 +110,25 @@ fn shared(have: &[Cell], want: &[Cell]) -> usize {
 impl WorkerState {
     fn eye(&self) -> [f64; 3] {
         [self.pose.xyz[0], self.pose.xyz[1] + 1.62, self.pose.xyz[2]]
+    }
+
+    /// The bot died where it is: at its branch, or on the way there.
+    pub(super) fn mine_died(&mut self) {
+        let at = self.pose.block_pos();
+        if let Some(m) = self.active_lease.as_mut().and_then(|l| l.tunnel.as_mut()).and_then(|t| t.mine.as_mut()) {
+            if off(&m.own, at) <= 16 {
+                m.died += 1;
+            }
+        }
+    }
+
+    /// A branch it died at twice is left. (Beside a spawner's room one bot came back sixteen times.)
+    pub(super) async fn mine_deadly(&mut self, tx: &mut WireWriter) -> Result<bool> {
+        let deadly = self.active_lease.as_ref().and_then(|l| l.tunnel.as_ref()).and_then(|t| t.mine.as_ref()).is_some_and(|m| m.died >= 2 && narrow(&m.own));
+        if deadly {
+            self.tunnel_give_up(tx, "branch left: mobs killed the bot there twice").await?;
+        }
+        Ok(deadly)
     }
 
     /// Ore of the wanted kinds that it sees now, beside the open part of its section or behind ore already taken.
