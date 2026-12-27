@@ -225,6 +225,14 @@ impl WorkerState {
         }
     }
 
+    /// At its section, which begins a few blocks before the way ends: the way back has all of its cells all the same.
+    /// (Without the last ones a bot at the far end of its branch knew no way out of it.)
+    pub(super) fn mine_arrived(&mut self) {
+        if let Some(m) = &self.tunnel().mine {
+            self.mine_way = m.route.clone();
+        }
+    }
+
     /// To the section: back to where the ways part, then on, one cell of the way after the other. (Level lies over level:
     /// a search for the whole way ran into every branch near the goal first.)
     pub(super) async fn mine_in(&mut self, tx: &mut WireWriter, feet: Cell) -> Result<()> {

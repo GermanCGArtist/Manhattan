@@ -394,6 +394,7 @@ impl WorkerState {
         }
         if !t.arrived {
             self.tunnel().arrived = true;
+            self.mine_arrived();
             crate::ledger::emit(json!({"event":"tunnel_at","worker":self.name,"pos":feet}));
             let now = self.tick_num;
             let l = self.active_lease.as_mut().unwrap();
