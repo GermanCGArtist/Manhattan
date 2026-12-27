@@ -2,10 +2,29 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
-## 3.3.1 – bots collect what they dig, and get out of trouble by themselves (2026-12-25)
-Only the Rust Engine changed. The client mod and the Fleet server do the same as in 3.3.0.
+## 3.4.0 – tunnels, bots that collect what they dig, and deep digs that finish (2026-12-27)
+Update the Fleet server mod and the Engine together.
 
-### Rust Engine
+### Fleet server
+- New: a long, narrow, covered dig is dug **as a tunnel**: only from its open ends, valleys and caves, never straight into
+  the hill. The faces are shared between the bots; the others close holes, clear leftovers and set torches behind them.
+  Copies that touch are one tunnel. See "Tunnels" in [FLEET.md](FLEET.md#tunnels).
+- New: task setting *Dig as a tunnel (fleet)*, `tunnel` in scripts: automatic (default), always, never.
+- Changed: when a job is dug, its last checks go on as long as each one finds fewer blocks left than the one before.
+
+### Rust Engine: tunnels and mobs
+- New: in a tunnel a bot digs only its section, the open tunnel and its own blocks, whatever else goes wrong.
+- New: bots use a shield (`MANHATTAN_SHIELD=0` turns it off).
+- Fixed: on Minecraft 26.3 bots dropped a piece of food after each bite, and their bow instead of shooting: "release the
+  item in use" went out with the number of "drop one item".
+- Fixed: a mob a bot had given up on was ignored for 30 s, also while it hit the bot.
+- Fixed: creepers went off next to a bot that had turned to another mob.
+- Fixed: a baby zombie riding a chicken killed bots that never hit back: they believed it far away.
+- Bots go for a witch before any other mob that is not right beside them.
+- Fixed: a hurt bot with nowhere to flee to switched between fighting and fleeing every tick and never shot its bow.
+- Fixed: with one own block 24 away and another 26, a bot ran to and fro between them for minutes.
+
+### Rust Engine: collecting, water and getting stuck
 - New: Fleet bots pick up the items they dug before a section is reported done, and take them to the dump chests.
   The project's `pickupEnabled` turns it off. It costs time, most of all when the chests are far away.
 - New: bots with a full inventory put their surplus away, or swap a stack of junk for the tool they need.
@@ -27,31 +46,19 @@ Only the Rust Engine changed. The client mod and the Fleet server do the same as
 - Fixed: a bot standing in water did not dig the block beside it, because of that same water.
 - Fixed: a bot on a ledge over a deep drop stood there for good. It lays a floor block and goes on.
 
+### Rust Engine: deep pits
+- New: bots plan a dry way to water under rock, across the pit, down its walls and out of it, and dig or build it.
+- Fixed: bots dug away the block they, or another bot, stood on high up, and fell.
+- Fixed: bots left pillars standing in finished pits. They take them down from the top, also after a lost connection.
+- Fixed: a bot dug gravel that held a pond back, and the water ran into the finished pit.
+- Fixed: bots went back and forth on the way to a far section, or took the way through caves below it.
+- Fixed: bots without a pickaxe, or that had only filled water, did not get out of the pit to the base.
+- Fixed: seagrass, kelp and glow lichen in water count as water. Fences and walls are no floor to stand on.
+
 ### Tested
 - 13 new situations on copies of a real world (full bots, full chests, random starts, mobs, water, lava, deaths),
   see the private repository Manhattan-Testing.
 - Not tried on a real server or against an anti-cheat.
-
-## Unreleased – tunnel mode for Rust Engine bots
-Update the Fleet server mod and the Engine together.
-
-### Fleet server
-- New: a long, narrow, covered dig is dug **as a tunnel**: only from its open ends, valleys and caves, never straight into
-  the hill. The faces are shared between the bots; the others close holes, clear leftovers and set torches behind them.
-  Copies that touch are one tunnel. See "Tunnels" in [FLEET.md](FLEET.md#tunnels).
-- New: task setting *Dig as a tunnel (fleet)*, `tunnel` in scripts: automatic (default), always, never.
-
-### Rust Engine
-- New: in a tunnel a bot digs only its section, the open tunnel and its own blocks, whatever else goes wrong.
-- New: bots use a shield (`MANHATTAN_SHIELD=0` turns it off).
-- Fixed: on Minecraft 26.3 bots dropped a piece of food after each bite, and their bow instead of shooting: "release the
-  item in use" went out with the number of "drop one item".
-- Fixed: a mob a bot had given up on was ignored for 30 s, also while it hit the bot.
-- Fixed: creepers went off next to a bot that had turned to another mob.
-- Fixed: a baby zombie riding a chicken killed bots that never hit back: they believed it far away.
-- Bots go for a witch before any other mob that is not right beside them.
-- Fixed: a hurt bot with nowhere to flee to switched between fighting and fleeing every tick and never shot its bow.
-- Fixed: with one own block 24 away and another 26, a bot ran to and fro between them for minutes.
 
 ## 3.3.0 – faster, more reliable Rust Engine with up to 512 bots (2026-12-24)
 Update the Fleet server mod and the Engine together.
