@@ -167,6 +167,7 @@ impl WorkerState {
         if let Some(c) = target {
             return Ok(match self.drive_break(tx, c).await? {
                 DigResult::Breaking | DigResult::Done => {
+                    self.mine_haul = true;
                     self.tunnel().mine.as_mut().unwrap().dug = now;
                     let l = self.active_lease.as_mut().unwrap();
                     l.progress_tick = now;

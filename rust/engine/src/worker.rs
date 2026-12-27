@@ -745,6 +745,8 @@ struct WorkerState {
     left_tunnel: Option<(Vec<Box3>, u64)>,
     /// In a strip mine: the way from its entrance to where the bot is (empty: outside).
     mine_way: Vec<(i32, i32, i32)>,
+    /// It dug in a strip mine and has not emptied its pockets since.
+    mine_haul: bool,
     /// Since when it is on its way to the next cell of it.
     mine_leg: ((i32, i32, i32), u64),
     /// Lease clear: pillar blocks the bot stands on, the column it may ride down when stuck on top.
@@ -941,6 +943,7 @@ impl WorkerState {
             sleep_beds: (Vec::new(), None),
             left_tunnel: None,
             mine_way: Vec::new(),
+            mine_haul: false,
             mine_leg: ((0, 0, 0), 0),
             job_need: Vec::new(),
             pillar_cells: HashSet::new(),
@@ -1190,9 +1193,17 @@ impl WorkerState {
                 && self.pending_report.is_none()
                 && self.pending_claim.is_none()
             {
+                // no more work in the mine: what it carries goes to the chests
+                if self.mine_haul && self.trip.is_none() && self.idle_streak >= if self.server_has_active_jobs { 20 } else { 2 } {
+                    self.mine_haul = false;
+                    if self.base.as_ref().is_some_and(|b| self.trip_dump_due(&b.1, true)) {
+                        self.start_trip("last dump".into());
+                    }
+                }
                 if (self.completed_chunks > 0 || self.seen_active_job)
                     && !self.server_has_active_jobs
                     && self.idle_streak >= 4
+                    && self.trip.is_none()
                 {
                     crate::ledger::emit(json!({"event":"worker_done","worker":self.name,"chunks":self.completed_chunks})
                     );

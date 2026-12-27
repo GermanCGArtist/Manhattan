@@ -65,9 +65,9 @@ public final class RealJobBridge implements ModInitializer {
     private String projectJson;
     private JsonObject project;
     /** Task kinds a dry run gives to the bots; the rest of a project is skipped and logged as REAL_SKIP. */
-    static final Set<String> SIMULATED = Set.of("CLEAR_AREA", "CLEAR_TREES", "FILL_WATER", "MINE", "DRAIN", "FLOOD", "SCHEM_BUILD");
+    static final Set<String> SIMULATED = Set.of("CLEAR_AREA", "CLEAR_TREES", "FILL_WATER", "MINE", "DRAIN", "FLOOD", "SCHEM_BUILD", "STRIP_MINE");
 
-    enum Kind { CLEAR_AREA, CLEAR_TREES, FILL_WATER, MINE, DRAIN, FLOOD, SCHEM_BUILD }
+    enum Kind { CLEAR_AREA, CLEAR_TREES, FILL_WATER, MINE, DRAIN, FLOOD, SCHEM_BUILD, STRIP_MINE }
 
     /** What one box of a task (or a whole schematic) has to look like at the end. */
     private static final class Check {
@@ -193,6 +193,7 @@ public final class RealJobBridge implements ModInitializer {
         });
         ServerTickEvents.END_SERVER_TICK.register(this::onTick);
         Metrics.register();
+        if (projectJson.contains("STRIP_MINE")) MineReport.register();
     }
 
     private static String readProperty(String key) {
@@ -228,7 +229,19 @@ public final class RealJobBridge implements ModInitializer {
         // keep the inventory, as a server running a bot fleet would
         boolean keep = Boolean.parseBoolean(readProperty("manhattan-real-keep-inventory", "true").trim());
         gr.set(GameRules.KEEP_INVENTORY, keep, server);
+        String paste = readProperty("manhattan-real-paste", "").trim();
+        if (!paste.isEmpty()) {
+            try {
+                MineReport.paste(server.overworld(), Path.of(paste));
+            } catch (Exception e) {
+                LOG.error("[Real] cannot paste {}: {}", paste, e.toString());
+            }
+        }
         loadBoxes(server);
+    }
+
+    private boolean strip() {
+        return checks.stream().anyMatch(c -> c.kind == Kind.STRIP_MINE);
     }
 
     /** The current project's checks, for counting what is left, with their land kept loaded. */
@@ -435,13 +448,15 @@ public final class RealJobBridge implements ModInitializer {
             for (int i = 0; i < Math.min(slots.size(), c.getContainerSize()); i++) {
                 String item = slots.get(i);
                 boolean digs = item.endsWith("_pickaxe") || item.endsWith("_shovel") || item.endsWith("_axe");
-                fill(server, q, c, i, item, "minecraft:" + item + (digs ? "[enchantments={efficiency:2,unbreaking:2}]" : ""),
-                        item.equals("bread") ? 64 : 1);
+                fill(server, q, c, i, item, "minecraft:" + item + (digs ? tools(item) : ""),
+                        item.equals("bread") || item.equals("torch") ? 64 : 1);
             }
         }
+        var kept = project.getAsJsonObject("survival").getAsJsonObject("keep");
+        String keep = kept == null || kept.isEmpty() ? "dirt" : kept.keySet().iterator().next();
         for (BlockPos q : containers(level, "scaffoldAreas")) {
             var c = (net.minecraft.world.Container) level.getBlockEntity(q);
-            for (int i = 0; i < Math.min(12, c.getContainerSize()); i++) fill(server, q, c, i, "dirt", "minecraft:dirt", 64);
+            for (int i = 0; i < Math.min(12, c.getContainerSize()); i++) fill(server, q, c, i, keep, "minecraft:" + keep, 64);
         }
         for (BlockPos q : containers(level, "dumpAreas")) {
             var c = (net.minecraft.world.Container) level.getBlockEntity(q);
@@ -497,6 +512,13 @@ public final class RealJobBridge implements ModInitializer {
         topUp(server, "scaffoldAreas", "dirt", "minecraft:dirt", 64, 1024, 32, st -> id(st.getItem()).endsWith("dirt"));
     }
 
+    /** The enchantments of the tools handed out: manhattan-real-tools, e.g. efficiency:5,unbreaking:3. Fortune on pickaxes only. */
+    private static String tools(String item) {
+        String e = readProperty("manhattan-real-tools", "efficiency:2,unbreaking:2").trim();
+        if (!item.endsWith("_pickaxe")) e = e.replaceAll(",?fortune:\\d", "");
+        return "[enchantments={" + e + "}]";
+    }
+
     private void giveWant(MinecraftServer server, String name) {
         if (!project.has("survival")) return;
         JsonObject sv = project.getAsJsonObject("survival");
@@ -505,7 +527,7 @@ public final class RealJobBridge implements ModInitializer {
             for (var e : sv.getAsJsonObject(list).entrySet()) {
                 String item = e.getKey().equals("food") ? "bread" : e.getKey();
                 boolean digs = item.endsWith("_pickaxe") || item.endsWith("_shovel") || item.endsWith("_axe");
-                run(server, "give " + name + " " + item + (digs ? "[enchantments={efficiency:2,unbreaking:2}]" : "")
+                run(server, "give " + name + " " + item + (digs ? tools(item) : "")
                         + " " + e.getValue().getAsInt());
             }
         }
@@ -669,6 +691,8 @@ public final class RealJobBridge implements ModInitializer {
         }
         if (now - jobStartMs > timeoutMs + 600_000L) return false;
         if (settleLast >= 0 && ticks % 200 != 0) return true;
+        // (the bots of a mine bring in what they carry)
+        if (strip()) return MineReport.carried(server) > 0 && now - jobEndMs < 480_000L;
         int[] n = new int[2];
         scan(server, (x, y, z, st, c) -> n[c.kind == Kind.CLEAR_TREES && st.getOptionalValue(
                 net.minecraft.world.level.block.state.properties.BlockStateProperties.PERSISTENT).map(p -> !p).orElse(false) ? 0 : 1]++);
@@ -823,6 +847,7 @@ public final class RealJobBridge implements ModInitializer {
             case CLEAR_AREA -> st.isAir() || st.is(net.minecraft.world.level.block.Blocks.BEDROCK) ? Verdict.SETTLED : Verdict.LEFT;
             case CLEAR_TREES -> st.is(net.minecraft.tags.BlockTags.LOGS) || st.is(net.minecraft.tags.BlockTags.LEAVES) ? Verdict.LEFT : Verdict.PASS;
             case MINE -> c.ores.contains(st.getBlock()) ? Verdict.LEFT : Verdict.PASS;
+            case STRIP_MINE -> Verdict.PASS;   // (its sections are audited; see MineReport)
             case FILL_WATER -> st.getFluidState().isEmpty() ? Verdict.SETTLED : Verdict.LEFT;
             case DRAIN -> st.getFluidState().isEmpty() ? Verdict.PASS : Verdict.LEFT;
             case FLOOD -> solid(st) ? Verdict.PASS
@@ -995,6 +1020,7 @@ public final class RealJobBridge implements ModInitializer {
         }
         if (restock) LOG.info("[Real] REAL_RESTOCK job={} added={}", jobNo, supplied);
         if (supply) LOG.info("[Real] REAL_SUPPLY job={} in={} out={}", jobNo, supplied, dumped);
+        if (strip()) MineReport.report(server, containers(server.overworld(), "dumpAreas"), (now - jobStartMs) / 1000L);
         LOG.info("[Real] REAL_ENTITIES items={} others={}", items, others);
         LOG.info("[Real] REAL_BOTS{}", where);
         JsonObject r = new JsonObject();
@@ -1201,6 +1227,7 @@ public final class RealJobBridge implements ModInitializer {
                 startSolid, left, dead, unlike[0], unlike[1], invalid.size(), raidStats() + " " + treeSplit(server) + " job=" + jobNo);
         LOG.info("[Real] {}", line);
         System.out.println(line);
+        if (strip()) MineReport.report(server, containers(server.overworld(), "dumpAreas"), sec);
         if (left > 0) logLeft(server, "REAL_LEFT");
         auditBots(server, (System.currentTimeMillis() - jobStartMs) / 60_000L);
         auditChests(server, "end");
