@@ -239,6 +239,9 @@ impl WorkerState {
                 if let Some(on) = self.mine_wet(tx).await? {
                     return Ok(on);
                 }
+                if self.mine_floor(tx).await? {
+                    return Ok(true);
+                }
                 if now % 40 == 0 {
                     crate::ledger::emit(json!({"event":"mine_no_view","worker":self.name,"pos":self.pose.xyz,"start":start,"todo":todo.len(),"first":todo[0]}));
                 }
@@ -287,6 +290,42 @@ impl WorkerState {
             crate::ledger::emit(json!({"event":"mine_wet","worker":self.name,"pos":self.pose.xyz,"at":w}));
         }
         Ok(Some(false))
+    }
+
+    /// A cave crosses the branch: its floor goes on over it, block by block from the last one that is there.
+    async fn mine_floor(&mut self, tx: &mut WireWriter) -> Result<bool> {
+        let eye = self.eye();
+        let l = self.active_lease.as_ref().unwrap();
+        let own = &l.tunnel.as_ref().unwrap().mine.as_ref().unwrap().own;
+        let stands = |c: Cell| movement::is_standable(&self.world, c.0, c.1, c.2);
+        let gap = own.iter()
+            .flat_map(|b| (b.x..=b.east).flat_map(move |x| (b.z..=b.south).map(move |z| (x, b.y, z))))
+            .filter(|c| {
+                let open = |y: i32| self.world.info(c.0, y, c.2).is_some_and(|b| b.is_air());
+                open(c.1) && open(c.1 + 1) && open(c.1 - 1) && [(1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1)].into_iter().any(|d| stands(beside(*c, d)))
+            })
+            .map(|c| (dist_to_block(eye[0], eye[1], eye[2], c.0, c.1 - 1, c.2), c))
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        let Some((far, c)) = gap else { return Ok(false) };
+        if far > 3.5 {
+            let start = nearest_standable(&self.world, self.pose.block_pos());
+            let by = |x: i32, y: i32, z: i32| y == c.1 && (x - c.0).abs() + (z - c.2).abs() == 1;
+            if let Some(p) = movement::find_path(&self.world, start, by, |_, _, _| 0, 2_500).filter(|p| p.last().is_some_and(|c| by(c.0, c.1, c.2))) {
+                self.stepper.set_path(p);
+                self.path_target = None;
+                return Ok(true);
+            }
+        }
+        let placed = self.try_place_block(tx, (c.0, c.1 - 1, c.2), Some("cobblestone")).await?;
+        if matches!(placed, PlaceOutcome::Placed) {
+            // (it stays: the way in for the bots after it)
+            self.world.own_placed.remove(&(c.0, c.1 - 1, c.2));
+            crate::ledger::emit(json!({"event":"mine_floor","worker":self.name,"cell":[c.0,c.1-1,c.2],"pos":self.pose.xyz}));
+            let now = self.tick_num;
+            self.active_lease.as_mut().unwrap().progress_tick = now;
+            self.tunnel().mine.as_mut().unwrap().dug = now;
+        }
+        Ok(matches!(placed, PlaceOutcome::Placed | PlaceOutcome::Cooldown))
     }
 
     /// At its section, which begins a few blocks before the way ends: the way back has all of its cells all the same.
