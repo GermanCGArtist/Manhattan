@@ -214,6 +214,9 @@ fn open_cost(world: &World, area: &[Box3], shut: &HashSet<Pos>, c: Pos) -> Optio
     if shut.contains(&c) || !in_any_box(area, c.0, c.1, c.2) || b.is_unbreakable() || world.is_kept(c.0, c.1, c.2) {
         return None;
     }
+    if world.loosens_fluid(c, true) {
+        return None;
+    }
     // (sand over it comes down, and opens what is beside the sand)
     let mut y = c.1;
     loop {
@@ -284,7 +287,7 @@ fn dry_way(world: &World, area: &[Box3], shut: &HashSet<Pos>, start: Pos, pillar
                     let step = [2, 1].into_iter().find(|&d| {
                         (1..=d + 1).all(|k| air(up(n, -k))) && world.find_place_support(n.0, n.1 - d - 1, n.2).is_some()
                     });
-                    if let Some(d) = step {
+                    if let Some(d) = step.filter(|d| !world.loosens_fluid(up(n, -d - 1), false)) {
                         next.push((up(n, -d), 40 + b + 3 * d, true));
                     }
                 }
@@ -308,7 +311,7 @@ fn dry_way(world: &World, area: &[Box3], shut: &HashSet<Pos>, start: Pos, pillar
                 }
             }
             // (on a pillar it has just built there is a floor too)
-            if pillar && (floor(c) || from[&c].2) {
+            if pillar && (floor(c) || from[&c].2) && !world.loosens_fluid(c, false) {
                 if let Some(o) = head(up(c, 2)) {
                     next.push((up(c, 1), 30 + o, true));
                 }
@@ -2217,6 +2220,35 @@ mod tests {
             let out = way_out(&w, &area, &none, (-6, 44, -6), pillar).unwrap();
             assert!(in_the_open(&w, &area, *out.last().unwrap()) && out.last().unwrap().1 >= 64, "{out:?}");
         }
+    }
+
+    #[test]
+    fn hanging_gravel_that_holds_a_pond_back_is_left_alone() {
+        let (stone, water, gravel) = (state("stone", &[]), state("water", &[("level", "0")]), state("gravel", &[]));
+        let mut w = flat();
+        for c in cells(&[Box3::new(-8, 40, -8, 8, 63, 8).unwrap()]) {
+            w.set_block(c.0, c.1, c.2, stone);
+        }
+        // a cave, gravel hanging over it three deep, a pond behind the last of it
+        for z in 0..3 {
+            w.set_block(0, 49, z, 0);
+            w.set_block(0, 50, z, gravel);
+        }
+        w.set_block(0, 50, 3, water);
+        let (area, none) = ([Box3::new(-8, 40, -8, 8, 70, 8).unwrap()], HashSet::new());
+        assert_eq!(open_cost(&w, &area, &none, (0, 50, 0)), None);
+        // the rock beside it brings it down too, and so does a block placed there
+        assert_eq!(open_cost(&w, &area, &none, (0, 50, -1)), None);
+        w.set_block(0, 50, -1, 0);
+        assert!(w.loosens_fluid((0, 50, -1), false));
+        // with rock under it, it stays where it is
+        for z in 0..3 {
+            w.set_block(0, 49, z, stone);
+        }
+        assert!(open_cost(&w, &area, &none, (0, 50, 0)).is_some() && !w.loosens_fluid((0, 50, -1), false));
+        // and nothing but itself comes down without a pond
+        w.set_block(0, 49, 0, 0);
+        assert!(open_cost(&w, &area, &none, (0, 50, 0)).is_some());
     }
 
     #[test]

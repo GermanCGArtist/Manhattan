@@ -720,6 +720,8 @@ struct WorkerState {
     seen_active_job: bool,
     server_has_active_jobs: bool,
     idle_streak: u32,
+    /// The tick its last section was taken off its hands.
+    section_over: u64,
     next_claim: Instant,
     next_heartbeat: Instant,
     last_pos: Option<[f64; 3]>,
@@ -875,6 +877,7 @@ impl WorkerState {
             seen_active_job: false,
             server_has_active_jobs: false,
             idle_streak: 0,
+            section_over: 0,
             next_claim: now,
             next_heartbeat: now + Duration::from_secs(2),
             last_pos: None,
@@ -1239,6 +1242,7 @@ impl WorkerState {
                     if accepted {
                         self.completed_chunks += 1;
                     }
+                    self.section_over = self.tick_num;
                     self.pending_report = None;
                 }
             }
@@ -1754,9 +1758,15 @@ impl WorkerState {
                 if self.positioned && self.trip.is_none() && self.tick_num % 20 == 0 {
                     // (not out of the pit only to empty the pockets once there has been no section for a while: the
                     // pillar up stood in a section done long ago, 22 times in the S1 Airport's last nine minutes)
-                    let stay = self.idle_streak >= 5 && self.shut_in();
-                    if let Some(reason) = self.trip_reason(false).filter(|r| !stay || r != "dump") {
-                        self.start_trip(reason);
+                    if let Some(reason) = self.trip_reason(false) {
+                        let shut = self.shut_in();
+                        if shut && self.tick_num < self.section_over + 40 {
+                            // the job may be over with this section: the server says so within a second. (T43 dug the S1
+                            // Airport's last section and went to empty its pockets: a pillar of 20 in the finished pit)
+                            self.next_claim = self.next_claim.max(now + Duration::from_millis(1100));
+                        } else if !shut || (self.server_has_active_jobs && (self.idle_streak < 5 || reason != "dump")) {
+                            self.start_trip(reason);
+                        }
                     }
                 }
                 if now >= self.next_claim && self.trip.is_none() {
@@ -2269,7 +2279,10 @@ impl WorkerState {
         // (short of air, or with the head in a block, the bot digs itself free whatever is beside it)
         let free = (self.surfacing || target == self.eye_cell())
             && ![(1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 1, 0)].iter().any(|d| self.world.is_lava(bx + d.0, by + d.1, bz + d.2));
-        if self.active_lease.is_some() && !free && !kelp && !pond_log && !own_in_basin && self.world.touches_fluid_side_or_top(bx, by, bz) {
+        // (outside its section, hanging gravel that would come down and open one is left alone too)
+        let opens = self.world.touches_fluid_side_or_top(bx, by, bz)
+            || self.active_lease.as_ref().is_some_and(|l| !in_any_box(&l.boxes, bx, by, bz)) && self.world.loosens_fluid(target, true);
+        if self.active_lease.is_some() && !free && !kelp && !pond_log && !own_in_basin && opens {
             if let Some(old) = self.pending_break.take() {
                 self.maybe_abort_break(tx_wire, old.pos).await?;
             }
@@ -4329,6 +4342,16 @@ impl WorkerState {
         };
         if now >= started + 6000 {
             return self.end_trip(tx_wire, "timeout").await;
+        }
+        // the job is over and it is still down in the pit: a pillar up would stay there for good
+        if !self.server_has_active_jobs
+            && self.seen_active_job
+            && self.active_lease.is_none()
+            && self.active_suite.is_none()
+            && now % 5 == 0
+            && self.shut_in()
+        {
+            return self.end_trip(tx_wire, "job over").await;
         }
         if self.step_way_out(tx_wire).await? {
             self.trip.as_mut().unwrap().chest_since = 0;
