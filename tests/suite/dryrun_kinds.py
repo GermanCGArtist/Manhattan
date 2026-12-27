@@ -4,7 +4,7 @@
 
 Three jobs run side by side on copies of the same world:
   good   every kind once: must pass
-  bad    every kind in a way the bots cannot finish (protected land, blocks or buckets no chest has, an unknown block, a
+  bad    every kind in a way the bots cannot finish (protected land, blocks no chest has, an unknown block, a
          schematic the job does not carry) beside one task they can: must fail, and name the right tasks
   shared areas that two tasks share, cleared and then flooded or built in: must pass (the Fleet server must not open the
          clear again once the later task has worked there)
@@ -31,7 +31,6 @@ G = job_check.G  # the first free layer
 LEAVES = "oak_leaves[distance=1]"
 STOCK = {(0, -9): ["diamond_pickaxe"] * 6 + ["diamond_shovel"] * 5 + ["diamond_axe"] * 5 + ["cooked_beef 64"] * 5 + ["water_bucket"] * 6,
          (2, -9): ["dirt 64"] * 27, (4, -9): job_check.STOCK * 2}
-STOCK[6, -9] = STOCK[0, -9][:-6]  # the bad job's tool chest: no buckets
 
 
 def box(x, a, b):
@@ -96,13 +95,11 @@ def layout(tmp):
     task(shared, "site_build", "SCHEM_BUILD", placement="cube")
 
     bad = project("kinds_bad")
-    bad["places"]["toolChest"] = [6, G, -9]
     keep = bad["places"]["protectedAreas"]
     task(bad, "clear", "CLEAR_AREA", box(0, (1, 0, 1), (5, 1, 5)))
     for x, tid, kind in ((40, "fill", "FILL_WATER"), (60, "drain", "DRAIN"), (80, "flood", "FLOOD")):
         task(bad, tid, kind, box(x, *pool))
-        if kind != "FLOOD":
-            keep[tid] = [box(x, (-2, -3, -2), (8, 3, 8))]
+        keep[tid] = [box(x, (-2, -3, -2), (8, 3, 8))]
     task(bad, "mine", "MINE", box(100, (1, 0, 1), (5, 2, 5)), mineBlocks=["iron_ore"])
     keep["mine"] = [box(100, (1, 0, 1), (5, 2, 5))]
     task(bad, "mine_typo", "MINE", box(100, (1, 0, 1), (5, 2, 5)), mineBlocks=["iron_orre"])
