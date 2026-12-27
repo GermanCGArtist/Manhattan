@@ -6,7 +6,7 @@ the Rust side works Fleet jobs only and does not run scripts.
 
 | Crate | Package | Lines | What it is |
 |---|---|---|---|
-| `rust/core` | `manhattan-core` | ~1.6k | Shared geometry (`Work` boxes, exclusions, phase planning, `Assignment` checks), `Protection` phase locks, the project schema and section splitting (`ChunkGrid`), and the Fleet v5 wire contract with gzip/Base64 packet framing and reassembly |
+| `rust/core` | `manhattan-core` | ~1.5k | Shared geometry (`Work` boxes, exclusions, phase planning, `Assignment` checks), `Protection` phase locks, the project schema and section splitting (`ChunkGrid`), and the Fleet v5 wire contract with gzip/Base64 packet framing and reassembly |
 | `rust/engine` | `manhattan-engine` | ~22k | A headless Minecraft client for protocol 777 (26.3) that connects to a server, joins a Fleet and works leased sections |
 | `rust/studio` | `manhattan-studio` | ~0.2k | An `eframe`/`egui` editor for excavation drafts. It exports local project JSON or a Fleet v5 `submit_job` request and never submits a job itself |
 
