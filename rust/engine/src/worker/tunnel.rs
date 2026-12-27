@@ -875,7 +875,10 @@ impl WorkerState {
                 if !self.fetch_drop_for_blocks() && now > since + 40 {
                     let base = self.base.as_ref().map(|b| b.1.clone());
                     let asked = self.trip_unmet_until.get("cobblestone").is_some_and(|t| *t > now);
-                    if base.is_some_and(|b| b.has_tools() && b.restock) && !asked {
+                    // (not out of a strip mine: up, five minutes from chest to chest and down again for one hole, three times.
+                    // Whoever needs a floor there lays it)
+                    let mine = self.tunnel().mine.is_some();
+                    if base.is_some_and(|b| b.has_tools() && b.restock) && !asked && !mine {
                         self.start_trip("restock cobblestone".into());
                         return Ok(true);
                     }
