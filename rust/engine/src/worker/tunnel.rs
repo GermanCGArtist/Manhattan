@@ -367,7 +367,8 @@ impl WorkerState {
         // (beside the shaft on the grass is not in the mine)
         let there = if t.mine.is_some() {
             let out = off(&t.area, feet);
-            loaded && if t.arrived { near <= LEASH && out <= 3 } else { near <= 6 && out == 0 || t.ways.iter().any(|w| dist(w.1, feet) < 1.8) }
+            // (nor is the corridor over it: a bot dug the lower one through the floor)
+            loaded && if t.arrived { mine::level(&lease.boxes, feet, LEASH) && out <= 3 } else { mine::level(&lease.boxes, feet, 6) && out == 0 || t.ways.iter().any(|w| dist(w.1, feet) < 1.8) }
         } else {
             loaded
             && !(t.arrived && self.world.off_tunnel(feet.0, feet.1, feet.2))

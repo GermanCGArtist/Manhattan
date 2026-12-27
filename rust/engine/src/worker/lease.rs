@@ -1513,6 +1513,11 @@ impl WorkerState {
                     "below":below})
             );
         }
+        // in a strip mine nothing is dug that the bot does not see
+        if self.pending_break.as_ref().is_none_or(|p| p.pos != target) && self.mine_unseen(target) {
+            self.active_lease.as_mut().unwrap().skipped.insert(target);
+            return Ok(());
+        }
         match self.drive_break(tx_wire, target).await? {
             DigResult::Breaking => self.last_dig_tick = self.tick_num,
             DigResult::Done => {

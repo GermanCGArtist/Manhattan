@@ -55,6 +55,19 @@ fn narrow(own: &[Box3]) -> bool {
     own.iter().all(|b| b.x == b.east || b.z == b.south)
 }
 
+/// On the height of one of these boxes: 2 up or down at most, the next level is 4 off.
+pub(super) fn level(boxes: &[Box3], c: Cell, within: i32) -> bool {
+    boxes.iter().any(|b| (c.1 - b.y).abs() <= 2 && off(std::slice::from_ref(b), c) <= within)
+}
+
+/// Ore that another level walks on, or that is all there is between this floor and what is open below. (Two levels took
+/// the vein between them, and nobody got along the upper corridor any more.)
+fn carries(world: &World, own: &[Box3], c: Cell) -> bool {
+    let open = |y: i32| !world.is_solid(c.0, y, c.2);
+    let f = floor(own, c);
+    if c.1 < f { open(c.1 - 1) } else { c.1 > f + 1 && open(c.1 + 1) && open(c.1 + 2) }
+}
+
 fn beside(c: Cell, d: Cell) -> Cell {
     (c.0 + d.0, c.1 + d.1, c.2 + d.2)
 }
@@ -118,7 +131,7 @@ impl WorkerState {
                 let c = beside(at, d);
                 // (one deep in the floor at most: out of a hole of two nobody walks, and 11 bots stood in theirs)
                 let pit = c.1 < floor(&m.own, c) - 1;
-                if m.found.contains(&c) || new.contains(&c) || off(&m.own, c) == 0 || off(&m.own, c) > VEIN || pit {
+                if m.found.contains(&c) || new.contains(&c) || off(&m.own, c) == 0 || off(&m.own, c) > VEIN || pit || carries(&self.world, &m.own, c) {
                     continue;
                 }
                 let ore = self.world.block_name(c.0, c.1, c.2).is_some_and(|n| m.ores.iter().any(|o| o == n));
@@ -275,6 +288,14 @@ impl WorkerState {
         }
     }
 
+    /// A block of its strip mine within reach that it does not see from here.
+    pub(super) fn mine_unseen(&self, c: Cell) -> bool {
+        let eye = self.eye();
+        self.active_lease.as_ref().and_then(|l| l.tunnel.as_ref()).is_some_and(|t| t.mine.is_some())
+            && dist_to_block(eye[0], eye[1], eye[2], c.0, c.1, c.2) <= dig_reach()
+            && !visible(&self.world, eye, c)
+    }
+
     /// Something is in the way of the digging: water, a gap in the floor, or a plug left in the part before. False: the
     /// general step may try. (Not in a branch: it looked for a way round, 77 cells through the next one.)
     async fn mine_stuck(&mut self, tx: &mut WireWriter) -> Result<bool> {
@@ -365,9 +386,12 @@ impl WorkerState {
 
     /// A cave crosses the branch: its floor goes on over it, block by block from the last one that is there.
     async fn mine_floor(&mut self, tx: &mut WireWriter) -> Result<bool> {
+        let own = self.tunnel().mine.as_ref().unwrap().own.clone();
+        self.lay_floor(tx, &own).await
+    }
+
+    async fn lay_floor(&mut self, tx: &mut WireWriter, own: &[Box3]) -> Result<bool> {
         let eye = self.eye();
-        let l = self.active_lease.as_ref().unwrap();
-        let own = &l.tunnel.as_ref().unwrap().mine.as_ref().unwrap().own;
         let stands = |c: Cell| movement::is_standable(&self.world, c.0, c.1, c.2);
         let gap = own.iter()
             .flat_map(|b| (b.x..=b.east).flat_map(move |x| (b.z..=b.south).map(move |z| (x, b.y, z))))
@@ -393,8 +417,12 @@ impl WorkerState {
             self.world.own_placed.remove(&(c.0, c.1 - 1, c.2));
             crate::ledger::emit(json!({"event":"mine_floor","worker":self.name,"cell":[c.0,c.1-1,c.2],"pos":self.pose.xyz}));
             let now = self.tick_num;
-            self.active_lease.as_mut().unwrap().progress_tick = now;
-            self.tunnel().mine.as_mut().unwrap().idle = 0;
+            if let Some(l) = self.active_lease.as_mut() {
+                l.progress_tick = now;
+                if let Some(m) = l.tunnel.as_mut().and_then(|t| t.mine.as_mut()) {
+                    m.idle = 0;
+                }
+            }
         }
         Ok(matches!(placed, PlaceOutcome::Placed | PlaceOutcome::Cooldown))
     }
@@ -501,6 +529,17 @@ impl WorkerState {
                 |x, y, z| ((x - goal.0).abs() + (y - goal.1).abs() + (z - goal.2).abs()) * 10,
                 6_000,
             );
+            let there = path.as_ref().and_then(|p| p.last()).is_some_and(|c| (c.0, c.2) == (goal.0, goal.2) && (c.1 - goal.1).abs() <= 1);
+            // a hole across the way: its floor goes in again. (Half a way led to the level over the goal and no further.)
+            if !there && took < LEG_LOST / 2 {
+                let y = if level(&[Box3::from_bounds([goal.0, goal.1, goal.2, goal.0, goal.1, goal.2])], feet, 64) { goal.1 } else { i32::MIN };
+                let own: Vec<Box3> = self.active_lease.as_ref().and_then(|l| l.tunnel.as_ref()).map_or(Vec::new(), |t| {
+                    t.area().iter().filter(|b| b.y == y && off(std::slice::from_ref(b), feet) <= 24).copied().collect()
+                });
+                if !own.is_empty() && self.lay_floor(tx, &own).await? {
+                    return Ok(false);
+                }
+            }
             if let Some(p) = path.filter(|p| !p.is_empty()) {
                 self.stepper.set_path(p);
                 self.path_target = Some(goal);
@@ -574,6 +613,33 @@ mod tests {
         assert!(!visible(&world, [1.5, EYE[1], 4.5], (5, -58, 8)));
         // (a step before it: along the wall the ray keeps some room to it)
         assert!(visible(&world, [6.5, EYE[1], 7.5], (5, -58, 8)));
+    }
+
+    #[test]
+    fn leaves_ore_that_carries_another_level() {
+        let (mut world, ore) = branch();
+        let own = [Box3 { x: 0, y: -59, z: 4, east: 6, top: -58, south: 4 }];
+        world.set_block(5, -57, 4, ore);
+        world.set_block(3, -60, 4, ore);
+        assert!(!carries(&world, &own, (5, -57, 4)), "rock over it");
+        assert!(!carries(&world, &own, (3, -60, 4)), "rock under it");
+        // a passage of the level over it, and one under the floor
+        world.set_block(5, -56, 4, 0);
+        world.set_block(5, -55, 4, 0);
+        world.set_block(3, -61, 4, 0);
+        assert!(carries(&world, &own, (5, -57, 4)));
+        assert!(carries(&world, &own, (3, -60, 4)));
+        // (in the wall nothing stands on it)
+        world.set_block(5, -58, 5, ore);
+        assert!(!carries(&world, &own, (5, -58, 5)));
+    }
+
+    #[test]
+    fn a_level_ends_two_blocks_up() {
+        let own = [Box3 { x: 0, y: 56, z: 0, east: 8, top: 57, south: 2 }];
+        assert!(level(&own, (3, 56, 5), 6) && level(&own, (3, 58, 5), 6));
+        assert!(!level(&own, (3, 60, 1), 6), "in the corridor over it");
+        assert!(!level(&own, (3, 56, 12), 6));
     }
 
     #[test]
