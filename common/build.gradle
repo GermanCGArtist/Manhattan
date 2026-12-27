@@ -4,5 +4,9 @@ tasks.register('workTest', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'dev.manhattan.jobs.WorkTest'
 }
+tasks.register('tunnelsTest', JavaExec) {
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.manhattan.jobs.TunnelsTest'
+}
 tasks.named('test') { enabled = false }
-tasks.named('check') { dependsOn 'workTest' }
+tasks.named('check') { dependsOn 'workTest', 'tunnelsTest' }

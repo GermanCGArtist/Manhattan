@@ -62,6 +62,11 @@ final class StepEditor {
             text("Keep these blocks", String.join(", ", t.preserve), "none", v -> setList(t.preserve, v), col);
             number("Layers at a time", t.layers, 1, 32, v -> t.layers = v, col);
             toggle("Collect drops afterwards", t.pickupAfter, v -> t.pickupAfter = v);
+            Ui.field("Dig as a tunnel (fleet)", col);
+            choice("When it is one", t.tunnel == null, () -> t.tunnel = null,
+                    "A long, narrow area under ground is dug from its open ends only, then closed against caves and lit.", true);
+            choice("Always##tunnel", "always".equals(t.tunnel), () -> t.tunnel = "always", "Digs from its open ends only, whatever its shape.", false);
+            choice("Never##tunnel", "never".equals(t.tunnel), () -> t.tunnel = "never", "Digs anywhere in the area, also straight in from above.", false);
         }
         if (t.kind == ProjectTask.Kind.FILL_WATER) text("Fill with", t.block, "dirt", v -> t.block = v.trim(), col);
         if (t.kind == ProjectTask.Kind.CLEAR_AREA || t.kind == ProjectTask.Kind.FILL_WATER) {

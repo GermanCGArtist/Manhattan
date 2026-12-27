@@ -780,7 +780,7 @@ impl WorkerState {
             crate::ledger::emit(json!({"event":"job_waits","worker":self.name,"kind":kind,"left":j.left,"pos":self.pose.xyz,
                     "path_target":self.path_target,"has_path":self.stepper.has_path(),"clicked":format!("{:?}", j.clicked),
                     "climb":format!("{:?}", j.climb),"wait_until":j.wait_until,"later":j.later.len(),"skipped":j.skipped.len(),
-                    "own_placed":self.own_placed.iter().take(8).collect::<Vec<_>>(),"pending_places":self.pending_places.len(),
+                    "own_placed":self.world.own_placed.iter().take(8).collect::<Vec<_>>(),"pending_places":self.pending_places.len(),
                     "tick":self.tick_num,"buckets":self.inv.count_item_named("water_bucket")})
             );
         }
@@ -969,8 +969,9 @@ impl WorkerState {
             self.job().calm_since = Some(since);
             if !drain {
                 // the blocks that closed a shaft behind the bot stay
-                let world = &self.world;
-                self.own_placed.retain(|&c| !walled(world, c));
+                let mut own = std::mem::take(&mut self.world.own_placed);
+                own.retain(|&c| !walled(&self.world, c));
+                self.world.own_placed = own;
             }
             if let Some(c) = self.next_teardown() {
                 return self.job_dig(tx, c).await;
@@ -1006,7 +1007,7 @@ impl WorkerState {
         match self.try_place_block_opts(tx, cell, block.as_deref(), block.is_some()).await? {
             PlaceOutcome::Placed => {
                 // (a fill stays: the clear's teardown of this bot's own pillars must not open it again)
-                self.own_placed.remove(&cell);
+                self.world.own_placed.remove(&cell);
                 self.settle_until_tick = now + 4;
                 let tries = self.job().tries.entry(cell).or_default();
                 *tries += 1;
@@ -1330,6 +1331,9 @@ impl WorkerState {
     /// Clear work that is out of reach with no way to walk: the bot is afloat behind the wall round the pit, or at the
     /// pit's bottom under water that has to be closed 10 higher up. True while it is on its way to where `sup` is in reach.
     pub(super) async fn step_work_way(&mut self, tx: &mut WireWriter, sup: Pos) -> Result<bool> {
+        if self.active_lease.as_ref().is_some_and(|l| l.tunnel.is_some()) {
+            return Ok(false);
+        }
         if self.dry.work != Some(sup) {
             self.dry.work = Some(sup);
             self.dry.cells.clear();
@@ -1461,7 +1465,7 @@ impl WorkerState {
     fn next_teardown(&self) -> Option<Pos> {
         let feet = self.pose.block_pos();
         let j = &self.active_lease.as_ref()?.job;
-        self.own_placed
+        self.world.own_placed
             .iter()
             .filter(|c| {
                 !j.skipped.contains_key(c)
@@ -1505,7 +1509,7 @@ impl WorkerState {
         }
         let area = self.job().area.clone();
         // this bot's own pillars in the area are no part of it
-        let mine = self.own_placed.iter().find(|c| in_any_box(&area, c.0, c.1, c.2) && self.world.is_solid(c.0, c.1, c.2)).copied();
+        let mine = self.world.own_placed.iter().find(|c| in_any_box(&area, c.0, c.1, c.2) && self.world.is_solid(c.0, c.1, c.2)).copied();
         if let Some(c) = mine.filter(|c| !self.job().skipped.contains_key(c)) {
             return self.job_dig(tx, c).await;
         }
@@ -1689,7 +1693,7 @@ impl WorkerState {
         }
         match self.try_place_block(tx, c, None).await? {
             PlaceOutcome::Placed => {
-                self.own_placed.remove(&c);
+                self.world.own_placed.remove(&c);
                 let tries = self.job().tries.entry(c).or_default();
                 *tries += 1;
                 if *tries > MAX_TRIES {
@@ -1724,7 +1728,7 @@ impl WorkerState {
             DigResult::Breaking => self.last_dig_tick = self.tick_num,
             DigResult::Done => {
                 self.last_dig_tick = self.tick_num;
-                self.own_placed.remove(&cell);
+                self.world.own_placed.remove(&cell);
                 self.job_progress();
             }
             DigResult::Wet => self.job_skip(cell, "beside a fluid"),
@@ -1809,7 +1813,7 @@ impl WorkerState {
                 continue;
             };
             let j = &self.active_lease.as_ref().unwrap().job;
-            let ours = j.placed.contains(&c) || self.own_placed.contains(&c);
+            let ours = j.placed.contains(&c) || self.world.own_placed.contains(&c);
             match cell_work(state, want, &mode, ours) {
                 CellWork::Fine => {}
                 CellWork::Dig => dig.push(c),
@@ -2074,7 +2078,7 @@ impl WorkerState {
         tx.send(SB_USE_ITEM_ON, &encode_use_item_on(0, sup.0, sup.1, sup.2, click.face, cursor, false, false, self.block_seq)).await?;
         tx.send(SB_PUNCH, &[]).await?;
         let (seq, now) = (self.block_seq, self.tick_num);
-        self.own_placed.remove(&cell);
+        self.world.own_placed.remove(&cell);
         let on = self.world.get_block(sup.0, sup.1, sup.2).unwrap_or(0);
         if self.trace_clicks {
             crate::ledger::emit(json!({"event":"build_click","worker":self.name,"seq":self.block_seq,"target":cell,"support":sup,"face":format!("{:?}", click.face),

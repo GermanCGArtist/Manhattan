@@ -297,6 +297,7 @@ final class ProjectPanel {
         if (t.kind == ProjectTask.Kind.CLEAR_AREA || t.kind == ProjectTask.Kind.MINE || t.kind == ProjectTask.Kind.DRAIN) {
             parts.add("layers=" + t.layers);
         }
+        if (t.tunnel != null) parts.add("tunnel=" + t.tunnel);
         if (t.kind == ProjectTask.Kind.CLEAR_TREES) {
             if (t.treeZoneDiameter != null) parts.add("zone=" + t.treeZoneDiameter);
             if (t.dumpAfter) parts.add("dumpAfter");

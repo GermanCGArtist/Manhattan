@@ -59,6 +59,8 @@ public final class ProjectTask {
     public String schemMissing = "skip";
     public List<String> preserve = new ArrayList<>();
     public List<String> mineBlocks = new ArrayList<>();
+    /** CLEAR_AREA in a fleet: dig it as a tunnel, from its open ends? null = when it is one, "always" or "never". */
+    public String tunnel;
     public boolean collectScaffoldAfter = false;
     public boolean pickupAfter = false;
     public boolean dumpAfter = false;
@@ -111,6 +113,10 @@ public final class ProjectTask {
         if (errorPolicy == null) errorPolicy = ErrorPolicy.STOP;
         if (maxRetries < 0) maxRetries = 0;
         if (partialThreshold < 0) partialThreshold = 0;
+        if (tunnel != null) {
+            tunnel = tunnel.trim().toLowerCase(Locale.ROOT);
+            if (!tunnel.equals("always") && !tunnel.equals("never")) tunnel = null;
+        }
         if (treeZoneDiameter != null) {
             if (treeZoneDiameter <= 0) treeZoneDiameter = null;
             else if (treeZoneDiameter < 3) treeZoneDiameter = 3;

@@ -120,6 +120,39 @@ Two settings in `config/manhattan-fleet.json` spare the server work for bots of 
   With 64 bots the network threads went from 25 cores to 2.
 - `botTrackingTicks` (10): the pass over all entities that every move causes is done every 10 ticks for a bot.
 
+## Tunnels
+
+Bots of the Rust Engine dig a long, narrow, mostly covered dig as a **tunnel**: only from its open faces, never
+straight down or sideways into the hill.
+
+- **What counts.** The server joins digs of one phase that touch, so the copies of an exported tunnel are one tunnel.
+  Trenches, pits and halls are dug as before. *Dig as a tunnel (fleet)* in the task editor (or `tunnel` on a script's
+  task) is **automatic**, **always** or **never**.
+- **Where it starts.** At every opening a bot reaches on foot without digging: the ends, a valley, a cave that leads
+  outside. A tunnel **without an opening is not dug**; its sections fail with "no opening: dig an entrance to the
+  tunnel, then retry the failed chunks". Bots never make a ramp of their own.
+- **How the work is shared.** The tunnel is cut into slabs 4 blocks long, wide ones into lanes about 5 wide. A slab
+  is handed out once an opening or a finished slab is next to it, so a road tunnel has work for 3 bots at every face.
+  Behind the face other bots finish the slabs: close holes into caves, clear leftovers, set torches. Then they go on
+  to the next job.
+- **What a bot may dig:** its slab, the open tunnel, and blocks it placed itself. Without a way it waits, tries
+  another opening and hands the section back; the reason names where it stood.
+- **Mobs.** Torches are set so that no floor cell stays dark, and they stay when the job is done. Dark holes into
+  caves are closed with cobblestone, or with another common block when there is none (that replaces air, water and lava
+  just outside the profile). Bots fight what comes anyway and leave endermen alone. They use a shield if they have one
+  (`MANHATTAN_SHIELD=0` turns that off).
+- **Caves under the floor** are closed before anyone digs on behind them. Over a big cave only the floor is closed at
+  first; walls and roof follow when the tunnel is dug, so the blocks last to the other side. A cave that is a way in is
+  closed once the tunnel leads there from an entrance.
+- **Water** from above, from the side or in at an opening is held back at the source. With a lake over the roof the whole
+  roof is closed.
+- **What to put in the chests:** torches (about one for every 20 blocks of a tunnel up to 5 wide, two for wider ones)
+  and 64 cobblestone or so per bot. When the torches run out, digging goes on and the job shows a warning. The same goes
+  for cobblestone; but where the floor over a cave cannot be closed, the tunnel behind it is not dug.
+- Sand and gravel over the roof fall in; the bots clear what lands in the tunnel.
+
+Java clients get no tunnel sections. Clients with an older version, and the solo client, dig as before.
+
 ## When chunks fail
 
 A job ends **DONE** once every chunk is done or failed. The Fleet page lists such a job under
