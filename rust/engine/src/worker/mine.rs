@@ -147,6 +147,9 @@ impl WorkerState {
         let l = self.active_lease.as_ref().unwrap();
         let m = l.tunnel.as_ref().unwrap().mine.as_ref().unwrap();
         if m.dug > 0 && now > m.dug + IDLE {
+            if now == m.dug + IDLE + 1 {
+                crate::ledger::emit(json!({"event":"mine_idle","worker":self.name,"pos":self.pose.xyz,"section":l.chunk_key}));
+            }
             return Ok(false);
         }
         let first = m.dug == 0;
@@ -172,7 +175,7 @@ impl WorkerState {
             near.into_iter().find(|c| visible(&self.world, eye, *c))
         });
         if let Some(c) = target {
-            return Ok(match self.drive_break(tx, c).await? {
+            match self.drive_break(tx, c).await? {
                 DigResult::Breaking | DigResult::Done => {
                     self.mine_haul = true;
                     self.tunnel().mine.as_mut().unwrap().dug = now;
@@ -181,14 +184,16 @@ impl WorkerState {
                     l.held_skip_tick = now;
                     self.chase = None;
                     self.target_since = None;
-                    true
+                    return Ok(true);
                 }
                 DigResult::Unbreakable => {
                     self.active_lease.as_mut().unwrap().skipped.insert(c);
-                    true
+                    return Ok(true);
                 }
-                _ => false,
-            });
+                // (a step of its own into the branch; the general step would dig what the bot does not see)
+                DigResult::OutOfReach => {}
+                _ => return Ok(false),
+            }
         }
         if self.stepper.has_path() {
             return Ok(true);
@@ -220,7 +225,10 @@ impl WorkerState {
                 if left > 0 {
                     crate::ledger::emit(json!({"event":"ore_left","worker":self.name,"count":left,"pos":self.pose.xyz}));
                 }
-                Ok(left > 0)
+                if left == 0 {
+                    crate::ledger::emit(json!({"event":"mine_no_view","worker":self.name,"pos":self.pose.xyz,"start":start,"todo":todo.len(),"first":todo[0]}));
+                }
+                Ok(true)
             }
         }
     }
