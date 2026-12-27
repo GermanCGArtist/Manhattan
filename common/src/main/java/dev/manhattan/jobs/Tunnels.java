@@ -77,6 +77,9 @@ public final class Tunnels {
         public List<int[]> torches = new ArrayList<>();
         /** A cave under it: its floor is closed before anyone digs on behind it. */
         public boolean gap;
+        /** Of a strip mine ({@link StripMine}): its branch, 0 for the shaft and the corridors every bot walks through. */
+        public boolean strip;
+        public int branch;
         public transient String task;
         /** Nothing stood in it when it was planned. */
         public transient boolean empty;
@@ -139,6 +142,11 @@ public final class Tunnels {
             }
         }
         return out;
+    }
+
+    /** From here a bot gets out into the open country on foot. */
+    static boolean wide(Cells w, int x, int y, int z) {
+        return new Piece().new Openings(w).reached(x, y, z) == OPEN;
     }
 
     private static boolean touch(Work.Box a, Work.Box b) {
@@ -607,6 +615,22 @@ public final class Tunnels {
         // the floor first (to stand on), then the walls from below, the roof last
         out.sort(Comparator.comparingInt(c -> c[1]));
         return out;
+    }
+
+    /** Whether the open space at {@code c} outside {@code all} is a closed pocket of at most {@code most} dry cells. */
+    public static boolean pocket(int[] c, List<int[]> all, Cells w, int most) {
+        Set<Long> seen = new HashSet<>(Set.of(key(c[0], c[1], c[2])));
+        ArrayDeque<int[]> q = new ArrayDeque<>(List.of(c));
+        while (!q.isEmpty()) {
+            int[] at = q.poll();
+            if (w.fluid(at[0], at[1], at[2]) || seen.size() > most) return false;
+            for (int[] s : SIDES) {
+                int x = at[0] + s[0], y = at[1] + s[1], z = at[2] + s[2];
+                if (w.solid(x, y, z) || covers(all, x, y, z) || !seen.add(key(x, y, z))) continue;
+                q.add(new int[]{x, y, z});
+            }
+        }
+        return true;
     }
 
     public static boolean covers(List<int[]> boxes, int x, int y, int z) {

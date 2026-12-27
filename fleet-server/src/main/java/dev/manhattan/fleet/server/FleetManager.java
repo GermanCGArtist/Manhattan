@@ -103,6 +103,21 @@ public final class FleetManager {
         if (bot != null) bot.tunnels = knows;
     }
 
+    /** The same for strip mines. */
+    public void setStripMines(String botUuid, boolean knows) {
+        BotRecord bot = bots.get(botUuid);
+        if (bot != null) bot.stripMines = knows;
+    }
+
+    /** The job's strip mines. */
+    private List<TunnelJobs.StripTask> stripTasks(FleetJob job) {
+        List<TunnelJobs.StripTask> out = new ArrayList<>();
+        for (TaskMeta t : projectMetaFor(job).tasks().values()) {
+            if (t.strip() != null && job.chunksByTask().containsKey(t.id())) out.add(new TunnelJobs.StripTask(t.id(), t.footprint(), t.strip()));
+        }
+        return out;
+    }
+
     /** The job's dig tasks that may be tunnels, those that may run side by side in one phase. */
     private List<dev.manhattan.jobs.Tunnels.Task> tunnelTasks(FleetJob job) {
         List<dev.manhattan.jobs.Tunnels.Task> out = new ArrayList<>();
@@ -126,7 +141,8 @@ public final class FleetManager {
     }
 
     private record TaskMeta(String id, String kind, Boolean waitForPrevious, List<String> requiresDone,
-                            List<dev.manhattan.jobs.Work.Box> footprint, int expand, String tunnel) {}
+                            List<dev.manhattan.jobs.Work.Box> footprint, int expand, String tunnel,
+                            dev.manhattan.jobs.StripMine.Options strip, List<String> ores) {}
     private dev.manhattan.jobs.Protection protection = dev.manhattan.jobs.Protection.empty();
     List<String> setProtection(dev.manhattan.jobs.Protection next) {
         protection = next;
@@ -375,6 +391,14 @@ public final class FleetManager {
             String taskId = taskIdOf(r.ce.chunkKey);
             TaskMeta task = meta.tasks().get(taskId);
             if (task == null) continue;
+            if (r.ce.tunnel != null && r.ce.tunnel.strip) {
+                // (the ore beside a branch is dug with it)
+                for (int[] b : r.ce.tunnel.boxes) {
+                    int m = TunnelJobs.VEIN;
+                    if (x >= b[0] - m && x <= b[3] + m && y >= b[1] - m && y <= b[4] + m && z >= b[2] - m && z <= b[5] + m) return true;
+                }
+                continue;
+            }
             for (var box : chunkBoxes(meta, taskId, r.ce.chunkKey, task.footprint().isEmpty())) {
                 if (box.covers(x, y, z)) return true;
             }
@@ -715,6 +739,8 @@ public final class FleetManager {
         }
         try {
             job.tunnelNote = TunnelJobs.prepare(job, tunnelTasks(job), tunnelWorlds);
+            String mines = TunnelJobs.prepareMines(job, stripTasks(job), tunnelWorlds);
+            if (!mines.isEmpty()) job.tunnelNote = job.tunnelNote.isEmpty() ? mines : job.tunnelNote + "; " + mines;
         } catch (RuntimeException e) {
             job.tunnelNote = "tunnels not looked for: " + e;   // the job runs as an ordinary dig
         }
@@ -1322,6 +1348,7 @@ public final class FleetManager {
 
     /** Why a job that would take this bot has no chunk for it right now. */
     private String noChunkForBotReason(BotRecord bot, FleetJob job, long nowMs) {
+        if (!bot.stripMines && TunnelJobs.hasMine(job)) return "a strip mine needs Manhattan Engine bots that know strip mines";
         if (!bot.tunnels && TunnelJobs.has(job)) return "a tunnel needs Manhattan Engine bots that know tunnels";
         int maxDist = job.assignment.mode == AssignmentMode.AUTO_POOL ? job.assignment.maxDistance : 0;
         if (maxDist > 0) {
@@ -2454,7 +2481,19 @@ public final class FleetManager {
                         }
                     }
                     String tunnel = obj.has("tunnel") && obj.get("tunnel").isJsonPrimitive() ? obj.get("tunnel").getAsString() : null;
-                    parsed.put(id, new TaskMeta(id, kind, waitPrev, requires, footprint, expand, tunnel));
+                    dev.manhattan.jobs.StripMine.Options strip = null;
+                    List<String> ores = new ArrayList<>();
+                    if ("strip_mine".equalsIgnoreCase(kind)) {
+                        var o = dev.manhattan.jobs.StripMine.Options.DEFAULT;
+                        var params = obj.has("params") && obj.get("params").isJsonObject() ? obj.getAsJsonObject("params") : new com.google.gson.JsonObject();
+                        strip = new dev.manhattan.jobs.StripMine.Options(
+                                params.has("gap") ? params.get("gap").getAsInt() : o.gap(),
+                                params.has("step") ? params.get("step").getAsInt() : o.step(),
+                                params.has("reach") ? params.get("reach").getAsInt() : o.reach());
+                        if (obj.has("mineBlocks") && obj.get("mineBlocks").isJsonArray())
+                            for (var ore : obj.getAsJsonArray("mineBlocks")) ores.add(ore.getAsString());
+                    }
+                    parsed.put(id, new TaskMeta(id, kind, waitPrev, requires, footprint, expand, tunnel, strip, ores));
                 }
             }
         } catch (Exception e) {
@@ -2474,8 +2513,8 @@ public final class FleetManager {
 
         // a tunnel is dug from its faces: no bands and no free chunk between bots (its lanes lie side by side)
         if (!own.isEmpty() && own.get(0).tunnel != null) {
-            if (!bot.tunnels) return null;
-            return TunnelJobs.pick(job, task.taskId(), bot.x, bot.z, nowMs < bot.noTorchUntilMs && (torches == null || torches.applyAsInt(bot.uuid) == 0), noBlocks(bot, nowMs), ce -> isFreeNow(ce, nowMs)
+            if (!bot.tunnels || own.get(0).tunnel.strip && !bot.stripMines) return null;
+            return TunnelJobs.pick(job, task.taskId(), bot.x, bot.y, bot.z, nowMs < bot.noTorchUntilMs && (torches == null || torches.applyAsInt(bot.uuid) == 0), noBlocks(bot, nowMs), ce -> isFreeNow(ce, nowMs)
                     && distSq2D(bot.x, bot.z, ce.centerX, ce.centerZ) <= maxDistSq);
         }
 
@@ -2718,7 +2757,11 @@ public final class FleetManager {
         grant.inheritedFromGrace = inheritedFromGrace;
         grant.leaseEpoch = ce.leaseEpoch;
         grant.doneChunkKeys = doneKeysOfTask(job, taskIdOf(ce.chunkKey));
-        if (ce.tunnel != null) grant.tunnel = TunnelJobs.grant(job, ce, tunnelWorlds);
+        if (ce.tunnel != null) {
+            grant.tunnel = TunnelJobs.grant(job, ce, tunnelWorlds);
+            TaskMeta mine = projectMetaFor(job).tasks().get(taskIdOf(ce.chunkKey));
+            if (ce.tunnel.strip && mine != null) grant.tunnel.ores = mine.ores();
+        }
 
         dirty = true;
         return grant;

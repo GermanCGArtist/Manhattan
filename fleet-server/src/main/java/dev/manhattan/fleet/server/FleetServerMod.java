@@ -340,6 +340,7 @@ public final class FleetServerMod implements ModInitializer {
                         player.getBlockX(), player.getBlockY(), player.getBlockZ(),
                         hasFlashback, flashbackVersion, recordingJobId, recordingSlotId, recordingElapsedSec);
                 manager.setTunnels(uuid, getBool(body, "tunnels", false));
+                manager.setStripMines(uuid, getBool(body, "stripMines", false));
 
                 JsonObject welcome = new JsonObject();
                 welcome.add("locks",GSON.toJsonTree(locks));

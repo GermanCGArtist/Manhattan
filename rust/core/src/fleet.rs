@@ -327,6 +327,7 @@ pub fn hello_msg(mode: &str, tags: &[&str]) -> Value {
             "release": RELEASE,
             "policy": POLICY,
             "tunnels": knows_tunnels(),
+            "stripMines": knows_tunnels(),
         }
     })
 }
