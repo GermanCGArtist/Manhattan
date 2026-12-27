@@ -48,7 +48,7 @@ final class MineReport {
             if (!seen) {
                 blind++;
                 if (ore) blindOres++;
-                if (told++ < 40) LOG.info("[Real] REAL_BLIND bot={} at={} block={} pos={} behind={}", p.getGameProfile().name(), p.position(), id, pos.toShortString(),
+                if (told++ < 40 || ore) LOG.info("[Real] REAL_BLIND bot={} at={} block={} pos={} behind={}", p.getGameProfile().name(), p.position(), id, pos.toShortString(),
                         behind(level, p, pos));
             }
             return true;
