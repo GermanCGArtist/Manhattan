@@ -16,6 +16,10 @@ const LEG_HELP: u64 = 300;
 const LEG_LOST: u64 = 1500;
 /// So long with nothing dug: the general digging step has a try.
 const IDLE: u64 = 200;
+/// So many ticks in one section with nothing dug, for water or a cave: the branch ends there.
+const STUCK: u64 = 900;
+/// So many plugs set in one cell that did not stay (a squid swims in it, or the water has washed it out).
+const REFUSED: u32 = 3;
 
 const SIDES: [Cell; 6] = [(0, 1, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, -1, 0)];
 
@@ -30,6 +34,9 @@ pub(super) struct Mine {
     found: HashSet<Cell>,
     /// Nothing seen or reached: when it last dug.
     dug: u64,
+    /// Ticks without a block dug, in all.
+    stuck: u64,
+    plugs: HashMap<Cell, u32>,
 }
 
 impl Mine {
@@ -146,6 +153,13 @@ impl WorkerState {
         let eye = self.eye();
         let l = self.active_lease.as_ref().unwrap();
         let m = l.tunnel.as_ref().unwrap().mine.as_ref().unwrap();
+        if m.stuck > STUCK {
+            self.tunnel_give_up(tx, "branch left: water or a cave in the way").await?;
+            return Ok(true);
+        }
+        self.tunnel().mine.as_mut().unwrap().stuck += 1;
+        let l = self.active_lease.as_ref().unwrap();
+        let m = l.tunnel.as_ref().unwrap().mine.as_ref().unwrap();
         if m.dug > 0 && now > m.dug + IDLE {
             if now == m.dug + IDLE + 1 {
                 crate::ledger::emit(json!({"event":"mine_idle","worker":self.name,"pos":self.pose.xyz,"section":l.chunk_key}));
@@ -178,7 +192,9 @@ impl WorkerState {
             match self.drive_break(tx, c).await? {
                 DigResult::Breaking | DigResult::Done => {
                     self.mine_haul = true;
-                    self.tunnel().mine.as_mut().unwrap().dug = now;
+                    let m = self.tunnel().mine.as_mut().unwrap();
+                    m.dug = now;
+                    m.stuck = m.stuck.saturating_sub(1);
                     let l = self.active_lease.as_mut().unwrap();
                     l.progress_tick = now;
                     l.held_skip_tick = now;
@@ -282,7 +298,16 @@ impl WorkerState {
                 return Ok(Some(true));
             }
         }
+        let cell = pick_lease_plug_cell(&self.world, &l.boxes, &l.plug_given_up, &self.pose, None, true, false);
+        let ready = now >= self.place_cooldown_until;
         if self.step_lease_plug(tx, true).await? {
+            if let Some(c) = cell.filter(|_| ready) {
+                let n = self.tunnel().mine.as_mut().unwrap().plugs.entry(c).or_default();
+                *n += 1;
+                if *n > REFUSED {
+                    self.active_lease.as_mut().unwrap().plug_given_up.insert(c);
+                }
+            }
             self.tunnel().mine.as_mut().unwrap().dug = now;
             return Ok(Some(true));
         }

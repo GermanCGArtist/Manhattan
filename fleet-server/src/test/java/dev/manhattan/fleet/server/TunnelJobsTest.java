@@ -48,6 +48,7 @@ final class TunnelJobsTest {
         oldWorkersGetNone();
         for (long seed = 1; seed <= 6; seed++) stripMine(seed);
         stripMineOnlyForBotsThatKnowIt();
+        aFloodedBranchIsLeft();
         System.out.println("TunnelJobsTest: " + passed + " checks passed.");
         return passed;
     }
@@ -280,5 +281,33 @@ final class TunnelJobsTest {
         check(fm.claimWork("u0", DIM, 40, 64, 40, null).idle, "not for a bot that knows tunnels only");
         fm.setStripMines("u1", true);
         check(!fm.claimWork("u1", DIM, 40, 64, 40, null).idle, "for one that knows strip mines");
+    }
+
+    /** One branch gives up at a lake, another fails for good: the rest of the mine is dug, and the job says so. */
+    private static void aFloodedBranchIsLeft() {
+        AtomicLong clock = new AtomicLong(10_000_000L);
+        Hill hill = new Hill(500, 510);
+        FleetManager fm = fleet(clock, hill, 2, true);
+        for (int i = 0; i < 2; i++) fm.setStripMines("u" + i, true);
+        FleetJob job = submitMine(fm);
+        int lake = 0, bad = 0;
+        for (int step = 0; step < 30_000 && job.status == JobStatus.ACTIVE; step++) {
+            clock.addAndGet(2000);
+            WorkGrant g = fm.claimWork("u" + step % 2, DIM, 40, 64, 40, null);
+            if (g.idle) continue;
+            var p = job.chunks.get(g.chunkKey).tunnel;
+            if (p.branch > 0 && !p.finish) {
+                if (lake == 0) lake = p.branch; else if (bad == 0 && p.branch != lake) bad = p.branch;
+            }
+            boolean wet = p.branch == lake && lake > 0 && !p.finish, fails = p.branch == bad && bad > 0 && !p.finish;
+            if (!wet && !fails) hill.dig(g.tunnel.boxes);
+            fm.reportChunk("u" + step % 2, g.jobId, g.chunkKey, wet || fails ? ChunkState.DEFERRED : ChunkState.DONE,
+                    wet ? "branch left: water or a cave in the way (bot at 1, 2, 3)" : fails ? "1 left" : "cleared", g.leaseEpoch, null);
+        }
+        check(lake > 0 && bad > 0, "two branches in trouble");
+        check(job.status == JobStatus.DONE && job.statusReason.contains("2 branch(es)"), "done but for two: " + job.status + " " + job.statusReason);
+        for (ChunkEntry ce : job.chunks.values()) if (ce.tunnel.branch != lake && ce.tunnel.branch != bad && !ce.tunnel.finish) {
+            for (int[] b : ce.tunnel.boxes) check(!hill.solid(b[0], b[1], b[2]) && !hill.solid(b[3], b[4], b[5]), "the rest is dug");
+        }
     }
 }

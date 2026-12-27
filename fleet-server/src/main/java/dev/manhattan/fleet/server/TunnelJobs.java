@@ -84,6 +84,32 @@ final class TunnelJobs {
         return String.join("; ", notes);
     }
 
+    /** A bot's reason to leave a branch of a strip mine where it stands: a lake or a cave it does not get over. */
+    static final String LEFT = "branch left";
+
+    static boolean isBranch(ChunkEntry ce) {
+        return ce.tunnel != null && ce.tunnel.strip && ce.tunnel.branch != 0;
+    }
+
+    /**
+     * Leaves the rest of a branch, from this section on: a player turns back there too, and the next branch looks at the
+     * rock from 4 blocks away. What is dug of it still gets its light.
+     */
+    static void leave(FleetJob job, ChunkEntry at, String why) {
+        at.reason = why;
+        if (at.tunnel.finish) return;
+        Set<Integer> left = new HashSet<>();
+        for (ChunkEntry ce : job.chunks.values()) {
+            if (isBranch(ce) && ce.tunnel.piece == at.tunnel.piece && ce.tunnel.branch == at.tunnel.branch && !ce.tunnel.finish
+                    && (ce == at || ce.state != ChunkState.DONE)) left.add(ce.tunnel.slab);
+        }
+        for (ChunkEntry ce : job.chunks.values()) {
+            if (ce.tunnel == null || ce.tunnel.piece != at.tunnel.piece || !left.contains(ce.tunnel.slab)) continue;
+            ce.state = ChunkState.DONE;
+            ce.reason = ce == at ? why : LEFT;
+        }
+    }
+
     static boolean hasMine(FleetJob job) {
         for (ChunkEntry ce : job.chunks.values()) if (ce.tunnel != null && ce.tunnel.strip) return true;
         return false;
@@ -140,6 +166,9 @@ final class TunnelJobs {
         int holes = 0;
         for (ChunkEntry ce : job.chunks.values()) if (ce.tunnel != null && ce.reason != null && ce.reason.startsWith(NO_BLOCKS)) holes++;
         String dark = n == 0 ? "" : n + " tunnel section(s) without light: the bots had no torches";
+        Set<List<Integer>> left = new HashSet<>();
+        for (ChunkEntry ce : job.chunks.values()) if (isBranch(ce) && ce.reason != null && ce.reason.startsWith(LEFT)) left.add(List.of(ce.tunnel.piece, ce.tunnel.branch));
+        if (!left.isEmpty()) dark = (dark.isEmpty() ? "" : dark + "; ") + left.size() + " branch(es) of the strip mine end early, at water or a cave";
         if (holes == 0) return dark;
         return (dark.isEmpty() ? "" : dark + "; ") + holes + " tunnel section(s) with open holes: the bots had no blocks";
     }

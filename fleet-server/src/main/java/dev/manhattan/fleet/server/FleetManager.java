@@ -1435,6 +1435,10 @@ public final class FleetManager {
             return ReportResult.reject("no lease");
         }
 
+        // a branch of a strip mine that runs into a lake ends there
+        boolean leaves = TunnelJobs.isBranch(ce) && outcome == ChunkState.DEFERRED && reason != null && reason.startsWith(TunnelJobs.LEFT);
+        if (leaves) outcome = ChunkState.DONE;
+
         // holes nobody has blocks for: digging gets the bot some, others may have them; then they stay open
         if (ce.tunnel != null && outcome == ChunkState.DEFERRED && reason != null && reason.startsWith(TunnelJobs.NO_BLOCKS)) {
             BotRecord holder = bots.get(botUuid);
@@ -1572,6 +1576,10 @@ public final class FleetManager {
 
         if (ce.tunnel != null) {
             job.tunnelReportMs = clockMs.getAsLong();
+            if (leaves || ce.state == ChunkState.FAILED && TunnelJobs.isBranch(ce)) {
+                clearChunkOwner(job, ce, ChunkState.DONE);
+                TunnelJobs.leave(job, ce, leaves ? reason : TunnelJobs.LEFT + ": " + ce.reason);
+            }
             if (outcome == ChunkState.DONE) TunnelJobs.unblock(job);
         }
         checkJobCompletion(job);
@@ -2835,6 +2843,7 @@ public final class FleetManager {
                 // a FAILED chunk ran out of retries on a block or two: the audit gives it fresh ones
                 if (ce.state != ChunkState.DONE && ce.state != ChunkState.FAILED) continue;
                 if (holdsLaterWork(job, meta, ce) || TunnelJobs.NO_OPENING.equals(ce.reason)) continue;
+                if (TunnelJobs.isBranch(ce) && ce.reason != null && ce.reason.startsWith(TunnelJobs.LEFT)) continue;
                 int left;
                 try {
                     left = audit.left(job, ce.chunkKey);
