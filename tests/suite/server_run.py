@@ -17,7 +17,7 @@ Needs: fleet-server built (gradlew :fleet-server:assemble), the Engine built (ca
 manhattan-engine), and one Deming-provisioned 26.3 Fabric server under %LOCALAPPDATA%/deming/servers (its
 libraries and server jar are copied, so nothing is downloaded).
 """
-import argparse, glob, hashlib, json, math, os, random, shutil, socket, subprocess, sys, time
+import argparse, glob, hashlib, json, math, os, random, shutil, socket, subprocess, sys, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -111,13 +111,44 @@ def engine_binary(path=None):
 LIBS = os.path.join(REPO, "fleet-server", "build", "libs")
 
 
+def link(src, dst):
+    """A jar becomes a second name of the shared copy, anything else a copy of its own."""
+    if src.endswith(".jar"):
+        try:
+            return os.link(src, dst)
+        except OSError:  # another drive, or one without hard links
+            pass
+    shutil.copy2(src, dst)
+
+
+def shared_files(template):
+    """This checkout's one copy of the server's own files. (Each server had 145 MB of its own, and the runs that were kept
+    filled the disk with 1.2 TB of them.)"""
+    key = "%s-%d" % (os.path.basename(template), os.path.getmtime(template))
+    kept = os.path.join(REPO, "tmp", "suite", "server-files", key)
+    if not os.path.isdir(kept):
+        part = "%s.%d.%d.part" % (kept, os.getpid(), threading.get_ident())
+        for sub in SERVER_FILES:
+            if os.path.isdir(os.path.join(template, sub)):
+                shutil.copytree(os.path.join(template, sub), os.path.join(part, sub))
+        try:
+            os.rename(part, kept)
+        except OSError:  # another run was first
+            shutil.rmtree(part, ignore_errors=True)
+            if not os.path.isdir(kept):
+                raise
+    return kept
+
+
+SERVER_FILES = ("libraries", "versions", os.path.join(".fabric", "server"))
+
+
 def prepare_server(sdir, template, port, batch_path, seed=None, libs=None):
     os.makedirs(os.path.join(sdir, "mods"), exist_ok=True)
-    for sub in ("libraries", "versions"):
-        if not os.path.isdir(os.path.join(sdir, sub)):
-            shutil.copytree(os.path.join(template, sub), os.path.join(sdir, sub))
-    if os.path.isdir(os.path.join(template, ".fabric", "server")) and not os.path.isdir(os.path.join(sdir, ".fabric", "server")):
-        shutil.copytree(os.path.join(template, ".fabric", "server"), os.path.join(sdir, ".fabric", "server"))
+    kept = shared_files(template)
+    for sub in SERVER_FILES:
+        if os.path.isdir(os.path.join(kept, sub)) and not os.path.isdir(os.path.join(sdir, sub)):
+            shutil.copytree(os.path.join(kept, sub), os.path.join(sdir, sub), copy_function=link)
     for m in glob.glob(os.path.join(template, "mods", "fabric-api-*.jar")):
         shutil.copy(m, os.path.join(sdir, "mods"))
     libs = libs or LIBS
