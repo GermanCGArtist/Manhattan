@@ -1,0 +1,339 @@
+//! Strip mines (docs/FLEET.md, "Strip mines"): the way in and out slab by slab, digging a branch block by block from
+//! its face, and taking the ore that comes to light. A bot knows the ore in the rock around it, as every client does:
+//! it takes only what it can see from where it stands.
+
+use super::jobs::sees;
+use super::tunnel::{dist, off};
+use super::*;
+use manhattan_core::fleet::TunnelGrant;
+
+type Cell = (i32, i32, i32);
+
+/// How far from its section a vein is followed.
+const VEIN: i32 = 3;
+/// So long on one leg of the way: another way is tried, then the section is handed back.
+const LEG_HELP: u64 = 300;
+const LEG_LOST: u64 = 1500;
+/// So long with nothing dug: the general digging step has a try.
+const IDLE: u64 = 200;
+
+const SIDES: [Cell; 6] = [(0, 1, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, -1, 0)];
+
+#[derive(Debug, Default)]
+pub(super) struct Mine {
+    ores: Vec<String>,
+    /// The section itself, without the ore added to it.
+    pub(super) own: Vec<Box3>,
+    /// From the entrance to the section.
+    route: Vec<Cell>,
+    /// Ore it has seen and taken on.
+    found: HashSet<Cell>,
+    /// Nothing seen or reached: when it last dug.
+    dug: u64,
+}
+
+impl Mine {
+    pub(super) fn new(g: &TunnelGrant) -> Self {
+        Self {
+            ores: g.ores.iter().map(|o| o.trim().trim_start_matches("minecraft:").to_owned()).collect(),
+            own: g.boxes.iter().map(|b| Box3::from_bounds(*b)).collect(),
+            route: g.route.iter().map(|c| (c[0], c[1], c[2])).collect(),
+            ..Self::default()
+        }
+    }
+}
+
+fn beside(c: Cell, d: Cell) -> Cell {
+    (c.0 + d.0, c.1 + d.1, c.2 + d.2)
+}
+
+/// Whether an eye there sees a face of this block: what a player could aim at.
+fn visible(world: &World, eye: [f64; 3], c: Cell) -> bool {
+    let mid = [f64::from(c.0) + 0.5, f64::from(c.1) + 0.5, f64::from(c.2) + 0.5];
+    SIDES.into_iter().any(|d| {
+        let step = [f64::from(d.0), f64::from(d.1), f64::from(d.2)];
+        // (a face turned away, or one with rock on it)
+        if (0..3).map(|k| (eye[k] - mid[k]) * step[k]).sum::<f64>() <= 0.5 {
+            return false;
+        }
+        let n = beside(c, d);
+        if !world.info(n.0, n.1, n.2).is_some_and(|b| b.is_air() || b.is_fluid()) {
+            return false;
+        }
+        [(0.0, 0.0), (0.35, 0.35), (-0.35, 0.35), (0.35, -0.35), (-0.35, -0.35)].into_iter().any(|(u, v)| {
+            let mut p = [0, 1, 2].map(|k| mid[k] + step[k] * 0.52);
+            let mut free = (0..3).filter(|k| step[*k] == 0.0);
+            p[free.next().unwrap()] += u;
+            p[free.next().unwrap()] += v;
+            sees(world, eye, p)
+        })
+    })
+}
+
+/// How many cells of the way `have` lie on the way `want`, counted from the entrance.
+fn shared(have: &[Cell], want: &[Cell]) -> usize {
+    have.iter().zip(want).take_while(|(a, b)| a == b).count()
+}
+
+impl WorkerState {
+    fn eye(&self) -> [f64; 3] {
+        [self.pose.xyz[0], self.pose.xyz[1] + 1.62, self.pose.xyz[2]]
+    }
+
+    /// Ore of the wanted kinds that it sees now, beside the open part of its section or behind ore already taken.
+    fn uncover_ore(&mut self) {
+        let eye = self.eye();
+        let Some(m) = self.active_lease.as_ref().and_then(|l| l.tunnel.as_ref()).and_then(|t| t.mine.as_ref()) else { return };
+        if m.ores.is_empty() {
+            return;
+        }
+        let mut new: Vec<Cell> = Vec::new();
+        let own = m.own.iter().flat_map(|b| {
+            let (x0, x1) = ((eye[0] as i32 - 7).max(b.x), (eye[0] as i32 + 7).min(b.east));
+            let (z0, z1) = ((eye[2] as i32 - 7).max(b.z), (eye[2] as i32 + 7).min(b.south));
+            (x0..=x1).flat_map(move |x| (z0..=z1).flat_map(move |z| (b.y..=b.top).map(move |y| (x, y, z))))
+        });
+        for at in own.chain(m.found.iter().copied()) {
+            if self.world.is_solid(at.0, at.1, at.2) {
+                continue;
+            }
+            for d in SIDES {
+                let c = beside(at, d);
+                if m.found.contains(&c) || new.contains(&c) || off(&m.own, c) == 0 || off(&m.own, c) > VEIN {
+                    continue;
+                }
+                let ore = self.world.block_name(c.0, c.1, c.2).is_some_and(|n| m.ores.iter().any(|o| o == n));
+                if ore && !self.world.touches_fluid_side_or_top(c.0, c.1, c.2)
+                    && dist_to_block(eye[0], eye[1], eye[2], c.0, c.1, c.2) <= 7.0
+                    && visible(&self.world, eye, c)
+                {
+                    new.push(c);
+                }
+            }
+        }
+        if new.is_empty() {
+            return;
+        }
+        crate::ledger::emit(json!({"event":"ore_seen","worker":self.name,"cells":new,"pos":self.pose.xyz}));
+        let boxes: Vec<Box3> = new.iter().map(|c| Box3::from_bounds([c.0, c.1, c.2, c.0, c.1, c.2])).collect();
+        if let Some(d) = &mut self.world.dig_only {
+            d.extend(boxes.iter().copied());
+        }
+        let l = self.active_lease.as_mut().unwrap();
+        l.assignment.allowed.extend(boxes.iter().copied());
+        l.boxes.extend(boxes);
+        l.tunnel.as_mut().unwrap().mine.as_mut().unwrap().found.extend(new);
+    }
+
+    /// Digs a section of a strip mine: the nearest block it can see and reach, or a step on to where it can. False: no
+    /// such section, nothing left, or nothing that works (the general step plugs water, reports, and so on).
+    pub(super) async fn step_mine(&mut self, tx: &mut WireWriter) -> Result<bool> {
+        let now = self.tick_num;
+        let Some(l) = self.active_lease.as_ref() else { return Ok(false) };
+        if l.tunnel.as_ref().is_none_or(|t| t.mine.is_none()) || now_ms() >= l.assignment.expires_ms {
+            return Ok(false);
+        }
+        if self.pending_break.is_none() || now % 4 == 0 {
+            self.uncover_ore();
+        }
+        let eye = self.eye();
+        let l = self.active_lease.as_ref().unwrap();
+        let m = l.tunnel.as_ref().unwrap().mine.as_ref().unwrap();
+        if m.dug > 0 && now > m.dug + IDLE {
+            return Ok(false);
+        }
+        let first = m.dug == 0;
+        let todo: Vec<Cell> = clear_candidates(&self.world, &l.boxes, &[], None, &l.skipped, false)
+            .into_iter()
+            .map(|c| (c.0, c.1, c.2))
+            .filter(|c| SIDES.into_iter().any(|d| {
+                let n = beside(*c, d);
+                !self.world.is_solid(n.0, n.1, n.2)
+            }))
+            .collect();
+        if todo.is_empty() {
+            return Ok(false);
+        }
+        if first {
+            self.tunnel().mine.as_mut().unwrap().dug = now;
+        }
+        let far = |c: &Cell| dist_to_block(eye[0], eye[1], eye[2], c.0, c.1, c.2);
+        let keep = self.pending_break.as_ref().map(|p| p.pos).filter(|c| todo.contains(c) && far(c) <= 5.0);
+        let target = keep.or_else(|| {
+            let mut near: Vec<Cell> = todo.iter().copied().filter(|c| far(c) <= dig_reach()).collect();
+            near.sort_by(|a, b| far(a).total_cmp(&far(b)).then(b.1.cmp(&a.1)));
+            near.into_iter().find(|c| visible(&self.world, eye, *c))
+        });
+        if let Some(c) = target {
+            return Ok(match self.drive_break(tx, c).await? {
+                DigResult::Breaking | DigResult::Done => {
+                    self.tunnel().mine.as_mut().unwrap().dug = now;
+                    let l = self.active_lease.as_mut().unwrap();
+                    l.progress_tick = now;
+                    l.held_skip_tick = now;
+                    self.chase = None;
+                    self.target_since = None;
+                    true
+                }
+                DigResult::Unbreakable => {
+                    self.active_lease.as_mut().unwrap().skipped.insert(c);
+                    true
+                }
+                _ => false,
+            });
+        }
+        if self.stepper.has_path() {
+            return Ok(true);
+        }
+        if now % 5 != 0 {
+            return Ok(true);
+        }
+        // on to the nearest place it sees one of them from
+        let area: Vec<Box3> = self.active_lease.as_ref().unwrap().tunnel.as_ref().unwrap().area().iter().chain(&self.active_lease.as_ref().unwrap().boxes).copied().collect();
+        let start = nearest_standable(&self.world, self.pose.block_pos());
+        let goal = |x: i32, y: i32, z: i32| {
+            let e = [f64::from(x) + 0.5, f64::from(y) + 1.62, f64::from(z) + 0.5];
+            off(&area, (x, y, z)) == 0
+                && todo.iter().any(|c| dist_to_block(e[0], e[1], e[2], c.0, c.1, c.2) <= dig_reach() - 0.3 && visible(&self.world, e, *c))
+        };
+        match movement::find_path(&self.world, start, goal, |_, _, _| 0, 2_500) {
+            Some(p) if p.last().is_some_and(|c| goal(c.0, c.1, c.2)) => {
+                self.stepper.set_path(p);
+                self.path_target = None;
+                Ok(true)
+            }
+            _ => {
+                // ore round a corner, out of sight from anywhere it can stand: a player leaves it too
+                let l = self.active_lease.as_mut().unwrap();
+                let own = &l.tunnel.as_ref().unwrap().mine.as_ref().unwrap().own;
+                let ore: Vec<Cell> = todo.iter().copied().filter(|c| off(own, *c) > 0).collect();
+                let left = ore.len();
+                l.skipped.extend(ore);
+                if left > 0 {
+                    crate::ledger::emit(json!({"event":"ore_left","worker":self.name,"count":left,"pos":self.pose.xyz}));
+                }
+                Ok(left > 0)
+            }
+        }
+    }
+
+    /// To the section: back to where the ways part, then on, one cell of the way after the other. (Level lies over level:
+    /// a search for the whole way ran into every branch near the goal first.)
+    pub(super) async fn mine_in(&mut self, tx: &mut WireWriter, feet: Cell) -> Result<()> {
+        let route = self.tunnel().mine.as_ref().unwrap().route.clone();
+        if self.mine_way.last().is_some_and(|c| dist(*c, feet) > 72.0) {
+            self.mine_way.clear(); // it died, or fell somewhere else
+        }
+        if self.mine_way.is_empty() {
+            let at = route.iter().enumerate().min_by(|a, b| dist(*a.1, feet).total_cmp(&dist(*b.1, feet))).unwrap();
+            let within = off(self.tunnel().area(), feet) == 0;
+            if dist(*at.1, feet) < 2.5 || within && dist(*at.1, feet) < 34.0 {
+                self.mine_way = route[..=at.0].to_vec();
+            } else {
+                return self.tunnel_travel(tx, feet).await;
+            }
+        }
+        let same = shared(&self.mine_way, &route);
+        if same == 0 {
+            self.mine_out(tx).await?;
+            return Ok(());
+        }
+        let now = self.tick_num;
+        self.active_lease.as_mut().unwrap().progress_tick = now;
+        let back = self.mine_way.len() > same;
+        let goal = if back { self.mine_way[self.mine_way.len() - 2] } else { *route.get(same).unwrap_or(&route[route.len() - 1]) };
+        if dist(goal, feet) < 1.8 {
+            if back {
+                self.mine_way.pop();
+            } else if same < route.len() {
+                self.mine_way.push(goal);
+            }
+            self.mine_leg = (goal, 0);
+            self.stepper.clear_path();
+            return Ok(());
+        }
+        if self.mine_leg(tx, goal, feet).await? {
+            self.mine_way.clear();
+            return self.tunnel_give_up(tx, "no way on foot through the mine").await;
+        }
+        Ok(())
+    }
+
+    /// Out of the mine before anything else. True while on the way.
+    pub(super) async fn mine_out(&mut self, tx: &mut WireWriter) -> Result<bool> {
+        let feet = self.pose.block_pos();
+        let Some(&last) = self.mine_way.last() else { return Ok(false) };
+        if dist(last, feet) > 72.0 {
+            self.mine_way.clear();
+            return Ok(false);
+        }
+        let n = self.mine_way.len();
+        let goal = self.mine_way[n.saturating_sub(2)];
+        if dist(goal, feet) < 1.8 {
+            self.mine_way.pop();
+            if n == 1 {
+                self.stepper.clear_path();
+                self.path_target = None;
+            }
+            self.mine_leg = (goal, 0);
+            return Ok(true);
+        }
+        if self.mine_leg(tx, goal, feet).await? {
+            self.mine_way.clear(); // (the general travel step takes over)
+        }
+        Ok(true)
+    }
+
+    /// One tick toward a cell of the way. True: it does not get there.
+    async fn mine_leg(&mut self, tx: &mut WireWriter, goal: Cell, feet: Cell) -> Result<bool> {
+        let now = self.tick_num;
+        if self.mine_leg.0 != goal || self.mine_leg.1 == 0 {
+            self.mine_leg = (goal, now);
+            self.stepper.clear_path();
+            self.path_target = None;
+            self.chase = None;
+        }
+        let took = now - self.mine_leg.1;
+        if took > LEG_LOST {
+            crate::ledger::emit(json!({"event":"mine_lost","worker":self.name,"pos":self.pose.xyz,"goal":goal,"way":self.mine_way.len()}));
+            self.mine_leg.1 = 0;
+            return Ok(true);
+        }
+        if self.stepper.has_path() {
+            return Ok(false);
+        }
+        if took % 5 == 0 {
+            let start = nearest_standable(&self.world, feet);
+            let path = movement::find_path(
+                &self.world,
+                start,
+                |x, y, z| (x, z) == (goal.0, goal.2) && (y - goal.1).abs() <= 1,
+                |x, y, z| ((x - goal.0).abs() + (y - goal.1).abs() + (z - goal.2).abs()) * 10,
+                6_000,
+            );
+            if let Some(p) = path.filter(|p| !p.is_empty()) {
+                self.stepper.set_path(p);
+                self.path_target = Some(goal);
+                return Ok(false);
+            }
+        }
+        if took > LEG_HELP {
+            self.unstick_toward(tx, [goal.0, goal.1, goal.2], true, true).await?;
+        }
+        Ok(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ways_share_what_they_begin_with() {
+        let a = [(0, 0, 0), (1, 0, 0), (2, 0, 0)];
+        assert_eq!(shared(&a, &[(0, 0, 0), (1, 0, 0), (1, 0, 5)]), 2);
+        assert_eq!(shared(&a, &a), 3);
+        assert_eq!(shared(&[], &a), 0);
+        assert_eq!(shared(&a, &[(9, 0, 0)]), 0);
+    }
+}

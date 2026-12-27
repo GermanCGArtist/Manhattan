@@ -61,6 +61,7 @@ pub(super) struct TunnelWork {
     /// Even the wide search found no cell nearer: from the end of a long tunnel the way leads out of it and round the hill.
     far: bool,
     tries: std::collections::HashMap<Cell, u32>,
+    pub(super) mine: Option<mine::Mine>,
 }
 
 impl TunnelWork {
@@ -85,6 +86,7 @@ impl TunnelWork {
             way: usize::MAX,
             seal: g.seal.iter().map(cell).collect(),
             torches: g.torches.iter().map(cell).collect(),
+            mine: (!g.route.is_empty()).then(|| mine::Mine::new(g)),
             ..Self::default()
         }
     }
@@ -303,7 +305,7 @@ pub(super) fn inside(boxes: &[Box3], c: Cell) -> bool {
     })
 }
 
-fn off(boxes: &[Box3], c: Cell) -> i32 {
+pub(super) fn off(boxes: &[Box3], c: Cell) -> i32 {
     boxes
         .iter()
         .map(|b| {
@@ -314,7 +316,7 @@ fn off(boxes: &[Box3], c: Cell) -> i32 {
         .unwrap_or(i32::MAX)
 }
 
-fn dist(a: Cell, b: Cell) -> f64 {
+pub(super) fn dist(a: Cell, b: Cell) -> f64 {
     let d = |p: i32, q: i32| f64::from(p - q).powi(2);
     (d(a.0, b.0) + d(a.1, b.1) + d(a.2, b.2)).sqrt()
 }
@@ -324,7 +326,7 @@ fn is_torch(world: &World, c: Cell) -> bool {
 }
 
 impl WorkerState {
-    fn tunnel(&mut self) -> &mut TunnelWork {
+    pub(super) fn tunnel(&mut self) -> &mut TunnelWork {
         self.active_lease.as_mut().and_then(|l| l.tunnel.as_mut()).expect("a tunnel section")
     }
 
@@ -377,7 +379,11 @@ impl WorkerState {
         if !there {
             self.tunnel().arrived = false;
             self.world.roof = None;
-            self.tunnel_travel(tx, feet).await?;
+            if self.tunnel().mine.is_some() {
+                self.mine_in(tx, feet).await?;
+            } else {
+                self.tunnel_travel(tx, feet).await?;
+            }
             return Ok(true);
         }
         if !t.arrived {
@@ -492,7 +498,7 @@ impl WorkerState {
     }
 
     /// In through an opening, on foot: outside the tunnel to the nearest one, inside on to the section.
-    async fn tunnel_travel(&mut self, tx: &mut WireWriter, feet: Cell) -> Result<()> {
+    pub(super) async fn tunnel_travel(&mut self, tx: &mut WireWriter, feet: Cell) -> Result<()> {
         let now = self.tick_num;
         let short = self.walk_short;
         let t = self.tunnel();
@@ -711,7 +717,7 @@ impl WorkerState {
         }
     }
 
-    async fn tunnel_give_up(&mut self, tx: &mut WireWriter, why: &str) -> Result<()> {
+    pub(super) async fn tunnel_give_up(&mut self, tx: &mut WireWriter, why: &str) -> Result<()> {
         crate::ledger::emit(json!({"event":"lease_unreached","worker":self.name,"why":why,"pos":self.pose.xyz}));
         if let Some(pb) = self.pending_break.take() {
             self.maybe_abort_break(tx, pb.pos).await?;

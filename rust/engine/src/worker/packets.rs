@@ -156,7 +156,11 @@ impl WorkerState {
                         }
                     }
                 }
-                let kind_upper = work.kind.to_ascii_uppercase();
+                let mut kind_upper = work.kind.to_ascii_uppercase();
+                // (a section of a strip mine is dug like one of a tunnel; without the grant it is refused below)
+                if kind_upper == "STRIP_MINE" && grant.tunnel.as_ref().is_some_and(|t| !t.route.is_empty()) {
+                    kind_upper = "CLEAR_AREA".into();
+                }
                 if refuse.is_none()
                     && !matches!(
                         kind_upper.as_str(),

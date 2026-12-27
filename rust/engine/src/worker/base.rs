@@ -485,6 +485,13 @@ impl WorkerState {
             let t = self.trip.as_ref().unwrap();
             (t.stage, t.started)
         };
+        if self.mine_out(tx_wire).await? {
+            // (the way up does not count)
+            let t = self.trip.as_mut().unwrap();
+            t.started += 1;
+            t.chest_since = 0;
+            return Ok(());
+        }
         if now >= started + 6000 {
             return self.end_trip(tx_wire, "timeout").await;
         }

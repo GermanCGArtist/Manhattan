@@ -857,6 +857,9 @@ impl WorkerState {
         if self.step_tunnel(tx_wire).await? {
             return Ok(());
         }
+        if self.step_mine(tx_wire).await? {
+            return Ok(());
+        }
 
         let now = self.tick_num;
         if let Some(l) = self.active_lease.as_mut().filter(|l| !l.spared.is_empty()) {
@@ -1179,7 +1182,8 @@ impl WorkerState {
             let left = lease
                 .skipped
                 .iter()
-                .filter(|c| in_any_box(&lease.boxes, c.0, c.1, c.2))
+                // (nor does ore beside a branch that turned out to be out of reach)
+                .filter(|c| in_any_box(lease.tunnel.as_ref().and_then(|t| t.mine.as_ref()).map_or(&lease.boxes, |m| &m.own), c.0, c.1, c.2))
                 .count();
             let (outcome, reason) = if left == 0 {
                 let dark = lease.tunnel.as_ref().map_or(0, |t| t.no_torch);

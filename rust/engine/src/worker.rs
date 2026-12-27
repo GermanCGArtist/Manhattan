@@ -45,6 +45,7 @@ mod blocks;
 mod combat;
 mod jobs;
 mod lease;
+mod mine;
 mod packets;
 mod suite;
 mod survival;
@@ -742,6 +743,10 @@ struct WorkerState {
     job_need: Vec<(String, u32)>,
     /// The tunnel the last section was in, while the bot may still stand in it, and since when.
     left_tunnel: Option<(Vec<Box3>, u64)>,
+    /// In a strip mine: the way from its entrance to where the bot is (empty: outside).
+    mine_way: Vec<(i32, i32, i32)>,
+    /// Since when it is on its way to the next cell of it.
+    mine_leg: ((i32, i32, i32), u64),
     /// Lease clear: pillar blocks the bot stands on, the column it may ride down when stuck on top.
     pillar_cells: HashSet<(i32, i32, i32)>,
     /// Server position corrections received (debug).
@@ -935,6 +940,8 @@ impl WorkerState {
             climb_until: 0,
             sleep_beds: (Vec::new(), None),
             left_tunnel: None,
+            mine_way: Vec::new(),
+            mine_leg: ((0, 0, 0), 0),
             job_need: Vec::new(),
             pillar_cells: HashSet::new(),
             teleports: 0,
