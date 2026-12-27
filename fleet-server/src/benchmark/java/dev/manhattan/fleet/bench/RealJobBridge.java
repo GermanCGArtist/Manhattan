@@ -461,7 +461,8 @@ public final class RealJobBridge implements ModInitializer {
             var c = (net.minecraft.world.Container) level.getBlockEntity(q);
             for (int i = 0; i < Math.min(12, c.getContainerSize()); i++) fill(server, q, c, i, keep, "minecraft:" + keep, 64);
         }
-        for (BlockPos q : containers(level, "dumpAreas")) {
+        // (a strip mine tries out the storage: what is in it stays in it)
+        if (!strip()) for (BlockPos q : containers(level, "dumpAreas")) {
             var c = (net.minecraft.world.Container) level.getBlockEntity(q);
             int used = 0;
             for (int i = 0; i < c.getContainerSize(); i++) if (!c.getItem(i).isEmpty()) used++;

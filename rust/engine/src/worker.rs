@@ -1198,6 +1198,10 @@ impl WorkerState {
                     self.mine_haul = false;
                     if self.base.as_ref().is_some_and(|b| self.trip_dump_due(&b.1, true)) {
                         self.start_trip("last dump".into());
+                        // (nothing to take along: 16 bots carried 850 bread and torches off that nobody needed any more)
+                        if let Some(t) = self.trip.as_mut() {
+                            t.only = Some(TripPart::Dump);
+                        }
                     }
                 }
                 if (self.completed_chunks > 0 || self.seen_active_job)

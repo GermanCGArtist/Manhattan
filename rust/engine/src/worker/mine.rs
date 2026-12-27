@@ -14,8 +14,8 @@ const VEIN: i32 = 3;
 /// So long on one leg of the way: another way is tried, then the section is handed back.
 const LEG_HELP: u64 = 300;
 const LEG_LOST: u64 = 1500;
-/// So long with nothing dug: the general digging step has a try.
-const IDLE: u64 = 200;
+/// So many ticks in a row with nothing dug or placed: the general digging step has a try, or a branch ends there.
+const IDLE: u64 = 300;
 /// So many ticks in one section with nothing dug, for water or a cave: the branch ends there.
 const STUCK: u64 = 900;
 /// So many plugs set in one cell that did not stay (a squid swims in it, or the water has washed it out).
@@ -32,8 +32,8 @@ pub(super) struct Mine {
     route: Vec<Cell>,
     /// Ore it has seen and taken on.
     found: HashSet<Cell>,
-    /// Nothing seen or reached: when it last dug.
-    dug: u64,
+    /// Ticks in a row with nothing dug or placed.
+    idle: u64,
     /// Ticks without a block dug, in all.
     stuck: u64,
     plugs: HashMap<Cell, u32>,
@@ -48,6 +48,11 @@ impl Mine {
             ..Self::default()
         }
     }
+}
+
+/// A branch, one wide: the bot turns back in it where it does not get on. (Every bot needs the shaft and the corridors.)
+fn narrow(own: &[Box3]) -> bool {
+    own.iter().all(|b| b.x == b.east || b.z == b.south)
 }
 
 fn beside(c: Cell, d: Cell) -> Cell {
@@ -129,14 +134,18 @@ impl WorkerState {
             return;
         }
         crate::ledger::emit(json!({"event":"ore_seen","worker":self.name,"cells":new,"pos":self.pose.xyz}));
-        let boxes: Vec<Box3> = new.iter().map(|c| Box3::from_bounds([c.0, c.1, c.2, c.0, c.1, c.2])).collect();
+        self.take_on(new.iter().map(|c| Box3::from_bounds([c.0, c.1, c.2, c.0, c.1, c.2])).collect());
+        self.tunnel().mine.as_mut().unwrap().found.extend(new);
+    }
+
+    /// Blocks beside its section that it digs as well.
+    fn take_on(&mut self, boxes: Vec<Box3>) {
         if let Some(d) = &mut self.world.dig_only {
             d.extend(boxes.iter().copied());
         }
         let l = self.active_lease.as_mut().unwrap();
         l.assignment.allowed.extend(boxes.iter().copied());
         l.boxes.extend(boxes);
-        l.tunnel.as_mut().unwrap().mine.as_mut().unwrap().found.extend(new);
     }
 
     /// Digs a section of a strip mine: the nearest block it can see and reach, or a step on to where it can. False: no
@@ -157,16 +166,21 @@ impl WorkerState {
             self.tunnel_give_up(tx, "branch left: water or a cave in the way").await?;
             return Ok(true);
         }
-        self.tunnel().mine.as_mut().unwrap().stuck += 1;
+        let m = self.tunnel().mine.as_mut().unwrap();
+        m.stuck += 1;
+        m.idle += 1;
         let l = self.active_lease.as_ref().unwrap();
         let m = l.tunnel.as_ref().unwrap().mine.as_ref().unwrap();
-        if m.dug > 0 && now > m.dug + IDLE {
-            if now == m.dug + IDLE + 1 {
+        if m.idle > IDLE {
+            if m.idle == IDLE + 1 {
                 crate::ledger::emit(json!({"event":"mine_idle","worker":self.name,"pos":self.pose.xyz,"section":l.chunk_key}));
+            }
+            if narrow(&m.own) {
+                self.tunnel_give_up(tx, "branch left: no way on").await?;
+                return Ok(true);
             }
             return Ok(false);
         }
-        let first = m.dug == 0;
         let todo: Vec<Cell> = clear_candidates(&self.world, &l.boxes, &[], None, &l.skipped, false)
             .into_iter()
             .map(|c| (c.0, c.1, c.2))
@@ -176,10 +190,11 @@ impl WorkerState {
             }))
             .collect();
         if todo.is_empty() {
-            return Ok(self.mine_wet(tx).await?.unwrap_or(false));
-        }
-        if first {
-            self.tunnel().mine.as_mut().unwrap().dug = now;
+            let rest = m.own.iter()
+                .flat_map(|b| (b.x..=b.east).flat_map(move |x| (b.z..=b.south).flat_map(move |z| (b.y..=b.top).map(move |y| (x, y, z)))))
+                .any(|c| self.world.is_solid(c.0, c.1, c.2) && !l.skipped.contains(&c) && !self.world.is_kept(c.0, c.1, c.2)
+                    && !self.world.info(c.0, c.1, c.2).is_some_and(|b| b.is_unbreakable()));
+            return if rest { self.mine_stuck(tx).await } else { Ok(false) };
         }
         let far = |c: &Cell| dist_to_block(eye[0], eye[1], eye[2], c.0, c.1, c.2);
         let keep = self.pending_break.as_ref().map(|p| p.pos).filter(|c| todo.contains(c) && far(c) <= 5.0);
@@ -193,7 +208,7 @@ impl WorkerState {
                 DigResult::Breaking | DigResult::Done => {
                     self.mine_haul = true;
                     let m = self.tunnel().mine.as_mut().unwrap();
-                    m.dug = now;
+                    m.idle = 0;
                     m.stuck = m.stuck.saturating_sub(1);
                     let l = self.active_lease.as_mut().unwrap();
                     l.progress_tick = now;
@@ -208,7 +223,7 @@ impl WorkerState {
                 }
                 // (a step of its own into the branch; the general step would dig what the bot does not see)
                 DigResult::OutOfReach => {}
-                _ => return Ok(false),
+                _ => return self.mine_stuck(tx).await,
             }
         }
         if self.stepper.has_path() {
@@ -249,13 +264,7 @@ impl WorkerState {
                 if left > 0 {
                     crate::ledger::emit(json!({"event":"ore_left","worker":self.name,"count":left,"pos":self.pose.xyz}));
                 }
-                if left > 0 {
-                    return Ok(true);
-                }
-                if let Some(on) = self.mine_wet(tx).await? {
-                    return Ok(on);
-                }
-                if self.mine_floor(tx).await? {
+                if left > 0 || self.mine_stuck(tx).await? {
                     return Ok(true);
                 }
                 if now % 40 == 0 {
@@ -266,9 +275,45 @@ impl WorkerState {
         }
     }
 
-    /// Water or lava behind the face: up to it and close it, then the digging goes on. None: there is none. (The general
-    /// step looked for a way round to what lies behind the water, 77 cells through the next branch.)
-    async fn mine_wet(&mut self, tx: &mut WireWriter) -> Result<Option<bool>> {
+    /// Something is in the way of the digging: water, a gap in the floor, or a plug left in the part before. False: the
+    /// general step may try. (Not in a branch: it looked for a way round, 77 cells through the next one.)
+    async fn mine_stuck(&mut self, tx: &mut WireWriter) -> Result<bool> {
+        if self.mine_wet(tx).await? || self.mine_floor(tx).await? || self.mine_plug() {
+            return Ok(true);
+        }
+        Ok(narrow(&self.tunnel().mine.as_ref().unwrap().own))
+    }
+
+    /// Blocks that stand in the dug part right before the section, dry ones: a bot closed water there that is gone now.
+    fn mine_plug(&mut self) -> bool {
+        let l = self.active_lease.as_ref().unwrap();
+        let t = l.tunnel.as_ref().unwrap();
+        let own = &t.mine.as_ref().unwrap().own;
+        let mut new: Vec<Box3> = Vec::new();
+        for b in t.area() {
+            for o in own {
+                for x in (o.x - VEIN).max(b.x)..=(o.east + VEIN).min(b.east) {
+                    for z in (o.z - VEIN).max(b.z)..=(o.south + VEIN).min(b.south) {
+                        for y in (o.y - VEIN).max(b.y)..=(o.top + VEIN).min(b.top) {
+                            let c = Box3::from_bounds([x, y, z, x, y, z]);
+                            if self.world.is_solid(x, y, z) && off(&l.boxes, (x, y, z)) > 0 && !self.world.touches_fluid_side_or_top(x, y, z) && !new.contains(&c) {
+                                new.push(c);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if new.is_empty() {
+            return false;
+        }
+        crate::ledger::emit(json!({"event":"mine_plug","worker":self.name,"pos":self.pose.xyz,"cells":new.iter().map(|b| [b.x,b.y,b.z]).collect::<Vec<_>>()}));
+        self.take_on(new);
+        true
+    }
+
+    /// Water or lava behind the face: up to it and close it, then the digging goes on.
+    async fn mine_wet(&mut self, tx: &mut WireWriter) -> Result<bool> {
         let now = self.tick_num;
         let eye = self.eye();
         let far = |c: &Cell| dist_to_block(eye[0], eye[1], eye[2], c.0, c.1, c.2);
@@ -278,13 +323,13 @@ impl WorkerState {
             .flat_map(|b| (b.x..=b.east).flat_map(move |x| (b.z..=b.south).flat_map(move |z| (b.y..=b.top).map(move |y| (x, y, z)))))
             .filter(|c| self.world.is_solid(c.0, c.1, c.2) && self.world.touches_fluid_side_or_top(c.0, c.1, c.2))
             .min_by(|a, b| far(a).total_cmp(&far(b)));
-        let Some(w) = wet else { return Ok(None) };
+        let Some(w) = wet else { return Ok(false) };
         if self.stepper.has_path() {
-            return Ok(Some(true));
+            return Ok(true);
         }
         if far(&w) > 2.5 {
             if now % 5 != 0 {
-                return Ok(Some(true));
+                return Ok(true);
             }
             let area: Vec<Box3> = t.area().iter().chain(&l.boxes).copied().collect();
             let by = |x: i32, y: i32, z: i32| {
@@ -295,8 +340,9 @@ impl WorkerState {
             if let Some(p) = movement::find_path(&self.world, start, by, |_, _, _| 0, 2_500).filter(|p| p.last().is_some_and(|c| by(c.0, c.1, c.2))) {
                 self.stepper.set_path(p);
                 self.path_target = None;
-                return Ok(Some(true));
+                return Ok(true);
             }
+            return Ok(false); // (a gap in the floor on the way, first)
         }
         let cell = pick_lease_plug_cell(&self.world, &l.boxes, &l.plug_given_up, &self.pose, None, true, false);
         let ready = now >= self.place_cooldown_until;
@@ -308,13 +354,13 @@ impl WorkerState {
                     self.active_lease.as_mut().unwrap().plug_given_up.insert(c);
                 }
             }
-            self.tunnel().mine.as_mut().unwrap().dug = now;
-            return Ok(Some(true));
+            self.tunnel().mine.as_mut().unwrap().idle = 0;
+            return Ok(true);
         }
         if now % 40 == 0 {
             crate::ledger::emit(json!({"event":"mine_wet","worker":self.name,"pos":self.pose.xyz,"at":w}));
         }
-        Ok(Some(false))
+        Ok(false)
     }
 
     /// A cave crosses the branch: its floor goes on over it, block by block from the last one that is there.
@@ -348,7 +394,7 @@ impl WorkerState {
             crate::ledger::emit(json!({"event":"mine_floor","worker":self.name,"cell":[c.0,c.1-1,c.2],"pos":self.pose.xyz}));
             let now = self.tick_num;
             self.active_lease.as_mut().unwrap().progress_tick = now;
-            self.tunnel().mine.as_mut().unwrap().dug = now;
+            self.tunnel().mine.as_mut().unwrap().idle = 0;
         }
         Ok(matches!(placed, PlaceOutcome::Placed | PlaceOutcome::Cooldown))
     }
