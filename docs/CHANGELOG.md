@@ -56,9 +56,23 @@ Update the Fleet server mod and the Engine together.
 - Fixed: seagrass, kelp and glow lichen in water count as water. Fences and walls are no floor to stand on.
 
 ### Tested
-- 13 new situations on copies of a real world (full bots, full chests, random starts, mobs, water, lava, deaths),
-  see the private repository Manhattan-Testing.
+All on local servers, with the Engine of this release:
+- Two real pits (166,572 and 253,712 blocks) on copies of a real world, side by side with 64 bots each, twice in a row:
+  nothing left, no section failed. 65 to 67 minutes and 129 to 144 minutes; 1 death a run in the first, 14 and 17 in the
+  second, most of them by skeletons.
+- Test suite with up to 512 bots: 3,076 of 3,076, job checks 39 of 39.
+- Tunnels: 499 of 502. Two cases with mobs had a death too many, in one a bot dug beside an open pit (see below). All
+  three passed ten repeats.
+- 19 situations (full bots, full chests, random starts, mobs, water, lava, deaths), see the private repository
+  Manhattan-Testing. 18 pass; one finishes, but over its time limit, as bots now also collect their drops.
 - Not tried on a real server or against an anti-cheat.
+
+### Known problems
+- Beside an open pit (not a tunnel) bots dig a little outside the job, mostly steps in its edge to get in and out, and
+  shafts out of caves beside it: 63 to 199 blocks a run in the two pits above, gravel that fell included. They also leave
+  some dirt there. Protected and locked land is left alone, so protect what stands right beside a pit.
+- A bot on a ledge without a block to place can get stuck.
+- Bots sometimes go up and down for a dropped item for up to a minute.
 
 ## 3.3.0 – faster, more reliable Rust Engine with up to 512 bots (2026-12-24)
 Update the Fleet server mod and the Engine together.
