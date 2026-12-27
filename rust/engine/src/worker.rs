@@ -1194,7 +1194,7 @@ impl WorkerState {
                 && self.pending_claim.is_none()
             {
                 // no more work in the mine: what it carries goes to the chests
-                if self.mine_haul && self.trip.is_none() && self.idle_streak >= if self.server_has_active_jobs { 20 } else { 2 } {
+                if self.mine_haul && self.trip.is_none() && self.idle_streak >= 2 && (!self.server_has_active_jobs || self.idle_streak >= 60 && self.inv.free_player_slots() < 20) {
                     self.mine_haul = false;
                     if self.base.as_ref().is_some_and(|b| self.trip_dump_due(&b.1, true)) {
                         self.start_trip("last dump".into());

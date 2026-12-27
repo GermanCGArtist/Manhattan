@@ -27,7 +27,7 @@ public final class StripMine {
 
     /** One mine (a shaft with its corridors) is at most this long; a larger area gets several. */
     static final int LENGTH = 160;
-    static final int BRANCH_PART = 32, CORRIDOR_PART = 8, STAIR_PART = 6;
+    static final int BRANCH_PART = 32, CORRIDOR_PART = 8, STAIR_PART = 12;
     /** Blocks from one torch in a branch to the next. (Closer than in a tunnel: the holes ore was in are lit as well.) */
     static final int TORCH_EVERY = 19;
     private static final int MOST_STEPS = 400, MOST_LANES = 6;

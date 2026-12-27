@@ -364,7 +364,12 @@ impl WorkerState {
         let Some(t) = lease.tunnel.as_ref() else { return Ok(false) };
         let near = off(&lease.boxes, feet);
         let loaded = lease.boxes.iter().all(|b| self.world.is_box_loaded(b));
-        let there = loaded
+        // (beside the shaft on the grass is not in the mine)
+        let there = if t.mine.is_some() {
+            let out = off(&t.area, feet);
+            loaded && if t.arrived { near <= LEASH && out <= 3 } else { near <= 6 && out == 0 || t.ways.iter().any(|w| dist(w.1, feet) < 1.8) }
+        } else {
+            loaded
             && !(t.arrived && self.world.off_tunnel(feet.0, feet.1, feet.2))
             && if t.arrived {
                 // (more than where it arrives: the way in may be at the far side of a wide tunnel, and a bot there
@@ -373,7 +378,8 @@ impl WorkerState {
                 near <= LEASH || near <= 64 && self.stepper.has_path()
             } else {
                 (near <= 6 && inside(&t.area, feet)) || t.ways.iter().any(|w| dist(w.1, feet) < 1.8)
-            };
+            }
+        };
         // (at an opening under water it is there once it is in: from outside it plugged the door it had just opened)
         let there = there && (t.arrived || step_in(&self.world, &t.area, feet).is_none());
         if !there {
@@ -396,7 +402,7 @@ impl WorkerState {
             self.stepper.clear_path();
             self.path_target = None;
         }
-        if self.world.roof.is_none() {
+        if self.world.roof.is_none() && self.tunnel().mine.is_none() {
             self.world.roof = Some(roof(&self.active_lease.as_ref().unwrap().tunnel.as_ref().unwrap().area));
         }
         if !self.tunnel().seal.is_empty() {

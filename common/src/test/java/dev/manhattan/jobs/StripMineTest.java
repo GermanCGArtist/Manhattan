@@ -11,8 +11,6 @@ public class StripMineTest {
         else { fails++; System.out.println("FAIL " + name); }
     }
 
-    private static int depth(int[] b) { return b[4]; }
-
     public static void main(String[] args) {
         for (int[] a : new int[][]{{0, 32, 0, 159, 53, 130}, {-200, 16, 40, -100, 40, 300}, {0, 40, 0, 40, 41, 40}}) {
             var w = new TunnelsTest.World(0, 0, 63);
@@ -44,7 +42,7 @@ public class StripMineTest {
             BitSet o;
             boolean first = true;
             while (!(o = Tunnels.open(parts, Arrays.asList(st))).isEmpty() && rounds++ < 2000) {
-                if (rounds == 1) for (int i : o.stream().toArray()) first &= parts.get(i).opening == Tunnels.OPEN && depth(parts.get(i).boxes.get(0)) >= 60;
+                if (rounds == 1) for (int i : o.stream().toArray()) first &= parts.get(i).opening == Tunnels.OPEN && parts.get(i).boxes.stream().mapToInt(b -> b[4]).max().orElse(0) >= 64;
                 o.stream().forEach(i -> st[i] = Tunnels.State.DONE);
             }
             check(at + "begins at the surface", first);
