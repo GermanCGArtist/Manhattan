@@ -312,10 +312,12 @@ impl WorkerState {
         let hurt_by = self.hurt_by.filter(|(_, t)| now < t + 300).map(|(id, _)| id);
         // (one given up on that has come after all: a zombie the bot had not got at for 5 s beat it to death at work)
         let here = |e: &TrackedEntity| d3(e) <= 2.5 || self.hurt_by.is_some_and(|(id, t)| id == e.id && now < t + 60);
+        let walled = now < self.walled_until;
         let fightable = |e: &&TrackedEntity| {
             // (a zombie's horse does nothing either: its rider does)
             e.is_hostile && !matches!(e.name, "creeper" | "zombie_horse" | "skeleton_horse") && (e.name != "enderman" || hurt_by == Some(e.id)) && (!skip.contains_key(&e.id) || here(e))
                 && !(swims && e.xyz[1] < me[1] - 3.0 && d3(e) > 4.0)
+                && (!walled || here(e) || clear_shot(&self.world, eye, [e.xyz[0], e.xyz[1] + 1.0, e.xyz[2]]))
         };
         // (of all in reach: with a creeper or one to skip nearest, the zombie behind it hit the bot unanswered)
         let near = self

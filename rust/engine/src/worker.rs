@@ -675,6 +675,8 @@ struct WorkerState {
     /// mobs the bot could neither reach nor shoot: left alone until this tick (a bot in the trench walked
     /// under a skeleton on the rim it could not reach and was shot dead there)
     mob_skip: HashMap<i32, u64>,
+    /// Until then no mob behind a wall is fought: one was given up on there.
+    walled_until: u64,
     /// Keeping away from a creeper until this tick.
     creeper_until: u64,
     /// the mob being fought: id, since when, the closest it came, and when
@@ -911,6 +913,7 @@ impl WorkerState {
             kite_until: 0,
             hurt_by: None,
             mob_skip: HashMap::new(),
+            walled_until: 0,
             creeper_until: 0,
             fight: None,
             bow_draw: None,

@@ -155,6 +155,10 @@ impl WorkerState {
             // neither: leave it and go back to work, rather than stand under its arrows
             if now >= closer + 100 || now >= since + 1200 || (missing && now >= closer + 40) {
                 self.mob_skip.insert(mob.id, now + 600);
+                // (over a spawner's room a bot turned to one zombie after another under its floor, for 3 minutes)
+                if !shot {
+                    self.walled_until = now + 600;
+                }
                 self.fight = None;
                 self.end_bout("gave_up");
                 self.release_bow(tx_wire).await?;
