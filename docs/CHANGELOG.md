@@ -4,6 +4,10 @@ Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
 ## Unreleased
 
+### Strip mines
+- New: step *Strip mine* (`STRIP_MINE`): a shaft, levels and 1x2 branches, dug by a fleet of Engine bots that take only the ore they
+  have uncovered. Needs the new Fleet server and Engine; an older Engine gets no such work. See "Strip mines" in [FLEET.md](FLEET.md#strip-mines).
+
 ### Fleet server
 - New: `botSimulationDistance` (4) and `botViewDistance` (6): the server ticks and loads fewer chunks around Engine bots,
   also with C2ME. On by default, 0 turns one off. See "Load of many Engine bots" in [FLEET.md](FLEET.md).

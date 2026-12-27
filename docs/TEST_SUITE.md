@@ -551,6 +551,10 @@ reason. A run ends when the Fleet job ends (and leaves that decay by themselves 
   that no earlier task clears (`foreign`), and cells no bot can place, such as fluids (`unbuildable`).
 - **MINE without block names, or with an unknown one,** cannot pass (`REAL_INVALID`).
 
+**Strip mines** have no cells to count. `REAL_MINE` tells how many blocks and ores were broken and how many of them the bot could not see
+from where it stood (`blind`, `blind_ores`; checked by the server), `REAL_STORE` what is in the dump chests, on the bots and on the ground.
+`tests/suite/strip_world.py` makes such a job beside a storage tower, `dryrun_chain.py --paste ... --setting botDropsToInventory=true --fast 0` runs it.
+
 The log has a `REAL_TASK` line per task (start, left, foreign, unbuildable, pass) before `REAL_RESULT`. The end check
 reads schematics with its own code (`SchemPlan.java`, and `schem_plan.py` for the census), not the Engine's.
 

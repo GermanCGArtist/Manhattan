@@ -67,7 +67,7 @@ nothing acts on its own: the script starts them, and they talk through the in-pr
 
 ## Jobs, projects and the ledger
 
-A **project** is a folder of tasks (kinds such as `CLEAR_AREA`, `CLEAR_TREES`, `FILL_WATER`, `MINE`, schematic builds,
+A **project** is a folder of tasks (kinds such as `CLEAR_AREA`, `CLEAR_TREES`, `FILL_WATER`, `MINE`, `STRIP_MINE`, schematic builds,
 drain and flood). Each task refers to a named **area**, which is cut into **sections** (16 × 16 columns by default).
 A **ledger** under `config/manhattan-jobs/` records which sections are `DONE`, `FAILED` or still open, so a stopped run
 carries on where it left off.

@@ -184,6 +184,25 @@ straight down or sideways into the hill.
 
 Java clients get no tunnel sections. Clients with an older version, and the solo client, dig as before.
 
+## Strip mines
+
+A **strip mine** step (`STRIP_MINE`) looks for ore the way a player does: a stair shaft from the surface, a corridor on
+every level, and 1x2 branches to both sides. Only bots of the Rust Engine dig it, on a Fleet server.
+
+- **The area** is the rock to look through, for copper for example Y 32 to 57. The shaft begins on the ground over it, where it is
+  dry and leads down with the least water, lava and cave beside it. Without such a place the sections fail and say so. Keep the area
+  out from under your builds: the shaft comes up somewhere over it. An area longer than 160 or wider than two branches gets several shafts.
+- **Settings** (step editor, or `params` of the task): `gap` 3 blocks of rock between branches, `step` 4 blocks from level to
+  level, `reach` 64 blocks a branch goes from the corridor. `mineBlocks` names the ores; list the deepslate kinds too.
+- **Which ore is taken.** A bot takes an ore block only once a face of it is uncovered and in sight, then follows the vein up to 3
+  blocks from the branch, one deep in the floor. The plan never looks at ore either: a branch through empty rock is dug to its end.
+- **How the work is shared.** Every branch is a face of its own, so one shaft keeps dozens of bots busy once its corridors
+  are open. The first minutes are slow: one bot can dig the shaft. Each bot lights and closes what it has dug.
+- **Storage.** What is dug goes to the job's dump chests, cobblestone too: about 19 blocks for one ore. At the end of the job each
+  bot brings in what it still carries.
+- **Chests need** pickaxes (Fortune pays), food, and a torch for every 19 blocks of branch.
+- With `botDropsToInventory` on, the drops of the branch and of the ore beside it go straight into the bot's inventory.
+
 ## When chunks fail
 
 A job ends **DONE** once every chunk is done or failed. The Fleet page lists such a job under
