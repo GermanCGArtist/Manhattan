@@ -3507,8 +3507,7 @@ impl WorkerState {
             let only_own = loaded
                 && lease.kind == "CLEAR_AREA"
                 && target.is_none_or(|t| {
-                    self.own_placed.contains(&t)
-                        && clear_candidates(&self.world, &lease.boxes, &[], None, &lease.skipped, true).iter().all(|c| self.own_placed.contains(&(c.0, c.1, c.2)))
+                    self.own_placed.contains(&t) && only_own_dry(&self.world, &lease.boxes, &lease.skipped, &self.own_placed)
                 });
             let since = if only_own { lease.own_since.unwrap_or(self.tick_num) } else { self.tick_num };
             // (three minutes of that: what is left in the section, and done. The server's audit opens others again)
@@ -7301,6 +7300,13 @@ fn pick_clear_target(
     let cands = clear_candidates(world, boxes, excluded, lease_guard, skipped, allow_wet_adjacent);
     pick_from_candidates(world, boxes, excluded, &cands, pose, stick, px, py, pz, feet, held_ok, layers)
         .map(|(pos, in_reach, stick_ok)| if stick_ok && !in_reach { stick.unwrap() } else { pos })
+}
+
+/// What can be dug in the boxes now is all the bot's own. A block beside a fluid does not count, as it does not when the
+/// next one is picked: it waits until the fluid is closed. (Counted here only, one such block sent a bot up a tower to its
+/// old blocks over the section, and at the top down again to dig the tower's foot, for 13 minutes: S1 End Portal)
+fn only_own_dry(world: &World, boxes: &[Box3], skipped: &HashSet<(i32, i32, i32)>, own: &HashSet<(i32, i32, i32)>) -> bool {
+    clear_candidates(world, boxes, &[], None, skipped, false).iter().all(|c| own.contains(&(c.0, c.1, c.2)))
 }
 
 /// The blocks a clear may mine next: exposed area blocks (not air, fluid or unbreakable, not skipped, not

@@ -2252,6 +2252,27 @@ mod tests {
     }
 
     #[test]
+    fn a_block_beside_water_is_not_counted_with_what_can_be_dug_now() {
+        let (stone, water, dirt) = (state("stone", &[]), state("water", &[("level", "0")]), state("dirt", &[]));
+        let mut w = flat();
+        let boxes = [Box3::new(-8, 40, -8, 8, 47, 8).unwrap()];
+        for c in cells(&[Box3::new(-9, 39, -9, 9, 47, 9).unwrap()]) {
+            w.set_block(c.0, c.1, c.2, if boxes[0].covers(c.0, c.1, c.2) { 0 } else { stone });
+        }
+        // the foot of its own pillar, and a last block of rock with water behind it
+        w.set_block(0, 40, 0, dirt);
+        w.set_block(8, 41, 0, stone);
+        w.set_block(9, 41, 0, water);
+        let (own, none) = (HashSet::from([(0, 40, 0)]), HashSet::new());
+        assert!(only_own_dry(&w, &boxes, &none, &own));
+        // the same with the foot gone, and not once the water is closed
+        w.set_block(0, 40, 0, 0);
+        assert!(only_own_dry(&w, &boxes, &none, &own));
+        w.set_block(9, 41, 0, dirt);
+        assert!(!only_own_dry(&w, &boxes, &none, &own));
+    }
+
+    #[test]
     fn out_of_an_open_pit_and_over_its_wall() {
         let (stone, water) = (state("stone", &[]), state("water", &[("level", "0")]));
         let mut w = flat();
