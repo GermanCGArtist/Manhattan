@@ -18,13 +18,21 @@ import java.util.HashSet;
 import java.util.Set;
 
 /**
- * Sends Engine bots only the entities the Engine keeps: items, hostile mobs and falling blocks. It throws all others
+ * Sends Engine bots only the entities the Engine keeps: items, hostile mobs, what those ride, fish and falling blocks. It throws all others
  * away, and with many bots most of the tracking work was showing them each other. Only what is sent to a bot changes:
  * the entities themselves, collisions and mob targets are the server's own, and every other player sees everything.
  */
 public final class BotView {
     /** The Engine's own table (rust/engine/data/mc26_3_entities.tsv), copied into the jar by the build. */
     private static final String TABLE = "/manhattan-fleet/mc26_3_entities.tsv";
+
+    /**
+     * Harmless, but the Engine needs them (MOUNTS and is_fish in rust/engine/src/entities.rs, whose test compares the lists).
+     * Only a mount's moves are sent, not its rider's, and the server puts no block where a fish swims.
+     */
+    static final Set<String> HARMLESS = Set.of(
+            "chicken", "horse", "skeleton_horse", "camel", "nautilus", "strider", "pig",
+            "salmon", "cod", "tropical_fish", "pufferfish", "squid", "glow_squid");
 
     private static volatile EngineBots bots = new EngineBots();
     private static volatile boolean on;
@@ -35,6 +43,7 @@ public final class BotView {
     static Set<String> keptNames() {
         Set<String> out = new HashSet<>();
         out.add("falling_block");
+        out.addAll(HARMLESS);
         try (InputStream in = BotView.class.getResourceAsStream(TABLE)) {
             if (in == null) throw new IOException("missing " + TABLE);
             var lines = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));

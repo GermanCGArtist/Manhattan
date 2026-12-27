@@ -54,7 +54,7 @@ public final class FleetConfig {
     public int botSimulationDistance = 4;
     /** The server loads this many chunks around an Engine bot (0: its view-distance), never less than it ticks. */
     public int botViewDistance = 6;
-    /** Sends Engine bots only the entities the Engine uses: items, hostile mobs and falling blocks. */
+    /** Sends Engine bots only the entities the Engine uses: items, hostile mobs, what those ride, fish and falling blocks. */
     public boolean botEntityFilter = true;
     /** Sends Engine bots only the job states, when they change, in place of the full snapshot and the shared records. */
     public boolean botLeanSnapshots = true;

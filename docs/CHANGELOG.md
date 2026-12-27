@@ -7,7 +7,7 @@ Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 ### Fleet server
 - New: `botSimulationDistance` (4) and `botViewDistance` (6): the server ticks and loads fewer chunks around Engine bots,
   also with C2ME. On by default, 0 turns one off. See "Load of many Engine bots" in [FLEET.md](FLEET.md).
-- New: the server knows which clients are Engine bots and sends them only the entities they use: items, hostile mobs and
+- New: the server knows which clients are Engine bots and sends them only the entities they use: items, hostile mobs, what those ride, fish and
   falling blocks. Players and Java clients still see everything. Switch: `botEntityFilter`.
 - New: Engine bots get only the job states, when they change, in place of the full fleet snapshot and the chest, stock,
   road and hazard records. Switch: `botLeanSnapshots`.

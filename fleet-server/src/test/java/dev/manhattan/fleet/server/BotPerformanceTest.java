@@ -61,7 +61,7 @@ final class BotPerformanceTest {
         int shown = 0;
         for (EntityType<?> t : BuiltInRegistries.ENTITY_TYPE) {
             String name = BuiltInRegistries.ENTITY_TYPE.getKey(t).getPath();
-            boolean wanted = name.equals("item") || name.equals("falling_block") || t.getCategory() == MobCategory.MONSTER;
+            boolean wanted = name.equals("item") || name.equals("falling_block") || BotView.HARMLESS.contains(name) || t.getCategory() == MobCategory.MONSTER;
             check(BotView.keeps(t) == wanted, name + (wanted ? " must be shown" : " must be hidden"));
             if (wanted) shown++;
         }
