@@ -72,7 +72,8 @@ All on local servers, with the Engine of this release:
   shafts out of caves beside it: 63 to 199 blocks a run in the two pits above, gravel that fell included. They also leave
   some dirt there. Protected and locked land is left alone, so protect what stands right beside a pit.
 - A bot on a ledge without a block to place can get stuck.
-- Bots sometimes go up and down for a dropped item for up to a minute.
+- Bots sometimes go up and down for a dropped item for about a minute. In one of the four runs above a bot went back and
+  forth between two spots for about two and a half minutes before it finished its section.
 
 ## 3.3.0 – faster, more reliable Rust Engine with up to 512 bots (2026-12-24)
 Update the Fleet server mod and the Engine together.
