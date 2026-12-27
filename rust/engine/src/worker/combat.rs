@@ -152,6 +152,15 @@ impl WorkerState {
             if bow && shot && !missing && mob.name != "creeper" && now < since + 1200 && (dist > 8.0 || now >= closer + 40) {
                 return self.shoot_bow(tx_wire, &mob).await;
             }
+            // (also when each of them is out of range before its time is up: 17 minutes over a spawner's room)
+            if !shot {
+                self.walled = (if now <= self.walled.1 + 100 { self.walled.0 + 1 } else { 1 }, now);
+                if self.walled.0 >= 200 {
+                    self.walled = (0, now);
+                    self.walled_until = now + 600;
+                    crate::ledger::emit(json!({"event":"mob_walled","worker":self.name,"mob":mob.name,"dist":dist}));
+                }
+            }
             // neither: leave it and go back to work, rather than stand under its arrows
             if now >= closer + 100 || now >= since + 1200 || (missing && now >= closer + 40) {
                 self.mob_skip.insert(mob.id, now + 600);

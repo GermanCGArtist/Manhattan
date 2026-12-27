@@ -419,6 +419,8 @@ impl WorkerState {
             let now = self.tick_num;
             if let Some(l) = self.active_lease.as_mut() {
                 l.progress_tick = now;
+                // (ore was here: its place is still to dig, and the floor was laid and dug again 340 times)
+                l.skipped.insert((c.0, c.1 - 1, c.2));
                 if let Some(m) = l.tunnel.as_mut().and_then(|t| t.mine.as_mut()) {
                     m.idle = 0;
                 }

@@ -677,6 +677,8 @@ struct WorkerState {
     mob_skip: HashMap<i32, u64>,
     /// Until then no mob behind a wall is fought: one was given up on there.
     walled_until: u64,
+    /// Ticks in a row it has gone for mobs out of reach behind a wall, whichever they were, and the last of them.
+    walled: (u64, u64),
     /// Keeping away from a creeper until this tick.
     creeper_until: u64,
     /// the mob being fought: id, since when, the closest it came, and when
@@ -916,6 +918,7 @@ impl WorkerState {
             hurt_by: None,
             mob_skip: HashMap::new(),
             walled_until: 0,
+            walled: (0, 0),
             creeper_until: 0,
             fight: None,
             bow_draw: None,
