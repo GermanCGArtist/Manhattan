@@ -1174,7 +1174,9 @@ impl WorkerState {
                 crate::ledger::emit(json!({"event":"lease_claimed","worker":self.name,"jobId":job_id,"chunkKey":chunk_key,"epoch":grant.lease_epoch})
                 );
                 self.world.work_boxes = Some(work.boxes.clone());
-                if kind_upper == "CLEAR_AREA" {
+                // (a bot that had only filled so far knew no way out of the pit: it went up a pillar to the rim's height, three
+                // off the rim, and down again until its trip timed out)
+                if matches!(kind_upper.as_str(), "CLEAR_AREA" | "FILL_WATER") {
                     self.set_way_area(work.area_boxes.clone());
                 }
                 // (the wait for work is no time stuck: a bot dug down on the spot the moment it got its next section)
