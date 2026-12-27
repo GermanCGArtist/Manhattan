@@ -233,6 +233,9 @@ public final class RealJobBridge implements ModInitializer {
         if (!paste.isEmpty()) {
             try {
                 MineReport.paste(server.overworld(), Path.of(paste));
+                // (in place of the beds a base has: from the old spawn it was 400 blocks through the night, and the bots died again)
+                String[] at = readProperty("manhattan-real-start", "0 80 0").trim().split("\\s+");
+                if (at.length == 3) run(server, "setworldspawn " + (int) Math.floor(Double.parseDouble(at[0])) + " " + (int) Math.floor(Double.parseDouble(at[1])) + " " + (int) Math.floor(Double.parseDouble(at[2])));
             } catch (Exception e) {
                 LOG.error("[Real] cannot paste {}: {}", paste, e.toString());
             }
