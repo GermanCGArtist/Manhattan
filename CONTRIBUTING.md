@@ -23,7 +23,8 @@ Manhattan is mainly a personal tool, but changes are welcome. This page is the s
 | Test generator or runner | `cd tests/suite && python -m unittest` |
 | Behaviour in the game | `tests\ingame\run.bat <test names>` on Windows, or a Deming spec; see [docs/TESTING.md](docs/TESTING.md) |
 
-CI runs `./gradlew build` on Windows, Linux and macOS. It does not run the Rust tests or the in-game tests.
+CI runs `./gradlew build` on Windows, Linux and macOS (macOS may fail without failing the build) and the Rust tests on
+Windows and Linux. It does not run the in-game tests or the server suite.
 
 ## Conventions
 
@@ -33,7 +34,7 @@ CI runs `./gradlew build` on Windows, Linux and macOS. It does not run the Rust 
   and bump the protocol version if the format changes.
 - Add a regression case for each fixed gameplay bug: a generated-suite family parameter, a Deming scenario or an in-game
   test. See [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) for bugs that still lack one.
-- Do not commit machine-specific paths. `install.bat` and `tests/suite/run_rust.py` still contain some; do not copy that.
+- Do not commit machine-specific paths. Use environment variables such as `APPDATA`.
 - Keep documentation in English and in UTF-8.
 
 ## Where things are
