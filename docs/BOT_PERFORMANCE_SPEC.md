@@ -34,7 +34,7 @@ from `main`.
 | Leases, `eligibleTasks`, `snapshot()` | `server/FleetManager.java` |
 | Mixins | `mixin/` and `fleet-server/src/main/resources/manhattan-fleet.mixins.json` |
 | Wire contract, twice | `FleetWire.java` in `common/` and `rust/core/src/fleet.rs` (`hello_msg`) |
-| What the Engine reads | `rust/engine/src/worker.rs` (`handle_server_packet`, `update_snapshot_active`), `entities.rs` |
+| What the Engine reads | `rust/engine/src/worker/packets.rs` (`handle_server_packet`, `update_snapshot_active`), `entities.rs` |
 | Tick-time metrics | `fleet-server/src/benchmark/java/dev/manhattan/fleet/bench/Metrics.java` |
 
 **Commands**, from the worktree. The build needs JDK 25; the portable one is `F:\workflow\Manhattan\tools\jdk-25.0.5+8`.

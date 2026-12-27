@@ -6,8 +6,8 @@ the Rust side works Fleet jobs only and does not run scripts.
 
 | Crate | Package | Lines | What it is |
 |---|---|---|---|
-| `rust/core` | `manhattan-core` | ~1.3k | Shared geometry (`Work` boxes, exclusions, phase planning, `Assignment` checks), `Protection` phase locks, the project schema and section splitting (`ChunkGrid`), and the Fleet v5 wire contract with gzip/Base64 packet framing and reassembly |
-| `rust/engine` | `manhattan-engine` | ~10.3k | A headless Minecraft client for protocol 777 (26.3) that connects to a server, joins a Fleet and works leased sections |
+| `rust/core` | `manhattan-core` | ~1.6k | Shared geometry (`Work` boxes, exclusions, phase planning, `Assignment` checks), `Protection` phase locks, the project schema and section splitting (`ChunkGrid`), and the Fleet v5 wire contract with gzip/Base64 packet framing and reassembly |
+| `rust/engine` | `manhattan-engine` | ~22k | A headless Minecraft client for protocol 777 (26.3) that connects to a server, joins a Fleet and works leased sections |
 | `rust/studio` | `manhattan-studio` | ~0.2k | An `eframe`/`egui` editor for excavation drafts. It exports local project JSON or a Fleet v5 `submit_job` request and never submits a job itself |
 
 `manhattan-core` is a Rust port of the Java `common` module. The two must stay in step: the Fleet schema, release and
@@ -16,20 +16,32 @@ policy strings are injected into the Rust build by `rust/core/build.rs`, and the
 
 ## What the engine can do today
 
-Read from the code on `main` (3.1.1), not only from the older README:
+As of 3.4.0:
 
 - **Connect:** offline-mode login to a server on the loopback interface (`127.0.0.1`), Minecraft protocol 777. There
-  is no Microsoft login, no encryption and no public-server support.
+  is no Microsoft login and no encryption. Bots without an account are described in [FLEET.md](FLEET.md).
 - **Fleet:** join, heartbeats, lease requests, section reports and reconnects (a bot that loses its connection retries
   up to 20 times instead of ending the process).
-- **Task kinds:** `CLEAR_AREA`, `CLEAR_TREES`, `FILL_WATER` and `MINE`. Any other kind is refused with
-  "unsupported task kind". (The README in `rust/` still says only excavation is supported; that text is out of date.)
-- **Movement:** 20 Hz movement, collision, A* pathfinding, pillars, falling and swimming.
-- **Work:** chunk and block-update decoding, top-down breaking with tool selection and haste, falling blocks,
-  fluid plugging, inventory and tool swapping.
+- **Task kinds:** everything but `SCRIPT`: digging, tunnels, mining, trees, filling, draining, flooding, schematic builds,
+  dumping and restocking. The table is in [rust/README.md](../rust/README.md#job-kinds-a-worker-runs).
+- **Base:** trips to the chests for tools, food and blocks, a respawn bed, and sleeping.
+- **Movement and survival:** 20 Hz movement, A* pathfinding, pillars, bridges, swimming; food, sword, bow and shield.
 
-Not implemented (see [KNOWN_ISSUES.md](KNOWN_ISSUES.md)): schematic builds, drain and flood tasks, chest and base
-logistics, online or encrypted servers, scripts, and live Fleet submission or monitoring from Studio.
+Not implemented: online or encrypted servers, scripts, and live Fleet submission or monitoring from Studio. Open problems
+are in [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
+
+## Where the worker's code is
+
+`rust/engine/src/worker.rs` holds the bot's state, the connection and the tick. The rest is in `worker/`:
+
+| Module | What |
+|---|---|
+| `packets` | play packets, Fleet messages, locks |
+| `lease`, `jobs`, `tunnel` | digging a section; the jobs that are not digging; sections of a tunnel |
+| `targets` | which block or cell comes next |
+| `blocks`, `travel` | placing and breaking single blocks; ways to a target and getting unstuck |
+| `survival`, `combat`, `base` | air, lava and food; mobs; chest trips, bed and sleep |
+| `suite`, `tests` | the test suite's steps; unit tests |
 
 ## Build and test
 
@@ -41,8 +53,7 @@ cargo test  --locked --manifest-path rust/Cargo.toml --workspace
 cargo run   --locked --manifest-path rust/studio/Cargo.toml        # the Studio editor
 ```
 
-`cargo test` runs 40 unit tests (core 9, engine 28 plus 1 ignored benchmark, studio 2 for the draft editor) in well under a second once
-compiled. They cover packet decoding, block registry data, tool and break-time maths, pathfinding cases, inventory
+`cargo test` runs about 130 unit tests in a few seconds once compiled; CI runs them on Windows and Linux. They cover packet decoding, block registry data, tool and break-time maths, pathfinding cases, inventory
 handling, Fleet framing and project splitting. They do **not** talk to a Minecraft server; behaviour against a real
 server is covered by the Deming scenarios and the suite runners described in [TESTING.md](TESTING.md).
 
@@ -94,6 +105,4 @@ roughly four times as long as sixteen. Times vary by about a third between runs.
 
 ## Related branches
 
-Work on the engine continues on branches that are not merged yet (see [BRANCHES.md](BRANCHES.md)): `sim/dryrun`
-(dry-run harness, respawn and bed handling, path fixes) and `codex/manhattan-rust` (spectator streaming to a viewer, a
-suite parity commit).
+`codex/manhattan-rust` holds a spectator stream to a viewer that is not merged (see [BRANCHES.md](BRANCHES.md)).
