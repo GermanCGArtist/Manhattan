@@ -7,3 +7,8 @@ tools/
 tmp/
 __pycache__/
 logs/
+dist/
+dist-*/
+.worktrees/
+hs_err_pid*.log
+replay_pid*.log
