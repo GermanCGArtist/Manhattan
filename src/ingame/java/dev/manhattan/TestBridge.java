@@ -1795,7 +1795,7 @@ public class TestBridge implements ClientModInitializer {
             case "project_schem_standartsetup_c" -> {
                 String schemPath = System.getProperty(
                         "manhattan.schemFile",
-                        "C:\\Users\\PC-Julian\\AppData\\Roaming\\ModrinthApp\\profiles\\Bestes_projekt_1.26.3\\schematics\\building parts\\BaritoneBasics\\manhattan_standartsetup_c.litematic"
+                        System.getenv("APPDATA") + "\\ModrinthApp\\profiles\\Bestes_projekt_1.26.3\\schematics\\building parts\\BaritoneBasics\\manhattan_standartsetup_c.litematic"
                 );
                 Project.EmbeddedSchematic es = new Project.EmbeddedSchematic();
                 es.name = "manhattan_standartsetup_c";
