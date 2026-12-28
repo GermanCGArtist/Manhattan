@@ -161,6 +161,11 @@ impl WorkerState {
         {
             return Ok(PlaceOutcome::NoSupport);
         }
+        if self.strays(target) {
+            crate::ledger::emit(json!({"event":"stray","worker":self.name,"cell":target,"pos":self.pose.xyz,"trip":self.trip.is_some(),"surfacing":self.surfacing,
+                "swims":self.stepper.in_water,"path":self.stepper.waypoints.iter().take(3).collect::<Vec<_>>()}));
+            return Ok(PlaceOutcome::NoSupport);
+        }
         let Some((sup, face)) = self.click_on.take().or_else(|| self.world.find_place_support(target.0, target.1, target.2)) else {
             return Ok(PlaceOutcome::NoSupport);
         };

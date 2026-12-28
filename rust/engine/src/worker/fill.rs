@@ -84,6 +84,8 @@ pub(super) struct Sea {
     said: String,
     /// Given up: the old way does the rest.
     over: bool,
+    /// Taken up once more after the old way, for what that does not know (ice, holes).
+    again: bool,
 }
 
 /// Water, a plant in it, a block that holds it, or its ice: no block a fill leaves.
@@ -101,6 +103,23 @@ pub(super) fn open_water(world: &World, area: &[Box3]) -> bool {
             })
         })
     })
+}
+
+/// The surface of the open water in these boxes and up to a section round them: water up to there is the sea, whatever
+/// hangs over it, and none of a cave.
+pub(super) fn level(world: &World, boxes: &[Box3]) -> Option<i32> {
+    let mut best = None;
+    for b in boxes {
+        for x in (b.x - 16..=b.east + 16).step_by(2) {
+            for z in (b.z - 16..=b.south + 16).step_by(2) {
+                let top = (b.y..=b.top + 40).rev().find(|&y| world.is_solid(x, y, z) || wet(world, (x, y, z)));
+                if let Some(y) = top.filter(|&y| wet(world, (x, y, z))) {
+                    best = best.max(Some(y));
+                }
+            }
+        }
+    }
+    best
 }
 
 fn full(world: &World, c: Pos) -> bool {
@@ -125,6 +144,7 @@ impl Sea {
     /// The columns of the boxes with the sky over their water, down to the first ground.
     pub(super) fn look(world: &World, boxes: &[Box3], tick: u64, before: Option<&Before>) -> Self {
         let (mut cells, mut top) = (Vec::new(), HashMap::new());
+        let level = level(world, boxes);
         for b in boxes {
             for x in b.x..=b.east {
                 for z in b.z..=b.south {
@@ -134,7 +154,9 @@ impl Sea {
                     while up < y0 + 64 && wet(world, (x, up + 1, z)) {
                         up += 1;
                     }
-                    if (up + 1..up + 40).any(|y| world.is_solid(x, y, z) && world.block_name(x, y, z) != Some("lily_pad")) {
+                    // (under a cliff that hangs over the sea a bot swims and stands like anywhere else)
+                    let sky = if level.is_some_and(|l| up >= l) { 3 } else { 40 };
+                    if (up + 1..up + sky).any(|y| world.is_solid(x, y, z) && world.block_name(x, y, z) != Some("lily_pad")) {
                         continue;
                     }
                     let mut y = y0;
@@ -158,11 +180,26 @@ impl Sea {
         cells.sort_by_key(|c| (c.1, c.0, c.2));
         cells.dedup();
         let left = cells.len();
-        Self { set: cells.iter().copied().collect(), cells, top, tile: None, column: None, tries: HashMap::new(), left, best: left + 1, since: tick, seen: tick, down: None, down_since: 0, cutting: false, said: String::new(), over: left == 0 }
+        Self { set: cells.iter().copied().collect(), cells, top, tile: None, column: None, tries: HashMap::new(), left, best: left + 1, since: tick, seen: tick, down: None, down_since: 0, cutting: false, said: String::new(), over: left == 0, again: false }
     }
 
     pub(super) fn is_empty(&self) -> bool {
         self.cells.is_empty()
+    }
+
+    /// Cells that are still no block, once the old way finds no fluid any more.
+    pub(super) fn missing(&self, world: &World) -> usize {
+        self.cells.iter().filter(|c| !full(world, **c)).count()
+    }
+
+    /// From the start with those, once. False: it has been.
+    pub(super) fn once_more(&mut self, now: u64) -> bool {
+        if std::mem::replace(&mut self.again, true) {
+            return false;
+        }
+        (self.over, self.since, self.best, self.down, self.tile, self.column) = (false, now, usize::MAX, None, None, None);
+        self.tries.clear();
+        true
     }
 
     pub(super) fn cells(&self) -> &[Pos] {
@@ -374,7 +411,7 @@ impl WorkerState {
                 "round":(-1..=2).map(|y| [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)].map(|d| self.world.block_name(feet.0 + d.0, feet.1 + y, feet.2 + d.1))).collect::<Vec<_>>()}));
         }
         let Some(to) = to else {
-            if self.buried(sea, &low) || in_the_way(&self.world, low) {
+            if self.buried(sea, &low) || self.iced(sea, &low) || in_the_way(&self.world, low) {
                 sea.down_since = now;
                 self.open_way(tx, sea, low).await?;
                 return Ok(true);
@@ -437,6 +474,12 @@ impl WorkerState {
     fn buried(&self, sea: &Sea, c: &Pos) -> bool {
         let top = sea.top.get(&(c.0, c.2)).copied().unwrap_or(c.1 + 1);
         (c.1 + 1..=top).any(|y| full(&self.world, (c.0, y, c.2)))
+    }
+
+    /// Under ice nobody has opened: no way down either.
+    fn iced(&self, sea: &Sea, c: &Pos) -> bool {
+        let top = sea.top.get(&(c.0, c.2)).copied().unwrap_or(c.1 + 1);
+        (c.1 + 1..=top).any(|y| self.world.block_name(c.0, y, c.2) == Some("ice"))
     }
 
     /// Down through the fill (or the ice) to a cell left under it. What is dug open is filled again with the rest.
@@ -807,7 +850,7 @@ mod tests {
     #[test]
     fn open_water_is_the_sea_and_water_under_rock_is_not() {
         let (mut w, boxes) = pool();
-        w.set_block(3, 66, 3, id("stone"));
+        w.set_block(3, 64, 3, id("stone"));
         let sea = Sea::look(&w, &boxes, 0, None);
         assert_eq!(sea.cells().len(), 15 * 3);
         assert!(sea.has((2, 60, 2)) && !sea.has((3, 60, 3)) && !sea.has((2, 59, 2)) && !sea.has((2, 63, 2)));
@@ -853,6 +896,19 @@ mod tests {
             }
         }
         assert!(!open_water(&w, &boxes));
+    }
+
+    #[test]
+    fn the_sea_goes_on_under_a_cliff_and_a_cave_does_not_count() {
+        let (mut w, boxes) = pool();
+        w.set_block(3, 65, 3, id("stone"));
+        w.set_block(4, 64, 4, id("stone"));
+        assert_eq!(level(&w, &boxes), Some(62));
+        let sea = Sea::look(&w, &boxes, 0, None);
+        assert!(sea.has((3, 60, 3)) && !sea.has((4, 60, 4)));
+        // the same roof over water that lies lower than the sea
+        w.set_block(3, 62, 3, 0);
+        assert!(!Sea::look(&w, &boxes, 0, None).has((3, 60, 3)));
     }
 
     #[test]

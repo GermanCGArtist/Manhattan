@@ -72,6 +72,8 @@ pub(super) struct JobState {
     with_caves: bool,
     /// Water under rock that stays. None: it is filled like any other.
     caves: Option<HashSet<Pos>>,
+    /// The sea's surface here: water under a cliff that comes up to it is no cave.
+    level: Option<i32>,
     /// The open water of a fill (`fill.rs`).
     sea: Option<Box<fill::Sea>>,
 }
@@ -133,7 +135,11 @@ impl JobState {
 
     /// Water in a cave under a sea that is filled: it stays, and so does the rock over it.
     fn leaves(&self, world: &World, c: Pos) -> bool {
-        self.caves.as_ref().is_some_and(|k| k.contains(&c) || !self.sea.as_ref().is_some_and(|s| s.has(c)) && !self.was.as_ref().is_some_and(|w| w.contains(&c)) && under_rock(world, c).is_some())
+        self.caves.as_ref().is_some_and(|k| k.contains(&c) || !self.sea.as_ref().is_some_and(|s| s.has(c)) && !self.was.as_ref().is_some_and(|w| w.contains(&c)) && self.in_cave(world, c))
+    }
+
+    fn in_cave(&self, world: &World, c: Pos) -> bool {
+        under_rock(world, c).is_some_and(|top| self.level.is_none_or(|l| top.1 < l))
     }
 
     fn fills(&self, name: &str) -> bool {
@@ -739,6 +745,12 @@ impl WorkerState {
             && self.world.is_solid(c.0, c.1, c.2)
     }
 
+    /// A block into the water outside the area that is filled: nothing there needs one, a bot swims.
+    pub(super) fn strays(&self, c: Pos) -> bool {
+        let Some(l) = self.active_lease.as_ref().filter(|l| l.kind == "FILL_WATER") else { return false };
+        !l.job.area.is_empty() && !in_any_box(&l.job.area, c.0, c.1, c.2) && self.world.is_water(c.0, c.1, c.2) && under_rock(&self.world, c).is_none()
+    }
+
     /// Ground dug while filling, once per cell: what let it through.
     pub(super) fn log_ground(&self, c: Pos) {
         let Some(l) = self.active_lease.as_ref().filter(|l| l.kind == "FILL_WATER") else { return };
@@ -1055,6 +1067,7 @@ impl WorkerState {
             if water {
                 let sea = fill::Sea::look(&self.world, boxes, now, before.as_deref());
                 self.job().sea = Some(Box::new(sea));
+                self.job().level = fill::level(&self.world, boxes);
             }
             let j = &self.active_lease.as_ref().unwrap().job;
             // (a job for a flooded cave has no open water: there it is what is to be filled)
@@ -1067,7 +1080,7 @@ impl WorkerState {
                         for x in b.x..=b.east {
                             let c = (x, y, z);
                             if self.world.is_fluid(x, y, z) && j.fills(fluid_name(&self.world, c)) && !j.sea.as_ref().is_some_and(|s| s.covers(c)) {
-                                if stay && !was.contains(&c) && !j.sea.as_ref().is_some_and(|s| s.has(c)) && self.world.is_water(x, y, z) && under_rock(&self.world, c).is_some() {
+                                if stay && !was.contains(&c) && !j.sea.as_ref().is_some_and(|s| s.has(c)) && self.world.is_water(x, y, z) && j.in_cave(&self.world, c) {
                                     caves.insert(c);
                                     continue;
                                 }
@@ -1129,6 +1142,14 @@ impl WorkerState {
             }
             if now >= since + 20 && now >= self.settle_until_tick {
                 let l = self.active_lease.as_ref().unwrap();
+                let missing = l.job.sea.as_ref().map_or(0, |s| s.missing(&self.world));
+                if !drain && missing > 0 {
+                    if self.job().sea.as_mut().is_some_and(|s| s.once_more(now)) {
+                        self.job().calm_since = None;
+                        return Ok(());
+                    }
+                    return self.finish_sea(tx, format!("{missing} cell(s) of the open water left")).await;
+                }
                 fill::forget(&(l.job_id.clone(), l.chunk_key.clone()));
                 return self.finish_job(tx, "DONE", if drain { "drained" } else { "filled" }.into()).await;
             }
