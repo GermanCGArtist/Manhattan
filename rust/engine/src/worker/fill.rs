@@ -57,6 +57,12 @@ pub(super) fn forget(key: &(String, String)) {
     }
 }
 
+/// The surface over a cell that some bot of this Engine is filling.
+fn filled_here(c: Pos) -> Option<i32> {
+    let m = sections().lock().ok()?;
+    m.values().filter_map(|b| b.top.get(&(c.0, c.2)).filter(|t| c.1 <= **t).filter(|_| b.cells.contains(&c)).copied()).max()
+}
+
 /// The open water of a section, as it was when the bot came to it.
 pub(super) struct Sea {
     /// The cells to fill, bottom up.
@@ -656,12 +662,20 @@ impl WorkerState {
 
     /// Shut in by the fill on every side (it was in a column of the section beside when that was closed): straight up,
     /// where there was water, on blocks that close the hole again. False: it is not shut in.
-    async fn break_out(&mut self, tx: &mut WireWriter) -> Result<bool> {
+    pub(super) async fn break_out(&mut self, tx: &mut WireWriter) -> Result<bool> {
         let feet = self.grounded_block_pos();
-        let Some(l) = self.active_lease.as_ref().filter(|l| l.job.in_job(feet)) else { return Ok(false) };
-        let Some(top) = l.boxes.iter().map(|b| b.top).max() else { return Ok(false) };
+        if !walled_in(&self.world, feet) {
+            return Ok(false);
+        }
+        let top = match &self.active_lease {
+            Some(l) if l.job.in_job(feet) => l.boxes.iter().map(|b| b.top).max(),
+            Some(_) => None,
+            None => filled_here(feet),
+        };
+        let Some(top) = top else { return Ok(false) };
         let solid = |y: i32| self.world.is_solid(feet.0, y, feet.2);
-        if !walled_in(&self.world, feet) || !(feet.1 + 2..=top).any(solid) {
+        // (one without a section has no other way to climb out of an open hole either)
+        if self.active_lease.is_some() && !(feet.1 + 2..=top).any(solid) {
             return Ok(false);
         }
         let roof = (feet.0, feet.1 + 2, feet.2);
@@ -761,12 +775,16 @@ impl WorkerState {
                 return Ok(true);
             }
         }
-        // nor over another bot under water: it was shut in at the border of two sections
+        // nor over another bot that is in the water or in a hole of the fill: one was shut in at the border of two
+        // sections, one that came back after a restart of the Engine in the hole it had been in
         let divers: Vec<[f64; 3]> = super::bot_positions().lock().map_or(Vec::new(), |m| {
             m.iter()
                 .filter(|(n, p)| **n != self.name && (p[0] - me[0]).abs() < 8.0 && (p[2] - me[2]).abs() < 8.0)
                 .map(|(_, p)| *p)
-                .filter(|p| self.world.is_water(p[0].floor() as i32, p[1].floor() as i32 + 1, p[2].floor() as i32))
+                .filter(|p| {
+                    let c = (p[0].floor() as i32, p[1].floor() as i32, p[2].floor() as i32);
+                    self.world.is_water(c.0, c.1 + 1, c.2) || sea.set.contains(&c)
+                })
                 .collect()
         });
         let theirs = |c: &Pos| {

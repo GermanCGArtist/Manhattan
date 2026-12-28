@@ -1293,7 +1293,7 @@ impl WorkerState {
                 if !self.survive(tx_wire).await? {
                     if self.trip.is_some() {
                         self.step_trip(tx_wire).await?;
-                    } else if !self.step_off_island(tx_wire).await? {
+                    } else if !self.break_out(tx_wire).await? && !self.step_off_island(tx_wire).await? {
                         self.make_room();
                     }
                 }
