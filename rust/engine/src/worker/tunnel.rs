@@ -1111,6 +1111,11 @@ mod tests {
         assert!(w.touches_fluid_side_or_top(6, 60, 5));
         w.dig_only = Some(vec![Box3::from_bounds([0, 60, 4, 7, 62, 6])]);
         assert!(!w.touches_fluid_side_or_top(6, 60, 5) && w.adjacent_fluid_cells(6, 60, 5).is_empty());
+        // the floor under it is dug on like any other
+        let stair = [Box3::from_bounds([5, 58, 5, 5, 60, 5])];
+        w.dig_only.as_mut().unwrap().extend(stair);
+        let todo = clear_candidates(&w, &stair, &[], None, &HashSet::new(), false);
+        assert_eq!(todo.iter().map(|c| (c.0, c.1, c.2)).collect::<Vec<_>>(), vec![(5, 59, 5)]);
         w.set_block(5, 60, 5, water); // a source does
         assert!(w.touches_fluid_side_or_top(6, 60, 5));
         w.set_block(5, 63, 5, water + 3); // and what comes in through the roof

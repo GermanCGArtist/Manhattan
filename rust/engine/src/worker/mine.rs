@@ -39,6 +39,8 @@ pub(super) struct Mine {
     plugs: HashMap<Cell, u32>,
     /// Times the bot died at it.
     died: u32,
+    /// Times it came to it.
+    came: u32,
 }
 
 impl Mine {
@@ -207,6 +209,15 @@ impl WorkerState {
         }
         if self.pending_break.is_none() || now % 4 == 0 {
             self.uncover_ore();
+        }
+        // here again and again: it falls out through a hole in the floor (every 21 s for 8 minutes). That one first
+        let came = self.tunnel().mine.as_ref().unwrap().came;
+        if came >= 15 {
+            self.tunnel_give_up(tx, "no way on foot to the tunnel section: out of it again and again").await?;
+            return Ok(true);
+        }
+        if came >= 3 && self.pending_break.is_none() && self.mine_floor(tx).await? {
+            return Ok(true);
         }
         let eye = self.eye();
         let l = self.active_lease.as_ref().unwrap();
@@ -471,7 +482,8 @@ impl WorkerState {
     /// At its section, which begins a few blocks before the way ends: the way back has all of its cells all the same.
     /// (Without the last ones a bot at the far end of its branch knew no way out of it.)
     pub(super) fn mine_arrived(&mut self) {
-        if let Some(m) = &self.tunnel().mine {
+        if let Some(m) = &mut self.tunnel().mine {
+            m.came += 1;
             self.mine_way = m.route.clone();
         }
     }

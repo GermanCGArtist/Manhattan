@@ -234,7 +234,13 @@ pub(super) fn clear_candidates(
                             continue;
                         }
                     }
-                    let exposed = y == b.top || is_exposed(world, x, y, z);
+                    // (water that only runs along the dug tunnel is open too: under a stream down the stairs of a mine's
+                    // shaft no bot saw a floor to dig, and every level under it stayed shut)
+                    let exposed = y == b.top
+                        || is_exposed(world, x, y, z)
+                        || [(0, 1, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1)]
+                            .into_iter()
+                            .any(|(dx, dy, dz)| world.runs_in_tunnel(x + dx, y + dy, z + dz));
                     if !exposed {
                         continue;
                     }
