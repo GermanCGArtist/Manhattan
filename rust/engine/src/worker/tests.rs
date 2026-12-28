@@ -612,3 +612,31 @@ fn a_wrong_block_of_a_build_goes_and_a_right_one_stays() {
     assert!(!not_as_planned(&world, &blocks, (6, -60, 5)));
     assert!(not_as_planned(&world, &blocks, (7, -60, 5)));
 }
+
+#[tokio::test]
+async fn a_refused_report_leaves_the_bot_free_to_ask_for_work() {
+    // accepted: the next section is on its way with it; refused, or known already: it is not
+    for (accepted, duplicate, waits) in [(true, false, true), (false, false, false), (true, true, false)] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = tokio::net::TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
+        let _server = listener.accept().await.unwrap();
+        let mut wire = super::WireWriter { compression: None, tx: client.into_split().1 };
+        let mut bot = super::WorkerState::new("refused".into(), None);
+        bot.pending_claim = Some("refused-1".into());
+        bot.pending_report = Some(super::PendingReport {
+            msg_id: "m".into(),
+            job_id: "job".into(),
+            chunk_key: "t/0,0,1".into(),
+            outcome: "DONE".into(),
+            reason: "cleared".into(),
+            lease_epoch: 1,
+            claim_id: Some("refused-1".into()),
+            known_project_hash: None,
+            last_sent: tokio::time::Instant::now(),
+        });
+        let ack = serde_json::json!({"v":5,"type":"report_ack","body":{"msgId":"m","chunkKey":"t/0,0,1","accepted":accepted,"duplicate":duplicate}});
+        bot.handle_fleet_envelope(&mut wire, ack).await.unwrap();
+        assert!(bot.pending_report.is_none());
+        assert_eq!(bot.pending_claim.is_some(), waits, "accepted {accepted}, duplicate {duplicate}");
+    }
+}

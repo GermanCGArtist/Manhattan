@@ -266,7 +266,12 @@ impl WorkerState {
                         self.completed_chunks += 1;
                     }
                     self.section_over = self.tick_num;
-                    self.pending_report = None;
+                    let claim = self.pending_report.take().and_then(|r| r.claim_id);
+                    // The next section comes with a report that was applied, no other: it asks for one itself then. (Two bots
+                    // whose leases ran out while the server stood still for 28 s got no work again, for two jobs)
+                    if (!accepted || body["duplicate"].as_bool().unwrap_or(false)) && claim.is_some() && self.pending_claim == claim {
+                        self.pending_claim = None;
+                    }
                 }
             }
             "worker_command" => {

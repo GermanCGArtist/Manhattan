@@ -31,6 +31,9 @@ Update the Fleet server mod and the Engine together.
 - Fixed: a wall of rock beside an area to clear is climbed on a pillar, and the bot steps off its top into the area. Before, a
   bot now and then cut steps into the rock outside the area, or dug down through it.
 - Fixed: in a tunnel, the floor under water that only runs through was never dug.
+- Fixed: a bot whose report the server refused, say because its lease ran out while the server stood still, never got work again.
+- Fixed: items a bot got in the moment it closed a chest were unknown to it. One handed the same tunnel section back 40 times for
+  want of the torches it carried, and the section stayed dark.
 
 ### Tested
 - A strip mine for copper with 256 bots on a copy of a real world: 10,108 sections, none failed, 72,418 raw copper stored in 51 minutes.

@@ -51,11 +51,10 @@ impl WorkerState {
     }
 
     pub(super) async fn close_container_if_open(&mut self, tx_wire: &mut WireWriter) -> Result<()> {
-        if let Some(cid) = self.inv.open_container_id() {
+        if let Some(cid) = self.inv.close_container() {
             tx_wire
                 .send(SB_CONTAINER_CLOSE, &encode_container_close(cid as i32))
                 .await?;
-            self.inv.open_container = None;
         }
         Ok(())
     }
