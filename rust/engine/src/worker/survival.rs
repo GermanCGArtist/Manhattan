@@ -315,6 +315,8 @@ impl WorkerState {
         let skip = &self.mob_skip;
         // (no dive after a drowned with a trident: seven bots died that way in one lake, they swim on)
         let swims = self.stepper.in_water;
+        // (filling water, a bot hits what comes to it and swims after nothing: a third of the time went into that)
+        let at_sea = self.active_lease.as_ref().is_some_and(|l| l.kind == "FILL_WATER");
         // (an enderman does nothing to who leaves it alone)
         let hurt_by = self.hurt_by.filter(|(_, t)| now < t + 300).map(|(id, _)| id);
         // (one given up on that has come after all: a zombie the bot had not got at for 5 s beat it to death at work)
@@ -324,6 +326,7 @@ impl WorkerState {
             // (a zombie's horse does nothing either: its rider does)
             e.is_hostile && !matches!(e.name, "creeper" | "zombie_horse" | "skeleton_horse") && (e.name != "enderman" || hurt_by == Some(e.id)) && (!skip.contains_key(&e.id) || here(e))
                 && !(swims && e.xyz[1] < me[1] - 3.0 && d3(e) > 4.0)
+                && !(at_sea && matches!(e.name, "drowned" | "guardian" | "elder_guardian") && d3(e) > 3.2)
                 && (!walled || here(e) || clear_shot(&self.world, eye, [e.xyz[0], e.xyz[1] + 1.0, e.xyz[2]]))
         };
         // (of all in reach: with a creeper or one to skip nearest, the zombie behind it hit the bot unanswered)

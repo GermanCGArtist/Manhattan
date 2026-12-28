@@ -15,7 +15,7 @@ const QUIET_TICKS: u64 = 6000;
 /// Clicks at one cell before it is given up.
 const MAX_TRIES: u32 = 6;
 /// From the eye to the cell with a mob to hit (the server allows 3 to the mob).
-const HIT_REACH: f64 = 2.4;
+pub(super) const HIT_REACH: f64 = 2.4;
 
 /// What a job lease keeps between ticks.
 #[derive(Default)]
@@ -1510,7 +1510,7 @@ impl WorkerState {
     }
 
     /// A mob in `c`: the server puts no block there. A fish in the last water of a hole kept it open.
-    fn mob_in_cell(&self, c: Pos) -> Option<(i32, &'static str)> {
+    pub(super) fn mob_in_cell(&self, c: Pos) -> Option<(i32, &'static str)> {
         self.entities
             .by_id
             .values()
