@@ -1103,7 +1103,10 @@ impl WorkerState {
             self.job().was = Some(was);
         }
         if !drain && water && self.step_sea(tx, boxes, block.as_deref()).await? {
-            self.job().calm_since = None;
+            // (out of blocks with none in the chests it gave the section back: there is no job any more. That crashed the bot)
+            if let Some(l) = &mut self.active_lease {
+                l.job.calm_since = None;
+            }
             return Ok(());
         }
         let calm = self.job().calm_since;

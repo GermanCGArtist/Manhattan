@@ -427,7 +427,7 @@ job checks (`t1`, 16 min).
 | ocean | 1 | 256x256 of a generated ocean, up to 44 deep, 32 bots: 843,791 cells |
 
 A case passes when every cell of the fluid is a block of the right kind, no ground was dug, nothing was placed outside the
-area, no bot stood still for two minutes and no bot died (mob cases: at most one). Gravel and sand that come down by themselves
+area, no bot crashed or stood still for two minutes and no bot died (mob cases: at most one). Gravel and sand that come down by themselves
 do not count. In a sea, water in caves under the bed is not part of the job. The seas lie in worlds that
 `tunnel_sites.py worlds` generates once, from fixed seeds.
 

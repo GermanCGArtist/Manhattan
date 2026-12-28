@@ -340,6 +340,8 @@ def faults(r):
         out.append("%d sections not done: %s" % (len(r["sections_not_done"]), r["sections_not_done"][0]))
     if len(r["deaths"]) > c["deaths"]:
         out.append("%d deaths (%s)" % (len(r["deaths"]), ", ".join(sorted({"%s by %s" % (d.get("cause"), d.get("killer")) for d in r["deaths"]}))))
+    if r.get("crashes"):
+        out.append("%d bots crashed: %s" % (len(r["crashes"]), r["crashes"][0]))
     if r["stuck_s"] >= STUCK_S:
         out.append("stuck %d s: %s" % (r["stuck_s"], "; ".join(r["stuck_bots"][:2])))
     return out
@@ -362,6 +364,14 @@ class Session(experiments.Session):
         if first["monsters"]:
             text = text.replace("spawn-monsters=false", "spawn-monsters=true")
         open(p, "w").write(text)
+
+    def attach(self):
+        super().attach()
+        # (a bot that crashes is gone for good, and the others finish its work: two rounds passed with that)
+        log = os.path.join(self.dir, "engine.log")
+        text = open(log, encoding="utf-8", errors="replace").read() if os.path.isfile(log) else ""
+        for r in self.results:
+            r["crashes"] = re.findall(r"panicked at ([^\r\n]+)", text)
 
 
 def plan(names, per_server):
