@@ -167,7 +167,10 @@ impl Sea {
                     }
                     // (under a cliff that hangs over the sea a bot swims and stands like anywhere else)
                     let sky = if level.is_some_and(|l| up >= l) { 3 } else { 40 };
-                    if (up + 1..up + sky).any(|y| world.is_solid(x, y, z) && world.block_name(x, y, z) != Some("lily_pad")) {
+                    // (one block in the surface itself is a step some bot put there on its way: the 26 cells under one were
+                    // taken for a cave and left)
+                    let (from, sky) = if level == Some(up + 1) && world.is_solid(x, up + 1, z) { (up + 2, 4) } else { (up + 1, sky) };
+                    if (from..up + sky).any(|y| world.is_solid(x, y, z) && world.block_name(x, y, z) != Some("lily_pad")) {
                         continue;
                     }
                     let mut y = y0;
@@ -991,6 +994,17 @@ mod tests {
         // the same roof over water that lies lower than the sea
         w.set_block(3, 62, 3, 0);
         assert!(!Sea::look(&w, &boxes, 0, None).has((3, 60, 3)));
+    }
+
+    #[test]
+    fn water_under_a_step_in_the_surface_is_the_sea() {
+        let (mut w, boxes) = pool();
+        w.set_block(3, 62, 3, id("dirt"));
+        w.set_block(4, 62, 4, id("stone"));
+        w.set_block(4, 63, 4, id("stone"));
+        let sea = Sea::look(&w, &boxes, 0, None);
+        assert!(sea.has((3, 60, 3)) && sea.has((3, 61, 3)) && !sea.has((3, 62, 3)));
+        assert!(!sea.has((4, 60, 4)));
     }
 
     #[test]

@@ -1140,7 +1140,9 @@ impl WorkerState {
                 let mut own = std::mem::take(&mut self.world.own_placed);
                 // (nor is one taken out that stands where there was water)
                 let j = &self.active_lease.as_ref().unwrap().job;
-                own.retain(|&c| !walled(&self.world, c) && !j.sea.as_ref().is_some_and(|s| s.has(c)) && !j.was.as_ref().is_some_and(|w| w.contains(&c)));
+                // (nor a step in the sea of another section: it is part of the fill there)
+                let step = |c: Pos| j.in_job(c) && j.level.is_some_and(|l| c.1 <= l);
+                own.retain(|&c| !walled(&self.world, c) && !step(c) && !j.sea.as_ref().is_some_and(|s| s.has(c)) && !j.was.as_ref().is_some_and(|w| w.contains(&c)));
                 self.world.own_placed = own;
             }
             if let Some(c) = self.next_teardown() {
