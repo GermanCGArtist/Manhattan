@@ -39,6 +39,8 @@ pub(super) struct Sea {
     down: Option<(i32, i32)>,
     /// The last act was a dig: the others in reach come first, with the tool in the hand.
     cutting: bool,
+    /// What the last placement came to, for the log.
+    said: String,
     /// Given up: the old way does the rest.
     over: bool,
 }
@@ -95,7 +97,7 @@ impl Sea {
         cells.sort_by_key(|c| (c.1, c.0, c.2));
         cells.dedup();
         let left = cells.len();
-        Self { set: cells.iter().copied().collect(), cells, top, tile: None, column: None, tries: HashMap::new(), left, best: left + 1, since: tick, down: None, cutting: false, over: left == 0 }
+        Self { set: cells.iter().copied().collect(), cells, top, tile: None, column: None, tries: HashMap::new(), left, best: left + 1, since: tick, down: None, cutting: false, said: String::new(), over: left == 0 }
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -233,7 +235,7 @@ impl WorkerState {
         if now % 40 == 0 && now > sea.since + 30 {
             crate::ledger::emit(json!({"event":"sea_waits","worker":self.name,"left":open.len(),"ready":ready.len(),"low":low,"is":self.world.block_name(low.0, low.1, low.2),
                 "to":to,"column":sea.column,"tile":tile,"pos":me,"placed":placed,"pending":self.pending_places.len(),"path":self.stepper.waypoints.iter().take(4).collect::<Vec<_>>(),
-                "try":sea.tries.get(&low),"air":self.air_supply,"to_air":self.to_air,"surfacing":self.surfacing}));
+                "try":sea.tries.get(&low),"said":sea.said,"support":support(&self.world, [me[0], me[1] + 1.62, me[2]], low).map(|s| s.0),"below":self.world.block_name(low.0, low.1 - 1, low.2),"air":self.air_supply,"to_air":self.to_air,"surfacing":self.surfacing}));
         }
         let Some(to) = to else {
             if self.buried(&low) || in_the_way(&self.world, low) {
@@ -529,7 +531,11 @@ impl WorkerState {
                 self.click_on = Some(at);
                 let r = self.try_place_block_opts(tx, c, block, block.is_some()).await;
                 self.click_on = None;
-                match r? {
+                let r = r?;
+                if !matches!(r, PlaceOutcome::Placed) {
+                    sea.said = format!("{r:?} {c:?} {at:?}");
+                }
+                match r {
                     PlaceOutcome::Placed => {
                         sent += 1;
                         self.world.own_placed.remove(&c);

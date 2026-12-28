@@ -317,7 +317,10 @@ impl WorkerState {
             CB_BLOCK_UPDATE => {
                 let (pos, state) = self.world.apply_block_update(b)?;
                 self.gone_ahead.retain(|g| g.pos != pos);
-                self.pending_places.iter_mut().filter(|p| p.target == pos).for_each(|p| p.ahead_of = None);
+                for p in self.pending_places.iter_mut().filter(|p| p.target == pos) {
+                    p.ahead_of = None;
+                    self.told_seq = self.told_seq.max(p.seq);
+                }
                 if registry::block_info(state).is_air()
                     && self.pending_break.as_ref().is_some_and(|pb| pb.pos == pos)
                 {
@@ -369,17 +372,17 @@ impl WorkerState {
                 let _ = self.inv.apply_container_close(b);
             }
             CB_CONTAINER_SET_CONTENT => {
-                let before = self.inv.hotbar_writes();
+                let before = self.inv.writes();
                 let _ = self.inv.apply_set_content(b);
                 self.count_under_way(before);
             }
             CB_CONTAINER_SET_SLOT => {
-                let before = self.inv.hotbar_writes();
+                let before = self.inv.writes();
                 let _ = self.inv.apply_set_slot(b);
                 self.count_under_way(before);
             }
             CB_SET_PLAYER_INVENTORY => {
-                let before = self.inv.hotbar_writes();
+                let before = self.inv.writes();
                 let _ = self.inv.apply_set_player_inventory(b);
                 self.count_under_way(before);
             }

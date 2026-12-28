@@ -19,6 +19,14 @@ pub struct SlotItem {
     pub efficiency: u8,
 }
 
+/// A click on the way to the server that changes slots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SlotOp {
+    /// `had`: what was in the inventory slot. It is something else there as soon as the server has done the swap.
+    Swap { inv: u8, hotbar: u8, had: Option<SlotItem> },
+    Use { hotbar: u8 },
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlotChoice {
     Hotbar(u8),
@@ -42,6 +50,8 @@ pub struct Inventory {
     pub slots: [Option<SlotItem>; 46],
     /// How often the server wrote each slot: a count it sent replaces what was counted off locally.
     pub server_writes: [u32; 46],
+    /// What the server last said is in each slot.
+    pub truth: [Option<SlotItem>; 46],
     pub state_id: i32,
     pub held_hotbar: u8,
     pub haste_amp: Option<u8>,
@@ -58,6 +68,7 @@ impl Default for Inventory {
         Self {
             slots: [None; 46],
             server_writes: [0; 46],
+            truth: [None; 46],
             state_id: 0,
             held_hotbar: 0,
             haste_amp: None,
@@ -72,6 +83,7 @@ impl Default for Inventory {
 impl Inventory {
     fn server_wrote(&mut self, slot: usize, stack: Option<SlotItem>) {
         self.slots[slot] = stack;
+        self.truth[slot] = stack;
         self.server_writes[slot] = self.server_writes[slot].wrapping_add(1);
     }
 
@@ -161,6 +173,7 @@ impl Inventory {
                         let pk = i - oc.slot_count;
                         if pk < 36 {
                             self.slots[9 + pk] = stack;
+                            self.truth[9 + pk] = stack;
                             self.server_writes[9 + pk] = self.server_writes[9 + pk].wrapping_add(1);
                         }
                     }
@@ -216,7 +229,8 @@ impl Inventory {
                             let pk = u - oc.slot_count;
                             if pk < 36 {
                                 self.slots[9 + pk] = stack;
-                                self.server_writes[9 + pk] = self.server_writes[9 + pk].wrapping_add(1);
+                            self.truth[9 + pk] = stack;
+                            self.server_writes[9 + pk] = self.server_writes[9 + pk].wrapping_add(1);
                             }
                         }
                     }
@@ -565,6 +579,13 @@ impl Inventory {
         (9..=44).filter(|&i| self.slots.get(i).is_none_or(|s| s.is_none())).count() as u32
     }
 
+    /// A stack asked of the open container: gone from there until the server says otherwise.
+    pub fn asked_for(&mut self, slot: i16) {
+        if let Some(s) = self.open_container.as_mut().and_then(|c| c.slots.get_mut(slot as usize)) {
+            *s = None;
+        }
+    }
+
     /// The best item in the open container for one of `kinds` (see count_kind): the highest tier of a tool
     /// (netherite, diamond, iron, copper, stone, gold, wood), else the biggest stack.
     pub fn best_container_take(&self, kinds: &[String]) -> Option<(usize, i32, i16, &'static str)> {
@@ -778,21 +799,34 @@ impl Inventory {
         }
     }
 
-    /// How often the server wrote each hotbar slot.
-    pub fn hotbar_writes(&self) -> [u32; 9] {
-        std::array::from_fn(|i| self.server_writes[36 + i])
+    /// How often the server wrote any slot.
+    pub fn writes(&self) -> u32 {
+        self.server_writes.iter().fold(0, |a, w| a.wrapping_add(*w))
     }
 
-    /// The server wrote the slot before it came to `n` clicks that are still under way: those blocks are as good as gone.
-    /// (Without that a stack of 16 counted as 58 after a burst, and the last 42 clicks were refused.)
-    pub fn less_under_way(&mut self, hotbar: u8, item_id: u32, n: usize) {
-        let slot = &mut self.slots[36 + usize::from(hotbar.min(8))];
-        if let Some(st) = slot.as_mut().filter(|st| st.item_id == item_id) {
-            let have = i64::from(st.count) - n as i64;
-            if have > 0 {
-                st.count = have as _;
-            } else {
-                *slot = None;
+    /// The server wrote slots before it came to the clicks still under way (`ops`, in order): what those slots will be
+    /// once it has. (Without that a stack of 16 counted as 58 after a burst, or one swapped away was still there, and the
+    /// clicks with it were all refused.)
+    pub fn replay(&mut self, ops: &[SlotOp]) {
+        for op in ops {
+            let (hb, inv) = match op {
+                SlotOp::Swap { inv, hotbar, .. } => (*hotbar, Some(usize::from(*inv))),
+                SlotOp::Use { hotbar } => (*hotbar, None),
+            };
+            for i in [Some(36 + usize::from(hb.min(8))), inv].into_iter().flatten() {
+                self.slots[i] = self.truth[i];
+            }
+        }
+        for op in ops {
+            match op {
+                SlotOp::Swap { inv, hotbar, .. } => self.slots.swap(usize::from(*inv), 36 + usize::from((*hotbar).min(8))),
+                SlotOp::Use { hotbar } => {
+                    let slot = &mut self.slots[36 + usize::from((*hotbar).min(8))];
+                    match slot {
+                        Some(st) if st.count > 1 => st.count -= 1,
+                        _ => *slot = None,
+                    }
+                }
             }
         }
     }
@@ -1011,12 +1045,15 @@ mod tests {
         }
         // the server had done 6 of the 48 clicks when it wrote the slot
         inv.server_wrote(40, dirt(58));
-        inv.less_under_way(4, 28, 42);
+        inv.replay(&[SlotOp::Use { hotbar: 4 }; 42]);
         assert_eq!(inv.hotbar_item(4).unwrap().count, 16);
-        inv.less_under_way(4, 1, 3);
-        assert_eq!(inv.hotbar_item(4).unwrap().count, 16);
-        inv.less_under_way(4, 28, 16);
-        assert!(inv.hotbar_item(4).is_none());
+        // and had not come to the swap of the next stack
+        inv.server_wrote(40, dirt(2));
+        inv.server_wrote(9, dirt(64));
+        let (used, swap) = (SlotOp::Use { hotbar: 4 }, SlotOp::Swap { inv: 9, hotbar: 4, had: dirt(64) });
+        inv.replay(&[used, used, swap, used]);
+        assert_eq!(inv.hotbar_item(4).unwrap().count, 63);
+        assert!(inv.slots[9].is_none());
     }
 
     #[test]

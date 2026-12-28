@@ -1,7 +1,7 @@
 //! Autonomous Fleet v5 & Suite worker over Minecraft 26.3 (protocol 777).
 
 use crate::entities::{EntityTracker, TrackedEntity};
-use crate::inventory::{decode_login_entity_id, Inventory, SlotChoice};
+use crate::inventory::{decode_login_entity_id, Inventory, SlotChoice, SlotOp};
 use crate::movement::{self, is_standable, look_at, Stepper};
 use crate::protocol::{
     encode_attack, encode_container_close, encode_container_quick_move, encode_container_swap, encode_move_pos, encode_move_pos_rot, encode_move_rot, encode_move_status,
@@ -776,6 +776,10 @@ struct WorkerState {
     gone_ahead: Vec<GoneAhead>,
     /// A dig ended or a block was placed this tick: there is time for the next one in it.
     acted_now: bool,
+    /// The last placement the server has answered with what is in the cell (it does so at once, the ack comes a tick later).
+    told_seq: i32,
+    /// Clicks under way that change slots: sequence number, when, what.
+    slot_ops: Vec<(i32, u64, SlotOp)>,
     /// The neighbour the next block is placed against (none: whichever holds it).
     click_on: Option<((i32, i32, i32), Direction)>,
     /// following the way to air (drown_guard)
@@ -976,6 +980,8 @@ impl WorkerState {
             pending_break: None,
             gone_ahead: Vec::new(),
             acted_now: false,
+            told_seq: 0,
+            slot_ops: Vec::new(),
             click_on: None,
             to_air: false,
             dry: jobs::DryWay::default(),

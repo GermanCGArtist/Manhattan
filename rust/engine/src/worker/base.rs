@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// Stacks taken out of a chest with the clicks of one tick.
+const STACKS_AT_ONCE: usize = 9;
+
 /// Dump chests a bot of this Engine found without room, and until when that counts.
 static FULL: std::sync::LazyLock<std::sync::Mutex<HashMap<[i32; 3], i64>>> = std::sync::LazyLock::new(Default::default);
 
@@ -682,6 +685,27 @@ impl WorkerState {
             None => encode_container_quick_move(cid as i32, sid, slot),
         };
         tx_wire.send(SB_CONTAINER_CLICK, &click).await?;
+        // whole stacks of what the job places, several in one go (one every 3 ticks, a full load took 5 s)
+        if fast() && stage > 0 && swap.is_none() {
+            let kind = name.to_owned();
+            let want = self.job_need.iter().find(|n| n.0 == kind).map_or(0, |n| n.1);
+            let mut have = self.inv.count_kind(&kind) + 64;
+            let mut room = self.inv.free_player_slots().saturating_sub(1);
+            self.inv.asked_for(slot);
+            for _ in 1..STACKS_AT_ONCE {
+                if have + 64 > want || room == 0 {
+                    break;
+                }
+                let Some((cid, sid, slot, more)) = self.inv.best_container_take(std::slice::from_ref(&kind)) else { break };
+                if more != kind {
+                    break;
+                }
+                tx_wire.send(SB_CONTAINER_CLICK, &encode_container_quick_move(cid as i32, sid, slot)).await?;
+                self.inv.asked_for(slot);
+                have += 64;
+                room -= 1;
+            }
+        }
         Ok(())
     }
 
