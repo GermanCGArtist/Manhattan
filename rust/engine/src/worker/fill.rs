@@ -230,7 +230,14 @@ impl WorkerState {
                 // (more water under it: that first)
                 sea.down = Some((col, (cell.0, cell.1 - 1, cell.2)));
             } else if self.open_way(tx, sea, cell).await? {
-                self.fill_in_reach(tx, sea, &[cell], block).await?;
+                if self.hit_near(tx, cell).await? {
+                    // (first what swims in it)
+                } else if (feet.0, feet.2) == (cell.0, cell.2) && feet.1 <= cell.1 + 1 {
+                    // (it stands in the cell itself: filled from above, under its feet)
+                    self.climb(tx).await?;
+                } else {
+                    self.fill_in_reach(tx, sea, &[cell], block).await?;
+                }
             }
             return Ok(true);
         }
@@ -429,7 +436,9 @@ impl WorkerState {
                 way.push((feet.0, y, feet.2));
             }
             way.push(to);
-            if way.iter().all(|c| is_open_for_body(&self.world, c.0, c.1, c.2)) {
+            // (up only as far as there is water to swim in: a dry hole is climbed on blocks)
+            let swims = (feet.1..to.1 - 1).all(|y| self.world.is_water(feet.0, y, feet.2));
+            if swims && way.iter().all(|c| is_open_for_body(&self.world, c.0, c.1, c.2)) {
                 self.stepper.set_path(way);
                 self.path_target = None;
                 return Ok(());
@@ -506,6 +515,15 @@ impl WorkerState {
         true
     }
 
+    /// Hits the mob in a cell at hand. False: there is none, or it is too far off.
+    async fn hit_near(&mut self, tx: &mut WireWriter, c: Pos) -> Result<bool> {
+        let p = self.pose.xyz;
+        if self.mob_in_cell(c).is_none() || dist_to_block(p[0], p[1] + 1.62, p[2], c.0, c.1, c.2) > HIT_REACH + 0.3 {
+            return Ok(false);
+        }
+        self.hit_in_cell(tx, c).await
+    }
+
     /// No way on from here: up out of the water, or up on blocks under its feet, which fills the hole it is in.
     async fn climb(&mut self, tx: &mut WireWriter) -> Result<()> {
         if self.rise() {
@@ -527,6 +545,10 @@ impl WorkerState {
                 return Ok(());
             }
         } else if !self.world.is_solid(under.0, under.1 - 1, under.2) {
+            return Ok(());
+        }
+        // (the server takes no block where a squid is)
+        if self.hit_near(tx, under).await? {
             return Ok(());
         }
         let r = self.try_place_block_opts(tx, under, block.as_deref(), block.is_some()).await?;
