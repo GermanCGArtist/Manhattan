@@ -20,7 +20,6 @@ const A_TICK: usize = 48;
 /// Blocks kept back for cells the server refused.
 const RESERVE: usize = 24;
 
-/// The open water of a section, as it was when the bot came to it.
 /// What a section held when a job first came to it. A bot that takes it over sees the holes and the water left under the
 /// fill, which look like any other cave by then.
 #[derive(Default)]
@@ -58,6 +57,7 @@ pub(super) fn forget(key: &(String, String)) {
     }
 }
 
+/// The open water of a section, as it was when the bot came to it.
 pub(super) struct Sea {
     /// The cells to fill, bottom up.
     cells: Vec<Pos>,
@@ -168,6 +168,17 @@ impl Sea {
 
     fn tile_of(c: Pos) -> (i32, i32) {
         (c.0.div_euclid(TILE), c.2.div_euclid(TILE))
+    }
+
+    /// The lowest cell of the open water that `c` is in.
+    fn bottom(&self, world: &World, mut c: Pos) -> Pos {
+        loop {
+            let under = (c.0, c.1 - 1, c.2);
+            if !self.set.contains(&under) || !wet(world, under) || hard(world, under) {
+                return c;
+            }
+            c = under;
+        }
     }
 
     fn waits(&self, c: &Pos, now: u64) -> bool {
@@ -336,7 +347,12 @@ impl WorkerState {
         let placed = self.fill_in_reach(tx, sea, &ready, block).await?;
 
         // where to be next: over the lowest open cell of the piece
-        let Some(low) = here.iter().copied().filter(|c| !full(&self.world, *c)).min_by_key(|c| if last { -c.1 } else { c.1 }) else { return Ok(true) };
+        let Some(mut low) = here.iter().copied().filter(|c| !full(&self.world, *c)).min_by_key(|c| if last { -c.1 } else { c.1 }) else { return Ok(true) };
+        // (to the bottom of its water, also when the cells down there are put off: in a last narrow column the bot aimed at
+        // the cell under the surface, for which there is no diving, and stood beside it for good)
+        if !last {
+            low = sea.bottom(&self.world, low);
+        }
         let to = self.over(sea, tile, low);
         if now % 40 == 0 && now > sea.since + 30 {
             crate::ledger::emit(json!({"event":"sea_waits","worker":self.name,"left":open.len(),"ready":ready.len(),"low":low,"is":self.world.block_name(low.0, low.1, low.2),
@@ -749,5 +765,78 @@ impl WorkerState {
             return self.cut(tx, sea, c).await;
         }
         Ok(sent > 0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn id(name: &str) -> u32 {
+        registry::state_id(name, std::iter::empty()).unwrap()
+    }
+
+    /// Water three deep (y 60 to 62) on stone, in one chunk of air.
+    fn pool() -> (World, Vec<Box3>) {
+        let mut w = World::default();
+        let sections = vec![crate::world::SectionStorage::Uniform(0); 8];
+        w.chunks.insert((0, 0), crate::world::ChunkColumn { min_y: 0, sections });
+        for x in 2..6 {
+            for z in 2..6 {
+                w.set_block(x, 59, z, id("stone"));
+                for y in 60..63 {
+                    w.set_block(x, y, z, id("water"));
+                }
+            }
+        }
+        (w, vec![Box3 { x: 2, y: 59, z: 2, east: 5, top: 63, south: 5 }])
+    }
+
+    #[test]
+    fn open_water_is_the_sea_and_water_under_rock_is_not() {
+        let (mut w, boxes) = pool();
+        w.set_block(3, 66, 3, id("stone"));
+        let sea = Sea::look(&w, &boxes, 0, None);
+        assert_eq!(sea.cells().len(), 15 * 3);
+        assert!(sea.has((2, 60, 2)) && !sea.has((3, 60, 3)) && !sea.has((2, 59, 2)) && !sea.has((2, 63, 2)));
+    }
+
+    #[test]
+    fn a_bot_that_takes_over_knows_the_water_and_the_holes_under_the_fill() {
+        let (mut w, boxes) = pool();
+        let first = Sea::look(&w, &boxes, 0, None);
+        let key = ("job of this test".to_owned(), "t/0,0".to_owned());
+        remember(key.clone(), Some(&first), &HashSet::new());
+        for (x, y, z) in first.cells().to_vec() {
+            w.set_block(x, y, z, id("dirt"));
+        }
+        w.set_block(3, 60, 3, id("water"));
+        w.set_block(4, 61, 4, 0);
+        assert!(Sea::look(&w, &boxes, 0, None).cells().is_empty());
+        let next = Sea::look(&w, &boxes, 0, before(&key).as_deref());
+        let open: Vec<Pos> = next.cells().iter().copied().filter(|c| !full(&w, *c)).collect();
+        assert_eq!(open, [(3, 60, 3), (4, 61, 4)]);
+        forget(&key);
+        assert!(before(&key).is_none());
+    }
+
+    #[test]
+    fn what_holds_water_is_hard_and_the_fill_is_not() {
+        let (mut w, _) = pool();
+        let fence = registry::state_id("oak_fence", [("waterlogged", "true")]).unwrap();
+        w.set_block(2, 60, 2, fence);
+        w.set_block(3, 60, 3, id("dirt"));
+        assert!(hard(&w, (2, 60, 2)) && !full(&w, (2, 60, 2)));
+        assert!(!hard(&w, (3, 60, 3)) && full(&w, (3, 60, 3)));
+        assert!(!hard(&w, (4, 60, 4)));
+    }
+
+    #[test]
+    fn a_narrow_column_is_filled_from_its_bottom() {
+        let (mut w, boxes) = pool();
+        let sea = Sea::look(&w, &boxes, 0, None);
+        assert_eq!(sea.bottom(&w, (2, 62, 2)), (2, 60, 2));
+        w.set_block(2, 60, 2, id("dirt"));
+        assert_eq!(sea.bottom(&w, (2, 62, 2)), (2, 61, 2));
     }
 }

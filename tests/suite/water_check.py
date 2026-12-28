@@ -107,7 +107,15 @@ class Water(experiments.Ground):
         before = ["tick rate 20", "difficulty " + difficulty, "gamerule keep_inventory true", "gamerule block_drops true", "gamerule spawn_mobs %s" % str(spawn).lower(),
                   "gamerule advance_time false", "gamerule random_tick_speed 0", "time set " + ("midnight" if night else "noon"), "weather clear", "?kill @e[type=!player]",
                   "?forceload remove all"] + load + ["?clear @a", "?effect clear @a", "effect give @a instant_health 1 5"]
-        after = ["tp @a " + here, "spawnpoint @a " + here] + KIT + ["give @a %s 64" % kind] * carry + (GEAR if gear else [])
+        put = ["tp @a " + here, "spawnpoint @a " + here]
+        if self.bots > 16 and len(at) > 1:
+            # (the server crushes who stands with 24 others: they start spread over the chests)
+            put = ["?tag @a remove placed", "?tag @a remove now"]
+            for c in at:
+                spot = "%d %d %d" % (c[0], c[1], c[2] - 1)
+                put += ["?tag @a[tag=!placed,limit=%d] add now" % -(-self.bots // len(at)), "?tp @a[tag=now] " + spot, "?spawnpoint @a[tag=now] " + spot,
+                        "?tag @a[tag=now] add placed", "?tag @a remove now"]
+        after = put + KIT + ["give @a %s 64" % kind] * carry + (GEAR if gear else [])
         task = {"id": "t", "kind": "FILL_WATER", "areaName": "a"}
         if block:
             task["block"] = "minecraft:" + block
