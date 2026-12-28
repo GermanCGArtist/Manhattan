@@ -1174,6 +1174,33 @@ impl WorkerState {
             }
             PlaceOutcome::NeedJumpWait => {
                 // floating in the cell it wants to fill: another one first, and out of this one
+                let feet = self.grounded_block_pos();
+                let roof = (feet.0, feet.1 + 2, feet.2);
+                if !drain && self.stepper.on_ground && !self.world.is_fluid(cell.0, cell.1, cell.2) && self.world.is_solid(roof.0, roof.1, roof.2) {
+                    // in the low way it dug there is no room for the jump: the other holes in reach first, the farthest
+                    // before the nearer, then up through the fill, which closes the way behind it
+                    let eye = [self.pose.xyz[0], self.pose.xyz[1] + 1.62, self.pose.xyz[2]];
+                    let at = self.pose.xyz;
+                    let holes = self.job().was.clone().unwrap_or_default();
+                    let far = |c: &Pos| dist_to_block(eye[0], eye[1], eye[2], c.0, c.1, c.2);
+                    let other = holes
+                        .iter()
+                        .filter(|c| !self.world.is_solid(c.0, c.1, c.2) && !body_in(at, **c) && far(c) <= dig_reach())
+                        .filter(|c| !self.pending_places.iter().any(|p| p.target == **c))
+                        .filter(|c| self.world.find_place_support(c.0, c.1, c.2).is_some_and(|(s, _)| far(&s) <= dig_reach()))
+                        .max_by(|a, b| far(a).total_cmp(&far(b)).then(a.cmp(b)))
+                        .copied();
+                    if let Some(c) = other {
+                        if matches!(self.try_place_block_opts(tx, c, block.as_deref(), block.is_some()).await?, PlaceOutcome::Placed) {
+                            self.world.own_placed.remove(&c);
+                        }
+                        return Ok(());
+                    }
+                    let dry = [(0, 1, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1)].iter().all(|d| !self.world.is_fluid(roof.0 + d.0, roof.1 + d.1, roof.2 + d.2));
+                    if dry && holes.contains(&roof) {
+                        return self.job_dig(tx, roof).await;
+                    }
+                }
                 // (in a dry hole it is the jump that puts the block under its feet)
                 if self.stepper.in_water || !self.stepper.on_ground && self.world.is_fluid(cell.0, cell.1, cell.2) {
                     self.job().later.insert(cell, now + 60);

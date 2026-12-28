@@ -29,6 +29,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -290,21 +291,36 @@ public final class ExperimentBridge implements ModInitializer {
         r.add("stuck_bots", strings(stuckAt.entrySet().stream().map(e -> e.getKey() + " " + e.getValue()).toList()));
         r.addProperty("job_reason", job(server) == null ? null : job(server).statusReason);
         if (before == null) return;
-        int i = 0, damaged = 0, placed = 0;
+        // per column the gravel and sand that is new there
+        Map<Long, List<String>> fallen = new HashMap<>();
+        int i = 0, damaged = 0, placed = 0, fell = 0;
         JsonArray damagedAt = new JsonArray(), placedAt = new JsonArray();
+        for (int x = watch[0]; x <= watch[3]; x++) for (int z = watch[2]; z <= watch[5]; z++) fallen.put(column(x, z), new ArrayList<>());
         for (int x = watch[0]; x <= watch[3]; x++) for (int y = watch[1]; y <= watch[4]; y++) for (int z = watch[2]; z <= watch[5]; z++) {
             BlockState was = palette.get(before[i++]), is = level.getBlockState(q.set(x, y, z));
             if (was == is || fillSet.contains(q.asLong())) continue;
             boolean solidWas = solid(level, q, was), solidIs = solid(level, q, is);
             // (a lily pad goes with the water under it)
             if (solidWas && !solidIs && !name(was).equals("lily_pad")) {
+                // (gravel that hung in the water comes down when a block beside it changes: from here to lower in the column)
+                List<String> down = fallen.get(column(x, z));
+                if (was.getBlock() instanceof net.minecraft.world.level.block.FallingBlock && down.remove(name(was))) {
+                    continue;
+                }
                 damaged++;
                 if (damagedAt.size() < 20) damagedAt.add(name(was) + " -> " + name(is) + " @ " + q.toShortString());
             } else if (!solidWas && solidIs) {
+                // (a bank may be higher than what is watched. The bots have none of it: what they lay is the job's own block)
+                if (is.getBlock() instanceof net.minecraft.world.level.block.FallingBlock && !name(is).equals(want)) {
+                    fell++;
+                    fallen.get(column(x, z)).add(name(is));
+                    continue;
+                }
                 placed++;
                 if (placedAt.size() < 20) placedAt.add(name(was) + " -> " + name(is) + " @ " + q.toShortString());
             }
         }
+        r.addProperty("fell", fell);
         r.addProperty("damaged", damaged);
         r.add("damaged_places", damagedAt);
         r.addProperty("placed_outside", placed);
