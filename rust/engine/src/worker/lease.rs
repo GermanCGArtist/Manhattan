@@ -573,6 +573,18 @@ impl WorkerState {
             }
             PlaceOutcome::NoBlocks if self.fetch_drop_for_blocks() => {}
             PlaceOutcome::NoSupport => give_up(self, "no support"),
+            // in a tunnel no block comes by itself: some from the chest, or on without (it stood 60 s at each of five cells,
+            // four or five minutes in all, in one run of ten through a river's bed)
+            PlaceOutcome::NoBlocks if waited > 100 && self.active_lease.as_ref().is_some_and(|l| l.tunnel.is_some()) => {
+                let asked = self.trip_unmet_until.get("cobblestone").is_some_and(|t| *t > self.tick_num);
+                let mine = self.tunnel().mine.is_some();
+                if !asked && !mine && self.base.as_ref().is_some_and(|b| b.1.has_tools() && b.1.restock) {
+                    self.active_lease.as_mut().unwrap().plug_chase = None;
+                    self.start_trip("restock cobblestone".into());
+                } else {
+                    give_up(self, "no blocks");
+                }
+            }
             // out of blocks: wait (drops, a top-up); the 60 s timeout still ends the wait for this cell
             PlaceOutcome::NoBlocks => {}
             PlaceOutcome::Cooldown | PlaceOutcome::NeedJumpWait => {}

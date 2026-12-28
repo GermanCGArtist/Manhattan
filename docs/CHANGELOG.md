@@ -26,6 +26,8 @@ Update the Fleet server mod and the Engine together.
 - Faster: with 32 dump chests or more, bots go to the nearest one with room on the same floor. Full ones are known to all bots of
   the Engine. Trips inside a storage tower took up to 300 s.
 - Fixed: a bot went for a mob behind rock again every 5 s, for 17 minutes in one case. It leaves such mobs alone now, creepers too.
+- Fixed: in a tunnel under water a bot without blocks waited a minute at each hole it could not close, five minutes in all.
+- Fixed: afloat in a hole of a tunnel's roof, a bot took out its own blocks down in the tunnel from there.
 - Fixed: a wall of rock beside an area to clear is climbed on a pillar, and the bot steps off its top into the area. Before, a
   bot now and then cut steps into the rock outside the area, or dug down through it.
 - Fixed: in a tunnel, the floor under water that only runs through was never dug.

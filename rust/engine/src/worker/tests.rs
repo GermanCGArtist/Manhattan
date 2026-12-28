@@ -315,6 +315,21 @@ fn from_a_wall_beside_the_job_it_steps_off_into_it() {
 }
 
 #[test]
+fn from_a_hole_in_the_roof_no_block_down_in_the_tunnel_is_dug() {
+    let mut world = world_with_floor();
+    world.roof = Some((0..=4).map(|z| ((4, z), (-60, -57))).collect());
+    let own = |on_ground, target| super::blocks::own_from_roof(&world, (4, -56, 2), on_ground, target);
+    // afloat in the hole: nothing in the tunnel, under it or beside it
+    assert!(!own(false, (4, -57, 2)));
+    assert!(!own(false, (4, -60, 3)));
+    // its blocks in the roof and beside the tunnel, and the one it stands on
+    assert!(own(false, (4, -56, 3)));
+    assert!(own(false, (6, -58, 2)));
+    assert!(own(true, (4, -57, 2)));
+    assert!(!own(true, (4, -58, 3)));
+}
+
+#[test]
 fn a_step_up_behind_a_block_is_shut() {
     let mut world = world_with_floor();
     let stone = crate::registry::find_block_by_name("stone").unwrap().start_id;
