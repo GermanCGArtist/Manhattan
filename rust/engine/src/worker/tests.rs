@@ -274,6 +274,47 @@ async fn a_ledge_gets_a_floor_block_only_with_no_other_way_off() {
 }
 
 #[test]
+fn a_wall_beside_the_job_is_climbed_not_cut() {
+    let mut world = world_with_floor();
+    let stone = crate::registry::find_block_by_name("stone").unwrap().start_id;
+    for x in 5..=12 {
+        for y in -60..=-56 {
+            world.set_block(x, y, 4, stone);
+        }
+    }
+    let (here, target) = ((4, -60, 4), (10, -57, 4));
+    let job = [Box3 { x: 9, y: -60, z: 4, east: 12, top: -56, south: 4 }];
+    assert_eq!(super::travel::over_the_wall(&world, &job, here, target, false), Some(-55));
+    // its own section is dug, and a target as high as the bot is no reason to climb
+    let own = [Box3 { x: 5, ..job[0] }];
+    assert_eq!(super::travel::over_the_wall(&world, &own, here, target, false), None);
+    assert_eq!(super::travel::over_the_wall(&world, &job, here, (10, -59, 4), false), None);
+    assert_eq!(super::travel::over_the_wall(&world, &job, (4, -57, 4), target, true), Some(-55), "begun, it goes to the top");
+    world.set_block(4, -60, 4, stone);
+    assert_eq!(super::travel::over_the_wall(&world, &job, here, target, false), Some(-55), "in the air over a block just set");
+    // no way up under a roof
+    world.set_block(4, -56, 4, stone);
+    assert_eq!(super::travel::over_the_wall(&world, &job, here, target, false), None);
+}
+
+#[test]
+fn from_a_wall_beside_the_job_it_steps_off_into_it() {
+    let mut world = world_with_floor();
+    let stone = crate::registry::find_block_by_name("stone").unwrap().start_id;
+    for y in -60..=-56 {
+        world.set_block(8, y, 4, stone);
+    }
+    let job = [Box3 { x: 9, y: -60, z: 4, east: 12, top: -56, south: 4 }];
+    let (here, target) = ((8, -55, 4), [12, -60, 4]);
+    assert_eq!(super::travel::step_off_wall(&world, &job, here, target), Some((9, -60, 4)));
+    // not off the outer side, not onto a block still there on top, not from its own section
+    assert_eq!(super::travel::step_off_wall(&world, &[Box3 { x: 10, ..job[0] }], here, target), None);
+    assert_eq!(super::travel::step_off_wall(&world, &[Box3 { x: 8, ..job[0] }], here, target), None);
+    world.set_block(9, -56, 4, stone);
+    assert_eq!(super::travel::step_off_wall(&world, &job, here, target), None);
+}
+
+#[test]
 fn a_step_up_behind_a_block_is_shut() {
     let mut world = world_with_floor();
     let stone = crate::registry::find_block_by_name("stone").unwrap().start_id;
