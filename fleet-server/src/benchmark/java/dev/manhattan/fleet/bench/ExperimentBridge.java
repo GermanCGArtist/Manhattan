@@ -46,6 +46,9 @@ import java.util.TreeMap;
  * {@code kick} every bot or tell the runner to {@code do} something, and {@code mobs}: the case also waits for the mobs
  * tagged "exp" to die. With {@code tunnel} the result also says who dug what outside the work, which work cells were dug
  * from above, how long a bot with a lease stood still, and which floor cells are dark (torches are no leftovers there).
+ * With {@code fill} (its {@code block}, {@code fluids} and {@code all}) the work is every such fluid cell of the boxes that
+ * is open to the sky, or with {@code all} every one: each must become a full block. The result then counts the wrong
+ * blocks, the ground that was dug and the blocks put outside the work. {@code stock} chests are kept full.
  * The result is one EXP_RESULT line. Where the server restarts in the middle of a case, the case
  * goes on from {@code experiment-state.json}.
  */
@@ -111,11 +114,13 @@ public final class ExperimentBridge implements ModInitializer {
         PlayerBlockBreakEvents.AFTER.register((level, player, pos, state, entity) -> {
             if (jobId == null) return;
             if (tunnel()) dug(player, pos, state);
+            if (fill()) busy(player);
             if (inWork(pos.getX(), pos.getY(), pos.getZ())) brokenInside++;
             else brokenOutside++;
         });
         // cells a bot fills itself (a creeper's crater, a step up): it may dig those blocks again
         net.fabricmc.fabric.api.event.player.UseBlockCallback.EVENT.register((player, level, hand, hit) -> {
+            if (jobId != null && fill()) busy(player);
             if (jobId != null && tunnel() && player.getItemInHand(hand).getItem() instanceof net.minecraft.world.item.BlockItem) {
                 BlockPos at = level.getBlockState(hit.getBlockPos()).canBeReplaced() ? hit.getBlockPos() : hit.getBlockPos().relative(hit.getDirection());
                 if (level.getBlockState(at).canBeReplaced()) filled.add(at.asLong());
@@ -178,6 +183,152 @@ public final class ExperimentBridge implements ModInitializer {
         int[] b = new int[6];
         for (int i = 0; i < 6; i++) b[i] = a.get(i).getAsInt();
         return b;
+    }
+
+    private boolean fill() {
+        return c != null && c.has("fill");
+    }
+
+    /** The bot dug or placed: it does not stand still. */
+    private void busy(net.minecraft.world.entity.player.Player player) {
+        int[] s = still.get(player.getGameProfile().name());
+        if (s != null) s[3] = caseTicks;
+    }
+
+    // ---- fill cases: the cells to fill, and those still open as of the last look at each
+
+    private long[] fillCells = {};
+    private final it.unimi.dsi.fastutil.longs.LongOpenHashSet fillSet = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+    private java.util.BitSet fillOpen = new java.util.BitSet();
+    private int fillOpenCount, fillNext;
+    /** Cells looked at each time: a sea has a million of them. */
+    private static final int LOOK = 60_000;
+
+    private static String fluid(BlockState s) {
+        var f = s.getFluidState();
+        return f.isEmpty() ? "" : BuiltInRegistries.FLUID.getKey(f.getType()).getPath().replace("flowing_", "");
+    }
+
+    private static boolean solid(ServerLevel level, BlockPos p, BlockState s) {
+        return s.getFluidState().isEmpty() && !s.getCollisionShape(level, p).isEmpty();
+    }
+
+    private void fillCells(ServerLevel level) {
+        fillSet.clear();
+        JsonObject f = c.getAsJsonObject("fill");
+        Set<String> fluids = new HashSet<>();
+        for (JsonElement e : f.getAsJsonArray("fluids")) fluids.add(e.getAsString());
+        boolean all = f.has("all") && f.get("all").getAsBoolean();
+        BlockPos.MutableBlockPos q = new BlockPos.MutableBlockPos();
+        for (JsonElement e : c.getAsJsonArray("work")) {
+            int[] b = box(e);
+            for (int x = b[0]; x <= b[3]; x++) for (int z = b[2]; z <= b[5]; z++) {
+                boolean wet = false;
+                for (int y = b[4]; y >= b[1]; y--) {
+                    BlockState s = level.getBlockState(q.set(x, y, z));
+                    if (fluids.contains(fluid(s))) {
+                        wet = true;
+                        fillSet.add(q.asLong());
+                    } else if (!all && (wet || solid(level, q, s) && !name(s).endsWith("ice"))) {
+                        break;
+                    }
+                }
+            }
+        }
+        setFillCells();
+    }
+
+    private void setFillCells() {
+        fillCells = fillSet.toLongArray();
+        java.util.Arrays.sort(fillCells);
+        fillOpen = new java.util.BitSet(fillCells.length);
+        fillOpen.set(0, fillCells.length);
+        fillOpenCount = fillCells.length;
+        fillNext = 0;
+    }
+
+    private void look(ServerLevel level, int n) {
+        BlockPos.MutableBlockPos q = new BlockPos.MutableBlockPos();
+        for (int i = 0; i < Math.min(n, fillCells.length); i++) {
+            int k = fillNext;
+            fillNext = (fillNext + 1) % fillCells.length;
+            q.set(fillCells[k]);
+            boolean open = !solid(level, q, level.getBlockState(q));
+            if (open != fillOpen.get(k)) {
+                fillOpen.set(k, open);
+                fillOpenCount += open ? 1 : -1;
+            }
+        }
+    }
+
+    /** What the fill did beside its work, and which cells it left or filled with something else. */
+    private void fillResult(MinecraftServer server, JsonObject r) {
+        ServerLevel level = server.overworld();
+        BlockPos.MutableBlockPos q = new BlockPos.MutableBlockPos();
+        JsonObject f = c.getAsJsonObject("fill");
+        String want = f.has("block") && !f.get("block").isJsonNull() ? f.get("block").getAsString() : null;
+        JsonArray left = new JsonArray(), wrong = new JsonArray();
+        Map<String, Integer> leftKinds = new TreeMap<>(), wrongKinds = new TreeMap<>();
+        for (int k = 0; k < fillCells.length; k++) {
+            q.set(fillCells[k]);
+            BlockState s = level.getBlockState(q);
+            if (fillOpen.get(k)) {
+                leftKinds.merge(name(s), 1, Integer::sum);
+                if (left.size() < 40) left.add(name(s) + " @ " + q.toShortString());
+            } else if (want != null && !name(s).equals(want) && !(want.equals("dirt") && name(s).equals("grass_block"))) {
+                wrongKinds.merge(name(s), 1, Integer::sum);
+                if (wrong.size() < 20) wrong.add(name(s) + " @ " + q.toShortString());
+            }
+        }
+        r.add("left_kinds", counts(leftKinds));
+        r.add("left_places", left);
+        r.add("wrong_kinds", counts(wrongKinds));
+        r.add("wrong_places", wrong);
+        r.addProperty("stuck_s", stuck.values().stream().mapToInt(v -> v).max().orElse(0) / 20);
+        r.add("stuck_bots", strings(stuckAt.entrySet().stream().map(e -> e.getKey() + " " + e.getValue()).toList()));
+        r.addProperty("job_reason", job(server) == null ? null : job(server).statusReason);
+        if (before == null) return;
+        int i = 0, damaged = 0, placed = 0;
+        JsonArray damagedAt = new JsonArray(), placedAt = new JsonArray();
+        for (int x = watch[0]; x <= watch[3]; x++) for (int y = watch[1]; y <= watch[4]; y++) for (int z = watch[2]; z <= watch[5]; z++) {
+            BlockState was = palette.get(before[i++]), is = level.getBlockState(q.set(x, y, z));
+            if (was == is || fillSet.contains(q.asLong())) continue;
+            boolean solidWas = solid(level, q, was), solidIs = solid(level, q, is);
+            if (solidWas && !solidIs) {
+                damaged++;
+                if (damagedAt.size() < 20) damagedAt.add(name(was) + " -> " + name(is) + " @ " + q.toShortString());
+            } else if (!solidWas && solidIs) {
+                placed++;
+                if (placedAt.size() < 20) placedAt.add(name(was) + " -> " + name(is) + " @ " + q.toShortString());
+            }
+        }
+        r.addProperty("damaged", damaged);
+        r.add("damaged_places", damagedAt);
+        r.addProperty("placed_outside", placed);
+        r.add("placed_outside_places", placedAt);
+    }
+
+    private FleetJob job(MinecraftServer server) {
+        FleetServerMod mod = FleetServerMod.instance();
+        return mod == null || mod.manager() == null ? null : mod.manager().jobsView().get(jobId);
+    }
+
+    /** The chests of the case are full again: {@code stock} is a list of {at: [x, y, z], item}. */
+    private void stock(MinecraftServer server) {
+        if (!c.has("stock")) return;
+        for (JsonElement e : c.getAsJsonArray("stock")) {
+            JsonObject o = e.getAsJsonObject();
+            JsonArray a = o.getAsJsonArray("at");
+            BlockPos at = new BlockPos(a.get(0).getAsInt(), a.get(1).getAsInt(), a.get(2).getAsInt());
+            if (!(server.overworld().getBlockEntity(at) instanceof net.minecraft.world.Container box)) continue;
+            var item = BuiltInRegistries.ITEM.getValue(net.minecraft.resources.Identifier.parse(o.get("item").getAsString()));
+            for (int i = 0; i < box.getContainerSize(); i++) {
+                var in = box.getItem(i);
+                if (in.isEmpty() || in.is(item) && in.getCount() < in.getMaxStackSize()) {
+                    box.setItem(i, new net.minecraft.world.item.ItemStack(item, item.getDefaultMaxStackSize()));
+                }
+            }
+        }
     }
 
     private boolean tunnel() {
@@ -273,6 +424,7 @@ public final class ExperimentBridge implements ModInitializer {
 
     private boolean inWork(int x, int y, int z) {
         if (tunnel()) return workCells.contains(BlockPos.asLong(x, y, z));
+        if (fill()) return fillSet.contains(BlockPos.asLong(x, y, z));
         for (JsonElement e : c.getAsJsonArray("work")) {
             int[] b = box(e);
             if (x >= b[0] && x <= b[3] && y >= b[1] && y <= b[4] && z >= b[2] && z <= b[5]) return true;
@@ -283,6 +435,10 @@ public final class ExperimentBridge implements ModInitializer {
     /** Blocks of the work boxes still standing (with {@code build}: cells still empty). */
     private int left(MinecraftServer server) {
         ServerLevel level = server.overworld();
+        if (fill()) {
+            look(level, LOOK);
+            return fillOpenCount;
+        }
         boolean build = c.has("build");
         int n = 0;
         BlockPos.MutableBlockPos q = new BlockPos.MutableBlockPos();
@@ -349,7 +505,8 @@ public final class ExperimentBridge implements ModInitializer {
             for (var e : server.overworld().getAllEntities()) if (e instanceof net.minecraft.world.entity.item.ItemEntity) itemsSeen++;
         }
         if (caseTicks % 10 != 0) return;
-        if (tunnel()) watchBots(server, fm);
+        if (tunnel() || fill()) watchBots(server, fm);
+        if (caseTicks % 20 == 0) stock(server);
         int left = left(server);
         for (int pct : new int[]{50, 90, 99, 100}) {
             if (startLeft > 0 && left * 100L <= startLeft * (100L - pct)) reached.putIfAbsent("t" + pct + "_ms", (int) (System.currentTimeMillis() - startMs));
@@ -359,7 +516,7 @@ public final class ExperimentBridge implements ModInitializer {
         int over = 0;
         for (ChunkEntry ce : job.chunks.values()) if (ce.state == ChunkState.DONE || ce.state == ChunkState.FAILED) over++;
         // (a tunnel job checks its sections before it closes, and may open some again)
-        if (over == job.chunks.size() && jobTicks == 0 && (!tunnel() || job.status != JobStatus.ACTIVE)) {
+        if (over == job.chunks.size() && jobTicks == 0 && (!tunnel() && !fill() || job.status != JobStatus.ACTIVE)) {
             jobTicks = caseTicks;
             jobMs = System.currentTimeMillis() - startMs;
         }
@@ -404,7 +561,9 @@ public final class ExperimentBridge implements ModInitializer {
         }
         var policy = new AssignmentPolicy();
         policy.maxBots = bots;
-        workCells(server.overworld());
+        stock(server);
+        if (fill()) fillCells(server.overworld());
+        else workCells(server.overworld());
         startLeft = left(server);
         snapshot(server);
         JsonObject project = c.getAsJsonObject("project");
@@ -479,6 +638,10 @@ public final class ExperimentBridge implements ModInitializer {
     }
 
     private void finish(MinecraftServer server, FleetManager fm, FleetJob job, int left, boolean done) {
+        if (fill()) {
+            look(server.overworld(), Integer.MAX_VALUE);
+            left = fillOpenCount;
+        }
         JsonObject r = new JsonObject();
         r.addProperty("case", c.get("name").getAsString());
         r.addProperty("rep", c.get("rep").getAsInt());
@@ -513,7 +676,8 @@ public final class ExperimentBridge implements ModInitializer {
         r.addProperty("friendly_hits", friendlyHits);
         r.addProperty("broken_inside", brokenInside);
         r.addProperty("broken_outside", brokenOutside);
-        outside(server, r);
+        if (fill()) fillResult(server, r);
+        else outside(server, r);
         if (tunnel()) {
             r.addProperty("dug_outside", dugOutsideCount);
             r.add("dug_outside_places", strings(dugOutside));
@@ -594,6 +758,11 @@ public final class ExperimentBridge implements ModInitializer {
         o.addProperty("start_ms", startMs);
         o.addProperty("ticks", caseTicks);
         o.addProperty("start_left", startLeft);
+        if (fill()) {
+            JsonArray cells = new JsonArray();
+            for (long k : fillCells) cells.add(k);
+            o.add("fill_cells", cells);
+        }
         o.addProperty("inside", brokenInside);
         o.addProperty("outside", brokenOutside);
         JsonArray a = new JsonArray();
@@ -616,7 +785,13 @@ public final class ExperimentBridge implements ModInitializer {
         jobId = o.get("job").getAsString();
         startMs = o.get("start_ms").getAsLong();
         caseTicks = o.get("ticks").getAsInt();
-        workCells(server.overworld());
+        if (fill()) {
+            fillSet.clear();
+            for (JsonElement e : o.getAsJsonArray("fill_cells")) fillSet.add(e.getAsLong());
+            setFillCells();
+        } else {
+            workCells(server.overworld());
+        }
         startLeft = o.get("start_left").getAsInt();
         brokenInside = o.get("inside").getAsInt();
         brokenOutside = o.get("outside").getAsInt();
