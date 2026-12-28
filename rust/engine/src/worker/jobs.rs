@@ -755,7 +755,7 @@ impl WorkerState {
     pub(super) fn log_ground(&self, c: Pos) {
         let Some(l) = self.active_lease.as_ref().filter(|l| l.kind == "FILL_WATER") else { return };
         let ours = l.job.sea.as_ref().is_some_and(|s| s.has(c)) || l.job.was.as_ref().is_some_and(|w| w.contains(&c)) || self.world.own_placed.contains(&c);
-        if ours || !self.world.is_solid(c.0, c.1, c.2) || self.pending_break.as_ref().is_some_and(|p| p.pos == c) {
+        if ours || self.world.block_name(c.0, c.1, c.2) == Some("ice") || !self.world.is_solid(c.0, c.1, c.2) || self.pending_break.as_ref().is_some_and(|p| p.pos == c) {
             return;
         }
         let outside = l.job.was.as_ref().map(|w| w.iter().filter(|w| !l.job.sea.as_ref().is_some_and(|s| s.has(**w))).count());
@@ -1287,7 +1287,11 @@ impl WorkerState {
         }
         // (the top of a cave lake has air over it and water round it: nothing to build against, and no way was planned there)
         let held = |c: Pos| usable(c) && self.world.find_place_support(c.0, c.1, c.2).is_some();
-        if let Some(c) = j.shaft.filter(|&c| held(c)) {
+        // (a hole left in the fill holds no fluid: its way was planned anew every tick, and the bot never took a step)
+        let hole = |c: Pos| {
+            c == cell && !j.skipped.contains_key(&c) && !self.world.is_solid(c.0, c.1, c.2) && self.world.find_place_support(c.0, c.1, c.2).is_some()
+        };
+        if let Some(c) = j.shaft.filter(|&c| held(c) || hole(c)) {
             return c;
         }
         // (in a hole in the ground the way to water under the sky is dug too)
