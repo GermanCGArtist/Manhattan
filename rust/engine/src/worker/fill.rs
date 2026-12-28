@@ -378,6 +378,15 @@ impl WorkerState {
         let shaft = (feet.0, feet.1, feet.2);
         if sea.down.is_none() && !last && !self.stepper.in_water && sea.set.contains(&shaft) && !full(&self.world, shaft) && !wet(&self.world, shaft) && full(&self.world, (feet.0, feet.1 - 1, feet.2)) {
             self.stepper.clear_path();
+            // (filled over while the bot was off the server: no room to jump, and it stood there until it gave the section up)
+            let roof = (feet.0, feet.1 + 2, feet.2);
+            if self.world.is_solid(roof.0, roof.1, roof.2) && sea.set.contains(&roof) {
+                if now % 20 == 0 {
+                    crate::ledger::emit(json!({"event":"sea_roof","worker":self.name,"roof":roof,"is":self.world.block_name(roof.0, roof.1, roof.2),"pos":me}));
+                }
+                self.dig_up(tx, roof).await?;
+                return Ok(true);
+            }
             self.try_place_block_opts(tx, shaft, block, block.is_some()).await?;
             self.world.own_placed.remove(&shaft);
             return Ok(true);
@@ -660,6 +669,17 @@ impl WorkerState {
         true
     }
 
+    /// Digs the block of the fill over the bot's head.
+    async fn dig_up(&mut self, tx: &mut WireWriter, roof: Pos) -> Result<()> {
+        self.stepper.clear_path();
+        self.way_up = Some(roof);
+        let old = self.wade.replace(roof);
+        let r = self.drive_break(tx, roof).await;
+        self.way_up = None;
+        self.wade = old;
+        r.map(|_| ())
+    }
+
     /// Shut in by the fill on every side (it was in a column of the section beside when that was closed): straight up,
     /// where there was water, on blocks that close the hole again. False: it is not shut in.
     pub(super) async fn break_out(&mut self, tx: &mut WireWriter) -> Result<bool> {
@@ -680,13 +700,7 @@ impl WorkerState {
         }
         let roof = (feet.0, feet.1 + 2, feet.2);
         if solid(roof.1) {
-            self.stepper.clear_path();
-            self.way_up = Some(roof);
-            let old = self.wade.replace(roof);
-            let r = self.drive_break(tx, roof).await;
-            self.way_up = None;
-            self.wade = old;
-            r?;
+            self.dig_up(tx, roof).await?;
         } else {
             self.climb(tx).await?;
         }
@@ -789,7 +803,12 @@ impl WorkerState {
         });
         let theirs = |c: &Pos| {
             let hit = |p: f64, b: i32| p + 0.3 > f64::from(b) && p - 0.3 < f64::from(b + 1);
-            divers.iter().any(|p| hit(p[0], c.0) && hit(p[2], c.2) && f64::from(c.1 + 1) + 0.02 > p[1])
+            let there = divers.iter().any(|p| hit(p[0], c.0) && hit(p[2], c.2) && f64::from(c.1 + 1) + 0.02 > p[1]);
+            // (one that stands in the cell itself is asked to move off: it stood in the last hole of a section for good)
+            if there {
+                self.cell_taken(*c);
+            }
+            there
         };
         let down = sea.down;
         let mut dig = None;
