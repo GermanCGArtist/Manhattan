@@ -1022,13 +1022,16 @@ impl WorkerState {
         let block = self.active_lease.as_ref().unwrap().block.clone().filter(|b| !drain && !b.trim().is_empty());
         let stick = self.chase.map(|c| c.0);
         let water = self.job().fills("water");
-        if !drain && water && self.step_sea(tx, boxes, block.as_deref()).await? {
-            self.job().calm_since = None;
-            return Ok(());
-        }
         if !drain && self.job().was.is_none() {
+            let l = self.active_lease.as_ref().unwrap();
+            let key = (l.job_id.clone(), l.chunk_key.clone());
+            let before = fill::before(&key);
+            if water {
+                let sea = fill::Sea::look(&self.world, boxes, now, before.as_deref());
+                self.job().sea = Some(Box::new(sea));
+            }
             let j = &self.active_lease.as_ref().unwrap().job;
-            let mut was = HashSet::new();
+            let mut was = before.map(|b| b.was.clone()).unwrap_or_default();
             for b in boxes {
                 for y in b.y..=b.top {
                     for z in b.z..=b.south {
@@ -1041,7 +1044,12 @@ impl WorkerState {
                     }
                 }
             }
+            fill::remember(key, j.sea.as_deref(), &was);
             self.job().was = Some(was);
+        }
+        if !drain && water && self.step_sea(tx, boxes, block.as_deref()).await? {
+            self.job().calm_since = None;
+            return Ok(());
         }
         let calm = self.job().calm_since;
         let pick_of = |sources: bool, holes: bool| {
@@ -1084,6 +1092,8 @@ impl WorkerState {
                 return self.job_dig(tx, c).await;
             }
             if now >= since + 20 && now >= self.settle_until_tick {
+                let l = self.active_lease.as_ref().unwrap();
+                fill::forget(&(l.job_id.clone(), l.chunk_key.clone()));
                 return self.finish_job(tx, "DONE", if drain { "drained" } else { "filled" }.into()).await;
             }
             return Ok(());
