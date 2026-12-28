@@ -1245,7 +1245,11 @@ impl WorkerState {
                     }
                 }
                 // (in a dry hole it is the jump that puts the block under its feet)
-                if self.stepper.in_water && !drain && walled(&self.world, self.pose.block_pos()) {
+                let over = (cell.0, cell.2) == (feet.0, feet.2) && cell.1 > feet.1 && !self.world.is_solid(feet.0, feet.1, feet.2);
+                if !drain && !self.stepper.in_water && over {
+                    // (over the cell it stands in no jump is high enough: the one under its feet first)
+                    self.climb(tx).await?;
+                } else if self.stepper.in_water && !drain && walled(&self.world, self.pose.block_pos()) {
                     // (afloat in a hole one wide there is no jump and no stepping aside: up with the fill)
                     self.climb(tx).await?;
                 } else if self.stepper.in_water || !self.stepper.on_ground && self.world.is_fluid(cell.0, cell.1, cell.2) {
