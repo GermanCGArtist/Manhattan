@@ -1910,7 +1910,10 @@ impl WorkerState {
 pub async fn run_worker(name: &str, port: u16) -> Result<()> {
     let (io, efficiency_ench_id) = connect_play(name, port, true).await?;
     let compression = io.compression;
-    let (mut rx_half, tx_half) = io.socket.into_split();
+    let (rx_half, tx_half) = io.socket.into_split();
+    // (a fill sends each bot thousands of small packets a second: read one by one, two calls each, a bot on a busy machine
+    // fell behind, heard nothing for up to 26 s, and was dropped by the server under water)
+    let mut rx_half = tokio::io::BufReader::with_capacity(256 * 1024, rx_half);
     let mut writer = WireWriter {
         compression,
         tx: tx_half,
