@@ -39,8 +39,9 @@ pub(super) struct Mine {
     plugs: HashMap<Cell, u32>,
     /// Times the bot died at it.
     died: u32,
-    /// Times it came to it.
+    /// Times it came to it, 5 s or more apart, and the last one.
     came: u32,
+    came_at: u64,
 }
 
 impl Mine {
@@ -491,8 +492,12 @@ impl WorkerState {
     /// At its section, which begins a few blocks before the way ends: the way back has all of its cells all the same.
     /// (Without the last ones a bot at the far end of its branch knew no way out of it.)
     pub(super) fn mine_arrived(&mut self) {
+        let now = self.tick_num;
         if let Some(m) = &mut self.tunnel().mine {
-            m.came += 1;
+            if m.came == 0 || now >= m.came_at + 100 {
+                m.came += 1;
+                m.came_at = now;
+            }
             self.mine_way = m.route.clone();
         }
     }

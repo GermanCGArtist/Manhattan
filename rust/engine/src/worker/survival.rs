@@ -2,6 +2,13 @@
 
 use super::*;
 
+/// Whether a creeper this far off is one to see to. (Given up on, it is only when it is close by and in sight: it does not
+/// go off through rock, and two bots stood before one behind the wall of their branch for 17 minutes.)
+fn creeper_counts(dist: f64, dy: f64, given_up: bool, seen: impl Fn() -> bool) -> bool {
+    let by = dist <= 3.5 && dy.abs() < 2.0;
+    if given_up { by && seen() } else { by || seen() }
+}
+
 impl WorkerState {
     /// Gravel or sand has come down on the bot and it stands in it: that dug away first. Its pillar's cell counted as built
     /// (it is solid) and it waited 50 s to rise, then suffocated under the next one. True when it used the tick.
@@ -382,8 +389,8 @@ impl WorkerState {
             // (close by also behind a corner: there it was not seen, and went off 1 block away while the bot hit a zombie)
             // (one given up on only when it is close by: down in a cave two blocks lower it was gone for again every 5 s)
             .filter(|e| {
-                let by = d3(e) <= 3.5 && (e.xyz[1] - me[1]).abs() < 2.0;
-                e.name == "creeper" && (by || !skip.contains_key(&e.id) && clear_shot(&self.world, [e.xyz[0], e.xyz[1] + 1.0, e.xyz[2]], eye))
+                e.name == "creeper"
+                    && creeper_counts(d3(e), e.xyz[1] - me[1], skip.contains_key(&e.id), || clear_shot(&self.world, [e.xyz[0], e.xyz[1] + 1.0, e.xyz[2]], eye))
             })
             .min_by(|a, b| d3(a).total_cmp(&d3(b)))
             .cloned();
@@ -478,5 +485,18 @@ impl WorkerState {
                 "caseId":self.active_suite.as_ref().map(|s| s.case_id.clone())})
         );
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_creeper_behind_the_wall_is_left_once_given_up_on() {
+        assert!(creeper_counts(3.2, 1.3, false, || false), "round the corner");
+        assert!(!creeper_counts(3.2, 1.3, true, || false), "behind rock");
+        assert!(creeper_counts(3.2, 1.3, true, || true), "it has come after all");
+        assert!(!creeper_counts(4.5, 0.0, true, || true) && creeper_counts(4.5, 0.0, false, || true));
     }
 }
