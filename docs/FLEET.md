@@ -203,8 +203,12 @@ every level, and 1x2 branches to both sides. Only bots of the Rust Engine dig it
 - **Several mines.** A bot goes on in the mine it is in until that one is done: the next one is all the way up and down again.
 - **Water and caves.** Bots close water behind the face and lay the floor over a cave. A branch that takes them more than 45 seconds
   of that is left where it stands, like one that fails; the job ends as done and says how many branches end early.
-- **Storage.** What is dug goes to the job's dump chests, cobblestone too: about 19 blocks for one ore. At the end of the job each
-  bot brings in what it still carries.
+  Water that only runs down the stairs does not stop the digging. Keep the area well under lakes all the same: bots get shut in
+  below one. A bot that twice gets to no section from the same place rests for ten minutes, so nobody waits for its section.
+- **Mobs.** A branch that killed a bot twice is left. There is often a spawner beside it.
+- **Storage.** What is dug goes to the job's dump chests, cobblestone too: about 19 blocks for one ore. A bot goes to the nearest
+  chest with room on the floor it is on, and all bots of an Engine know the full ones. At the end of the job each bot brings in what
+  it still carries, but for its tools, food, torches and a stack of cobblestone.
 - **Chests need** pickaxes (Fortune pays), food, and a torch for every 19 blocks of branch.
 - With `botDropsToInventory` on, the drops of the branch and of the ore beside it go straight into the bot's inventory.
 

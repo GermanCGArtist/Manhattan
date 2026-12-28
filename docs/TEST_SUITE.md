@@ -335,9 +335,9 @@ Faults that came up more than once in the Engine:
 
     python tests/suite/job_check.py --run NAME [--only REGEX] [--servers 15] [--engine EXE]
 
-The suite drives the bots step by step and never sends them a real Fleet job. The job checks do: 36 small jobs through
+The suite drives the bots step by step and never sends them a real Fleet job. The job checks do: 40 small jobs through
 the Fleet server, two bots per flat world, and a block-by-block check after each. They cover digging with locks,
-`preserve` and `protectedAreas`, chest trips, fill, drain, flood, dump, restock, mine, schematic builds (four rotations,
+`preserve` and `protectedAreas`, chest trips, fill, drain, flood, dump, restock, mine, strip mine, schematic builds (four rotations,
 three modes) and jobs a worker must refuse. With 15 servers they take under 3 minutes. Results are in
 `tmp/suite/job-checks/NAME/`.
 
@@ -454,6 +454,24 @@ Both cases that were open after the full runs of 2026-12-22 are fixed: the bridg
 One change to the cases: the 29 `eat_work` cases with hunger 20 empty a full saturation buffer first and wait longer.
 
 Seen once or twice and not reproduced alone (128 runs of each chain passed twice): `chain_jobs` cases that place torches.
+
+## Real job: a strip mine with 256 bots (2026-12-28)
+
+A mine for copper beside a storage tower of 3,360 chests, on a copy of a real world: Y 16 to 61, four shafts, 10,108 sections.
+256 Engine bots on one local server, `botDropsToInventory` on, no beds, no `MINE` command.
+
+| | |
+|---|---|
+| Result | DONE, 0 failed sections, 0 Engine crashes, 19 deaths |
+| Time | 51 min 40 s: about 6 min until the shafts are open, 98 % of the ore after 30 min, the rest walks and last checks |
+| Dug | 229,733 blocks, 11,868 of them ore; 72,418 raw copper stored |
+| Tick time | 25 to 33 ms while digging, one minute at 67 ms, 18 to 23 ms towards the end |
+| Ore taken out of sight | 8 of 11,868 blocks; 6 of them the bot had seen seconds before |
+
+The harness notes every block broken that the bot could not see from where it stood. That is how the test knows nobody digs for
+ore behind rock. The job check `strip_mine` tests the same thing small: 15 ores that come to light are taken, 5 hidden ones stay.
+
+Open after this run: about seven bots were shut in under a lake the mine ran into, and rested there.
 
 ## Real job: the autobahn trench (2026-12-19 to 20)
 
