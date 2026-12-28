@@ -380,9 +380,10 @@ impl WorkerState {
             .hostiles_near(me, if at_one { 8.0 } else { 5.0 })
             .into_iter()
             // (close by also behind a corner: there it was not seen, and went off 1 block away while the bot hit a zombie)
+            // (one given up on only when it is close by: down in a cave two blocks lower it was gone for again every 5 s)
             .filter(|e| {
                 let by = d3(e) <= 3.5 && (e.xyz[1] - me[1]).abs() < 2.0;
-                e.name == "creeper" && (by || clear_shot(&self.world, [e.xyz[0], e.xyz[1] + 1.0, e.xyz[2]], eye))
+                e.name == "creeper" && (by || !skip.contains_key(&e.id) && clear_shot(&self.world, [e.xyz[0], e.xyz[1] + 1.0, e.xyz[2]], eye))
             })
             .min_by(|a, b| d3(a).total_cmp(&d3(b)))
             .cloned();
