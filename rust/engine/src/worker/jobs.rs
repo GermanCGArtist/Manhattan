@@ -60,6 +60,8 @@ pub(super) struct JobState {
     retried: bool,
     /// The cell of water under rock the bot is digging its way to.
     shaft: Option<Pos>,
+    /// The fluids a `FILL_WATER` turns into blocks: water unless the task says which. None: every fluid (`DRAIN`).
+    fluids: Option<Vec<String>>,
     /// The open water of a fill (`fill.rs`).
     sea: Option<Box<fill::Sea>>,
 }
@@ -105,6 +107,40 @@ impl DryWay {
 impl JobState {
     pub(super) fn new(refuse: Option<String>, placement: Option<String>, schem_mode: &str, area: Vec<Box3>) -> Self {
         Self { refuse, placement, schem_mode: schem_mode.to_ascii_lowercase(), area, ..Self::default() }
+    }
+
+    pub(super) fn with_fluids(mut self, kind: &str, param: Option<&serde_json::Value>) -> Self {
+        if kind == "FILL_WATER" {
+            self.fluids = Some(asked_fluids(param));
+        }
+        self
+    }
+
+    fn fills(&self, name: &str) -> bool {
+        self.fluids.as_ref().is_none_or(|f| f.iter().any(|k| k == name))
+    }
+}
+
+/// The task's `fluids`: a list of names, or one name.
+fn asked_fluids(param: Option<&serde_json::Value>) -> Vec<String> {
+    let name = |v: &serde_json::Value| {
+        v.as_str().map(|s| s.trim().trim_start_matches("minecraft:").to_ascii_lowercase()).filter(|s| !s.is_empty())
+    };
+    let out: Vec<String> = match param {
+        Some(serde_json::Value::Array(a)) => a.iter().filter_map(name).collect(),
+        Some(v) => name(v).into_iter().collect(),
+        None => Vec::new(),
+    };
+    if out.is_empty() { vec!["water".into()] } else { out }
+}
+
+/// The fluid in a cell, by the name a task gives it (a plant in water is water).
+fn fluid_name(world: &World, c: Pos) -> &'static str {
+    match world.info(c.0, c.1, c.2) {
+        Some(b) if b.is_lava() => "lava",
+        Some(_) if world.is_water(c.0, c.1, c.2) => "water",
+        Some(b) => b.name,
+        None => "",
     }
 }
 
@@ -966,14 +1002,15 @@ impl WorkerState {
         let now = self.tick_num;
         let block = self.active_lease.as_ref().unwrap().block.clone().filter(|b| !drain && !b.trim().is_empty());
         let stick = self.chase.map(|c| c.0);
-        if !drain && self.step_sea(tx, boxes, block.as_deref()).await? {
+        let water = self.job().fills("water");
+        if !drain && water && self.step_sea(tx, boxes, block.as_deref()).await? {
             self.job().calm_since = None;
             return Ok(());
         }
         let calm = self.job().calm_since;
         let pick = |sources: bool| {
             let j = &self.active_lease.as_ref().unwrap().job;
-            next_fluid(&self.world, boxes, &self.pose, stick, sources, |c| !j.sea.as_ref().is_some_and(|s| s.covers(c)), |c| {
+            next_fluid(&self.world, boxes, &self.pose, stick, sources, |c| j.fills(fluid_name(&self.world, c)) && !j.sea.as_ref().is_some_and(|s| s.covers(c)), |c| {
                 !j.skipped.contains_key(&c) && j.later.get(&c).is_none_or(|t| *t <= now)
             })
         };
@@ -2170,6 +2207,16 @@ impl WorkerState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fill_takes_the_fluids_it_is_told() {
+        let job = |p: serde_json::Value| JobState::default().with_fluids("FILL_WATER", Some(&p));
+        let plain = JobState::default().with_fluids("FILL_WATER", None);
+        assert!(plain.fills("water") && !plain.fills("lava"));
+        assert!(job(serde_json::json!(["minecraft:lava"])).fills("lava") && !job(serde_json::json!("lava")).fills("water"));
+        assert!(job(serde_json::json!([])).fills("water"));
+        assert!(JobState::default().with_fluids("DRAIN", None).fills("lava"));
+    }
 
     fn state(name: &str, props: &[(&str, &str)]) -> u32 {
         registry::state_id(name, props.iter().copied()).unwrap()

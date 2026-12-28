@@ -226,7 +226,8 @@ public final class ExperimentBridge implements ModInitializer {
                 boolean wet = false;
                 for (int y = b[4]; y >= b[1]; y--) {
                     BlockState s = level.getBlockState(q.set(x, y, z));
-                    if (fluids.contains(fluid(s))) {
+                    // (ice is the sea's surface: it is filled like the water, or it melts and opens it again)
+                    if (fluids.contains(fluid(s)) || fluids.contains("water") && name(s).equals("ice")) {
                         wet = true;
                         fillSet.add(q.asLong());
                     } else if (!all && (wet || solid(level, q, s) && !name(s).endsWith("ice"))) {
@@ -253,7 +254,8 @@ public final class ExperimentBridge implements ModInitializer {
             int k = fillNext;
             fillNext = (fillNext + 1) % fillCells.length;
             q.set(fillCells[k]);
-            boolean open = !solid(level, q, level.getBlockState(q));
+            BlockState s = level.getBlockState(q);
+            boolean open = !solid(level, q, s) || name(s).equals("ice");
             if (open != fillOpen.get(k)) {
                 fillOpen.set(k, open);
                 fillOpenCount += open ? 1 : -1;
@@ -275,7 +277,7 @@ public final class ExperimentBridge implements ModInitializer {
             if (fillOpen.get(k)) {
                 leftKinds.merge(name(s), 1, Integer::sum);
                 if (left.size() < 40) left.add(name(s) + " @ " + q.toShortString());
-            } else if (want != null && !name(s).equals(want) && !(want.equals("dirt") && name(s).equals("grass_block"))) {
+            } else if (want != null && !name(s).equals(want) && !(want.equals("dirt") && name(s).equals("grass_block")) && !(name(s) + "_powder").equals(want)) {
                 wrongKinds.merge(name(s), 1, Integer::sum);
                 if (wrong.size() < 20) wrong.add(name(s) + " @ " + q.toShortString());
             }
@@ -294,7 +296,8 @@ public final class ExperimentBridge implements ModInitializer {
             BlockState was = palette.get(before[i++]), is = level.getBlockState(q.set(x, y, z));
             if (was == is || fillSet.contains(q.asLong())) continue;
             boolean solidWas = solid(level, q, was), solidIs = solid(level, q, is);
-            if (solidWas && !solidIs) {
+            // (a lily pad goes with the water under it)
+            if (solidWas && !solidIs && !name(was).equals("lily_pad")) {
                 damaged++;
                 if (damagedAt.size() < 20) damagedAt.add(name(was) + " -> " + name(is) + " @ " + q.toShortString());
             } else if (!solidWas && solidIs) {

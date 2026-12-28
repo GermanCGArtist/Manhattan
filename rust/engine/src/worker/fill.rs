@@ -16,6 +16,8 @@ const TILE: i32 = 8;
 const AHEAD: usize = 192;
 /// Blocks a tick.
 const A_TICK: usize = 48;
+/// Blocks kept back for cells the server refused.
+const RESERVE: usize = 24;
 
 /// The open water of a section, as it was when the bot came to it.
 pub(super) struct Sea {
@@ -33,13 +35,15 @@ pub(super) struct Sea {
     left: usize,
     best: usize,
     since: u64,
+    /// The column being dug open again, down to a cell that was left under the fill.
+    down: Option<(i32, i32)>,
     /// Given up: the old way does the rest.
     over: bool,
 }
 
-/// Water, a plant in it, or a block that holds it: no block a fill leaves.
+/// Water, a plant in it, a block that holds it, or its ice: no block a fill leaves.
 fn wet(world: &World, c: Pos) -> bool {
-    world.is_water(c.0, c.1, c.2) || world.get_block(c.0, c.1, c.2).is_some_and(|s| registry::state_values(s).contains(&("waterlogged", "true")))
+    world.is_water(c.0, c.1, c.2) || world.block_name(c.0, c.1, c.2) == Some("ice") || world.get_block(c.0, c.1, c.2).is_some_and(|s| registry::state_values(s).contains(&("waterlogged", "true")))
 }
 
 fn full(world: &World, c: Pos) -> bool {
@@ -48,7 +52,7 @@ fn full(world: &World, c: Pos) -> bool {
 
 /// The server puts no block in its place: it is broken first and leaves water.
 fn in_the_way(world: &World, c: Pos) -> bool {
-    world.info(c.0, c.1, c.2).is_some_and(|b| !b.is_air() && !b.is_fluid() && !matches!(b.name, "seagrass" | "tall_seagrass" | "bubble_column"))
+    world.info(c.0, c.1, c.2).is_some_and(|b| !b.is_air() && !matches!(b.name, "water" | "seagrass" | "tall_seagrass" | "bubble_column"))
 }
 
 impl Sea {
@@ -64,7 +68,7 @@ impl Sea {
                     while up < y0 + 64 && wet(world, (x, up + 1, z)) {
                         up += 1;
                     }
-                    if (up + 1..up + 3).any(|y| world.is_solid(x, y, z)) || (up + 3..up + 40).any(|y| world.is_solid(x, y, z)) {
+                    if (up + 1..up + 40).any(|y| world.is_solid(x, y, z) && world.block_name(x, y, z) != Some("lily_pad")) {
                         continue;
                     }
                     let mut y = y0;
@@ -81,7 +85,7 @@ impl Sea {
         cells.sort_by_key(|c| (c.1, c.0, c.2));
         cells.dedup();
         let left = cells.len();
-        Self { set: cells.iter().copied().collect(), cells, top, tile: None, column: None, tries: HashMap::new(), left, best: left + 1, since: tick, over: left == 0 }
+        Self { set: cells.iter().copied().collect(), cells, top, tile: None, column: None, tries: HashMap::new(), left, best: left + 1, since: tick, down: None, over: left == 0 }
     }
 
     pub(super) fn has(&self, c: Pos) -> bool {
@@ -159,6 +163,9 @@ impl WorkerState {
             return Ok(false);
         }
         self.stepper.swim_up = false;
+        if sea.down.is_some() && !open.iter().any(|c| self.buried(c)) {
+            sea.down = None;
+        }
         let have = match block {
             Some(b) => self.inv.find_exact_placeable_block(b).is_some(),
             None => self.inv.has_placeable_block(None),
@@ -168,7 +175,17 @@ impl WorkerState {
         }
         let me = self.pose.xyz;
         let feet = self.pose.block_pos();
-        let ready: Vec<Pos> = open.iter().copied().filter(|c| !sea.waits(c, now)).collect();
+        let mut ready: Vec<Pos> = open.iter().copied().filter(|c| !sea.waits(c, now)).collect();
+        // the last blocks are for the cells the server refused: over them it is shut once the bot is gone
+        if let Some(b) = block {
+            let few = self.inv.count_kind(b.strip_prefix("minecraft:").unwrap_or(b)) as usize;
+            if few <= RESERVE && open.len() > few {
+                ready.retain(|c| self.buried(c));
+                if ready.is_empty() {
+                    return self.out_of_blocks(tx, block, open.len()).await;
+                }
+            }
+        }
         if ready.is_empty() {
             return Ok(true);
         }
@@ -192,6 +209,10 @@ impl WorkerState {
                 "try":sea.tries.get(&low),"air":self.air_supply,"to_air":self.to_air,"surfacing":self.surfacing}));
         }
         let Some(to) = to else {
+            if self.buried(&low) || in_the_way(&self.world, low) {
+                self.open_way(tx, sea, low).await?;
+                return Ok(true);
+            }
             // only the hole the bot is in (or was) is left: onto the fill beside it
             if !placed && !self.stepper.has_path() {
                 if let Some(c) = self.beside(low) {
@@ -244,6 +265,61 @@ impl WorkerState {
             return None;
         }
         Some((x, y, z))
+    }
+
+    /// Left under what is filled already: no way for the bot down to it.
+    fn buried(&self, c: &Pos) -> bool {
+        full(&self.world, (c.0, c.1 + 1, c.2))
+    }
+
+    /// Down through the fill (or the ice) to a cell left under it. What is dug open is filled again with the rest.
+    async fn open_way(&mut self, tx: &mut WireWriter, sea: &mut Sea, low: Pos) -> Result<()> {
+        let now = self.tick_num;
+        let shut = |x: i32, z: i32, top: i32| (low.1 + 2..=top).filter(|&y| !is_open_for_body(&self.world, x, y, z)).collect::<Vec<_>>();
+        let col = sea.down.filter(|c| sea.top.contains_key(c)).or_else(|| {
+            sea.top
+                .iter()
+                .filter(|(c, _)| (c.0 - low.0).abs().max((c.1 - low.2).abs()) <= 2)
+                .map(|(c, top)| (c, shut(c.0, c.1, *top)))
+                .filter(|(c, ys)| ys.iter().all(|&y| sea.set.contains(&(c.0, y, c.1)) && !self.world.is_kept(c.0, y, c.1)))
+                .min_by_key(|(c, ys)| (ys.len(), (c.0 - low.0).abs() + (c.1 - low.2).abs(), c.0, c.1))
+                .map(|(c, _)| *c)
+        });
+        let Some(col) = col else {
+            let t = sea.tries.entry(low).or_insert((0, 0));
+            *t = (t.0 + 1, now + 100);
+            return Ok(());
+        };
+        sea.down = Some(col);
+        sea.column = Some(col);
+        let top = sea.top[&col];
+        let next = shut(col.0, col.1, top).into_iter().max();
+        let feet = self.pose.block_pos();
+        let stand = next.map_or(low.1 + 2, |y| y + 1);
+        if (feet.0, feet.2) != col || self.pose.xyz[1] > f64::from(stand) + 1.5 {
+            return self.go_to(tx, (col.0, stand, col.1)).await;
+        }
+        if let Some(y) = next {
+            self.cut(tx, sea, (col.0, y, col.1)).await?;
+        }
+        Ok(())
+    }
+
+    /// Digs a block of the fill's own cells, wet or not.
+    async fn cut(&mut self, tx: &mut WireWriter, sea: &mut Sea, c: Pos) -> Result<bool> {
+        let old = self.wade.replace(c);
+        let path = std::mem::take(&mut self.stepper.waypoints);
+        let r = self.drive_break(tx, c).await;
+        self.stepper.waypoints = path;
+        self.wade = old;
+        let r = r?;
+        if matches!(r, DigResult::Breaking | DigResult::Done) {
+            return Ok(true);
+        }
+        let t = sea.tries.entry(c).or_insert((0, 0));
+        *t = (t.0 + 1, self.tick_num + 40);
+        crate::ledger::emit(json!({"event":"sea_cut","worker":self.name,"cell":c,"is":self.world.block_name(c.0, c.1, c.2),"said":format!("{r:?}"),"pos":self.pose.xyz}));
+        Ok(false)
     }
 
     /// A place on dry ground from which `c` is in reach.
@@ -368,10 +444,18 @@ impl WorkerState {
             let hit = |p: f64, b: i32| p + 0.3 > f64::from(b) && p - 0.3 < f64::from(b + 1);
             hit(me[0], c.0) && hit(me[2], c.2) && f64::from(c.1 + 1) + 0.02 > me[1]
         };
+        // a dig that is on goes on: every change of tool or block starts it anew
+        if let Some(c) = self.pending_break.as_ref().map(|p| p.pos).filter(|c| sea.set.contains(c) && in_the_way(&self.world, *c)) {
+            if sea.down.is_none() && dist_to_block(eye[0], eye[1], eye[2], c.0, c.1, c.2) <= dig_reach() && self.cut(tx, sea, c).await? {
+                return Ok(true);
+            }
+        }
+        let down = sea.down;
+        let mut dig = None;
         let mut near: Vec<Pos> = ready
             .iter()
             .copied()
-            .filter(|c| (f64::from(c.0) + 0.5 - eye[0]).abs() < 6.5 && (f64::from(c.1) + 0.5 - eye[1]).abs() < 6.5 && (f64::from(c.2) + 0.5 - eye[2]).abs() < 6.5 && !mine(c))
+            .filter(|c| (f64::from(c.0) + 0.5 - eye[0]).abs() < 6.5 && (f64::from(c.1) + 0.5 - eye[1]).abs() < 6.5 && (f64::from(c.2) + 0.5 - eye[2]).abs() < 6.5 && !mine(c) && down != Some((c.0, c.2)))
             .collect();
         let flat = |c: &Pos| (f64::from(c.0) + 0.5 - me[0]).powi(2) + (f64::from(c.2) + 0.5 - me[2]).powi(2);
         near.sort_by(|a, b| a.1.cmp(&b.1).then(flat(a).total_cmp(&flat(b))));
@@ -387,22 +471,15 @@ impl WorkerState {
                 if full(&self.world, c) || self.pending_places.iter().any(|p| p.target == c) {
                     continue;
                 }
-                if in_the_way(&self.world, c) {
-                    if dist_to_block(eye[0], eye[1], eye[2], c.0, c.1, c.2) <= dig_reach() {
-                        // (wade: the dig may let water in, there is nothing but water here)
-                        let old = self.wade.replace(c);
-                        let path = std::mem::take(&mut self.stepper.waypoints);
-                        let r = self.drive_break(tx, c).await;
-                        self.stepper.waypoints = path;
-                        self.wade = old;
-                        r?;
-                        return Ok(true);
-                    }
-                    continue;
-                }
                 // never a roof over open water: there is no way down to it any more
                 if wet(&self.world, (c.0, c.1 - 1, c.2)) && sea.set.contains(&(c.0, c.1 - 1, c.2)) {
                     rest.push(c);
+                    continue;
+                }
+                if in_the_way(&self.world, c) {
+                    if dig.is_none() && dist_to_block(eye[0], eye[1], eye[2], c.0, c.1, c.2) <= dig_reach() {
+                        dig = Some(c);
+                    }
                     continue;
                 }
                 let tries = sea.tries.get(&c).map_or(0, |t| t.0);
@@ -435,6 +512,9 @@ impl WorkerState {
                 break;
             }
             near = rest;
+        }
+        if let Some(c) = dig.filter(|_| sent == 0) {
+            return self.cut(tx, sea, c).await;
         }
         Ok(sent > 0)
     }
