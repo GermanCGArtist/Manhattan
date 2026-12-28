@@ -72,7 +72,7 @@ impl WorkerState {
         self.world.roof = None;
         let msg_id = uuid::Uuid::new_v4().to_string();
         self.claim_serial += 1;
-        let next_cid = format!("{}-{}", self.name, self.claim_serial);
+        let next_cid = (self.tick_num >= self.rest_until).then(|| format!("{}-{}", self.name, self.claim_serial));
         let msg = chunk_report_msg(
             &msg_id,
             &lease.job_id,
@@ -80,12 +80,12 @@ impl WorkerState {
             &outcome,
             &reason,
             lease.lease_epoch,
-            true,
-            Some(&next_cid),
+            next_cid.is_some(),
+            next_cid.as_deref(),
             Some(&lease.project_hash),
         );
         tx_wire.send_fleet(&msg).await?;
-        self.pending_claim = Some(next_cid.clone());
+        self.pending_claim = next_cid.clone();
         self.pending_report = Some(PendingReport {
             msg_id,
             job_id: lease.job_id,
@@ -93,7 +93,7 @@ impl WorkerState {
             outcome,
             reason,
             lease_epoch: lease.lease_epoch,
-            claim_id: Some(next_cid),
+            claim_id: next_cid,
             known_project_hash: Some(lease.project_hash),
             last_sent: Instant::now(),
         });

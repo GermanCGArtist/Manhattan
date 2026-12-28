@@ -12,7 +12,7 @@ public class StripMineTest {
     }
 
     public static void main(String[] args) {
-        for (int[] a : new int[][]{{0, 32, 0, 159, 53, 130}, {-200, 16, 40, -100, 40, 300}, {0, 40, 0, 40, 41, 40}}) {
+        for (int[] a : new int[][]{{0, 32, 0, 159, 53, 130}, {-200, 16, 40, -100, 40, 300}, {0, 40, 0, 40, 41, 40}, {0, 40, 0, 199, 45, 180}}) {
             var w = new TunnelsTest.World(0, 0, 63);
             var plan = StripMine.plan("m", List.of(Work.Box.of(a)), StripMine.Options.DEFAULT, w, 7);
             String at = Arrays.toString(a) + ": ";
@@ -35,6 +35,15 @@ public class StripMineTest {
                 }
             }
             check(at + "branches do not touch each other", apart);
+            boolean wall = true;
+            for (var e : branch.entrySet()) {
+                int x = Tunnels.kx(e.getKey()), y = Tunnels.ky(e.getKey()), z = Tunnels.kz(e.getKey());
+                for (int[] d : new int[][]{{1, 0, 0}, {0, 0, 1}, {0, 1, 0}}) {
+                    Integer o = branch.get(Tunnels.key(x + d[0], y + d[1], z + d[2]));
+                    if (o != null && o / 100_000 != e.getValue() / 100_000) wall = false;
+                }
+            }
+            check(at + "a wall between two mines", wall);
             // dug as the faces open, everything gets done, and the first face is under the sky
             Tunnels.State[] st = new Tunnels.State[parts.size()];
             Arrays.fill(st, Tunnels.State.TODO);

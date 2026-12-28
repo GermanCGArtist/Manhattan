@@ -755,6 +755,10 @@ struct WorkerState {
     mine_leg: ((i32, i32, i32), u64),
     /// When it last walked on it.
     mine_leg_at: u64,
+    /// Where it got to no section from, and how often in a row.
+    stranded: Option<((i32, i32, i32), u32)>,
+    /// Until then it asks for no work.
+    rest_until: u64,
     /// Lease clear: pillar blocks the bot stands on, the column it may ride down when stuck on top.
     pillar_cells: HashSet<(i32, i32, i32)>,
     /// Server position corrections received (debug).
@@ -954,6 +958,8 @@ impl WorkerState {
             mine_haul: false,
             mine_leg: ((0, 0, 0), 0),
             mine_leg_at: 0,
+            stranded: None,
+            rest_until: 0,
             job_need: Vec::new(),
             pillar_cells: HashSet::new(),
             teleports: 0,
@@ -1170,7 +1176,7 @@ impl WorkerState {
                     &rep.outcome,
                     &rep.reason,
                     rep.lease_epoch,
-                    true,
+                    rep.claim_id.is_some(),
                     rep.claim_id.as_deref(),
                     rep.known_project_hash.as_deref(),
                 );
@@ -1203,7 +1209,7 @@ impl WorkerState {
                 && self.pending_claim.is_none()
             {
                 // no more work in the mine: what it carries goes to the chests
-                if self.mine_haul && self.trip.is_none() && self.idle_streak >= 2 && (!self.server_has_active_jobs || self.idle_streak >= 60 && self.inv.free_player_slots() < 20) {
+                if self.mine_haul && self.trip.is_none() && (self.idle_streak >= 2 || self.tick_num < self.rest_until) && (!self.server_has_active_jobs || (self.idle_streak >= 60 || self.tick_num < self.rest_until) && self.inv.free_player_slots() < 20) {
                     self.mine_haul = false;
                     if self.base.as_ref().is_some_and(|b| self.trip_dump_due(&b.1, true)) {
                         self.start_trip("last dump".into());
@@ -1251,7 +1257,7 @@ impl WorkerState {
                         }
                     }
                 }
-                if !to_bed && now >= self.next_claim && self.trip.is_none() {
+                if !to_bed && now >= self.next_claim && self.trip.is_none() && (self.tick_num >= self.rest_until || !self.server_has_active_jobs) {
                     self.claim_serial += 1;
                     let cid = format!("{}-{}", self.name, self.claim_serial);
                     let msg = claim_work_msg(&cid, self.last_project_hash.as_deref());

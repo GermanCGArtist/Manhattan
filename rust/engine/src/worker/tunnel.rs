@@ -560,7 +560,9 @@ impl WorkerState {
         let gave_up = {
             let l = self.active_lease.as_mut().unwrap();
             l.progress_tick = now;
-            if on_route && now < l.started_tick + LONGEST_WAY {
+            // (from the shaft of one mine to the next it is not that far, but bots bobbed in a flooded one for so long)
+            let longest = if l.tunnel.as_ref().is_some_and(|t| t.mine.is_some()) { LONGEST_WAY / 2 } else { LONGEST_WAY };
+            if on_route && now < l.started_tick + longest {
                 l.travel_best.1 = now;
             }
             // the goal changes at the opening: the count starts again
@@ -733,6 +735,9 @@ impl WorkerState {
         }
         self.chase = None;
         let feet = self.pose.block_pos();
+        if why.starts_with("no way on foot") && self.tunnel().mine.is_some() {
+            self.stranded_at(feet);
+        }
         let lease = self.active_lease.take().unwrap();
         self.report_lease(tx, lease, "DEFERRED".to_owned(), format!("{why} (bot at {}, {}, {})", feet.0, feet.1, feet.2)).await
     }

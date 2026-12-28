@@ -112,6 +112,21 @@ impl WorkerState {
         [self.pose.xyz[0], self.pose.xyz[1] + 1.62, self.pose.xyz[2]]
     }
 
+    /// It got to no section from here. The second time in one place it is shut in, and asks for no other for ten minutes.
+    /// (Between two plugs under a lake one took section after section, four minutes each, also the last one of the job,
+    /// for which 255 waited.) Meanwhile it tries to bring out what it carries.
+    pub(super) fn stranded_at(&mut self, feet: Cell) {
+        self.stranded = match self.stranded {
+            Some((at, n)) if dist(at, feet) < 24.0 => Some((at, n + 1)),
+            _ => Some((feet, 1)),
+        };
+        if let Some((at, n)) = self.stranded.filter(|s| s.1 >= 2) {
+            crate::ledger::emit(json!({"event":"stranded","worker":self.name,"pos":self.pose.xyz,"at":at,"times":n}));
+            self.rest_until = self.tick_num + 12_000;
+            self.mine_haul = true;
+        }
+    }
+
     /// The bot died where it is: at its branch, or on the way there.
     pub(super) fn mine_died(&mut self) {
         let at = self.pose.block_pos();

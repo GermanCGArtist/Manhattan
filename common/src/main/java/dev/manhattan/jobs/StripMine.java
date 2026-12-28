@@ -51,11 +51,14 @@ public final class StripMine {
         return new Plan(out, dry > 0 ? null : problem);
     }
 
-    /** {@code from..to} in equal stretches of at most {@code most}. */
+    /**
+     * {@code from..to} in equal stretches of at most {@code most}, a block of rock between two. (Without it the branches
+     * of two mines met head to head: each bot closed its end against the other's, 1,200 blocks in cells to be empty.)
+     */
     static List<int[]> split(int from, int to, int most) {
         int n = to - from + 1, k = (n + most - 1) / most;
         List<int[]> out = new ArrayList<>();
-        for (int i = 0; i < k; i++) out.add(new int[]{from + n * i / k, from + n * (i + 1) / k - 1});
+        for (int i = 0; i < k; i++) out.add(new int[]{from + n * i / k + (i > 0 ? 1 : 0), from + n * (i + 1) / k - 1});
         return out;
     }
 
