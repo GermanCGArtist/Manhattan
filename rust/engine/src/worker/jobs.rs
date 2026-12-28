@@ -142,6 +142,11 @@ impl JobState {
         under_rock(world, c).is_some_and(|top| self.level.is_none_or(|l| top.1 < l))
     }
 
+    /// In the area of the whole job, not only in this section.
+    pub(super) fn in_job(&self, c: Pos) -> bool {
+        in_any_box(&self.area, c.0, c.1, c.2)
+    }
+
     fn fills(&self, name: &str) -> bool {
         self.fluids.as_ref().is_none_or(|f| f.iter().any(|k| k == name))
     }
@@ -270,7 +275,7 @@ fn under_rock(world: &World, c: Pos) -> Option<Pos> {
 }
 
 /// Rock on three sides or more, as at the bottom of a shaft.
-fn walled(world: &World, c: Pos) -> bool {
+pub(super) fn walled(world: &World, c: Pos) -> bool {
     [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().filter(|d| world.is_solid(c.0 + d.0, c.1, c.2 + d.1)).count() >= 3
 }
 
@@ -739,6 +744,7 @@ impl WorkerState {
         let Some(l) = self.active_lease.as_ref().filter(|l| l.kind == "FILL_WATER") else { return false };
         let Some(cells) = &l.job.diggable else { return false };
         !cells.contains(&c)
+            && self.way_up != Some(c)
             && !self.world.own_placed.contains(&c)
             && !self.surfacing
             && c != self.eye_cell()

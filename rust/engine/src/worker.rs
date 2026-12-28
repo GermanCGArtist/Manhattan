@@ -736,6 +736,8 @@ struct WorkerState {
     pillar_next_until: u64,
     /// Short of air on a dive: up until it is back.
     surfacing: bool,
+    /// The block over a bot that others closed in while they filled: it may dig it (`break_out`).
+    way_up: Option<(i32, i32, i32)>,
     /// The bridge block just placed, and until when the chase it is for keeps its target and steps onto it.
     bridge_step: Option<((i32, i32, i32), u64)>,
     /// blocks this bot placed (pillars, steps): taken down before a lease is reported, so a pillar built from
@@ -957,6 +959,7 @@ impl WorkerState {
             pillar_jump_until: 0,
             pillar_next_until: 0,
             surfacing: false,
+            way_up: None,
             bridge_step: None,
             climb_until: 0,
             sleep_beds: (Vec::new(), None),

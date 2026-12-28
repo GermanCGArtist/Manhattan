@@ -122,6 +122,11 @@ pub(super) fn level(world: &World, boxes: &[Box3]) -> Option<i32> {
     best
 }
 
+/// Blocks on all four sides of the body.
+fn walled_in(world: &World, feet: Pos) -> bool {
+    [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().all(|d| (0..2).all(|y| world.is_solid(feet.0 + d.0, feet.1 + y, feet.2 + d.1)))
+}
+
 fn full(world: &World, c: Pos) -> bool {
     world.is_solid(c.0, c.1, c.2) && !wet(world, c)
 }
@@ -604,6 +609,9 @@ impl WorkerState {
                 return Ok(());
             }
         }
+        if self.break_out(tx).await? {
+            return Ok(());
+        }
         // no way there on foot: as on every other way to a section (never from the fill itself: that way digs)
         if self.in_sea(feet) {
             return self.climb(tx).await;
@@ -644,6 +652,31 @@ impl WorkerState {
         self.stepper.set_path(way);
         self.path_target = None;
         true
+    }
+
+    /// Shut in by the fill on every side (it was in a column of the section beside when that was closed): straight up,
+    /// where there was water, on blocks that close the hole again. False: it is not shut in.
+    async fn break_out(&mut self, tx: &mut WireWriter) -> Result<bool> {
+        let feet = self.grounded_block_pos();
+        let Some(l) = self.active_lease.as_ref().filter(|l| l.job.in_job(feet)) else { return Ok(false) };
+        let Some(top) = l.boxes.iter().map(|b| b.top).max() else { return Ok(false) };
+        let solid = |y: i32| self.world.is_solid(feet.0, y, feet.2);
+        if !walled_in(&self.world, feet) || !(feet.1 + 2..=top).any(solid) {
+            return Ok(false);
+        }
+        let roof = (feet.0, feet.1 + 2, feet.2);
+        if solid(roof.1) {
+            self.stepper.clear_path();
+            self.way_up = Some(roof);
+            let old = self.wade.replace(roof);
+            let r = self.drive_break(tx, roof).await;
+            self.way_up = None;
+            self.wade = old;
+            r?;
+        } else {
+            self.climb(tx).await?;
+        }
+        Ok(true)
     }
 
     /// Hits the mob in a cell at hand. False: there is none, or it is too far off.
@@ -728,6 +761,18 @@ impl WorkerState {
                 return Ok(true);
             }
         }
+        // nor over another bot under water: it was shut in at the border of two sections
+        let divers: Vec<[f64; 3]> = super::bot_positions().lock().map_or(Vec::new(), |m| {
+            m.iter()
+                .filter(|(n, p)| **n != self.name && (p[0] - me[0]).abs() < 8.0 && (p[2] - me[2]).abs() < 8.0)
+                .map(|(_, p)| *p)
+                .filter(|p| self.world.is_water(p[0].floor() as i32, p[1].floor() as i32 + 1, p[2].floor() as i32))
+                .collect()
+        });
+        let theirs = |c: &Pos| {
+            let hit = |p: f64, b: i32| p + 0.3 > f64::from(b) && p - 0.3 < f64::from(b + 1);
+            divers.iter().any(|p| hit(p[0], c.0) && hit(p[2], c.2) && f64::from(c.1 + 1) + 0.02 > p[1])
+        };
         let down = sea.down;
         let mut dig = None;
         let mut hit = None;
@@ -736,7 +781,7 @@ impl WorkerState {
         let mut near: Vec<Pos> = ready
             .iter()
             .copied()
-            .filter(|c| (f64::from(c.0) + 0.5 - eye[0]).abs() < 6.5 && (f64::from(c.1) + 0.5 - eye[1]).abs() < 6.5 && (f64::from(c.2) + 0.5 - eye[2]).abs() < 6.5 && !mine(c) && !down.is_some_and(|d| d.0 == (c.0, c.2) && c.1 > d.1 .1))
+            .filter(|c| (f64::from(c.0) + 0.5 - eye[0]).abs() < 6.5 && (f64::from(c.1) + 0.5 - eye[1]).abs() < 6.5 && (f64::from(c.2) + 0.5 - eye[2]).abs() < 6.5 && !mine(c) && !theirs(c) && !down.is_some_and(|d| d.0 == (c.0, c.2) && c.1 > d.1 .1))
             .collect();
         let flat = |c: &Pos| (f64::from(c.0) + 0.5 - me[0]).powi(2) + (f64::from(c.2) + 0.5 - me[2]).powi(2);
         near.sort_by(|a, b| a.1.cmp(&b.1).then(flat(a).total_cmp(&flat(b))));

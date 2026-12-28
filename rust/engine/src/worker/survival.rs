@@ -128,7 +128,10 @@ impl WorkerState {
         let feet = self.pose.block_pos();
         // A route that dives (under an ice sheet there is no other) is swum while the air lasts. Swimming up
         // at once, the bot bobbed over the first waypoint under water until the time ran out (terrain_nav).
-        if self.air_supply < 140 {
+        // (a server that is behind tells of the air late and holds the bot where it is: up sooner, by twice what it lags.
+        // With 16 servers on one machine bots 40 deep lost up to 13 hearts of 20)
+        let late = self.lead.oldest().map_or(0, |t| self.tick_num.saturating_sub(t).min(60) as i32) * 2;
+        if self.air_supply < (150 + late).min(230) {
             self.surfacing = true;
         } else if self.air_supply >= 240 {
             self.surfacing = false;
@@ -140,7 +143,7 @@ impl WorkerState {
             if self.tick_num % 10 == 0 && !self.surfacing {
                 if let Some(way) = movement::path_to_air(&self.world, feet) {
                     let each = if self.stepper.stride >= 2.0 { 2 } else { 10 };
-                    if i64::from(self.air_supply) < way.len() as i64 * each + 60 {
+                    if i64::from(self.air_supply) < way.len() as i64 * each + 80 + i64::from(late) {
                         self.surfacing = true;
                     }
                 }
