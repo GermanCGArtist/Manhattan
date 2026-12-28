@@ -146,6 +146,14 @@ def cases(tmp):
     a = At("mine")
     a.add({"kind": "MINE", "mineBlocks": ["iron_ore"]}, [a.fill((1, 0, 1), (5, 2, 5), "stone"), a.fill((3, 1, 3), (3, 1, 4), "iron_ore")],
           a.gone((3, 1, 3), (3, 1, 4)), area=a.box((1, 0, 1), (5, 2, 5)))
+    a = At("strip_mine")
+    # One level with a branch at every fourth x (2, 6, 10, ...). One ore at every x beside the shaft, none next to another: in a branch or in its wall it is
+    # taken, in the middle of the rock between two branches (nobody has seen it) it stays.
+    ore = {x: 4 + x * 7 % 10 for x in (*range(4, 16), *range(28, 36))}
+    a.add({"kind": "STRIP_MINE", "mineBlocks": ["minecraft:iron_ore"], "params": {"gap": 3, "step": 4, "reach": 20}},
+          [a.fill((0, 0, 0), (39, 9, 39), "stone")] + [a.fill((40 + i, 0, 10), (40 + i, 8 - i, 30), "stone") for i in range(9)] + ["setblock %s iron_ore" % a.p(x, 1, z) for x, z in ore.items()] + ["give @a torch 64", "give @a cobblestone 64"],
+          [("execute unless block %s iron_ore" if x % 4 else "execute if block %s iron_ore") % a.p(x, 1, z) for x, z in ore.items()],
+          area=a.box((2, 1, 2), (37, 3, 37)), seconds=600)
     pool = [((1, -2, 1), (6, -1, 6))]
     a = At("fill_block")
     a.add({"kind": "FILL_WATER", "block": "minecraft:stone_bricks"}, [a.fill(*pool[0], "water")] + a.chest(3, 0, -9, "stone_bricks 64", "stone_bricks 64"),
