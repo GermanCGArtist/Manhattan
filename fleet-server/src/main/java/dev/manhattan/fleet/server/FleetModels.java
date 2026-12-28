@@ -258,6 +258,7 @@ public final class FleetModels {
         public boolean online;
         /** Knows tunnel sections (said in its hello). */
         public transient boolean tunnels;
+        public transient boolean stripMines;
         /** Until when it gets no tunnel section that needs torches: it had none, and the base none for it. */
         public transient long noTorchUntilMs;
         /** Had no blocks to close a tunnel's holes with: it digs first until then. */
@@ -346,6 +347,9 @@ public final class FleetModels {
         public List<int[]> exits = new ArrayList<>();
         public List<int[]> seal = new ArrayList<>();
         public List<int[]> torches = new ArrayList<>();
+        /** Only in a strip mine: the ores to take when a face of one is uncovered, and the way in from the entrance on. */
+        public List<String> ores;
+        public List<int[]> route;
     }
 
     public static final class ChestRecord {

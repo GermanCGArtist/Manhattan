@@ -16,13 +16,13 @@ policy strings are injected into the Rust build by `rust/core/build.rs`, and the
 
 ## What the engine can do today
 
-As of 3.4.0:
+As of 3.5.0:
 
 - **Connect:** offline-mode login to a server on the loopback interface (`127.0.0.1`), Minecraft protocol 777. There
   is no Microsoft login and no encryption. Bots without an account are described in [FLEET.md](FLEET.md).
 - **Fleet:** join, heartbeats, lease requests, section reports and reconnects (a bot that loses its connection retries
   up to 20 times instead of ending the process).
-- **Task kinds:** everything but `SCRIPT`: digging, tunnels, mining, trees, filling, draining, flooding, schematic builds,
+- **Task kinds:** everything but `SCRIPT`: digging, tunnels, strip mines, mining, trees, filling, draining, flooding, schematic builds,
   dumping and restocking. The table is in [rust/README.md](../rust/README.md#job-kinds-a-worker-runs).
 - **Base:** trips to the chests for tools, food and blocks, a respawn bed, and sleeping.
 - **Movement and survival:** 20 Hz movement, A* pathfinding, pillars, bridges, swimming; food, sword, bow and shield.
@@ -37,7 +37,7 @@ are in [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
 | Module | What |
 |---|---|
 | `packets` | play packets, Fleet messages, locks |
-| `lease`, `jobs`, `tunnel` | digging a section; the jobs that are not digging; sections of a tunnel |
+| `lease`, `jobs`, `tunnel`, `mine` | digging a section; the jobs that are not digging; sections of a tunnel; of a strip mine |
 | `targets` | which block or cell comes next |
 | `blocks`, `travel` | placing and breaking single blocks; ways to a target and getting unstuck |
 | `survival`, `combat`, `base` | air, lava and food; mobs; chest trips, bed and sleep |

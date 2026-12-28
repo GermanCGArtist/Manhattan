@@ -2,6 +2,36 @@
 
 use super::*;
 
+/// On a wall outside its section with the target down in it: the cell beside it in the section to drop to, at most 6 down
+/// (1.5 hearts). (The way down it finds is at most 4 deep: from a wall 5 high it dug itself down through that.)
+pub(super) fn step_off_wall(world: &World, boxes: &[Box3], here: (i32, i32, i32), target: [i32; 3]) -> Option<(i32, i32, i32)> {
+    if target[1] >= here.1 - 1 || in_any_box(boxes, here.0, here.1 - 1, here.2) {
+        return None;
+    }
+    let mut sides = [(1, 0), (0, 1), (-1, 0), (0, -1)].map(|(dx, dz)| (here.0 + dx, here.2 + dz));
+    sides.sort_by_key(|(x, z)| (target[0] - x).abs() + (target[2] - z).abs());
+    sides.into_iter().find_map(|(x, z)| {
+        let y = (here.1 - 6..here.1).rev().find(|y| world.is_solid(x, y - 1, z))?;
+        let open = (y..=here.1 + 1).all(|y| !world.is_solid(x, y, z));
+        (open && in_any_box(boxes, x, y, z) && !world.touches_fluid(x, y, z)).then_some((x, y, z))
+    })
+}
+
+/// The height to stand on top of the wall between the bot and a higher target, when that wall is no part of its section
+/// and there is room to go straight up before it. (It cut steps into rock beside the job, with 64 blocks in its pockets:
+/// from 5.5 blocks off it took no pillar.)
+pub(super) fn over_the_wall(world: &World, boxes: &[Box3], here: (i32, i32, i32), target: (i32, i32, i32), begun: bool) -> Option<i32> {
+    let (dx, dz) = (target.0 - here.0, target.2 - here.2);
+    let (x, z) = if dx.abs() >= dz.abs() { (here.0 + dx.signum(), here.2) } else { (here.0, here.2 + dz.signum()) };
+    // (one it is on its way up is climbed to the top: it cut the last block, level with the target by then)
+    if target.1 < here.1 + 2 && !begun || !world.is_solid(x, here.1 + 1, z) || in_any_box(boxes, x, here.1 + 1, z) {
+        return None;
+    }
+    let top = (here.1 + 2..=here.1 + 8).find(|y| !world.is_solid(x, *y, z) && !world.is_solid(x, y + 1, z))?;
+    // (its own cell may hold the pillar's block it has just set: for as long as it was in the air it cut steps after all)
+    (here.1 + 1..=top + 1).all(|y| !world.is_solid(here.0, y, here.2)).then_some(top)
+}
+
 impl WorkerState {
     /// Afloat outside the section with nothing to plug: to the nearest dry cell by the job. True while on the way there;
     /// a new try every 5 s at most.
@@ -445,6 +475,18 @@ impl WorkerState {
                 && !(self.world.is_solid(lid.0, lid.1, lid.2)
                     && (self.world.is_unbreakable(lid.0, lid.1, lid.2) || self.world.touches_fluid(lid.0, lid.1, lid.2)))
         };
+        // a wall outside its section before it, and no pillar to come: over the wall on one, no steps cut into it
+        let near = (target[0] - here.0).abs().max((target[2] - here.2).abs()) <= 8;
+        let over = self
+            .active_lease
+            .as_ref()
+            .filter(|l| near && l.kind == "CLEAR_AREA" && l.tunnel.is_none() && !(allow_pillar && target[1] > here.1 + 1))
+            .and_then(|l| {
+                let begun = self.pillar_cells.contains(&(here.0, here.1 - 1, here.2));
+                over_the_wall(&self.world, &l.boxes, here, (target[0], target[1] + 1, target[2]), begun)
+            })
+            .filter(|top| self.inv.count_placeable() as i32 >= top - here.1);
+        let (target, allow_pillar) = over.map_or((target, allow_pillar), |top| ([target[0], top + 1, target[2]], true));
         // a gap to bridge: the floor ahead toward the target is missing
         let gap_ahead = {
             let (sx, sz) = ((target[0] - here.0).signum(), (target[2] - here.2).signum());
@@ -545,6 +587,22 @@ impl WorkerState {
             self.stepper.set_path(vec![sup]);
             self.path_target = None;
             branch = format!("center {sup:?}");
+        } else if let Some(land) = self
+            .active_lease
+            .as_ref()
+            .filter(|l| {
+                l.kind == "CLEAR_AREA"
+                    && l.tunnel.is_none()
+                    && self.stepper.on_ground
+                    && self.health > 10.0
+                    && !self.stepper.has_path()
+                    && !self.world.own_placed.contains(&(here.0, here.1 - 1, here.2))
+            })
+            .and_then(|l| step_off_wall(&self.world, &l.boxes, here, target))
+        {
+            self.stepper.set_path(vec![land]);
+            self.path_target = None;
+            branch = format!("step_off {land:?}");
         } else if target[1] < here.1
             && dig_down_safe(&self.world, here)
             // (a block that holds water back stays: on from its top)

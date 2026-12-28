@@ -2,7 +2,12 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
-## Unreleased
+## 3.5.0 – strip mines, and many bots on one server (2026-12-28)
+Update the Fleet server mod and the Engine together.
+
+### Strip mines
+- New: step *Strip mine* (`STRIP_MINE`): a shaft, levels and 1x2 branches, dug by a fleet of Engine bots that take only the ore they
+  have uncovered. Needs the new Fleet server and Engine; an older Engine gets no such work. See "Strip mines" in [FLEET.md](FLEET.md#strip-mines).
 
 ### Fleet server
 - New: `botSimulationDistance` (4) and `botViewDistance` (6): the server ticks and loads fewer chunks around Engine bots,
@@ -17,8 +22,22 @@ Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 - Faster: which tasks a job can hand out is worked out only when a section ends or opens again, not on every claim.
 - `botEntityFilter` and `botLeanSnapshots` are on by default. All work through `/fleet reload`. An older Engine works as before, without the gain.
 
+### Rust Engine
+- Faster: with 32 dump chests or more, bots go to the nearest one with room on the same floor. Full ones are known to all bots of
+  the Engine. Trips inside a storage tower took up to 300 s.
+- Fixed: a bot went for a mob behind rock again every 5 s, for 17 minutes in one case. It leaves such mobs alone now, creepers too.
+- Fixed: in a tunnel under water a bot without blocks waited a minute at each hole it could not close, five minutes in all.
+- Fixed: afloat in a hole of a tunnel's roof, a bot took out its own blocks down in the tunnel from there.
+- Fixed: a wall of rock beside an area to clear is climbed on a pillar, and the bot steps off its top into the area. Before, a
+  bot now and then cut steps into the rock outside the area, or dug down through it.
+- Fixed: in a tunnel, the floor under water that only runs through was never dug.
+- Fixed: a bot whose report the server refused, say because its lease ran out while the server stood still, never got work again.
+- Fixed: items a bot got in the moment it closed a chest were unknown to it. One handed the same tunnel section back 40 times for
+  want of the torches it carried, and the section stayed dark.
+
 ### Tested
-- Local servers with and without C2ME 0.4.2-alpha.0.134, and one idle Engine bot. Not with VMP, and not during a job.
+- A strip mine for copper with 256 bots on a copy of a real world: 10,108 sections, none failed, 72,418 raw copper stored in 51 minutes.
+  Numbers in [TEST_SUITE.md](TEST_SUITE.md). Local servers only, so far not on a real one.
 
 ## 3.4.0 – tunnels, bots that collect what they dig, and deep digs that finish (2026-12-27)
 Update the Fleet server mod and the Engine together.

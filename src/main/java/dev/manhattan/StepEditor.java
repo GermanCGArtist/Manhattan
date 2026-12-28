@@ -39,10 +39,15 @@ final class StepEditor {
             case FLOOD -> "Flood";
             case DRAIN -> "Drain";
             case MINE -> "Mine";
+            case STRIP_MINE -> "Strip mine";
             case DUMP -> "Unload at the base";
             case RESTOCK -> "Restock at the base";
             case SCRIPT -> "Script";
         };
+    }
+
+    private static int param(ProjectTask t, String key, int def) {
+        return t.params.get(key) instanceof Number n ? n.intValue() : def;
     }
 
     static void draw(Project p, ProjectTask t) {
@@ -50,13 +55,21 @@ final class StepEditor {
         t.ensureInitialized();
         text("Name", t.label, t.displayLabel(), v -> t.label = v.isBlank() ? null : v, col);
         switch (t.kind) {
-            case CLEAR_AREA, FILL_WATER, CLEAR_TREES, FLOOD, DRAIN, MINE -> area(p, t, col);
+            case CLEAR_AREA, FILL_WATER, CLEAR_TREES, FLOOD, DRAIN, MINE, STRIP_MINE -> area(p, t, col);
             case SCHEM_BUILD -> placement(p, t, col);
             case SCRIPT -> script(t, col, s);
             case DUMP, RESTOCK -> Ui.note("Uses the chests and areas under Base and survival.");
         }
         if (t.kind == ProjectTask.Kind.MINE) {
             text("Blocks to mine", String.join(", ", t.mineBlocks), "iron_ore, diamond_ore", v -> setList(t.mineBlocks, v), col);
+        }
+        if (t.kind == ProjectTask.Kind.STRIP_MINE) {
+            text("Ores to take", String.join(", ", t.mineBlocks), "copper_ore, deepslate_copper_ore", v -> setList(t.mineBlocks, v), col);
+            var o = dev.manhattan.jobs.StripMine.Options.DEFAULT;
+            number("Rock between branches", param(t, "gap", o.gap()), 1, 16, v -> t.params.put("gap", v), col);
+            number("Height from level to level", param(t, "step", o.step()), 4, 32, v -> t.params.put("step", v), col);
+            number("Length of a branch", param(t, "reach", o.reach()), 8, 128, v -> t.params.put("reach", v), col);
+            Ui.note("Fleet only. The area is the ground to look through; the shaft starts on the surface over it. Bots take only ore they have uncovered.");
         }
         if (t.kind == ProjectTask.Kind.CLEAR_AREA) {
             text("Keep these blocks", String.join(", ", t.preserve), "none", v -> setList(t.preserve, v), col);

@@ -91,6 +91,10 @@ def main():
     ap.add_argument("--difficulty", default="hard")
     ap.add_argument("--engine")
     ap.add_argument("--join-gap", type=int, default=8, help="seconds between the bot groups' joins")
+    ap.add_argument("--setting", action="append", default=[], metavar="NAME=VALUE", help="a Fleet server setting, e.g. botDropsToInventory=true")
+    ap.add_argument("--paste", help="JSON of a building to put into the world first (MineReport.paste)")
+    ap.add_argument("--tools", default="efficiency:2,unbreaking:2", help="enchantments of the tools handed out")
+    ap.add_argument("--fast", type=int, default=1, help="0: the bots move, dig and place like the normal client")
     ap.add_argument("--detach", action="store_true")
     a = ap.parse_args()
     run = os.path.join(a.out, a.name)
@@ -134,7 +138,14 @@ def main():
         "project": ";".join(real_run.esc(os.path.abspath(j)) for j in a.job), "retries": 3, "drops": "true",
         "entity_range": a.entity_range, "raid": 0, "kit": a.kit, "difficulty": a.difficulty, "keep": "true", "restock": "false"}
     props += "network-compression-threshold=-1\nallow-flight=true\nmanhattan-real-supply=%s\n" % str(a.supply).lower()
+    props += "manhattan-real-tools=%s\n" % a.tools
+    if a.paste:
+        props += "manhattan-real-paste=%s\n" % real_run.esc(os.path.abspath(a.paste))
     open(os.path.join(run, "server.properties"), "w").write(props)
+    if a.setting:
+        os.makedirs(os.path.join(run, "config"), exist_ok=True)
+        json.dump({k: json.loads(v) for k, v in (s.split("=", 1) for s in a.setting)},
+                  open(os.path.join(run, "config", "manhattan-fleet.json"), "w"))
     tmp = os.path.join(REPO, "tmp", "jt")
     os.makedirs(tmp, exist_ok=True)
     t0 = time.time()
@@ -148,7 +159,7 @@ def main():
     latest = os.path.join(run, "logs", "latest.log")
     up = False
     end = None
-    env = dict(os.environ, MANHATTAN_WORKER_TIMEOUT_SECS=str((a.minutes * 60 + 1800) * len(a.job)))
+    env = dict(os.environ, MANHATTAN_FAST=str(a.fast), MANHATTAN_WORKER_TIMEOUT_SECS=str((a.minutes * 60 + 1800) * len(a.job)))
     while end is None:
         time.sleep(5)
         if os.path.isfile(latest):
@@ -180,7 +191,7 @@ def main():
                     time.sleep(a.join_gap)  # groups join one after another: 256 at once stalled the server for 50 s
             if phase == "starting server":
                 phase = "bots joining"
-        for m in re.finditer(r"(REAL_PROGRESS|REAL_SETTLE|REAL_HOLD|REAL_RESULT|REAL_SUPPLY|workers ready|\] submitted) ?(.*)", tail):
+        for m in re.finditer(r"(REAL_PROGRESS|REAL_MINE|REAL_STORE|REAL_SETTLE|REAL_HOLD|REAL_RESULT|REAL_SUPPLY|workers ready|\] submitted) ?(.*)", tail):
             if m.group(1) == "REAL_PROGRESS":
                 last, phase = m.group(2), "running job %d" % (len(chain["jobs"]) + 1)
             elif m.group(1) == "REAL_SUPPLY":

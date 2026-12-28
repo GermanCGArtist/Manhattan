@@ -72,7 +72,7 @@ impl WorkerState {
         self.world.roof = None;
         let msg_id = uuid::Uuid::new_v4().to_string();
         self.claim_serial += 1;
-        let next_cid = format!("{}-{}", self.name, self.claim_serial);
+        let next_cid = (self.tick_num >= self.rest_until).then(|| format!("{}-{}", self.name, self.claim_serial));
         let msg = chunk_report_msg(
             &msg_id,
             &lease.job_id,
@@ -80,12 +80,12 @@ impl WorkerState {
             &outcome,
             &reason,
             lease.lease_epoch,
-            true,
-            Some(&next_cid),
+            next_cid.is_some(),
+            next_cid.as_deref(),
             Some(&lease.project_hash),
         );
         tx_wire.send_fleet(&msg).await?;
-        self.pending_claim = Some(next_cid.clone());
+        self.pending_claim = next_cid.clone();
         self.pending_report = Some(PendingReport {
             msg_id,
             job_id: lease.job_id,
@@ -93,7 +93,7 @@ impl WorkerState {
             outcome,
             reason,
             lease_epoch: lease.lease_epoch,
-            claim_id: Some(next_cid),
+            claim_id: next_cid,
             known_project_hash: Some(lease.project_hash),
             last_sent: Instant::now(),
         });
@@ -573,6 +573,18 @@ impl WorkerState {
             }
             PlaceOutcome::NoBlocks if self.fetch_drop_for_blocks() => {}
             PlaceOutcome::NoSupport => give_up(self, "no support"),
+            // in a tunnel no block comes by itself: some from the chest, or on without (it stood 60 s at each of five cells,
+            // four or five minutes in all, in one run of ten through a river's bed)
+            PlaceOutcome::NoBlocks if waited > 100 && self.active_lease.as_ref().is_some_and(|l| l.tunnel.is_some()) => {
+                let asked = self.trip_unmet_until.get("cobblestone").is_some_and(|t| *t > self.tick_num);
+                let mine = self.tunnel().mine.is_some();
+                if !asked && !mine && self.base.as_ref().is_some_and(|b| b.1.has_tools() && b.1.restock) {
+                    self.active_lease.as_mut().unwrap().plug_chase = None;
+                    self.start_trip("restock cobblestone".into());
+                } else {
+                    give_up(self, "no blocks");
+                }
+            }
             // out of blocks: wait (drops, a top-up); the 60 s timeout still ends the wait for this cell
             PlaceOutcome::NoBlocks => {}
             PlaceOutcome::Cooldown | PlaceOutcome::NeedJumpWait => {}
@@ -854,7 +866,10 @@ impl WorkerState {
         if self.step_job_lease(tx_wire).await? {
             return Ok(());
         }
-        if self.step_tunnel(tx_wire).await? {
+        if self.mine_deadly(tx_wire).await? || self.step_tunnel(tx_wire).await? {
+            return Ok(());
+        }
+        if self.step_mine(tx_wire).await? {
             return Ok(());
         }
 
@@ -1179,7 +1194,8 @@ impl WorkerState {
             let left = lease
                 .skipped
                 .iter()
-                .filter(|c| in_any_box(&lease.boxes, c.0, c.1, c.2))
+                // (nor does ore beside a branch that turned out to be out of reach)
+                .filter(|c| in_any_box(lease.tunnel.as_ref().and_then(|t| t.mine.as_ref()).map_or(&lease.boxes, |m| &m.own), c.0, c.1, c.2))
                 .count();
             let (outcome, reason) = if left == 0 {
                 let dark = lease.tunnel.as_ref().map_or(0, |t| t.no_torch);
@@ -1508,6 +1524,11 @@ impl WorkerState {
                     "next":self.stepper.waypoints.iter().take(3).map(|w| [w.0,w.1,w.2]).collect::<Vec<_>>(),
                     "below":below})
             );
+        }
+        // in a strip mine nothing is dug that the bot does not see
+        if self.pending_break.as_ref().is_none_or(|p| p.pos != target) && self.mine_unseen(target) {
+            self.active_lease.as_mut().unwrap().skipped.insert(target);
+            return Ok(());
         }
         match self.drive_break(tx_wire, target).await? {
             DigResult::Breaking => self.last_dig_tick = self.tick_num,

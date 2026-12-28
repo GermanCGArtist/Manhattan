@@ -54,7 +54,9 @@ final class SectionAuditor implements FleetManager.SectionAudit {
             JsonObject t = te.getAsJsonObject();
             if (t.has("id") && taskId.equals(t.get("id").getAsString())) task = t;
         }
-        if (task == null || !task.has("kind") || !"CLEAR_AREA".equalsIgnoreCase(task.get("kind").getAsString())) return 0;
+        if (task == null || !task.has("kind")) return 0;
+        boolean strip = tunnel != null && tunnel.strip;
+        if (!strip && !"CLEAR_AREA".equalsIgnoreCase(task.get("kind").getAsString())) return 0;
         if (!task.has("areaName")) return 0;
         JsonArray raw = project.getAsJsonObject("places").getAsJsonObject("areas").getAsJsonArray(task.get("areaName").getAsString());
         if (raw == null) return 0;

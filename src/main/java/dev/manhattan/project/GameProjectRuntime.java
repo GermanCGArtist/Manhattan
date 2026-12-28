@@ -1345,6 +1345,7 @@ public final class GameProjectRuntime implements PriorityScheduler.Env {
             case FLOOD -> startFloodTask(task);
             case DRAIN -> startDrainTask(task);
             case MINE -> startMineTask(task);
+            case STRIP_MINE -> failedHandle("A strip mine is dug by a fleet: submit the job to the Fleet server ('" + task.displayLabel() + "').");
             case DUMP -> proj.places.hasAnyDumpStorage() ? dumpChainHandle(proj) : QueueMod.projectCreateDumpHandle(null);
             case RESTOCK -> startRestockTask(proj);
             case SCRIPT -> startScriptTask(proj, task);

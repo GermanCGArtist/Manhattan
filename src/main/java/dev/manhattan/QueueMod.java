@@ -1017,7 +1017,7 @@ public class QueueMod implements ClientModInitializer {
         try {
             kind = ProjectTask.Kind.valueOf(rawKind.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException e) {
-            Util.msg("Unknown task kind '" + rawKind + "'. Expected: fill_water, clear_area, clear_trees, schem_build, flood, drain, mine, dump, restock, script.");
+            Util.msg("Unknown task kind '" + rawKind + "'. Expected: fill_water, clear_area, clear_trees, schem_build, flood, drain, mine, strip_mine, dump, restock, script.");
             return 0;
         }
         ProjectTask task = new ProjectTask(null, null, kind);
@@ -1026,7 +1026,7 @@ public class QueueMod implements ClientModInitializer {
             switch (kind) {
                 case SCHEM_BUILD -> task.placement = t;
                 case SCRIPT -> task.scriptPath = t;
-                case MINE -> {
+                case MINE, STRIP_MINE -> {
                     for (String part : t.split("\\s+")) {
                         if (!part.isBlank()) task.mineBlocks.add(part);
                     }
@@ -1603,7 +1603,7 @@ public class QueueMod implements ClientModInitializer {
             List<int[]> boxes = null;
             int chunkSizeY = 0;
             int gap = -1;
-            if (task.kind == ProjectTask.Kind.CLEAR_AREA || task.kind==ProjectTask.Kind.MINE) {
+            if (task.kind == ProjectTask.Kind.CLEAR_AREA || task.kind==ProjectTask.Kind.MINE || task.kind==ProjectTask.Kind.STRIP_MINE) {
                 boxes = resolveProjectBoxes(project, task);
                 chunkSizeY = effectiveSizeY;
                 gap = cfg.chunkGap;

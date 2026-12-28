@@ -45,6 +45,7 @@ mod blocks;
 mod combat;
 mod jobs;
 mod lease;
+mod mine;
 mod packets;
 mod suite;
 mod survival;
@@ -674,6 +675,10 @@ struct WorkerState {
     /// mobs the bot could neither reach nor shoot: left alone until this tick (a bot in the trench walked
     /// under a skeleton on the rim it could not reach and was shot dead there)
     mob_skip: HashMap<i32, u64>,
+    /// Until then no mob behind a wall is fought: one was given up on there.
+    walled_until: u64,
+    /// Ticks in a row it has gone for mobs out of reach behind a wall, whichever they were, and the last of them.
+    walled: (u64, u64),
     /// Keeping away from a creeper until this tick.
     creeper_until: u64,
     /// the mob being fought: id, since when, the closest it came, and when
@@ -742,6 +747,18 @@ struct WorkerState {
     job_need: Vec<(String, u32)>,
     /// The tunnel the last section was in, while the bot may still stand in it, and since when.
     left_tunnel: Option<(Vec<Box3>, u64)>,
+    /// In a strip mine: the way from its entrance to where the bot is (empty: outside).
+    mine_way: Vec<(i32, i32, i32)>,
+    /// It dug in a strip mine and has not emptied its pockets since.
+    mine_haul: bool,
+    /// Since when it is on its way to the next cell of it.
+    mine_leg: ((i32, i32, i32), u64),
+    /// When it last walked on it.
+    mine_leg_at: u64,
+    /// Where it got to no section from, and how often in a row.
+    stranded: Option<((i32, i32, i32), u32)>,
+    /// Until then it asks for no work.
+    rest_until: u64,
     /// Lease clear: pillar blocks the bot stands on, the column it may ride down when stuck on top.
     pillar_cells: HashSet<(i32, i32, i32)>,
     /// Server position corrections received (debug).
@@ -904,6 +921,8 @@ impl WorkerState {
             kite_until: 0,
             hurt_by: None,
             mob_skip: HashMap::new(),
+            walled_until: 0,
+            walled: (0, 0),
             creeper_until: 0,
             fight: None,
             bow_draw: None,
@@ -935,6 +954,12 @@ impl WorkerState {
             climb_until: 0,
             sleep_beds: (Vec::new(), None),
             left_tunnel: None,
+            mine_way: Vec::new(),
+            mine_haul: false,
+            mine_leg: ((0, 0, 0), 0),
+            mine_leg_at: 0,
+            stranded: None,
+            rest_until: 0,
             job_need: Vec::new(),
             pillar_cells: HashSet::new(),
             teleports: 0,
@@ -1151,7 +1176,7 @@ impl WorkerState {
                     &rep.outcome,
                     &rep.reason,
                     rep.lease_epoch,
-                    true,
+                    rep.claim_id.is_some(),
                     rep.claim_id.as_deref(),
                     rep.known_project_hash.as_deref(),
                 );
@@ -1183,9 +1208,21 @@ impl WorkerState {
                 && self.pending_report.is_none()
                 && self.pending_claim.is_none()
             {
+                // no more work in the mine: what it carries goes to the chests
+                if self.mine_haul && self.trip.is_none() && (self.idle_streak >= 2 || self.tick_num < self.rest_until) && (!self.server_has_active_jobs || (self.idle_streak >= 60 || self.tick_num < self.rest_until) && self.inv.free_player_slots() < 20) {
+                    self.mine_haul = false;
+                    if self.base.as_ref().is_some_and(|b| self.trip_dump_due(&b.1, true)) {
+                        self.start_trip("last dump".into());
+                        // (nothing to take along: 16 bots carried 850 bread and torches off that nobody needed any more)
+                        if let Some(t) = self.trip.as_mut() {
+                            t.only = Some(TripPart::Dump);
+                        }
+                    }
+                }
                 if (self.completed_chunks > 0 || self.seen_active_job)
                     && !self.server_has_active_jobs
                     && self.idle_streak >= 4
+                    && self.trip.is_none()
                 {
                     crate::ledger::emit(json!({"event":"worker_done","worker":self.name,"chunks":self.completed_chunks})
                     );
@@ -1220,7 +1257,7 @@ impl WorkerState {
                         }
                     }
                 }
-                if !to_bed && now >= self.next_claim && self.trip.is_none() {
+                if !to_bed && now >= self.next_claim && self.trip.is_none() && (self.tick_num >= self.rest_until || !self.server_has_active_jobs) {
                     self.claim_serial += 1;
                     let cid = format!("{}-{}", self.name, self.claim_serial);
                     let msg = claim_work_msg(&cid, self.last_project_hash.as_deref());

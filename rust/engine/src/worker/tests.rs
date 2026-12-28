@@ -134,7 +134,7 @@ fn counts_the_blocks_a_bridge_takes() {
 use super::*;
 use crate::world::{ChunkColumn, SectionStorage};
 
-fn world_with_floor() -> World {
+pub(super) fn world_with_floor() -> World {
     let mut world = World::default();
     for cx in 0..=1 {
         for cz in 0..=1 {
@@ -271,6 +271,62 @@ async fn a_ledge_gets_a_floor_block_only_with_no_other_way_off() {
     let kept = Box3 { x: 3, y: -64, z: 4, east: 3, top: 300, south: 4 };
     assert_eq!(off_the_ledge(true, |w| w.kept_boxes = vec![kept]).await, None);
     assert_eq!(off_the_ledge(false, |_| {}).await, None);
+}
+
+#[test]
+fn a_wall_beside_the_job_is_climbed_not_cut() {
+    let mut world = world_with_floor();
+    let stone = crate::registry::find_block_by_name("stone").unwrap().start_id;
+    for x in 5..=12 {
+        for y in -60..=-56 {
+            world.set_block(x, y, 4, stone);
+        }
+    }
+    let (here, target) = ((4, -60, 4), (10, -57, 4));
+    let job = [Box3 { x: 9, y: -60, z: 4, east: 12, top: -56, south: 4 }];
+    assert_eq!(super::travel::over_the_wall(&world, &job, here, target, false), Some(-55));
+    // its own section is dug, and a target as high as the bot is no reason to climb
+    let own = [Box3 { x: 5, ..job[0] }];
+    assert_eq!(super::travel::over_the_wall(&world, &own, here, target, false), None);
+    assert_eq!(super::travel::over_the_wall(&world, &job, here, (10, -59, 4), false), None);
+    assert_eq!(super::travel::over_the_wall(&world, &job, (4, -57, 4), target, true), Some(-55), "begun, it goes to the top");
+    world.set_block(4, -60, 4, stone);
+    assert_eq!(super::travel::over_the_wall(&world, &job, here, target, false), Some(-55), "in the air over a block just set");
+    // no way up under a roof
+    world.set_block(4, -56, 4, stone);
+    assert_eq!(super::travel::over_the_wall(&world, &job, here, target, false), None);
+}
+
+#[test]
+fn from_a_wall_beside_the_job_it_steps_off_into_it() {
+    let mut world = world_with_floor();
+    let stone = crate::registry::find_block_by_name("stone").unwrap().start_id;
+    for y in -60..=-56 {
+        world.set_block(8, y, 4, stone);
+    }
+    let job = [Box3 { x: 9, y: -60, z: 4, east: 12, top: -56, south: 4 }];
+    let (here, target) = ((8, -55, 4), [12, -60, 4]);
+    assert_eq!(super::travel::step_off_wall(&world, &job, here, target), Some((9, -60, 4)));
+    // not off the outer side, not onto a block still there on top, not from its own section
+    assert_eq!(super::travel::step_off_wall(&world, &[Box3 { x: 10, ..job[0] }], here, target), None);
+    assert_eq!(super::travel::step_off_wall(&world, &[Box3 { x: 8, ..job[0] }], here, target), None);
+    world.set_block(9, -56, 4, stone);
+    assert_eq!(super::travel::step_off_wall(&world, &job, here, target), None);
+}
+
+#[test]
+fn from_a_hole_in_the_roof_no_block_down_in_the_tunnel_is_dug() {
+    let mut world = world_with_floor();
+    world.roof = Some((0..=4).map(|z| ((4, z), (-60, -57))).collect());
+    let own = |on_ground, target| super::blocks::own_from_roof(&world, (4, -56, 2), on_ground, target);
+    // afloat in the hole: nothing in the tunnel, under it or beside it
+    assert!(!own(false, (4, -57, 2)));
+    assert!(!own(false, (4, -60, 3)));
+    // its blocks in the roof and beside the tunnel, and the one it stands on
+    assert!(own(false, (4, -56, 3)));
+    assert!(own(false, (6, -58, 2)));
+    assert!(own(true, (4, -57, 2)));
+    assert!(!own(true, (4, -58, 3)));
 }
 
 #[test]
@@ -555,4 +611,32 @@ fn a_wrong_block_of_a_build_goes_and_a_right_one_stays() {
     assert!(not_as_planned(&world, &blocks, (5, -60, 5)));
     assert!(!not_as_planned(&world, &blocks, (6, -60, 5)));
     assert!(not_as_planned(&world, &blocks, (7, -60, 5)));
+}
+
+#[tokio::test]
+async fn a_refused_report_leaves_the_bot_free_to_ask_for_work() {
+    // accepted: the next section is on its way with it; refused, or known already: it is not
+    for (accepted, duplicate, waits) in [(true, false, true), (false, false, false), (true, true, false)] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = tokio::net::TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
+        let _server = listener.accept().await.unwrap();
+        let mut wire = super::WireWriter { compression: None, tx: client.into_split().1 };
+        let mut bot = super::WorkerState::new("refused".into(), None);
+        bot.pending_claim = Some("refused-1".into());
+        bot.pending_report = Some(super::PendingReport {
+            msg_id: "m".into(),
+            job_id: "job".into(),
+            chunk_key: "t/0,0,1".into(),
+            outcome: "DONE".into(),
+            reason: "cleared".into(),
+            lease_epoch: 1,
+            claim_id: Some("refused-1".into()),
+            known_project_hash: None,
+            last_sent: tokio::time::Instant::now(),
+        });
+        let ack = serde_json::json!({"v":5,"type":"report_ack","body":{"msgId":"m","chunkKey":"t/0,0,1","accepted":accepted,"duplicate":duplicate}});
+        bot.handle_fleet_envelope(&mut wire, ack).await.unwrap();
+        assert!(bot.pending_report.is_none());
+        assert_eq!(bot.pending_claim.is_some(), waits, "accepted {accepted}, duplicate {duplicate}");
+    }
 }

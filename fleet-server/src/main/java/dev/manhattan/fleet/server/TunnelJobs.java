@@ -48,6 +48,73 @@ final class TunnelJobs {
         return String.join("; ", notes);
     }
 
+    /** How far from its section a bot in a strip mine follows a vein. */
+    static final int VEIN = 4;
+
+    record StripTask(String id, List<Work.Box> boxes, dev.manhattan.jobs.StripMine.Options options) {}
+
+    /** Replaces the chunks of every strip mine by its sections. Returns what was planned, for the log ("" for none). */
+    static String prepareMines(FleetJob job, List<StripTask> tasks, Function<String, Tunnels.Cells> worlds) {
+        List<String> notes = new ArrayList<>();
+        int piece = 1_000_000;
+        for (StripTask t : tasks) {
+            Tunnels.Cells w = worlds == null ? null : worlds.apply(job.dimension);
+            var plan = w == null ? new dev.manhattan.jobs.StripMine.Plan(List.of(), "the world is not there")
+                    : dev.manhattan.jobs.StripMine.plan(t.id(), t.boxes(), t.options(), w, piece);
+            if (plan.parts().isEmpty()) {
+                for (ChunkEntry ce : job.chunksByTask().getOrDefault(t.id(), List.of())) {
+                    ce.state = ChunkState.FAILED;
+                    ce.reason = "no strip mine: " + plan.problem();
+                }
+                notes.add(t.id() + ": no strip mine, " + plan.problem());
+                continue;
+            }
+            job.chunks.keySet().removeIf(k -> k.startsWith(t.id() + "/"));
+            int n = 0;
+            Set<Integer> shafts = new HashSet<>();
+            for (Tunnels.Part p : plan.parts()) {
+                job.chunks.put(key(p, n), entry(key(p, n), p));
+                n++;
+                shafts.add(p.piece);
+            }
+            piece += shafts.size();
+            job.chunksReplaced();
+            notes.add(t.id() + ": a strip mine with " + shafts.size() + " shaft(s), " + n / 2 + " sections");
+        }
+        return String.join("; ", notes);
+    }
+
+    /** A bot's reason to leave a branch of a strip mine where it stands: a lake or a cave it does not get over. */
+    static final String LEFT = "branch left";
+
+    static boolean isBranch(ChunkEntry ce) {
+        return ce.tunnel != null && ce.tunnel.strip && ce.tunnel.branch != 0;
+    }
+
+    /**
+     * Leaves the rest of a branch, from this section on: a player turns back there too, and the next branch looks at the
+     * rock from 4 blocks away. What is dug of it still gets its light.
+     */
+    static void leave(FleetJob job, ChunkEntry at, String why) {
+        at.reason = why;
+        if (at.tunnel.finish) return;
+        Set<Integer> left = new HashSet<>();
+        for (ChunkEntry ce : job.chunks.values()) {
+            if (isBranch(ce) && ce.tunnel.piece == at.tunnel.piece && ce.tunnel.branch == at.tunnel.branch && !ce.tunnel.finish
+                    && (ce == at || ce.state != ChunkState.DONE)) left.add(ce.tunnel.slab);
+        }
+        for (ChunkEntry ce : job.chunks.values()) {
+            if (ce.tunnel == null || ce.tunnel.piece != at.tunnel.piece || !left.contains(ce.tunnel.slab)) continue;
+            ce.state = ChunkState.DONE;
+            ce.reason = ce == at ? why : LEFT;
+        }
+    }
+
+    static boolean hasMine(FleetJob job) {
+        for (ChunkEntry ce : job.chunks.values()) if (ce.tunnel != null && ce.tunnel.strip) return true;
+        return false;
+    }
+
     /** A tunnel task whose cells all belong to other tasks of the tunnel as well. */
     private static boolean isCovered(String task, List<Tunnels.Task> tasks, List<Tunnels.Part> parts) {
         for (Tunnels.Task t : tasks) {
@@ -99,6 +166,9 @@ final class TunnelJobs {
         int holes = 0;
         for (ChunkEntry ce : job.chunks.values()) if (ce.tunnel != null && ce.reason != null && ce.reason.startsWith(NO_BLOCKS)) holes++;
         String dark = n == 0 ? "" : n + " tunnel section(s) without light: the bots had no torches";
+        Set<List<Integer>> left = new HashSet<>();
+        for (ChunkEntry ce : job.chunks.values()) if (isBranch(ce) && ce.reason != null && ce.reason.startsWith(LEFT)) left.add(List.of(ce.tunnel.piece, ce.tunnel.branch));
+        if (!left.isEmpty()) dark = (dark.isEmpty() ? "" : dark + "; ") + left.size() + " branch(es) of the strip mine end early, at water or a cave";
         if (holes == 0) return dark;
         return (dark.isEmpty() ? "" : dark + "; ") + holes + " tunnel section(s) with open holes: the bots had no blocks";
     }
@@ -167,25 +237,55 @@ final class TunnelJobs {
      * The next section for a bot at x, z in the tunnels {@code task} is part of (over all their tasks: the nearest face
      * may be another copy's); {@code noTorch}: it has none, others may; {@code free} says whether a waiting one may be tried now.
      */
-    static ChunkEntry pick(FleetJob job, String task, int x, int z, boolean noTorch, int noBlocks,
+    static ChunkEntry pick(FleetJob job, String task, int x, int y, int z, boolean noTorch, int noBlocks,
                            java.util.function.Predicate<ChunkEntry> free) {
         Set<Integer> mine = new HashSet<>();
         for (ChunkEntry ce : job.chunksByTask().getOrDefault(task, List.of())) if (ce.tunnel != null) mine.add(ce.tunnel.piece);
         ChunkEntry dig = null, finish = null;
         int backlog = 0;
+        Map<Integer, int[]> doors = new HashMap<>();
+        Integer in = mineAt(job, x, y, z, doors);
         double digD = Double.MAX_VALUE, finishD = Double.MAX_VALUE;
         for (ChunkEntry ce : open(job, false)) {
             if (noTorch && ce.tunnel.finish && !ce.tunnel.torches.isEmpty()) continue;
             if (!mine.contains(ce.tunnel.piece) || !free.test(ce)) continue;
             if (ce.tunnel.finish) backlog++;
-            double d = Math.hypot(ce.centerX - x, ce.centerZ - z);
+            // (in a mine by the way a bot walks: another level is a long way round)
+            int[] at = ce.tunnel.stand;
+            double d = ce.tunnel.strip ? walk(x, y, z, at, in == null || in == ce.tunnel.piece ? null : doors.get(in), in != null && in == ce.tunnel.piece ? null : doors.get(ce.tunnel.piece)) : Math.hypot(ce.centerX - x, ce.centerZ - z);
             if (ce.tunnel.finish) {
                 if (d < finishD) { finish = ce; finishD = d; }
             } else if (d < digD) { dig = ce; digD = d; }
         }
         // (digging gets it blocks)
         if (noBlocks > 0 && dig != null || noBlocks == 1) return dig;
+        // (a mine has many faces: each bot lights and closes what it has just dug)
+        if (dig != null && finish != null && finish.tunnel.strip) return finishD <= digD + 2 * Tunnels.LANE ? finish : dig;
         return dig == null || finish != null && backlog >= BACKLOG ? finish : dig;
+    }
+
+    /** The strip mine a bot is in, or null; {@code doors} gets the entrance of each. */
+    private static Integer mineAt(FleetJob job, int x, int y, int z, Map<Integer, int[]> doors) {
+        Integer in = null;
+        for (ChunkEntry ce : job.chunks.values()) {
+            Tunnels.Part p = ce.tunnel;
+            if (p == null || !p.strip || p.finish) continue;
+            if (p.opening != Tunnels.CLOSED) { doors.put(p.piece, p.stand); continue; }
+            if (in != null || ce.state != ChunkState.DONE) continue;
+            for (int[] b : p.boxes) if (x >= b[0] - 1 && x <= b[3] + 1 && z >= b[2] - 1 && z <= b[5] + 1 && y >= b[1] - 2 && y <= b[4] + 1) { in = p.piece; break; }
+        }
+        return in;
+    }
+
+    /** How far a bot walks to {@code to}: out through one mine's entrance and in through the other's, where it must. */
+    private static double walk(int x, int y, int z, int[] to, int[] out, int[] into) {
+        double d = 0;
+        for (int[] door : new int[][]{out, into}) {
+            if (door == null) continue;
+            d += Math.abs(door[0] - x) + Math.abs(door[2] - z) + 2 * Math.abs(door[1] - y);
+            x = door[0]; y = door[1]; z = door[2];
+        }
+        return d + Math.abs(to[0] - x) + Math.abs(to[2] - z) + 8 * Math.abs(to[1] - y);
     }
 
     /** Gives up on sections nobody will ever get to: no way in, or a failed section in the way. Returns how many. */
@@ -217,7 +317,7 @@ final class TunnelJobs {
         Map<String, Tunnels.Part> now = new HashMap<>();
         for (Tunnels.Part p : Tunnels.plan(tasks, w, null)) now.put(p.piece + " " + p.slab, p);
         for (ChunkEntry ce : job.chunks.values()) {
-            if (ce.tunnel == null || ce.tunnel.opening != Tunnels.CLOSED) continue;
+            if (ce.tunnel == null || ce.tunnel.strip || ce.tunnel.opening != Tunnels.CLOSED) continue;
             Tunnels.Part p = now.get(ce.tunnel.piece + " " + ce.tunnel.slab);
             if (p == null || p.opening == Tunnels.CLOSED) continue;
             ce.tunnel.opening = p.opening;
@@ -228,6 +328,7 @@ final class TunnelJobs {
     /** What a bot needs to know with the lease of a tunnel section. */
     static TunnelGrant grant(FleetJob job, ChunkEntry ce, Function<String, Tunnels.Cells> worlds) {
         Tunnels.Part p = ce.tunnel;
+        if (p.strip) return mineGrant(job, ce, worlds);
         TunnelGrant g = new TunnelGrant();
         g.finish = p.finish;
         g.boxes = p.boxes;
@@ -281,6 +382,83 @@ final class TunnelJobs {
             }
         }
         return g;
+    }
+
+    /** The same in a strip mine: the bot is told one way in, slab by slab, and only the slabs it walks through. */
+    private static TunnelGrant mineGrant(FleetJob job, ChunkEntry ce, Function<String, Tunnels.Cells> worlds) {
+        Tunnels.Part p = ce.tunnel;
+        TunnelGrant g = new TunnelGrant();
+        g.finish = p.finish;
+        g.boxes = p.boxes;
+        g.route = new ArrayList<>();
+        Map<Integer, Tunnels.Part> slabs = new HashMap<>();
+        Set<Integer> dug = new HashSet<>();
+        for (ChunkEntry o : job.chunks.values()) {
+            if (o.tunnel == null || o.tunnel.finish || o.tunnel.piece != p.piece) continue;
+            slabs.put(o.tunnel.slab, o.tunnel);
+            if (o.state == ChunkState.DONE) dug.add(o.tunnel.slab);
+        }
+        // from the section back to the entrance, through dug slabs only
+        Map<Integer, Integer> from = new HashMap<>(Map.of(p.slab, p.slab));
+        ArrayDeque<Integer> q = new ArrayDeque<>(List.of(p.slab));
+        Tunnels.Part entrance = null;
+        while (!q.isEmpty() && entrance == null) {
+            Tunnels.Part at = slabs.get(q.poll());
+            if (at.opening != Tunnels.CLOSED) entrance = at;
+            else for (int n : at.next) if (dug.contains(n) && from.putIfAbsent(n, at.slab) == null) q.add(n);
+        }
+        List<int[]> open = new ArrayList<>();
+        if (entrance != null) {
+            g.exits.add(entrance.stand);
+            for (int s = entrance.slab; ; s = from.get(s)) {
+                Tunnels.Part at = slabs.get(s);
+                if (dug.contains(s)) open.addAll(at.boxes);
+                if (s == p.slab) {
+                    if (p.finish || g.route.isEmpty()) g.route.add(at.stand);
+                    break;
+                }
+                g.route.add(at.stand);
+                // to the face itself: a branch is long, and its stand is at the near end
+                if (from.get(s) == p.slab && !p.finish) {
+                    int[] face = beside(at, p);
+                    if (face != null) g.route.add(face);
+                }
+            }
+            int[] to = g.route.get(g.route.size() - 1);
+            g.ways.add(new int[]{entrance.stand[0], entrance.stand[1], entrance.stand[2], to[0], to[1], to[2]});
+        }
+        g.open = Tunnels.merge(open);
+        Tunnels.Cells now = worlds == null ? null : worlds.apply(job.dimension);
+        if (p.finish) {
+            g.torches = p.torches;
+            if (now != null) {
+                int[] in = {Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE};
+                for (int[] b : p.boxes) for (int i = 0; i < 3; i++) { in[i] = Math.min(in[i], b[i] - 8); in[i + 3] = Math.max(in[i + 3], b[i + 3] + 8); }
+                List<int[]> near = new ArrayList<>();
+                for (Tunnels.Part o : slabs.values()) for (int[] b : o.boxes) {
+                    if (b[0] <= in[3] && b[3] >= in[0] && b[1] <= in[4] && b[4] >= in[1] && b[2] <= in[5] && b[5] >= in[2]) near.add(b);
+                }
+                g.seal = Tunnels.holes(p.boxes, near, now);
+                // the holes ore was in stay open; one in the floor is filled, to walk on
+                g.seal.removeIf(c -> !Tunnels.covers(near, c[0], c[1] + 1, c[2]) && Tunnels.pocket(c, near, now, 48));
+            }
+        }
+        return g;
+    }
+
+    /** A floor cell of {@code dug} that touches {@code next}. */
+    private static int[] beside(Tunnels.Part dug, Tunnels.Part next) {
+        int[] best = null;
+        double bestD = Double.MAX_VALUE;
+        for (int[] b : next.boxes) for (int x = b[0]; x <= b[3]; x++) for (int z = b[2]; z <= b[5]; z++) for (int[] d : new int[][]{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
+            for (int y = b[1] - 1; y <= b[1] + 1; y++) {
+                int cx = x + d[0], cz = z + d[1];
+                if (!Tunnels.covers(dug.boxes, cx, y, cz) || Tunnels.covers(dug.boxes, cx, y - 1, cz)) continue;
+                double away = Math.abs(cx - next.stand[0]) + Math.abs(cz - next.stand[2]) + Math.abs(y - next.stand[1]);
+                if (away < bestD) { bestD = away; best = new int[]{cx, y, cz}; }
+            }
+        }
+        return best;
     }
 
     private static int[] way(Tunnels.Part from, Tunnels.Part to) {

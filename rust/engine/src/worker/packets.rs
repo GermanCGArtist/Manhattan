@@ -156,7 +156,11 @@ impl WorkerState {
                         }
                     }
                 }
-                let kind_upper = work.kind.to_ascii_uppercase();
+                let mut kind_upper = work.kind.to_ascii_uppercase();
+                // (a section of a strip mine is dug like one of a tunnel; without the grant it is refused below)
+                if kind_upper == "STRIP_MINE" && grant.tunnel.as_ref().is_some_and(|t| !t.route.is_empty()) {
+                    kind_upper = "CLEAR_AREA".into();
+                }
                 if refuse.is_none()
                     && !matches!(
                         kind_upper.as_str(),
@@ -262,7 +266,12 @@ impl WorkerState {
                         self.completed_chunks += 1;
                     }
                     self.section_over = self.tick_num;
-                    self.pending_report = None;
+                    let claim = self.pending_report.take().and_then(|r| r.claim_id);
+                    // The next section comes with a report that was applied, no other: it asks for one itself then. (Two bots
+                    // whose leases ran out while the server stood still for 28 s got no work again, for two jobs)
+                    if (!accepted || body["duplicate"].as_bool().unwrap_or(false)) && claim.is_some() && self.pending_claim == claim {
+                        self.pending_claim = None;
+                    }
                 }
             }
             "worker_command" => {
@@ -547,6 +556,7 @@ impl WorkerState {
                     if let Some(l) = self.active_lease.as_mut().filter(|l| l.kind == "CLEAR_AREA" && l.tunnel.is_none() && l.boxes.iter().any(there)) {
                         l.collect.back = Some((at, 0));
                     }
+                    self.mine_died();
                     self.spawn_bed = None;
                     self.hurt_by = None;
                     self.fight = None;

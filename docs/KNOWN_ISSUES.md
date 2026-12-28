@@ -35,6 +35,15 @@ the last record, not re-checked by running the game.
 | unverified | Bots still die to monsters: 7 to 13 deaths in the 60 mob cases with 2 to 32 bots | TEST_SUITE.md, "Tunnel checks" |
 | unverified | The two real tunnels are tested as rebuilt from their exports in a built hill, not in the real world. Nothing was tried on a real server | TEST_SUITE.md, "Tunnel checks" |
 
+## Strip mines (fleet, 2026-12-28)
+
+| Status | Issue | Source |
+|---|---|---|
+| open | Under a lake, bots get shut in between flooded branches. They rest there; the job goes on without them | TEST_SUITE.md, "Real job: a strip mine" |
+| open | The shaft does not avoid what is built over the area | `StripMine.java` |
+| open | The first minutes and the last ones are slow: one bot opens a shaft, and the last sections are long walks | TEST_SUITE.md, "Real job: a strip mine" |
+| unverified | Tested without beds and on a local server only | TEST_SUITE.md, "Real job: a strip mine" |
+
 ## Security and trust
 
 | Status | Issue | Source |

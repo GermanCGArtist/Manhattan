@@ -2,6 +2,14 @@
 
 use super::*;
 
+/// Which of its own blocks a bot in a hole of the tunnel's roof may take out from there: one that is not in the tunnel, and
+/// the one it stands on. (Afloat in the hole it dug the ones down in the tunnel too: it goes down for those.)
+pub(super) fn own_from_roof(world: &World, feet: (i32, i32, i32), on_ground: bool, target: (i32, i32, i32)) -> bool {
+    !world.by_tunnel(target.0, target.2)
+        || world.off_tunnel(target.0, target.1, target.2)
+        || on_ground && target == (feet.0, feet.1 - 1, feet.2)
+}
+
 impl WorkerState {
     pub(super) async fn select_slot_choice(&mut self, tx_wire: &mut WireWriter, choice: SlotChoice) -> Result<u8> {
         match choice {
@@ -43,11 +51,10 @@ impl WorkerState {
     }
 
     pub(super) async fn close_container_if_open(&mut self, tx_wire: &mut WireWriter) -> Result<()> {
-        if let Some(cid) = self.inv.open_container_id() {
+        if let Some(cid) = self.inv.close_container() {
             tx_wire
                 .send(SB_CONTAINER_CLOSE, &encode_container_close(cid as i32))
                 .await?;
-            self.inv.open_container = None;
         }
         Ok(())
     }
@@ -413,7 +420,9 @@ impl WorkerState {
         }
         // a tunnel is dug from inside, not from the top of a jump over its roof
         let feet = self.pose.block_pos();
-        if self.world.off_tunnel(feet.0, feet.1, feet.2) && !self.world.own_placed.contains(&target) {
+        if self.world.off_tunnel(feet.0, feet.1, feet.2)
+            && !(self.world.own_placed.contains(&target) && own_from_roof(&self.world, feet, self.stepper.on_ground, target))
+        {
             return Ok(DigResult::OutOfReach);
         }
         if self.world.let_out {

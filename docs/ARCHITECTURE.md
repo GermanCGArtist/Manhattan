@@ -1,6 +1,6 @@
 # Architecture overview
 
-This page is the map of the repository as of **3.4.0** (client), **1.0.0** (fleet server) and **0.1.0** (Rust engine).
+This page is the map of the repository as of **3.5.0** (client), **1.0.0** (fleet server) and **0.1.0** (Rust engine).
 It describes what is in the repository and how the pieces talk to each other. [DESIGN.md](DESIGN.md) goes deeper into
 the Java client: the script language, the workspace UI, `clear_area` and `fill_water`.
 
@@ -67,7 +67,7 @@ nothing acts on its own: the script starts them, and they talk through the in-pr
 
 ## Jobs, projects and the ledger
 
-A **project** is a folder of tasks (kinds such as `CLEAR_AREA`, `CLEAR_TREES`, `FILL_WATER`, `MINE`, schematic builds,
+A **project** is a folder of tasks (kinds such as `CLEAR_AREA`, `CLEAR_TREES`, `FILL_WATER`, `MINE`, `STRIP_MINE`, schematic builds,
 drain and flood). Each task refers to a named **area**, which is cut into **sections** (16 × 16 columns by default).
 A **ledger** under `config/manhattan-jobs/` records which sections are `DONE`, `FAILED` or still open, so a stopped run
 carries on where it left off.

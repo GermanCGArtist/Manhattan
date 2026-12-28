@@ -184,6 +184,34 @@ straight down or sideways into the hill.
 
 Java clients get no tunnel sections. Clients with an older version, and the solo client, dig as before.
 
+## Strip mines
+
+A **strip mine** step (`STRIP_MINE`) looks for ore the way a player does: a stair shaft from the surface, a corridor on
+every level, and 1x2 branches to both sides. Only bots of the Rust Engine dig it, on a Fleet server.
+
+- **The area** is the rock to look through, for copper for example Y 32 to 57. The shaft begins on the ground over it, where it is
+  dry and leads down with the least water, lava and cave beside it. Without such a place the sections fail and say so. Keep the area
+  out from under your builds: the shaft comes up somewhere over it. An area longer than 160 or wider than two branches gets several shafts.
+- **Settings** (step editor, or `params` of the task): `gap` 3 blocks of rock between branches, `step` 4 blocks from level to
+  level, `reach` 64 blocks a branch goes from the corridor. `mineBlocks` names the ores; list the deepslate kinds too.
+- **Which ore is taken.** A bot takes an ore block only once a face of it is uncovered and in sight, then follows the vein up to 3
+  blocks from the branch, one deep in the floor. The plan never looks at ore either: a branch through empty rock is dug to its end.
+- **How the work is shared.** Every branch is a face of its own, so one shaft keeps dozens of bots busy once its corridors
+  are open. The first minutes are slow: one bot can dig the shaft. Each bot lights and closes what it has dug.
+- **Between two levels.** Ore that another level walks on is left, or a hole would cut its corridor. A hole that is there all the
+  same gets a floor of cobblestone from the first bot that comes to it.
+- **Several mines.** A bot goes on in the mine it is in until that one is done: the next one is all the way up and down again.
+- **Water and caves.** Bots close water behind the face and lay the floor over a cave. A branch that takes them more than 45 seconds
+  of that is left where it stands, like one that fails; the job ends as done and says how many branches end early.
+  Water that only runs down the stairs does not stop the digging. Keep the area well under lakes all the same: bots get shut in
+  below one. A bot that twice gets to no section from the same place rests for ten minutes, so nobody waits for its section.
+- **Mobs.** A branch that killed a bot twice is left. There is often a spawner beside it.
+- **Storage.** What is dug goes to the job's dump chests, cobblestone too: about 19 blocks for one ore. A bot goes to the nearest
+  chest with room on the floor it is on, and all bots of an Engine know the full ones. At the end of the job each bot brings in what
+  it still carries, but for its tools, food, torches and a stack of cobblestone.
+- **Chests need** pickaxes (Fortune pays), food, and a torch for every 19 blocks of branch.
+- With `botDropsToInventory` on, the drops of the branch and of the ore beside it go straight into the bot's inventory.
+
 ## When chunks fail
 
 A job ends **DONE** once every chunk is done or failed. The Fleet page lists such a job under

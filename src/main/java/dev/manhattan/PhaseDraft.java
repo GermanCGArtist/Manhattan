@@ -97,9 +97,9 @@ final class PhaseDraft {
         if (parts.isEmpty() || title.isBlank()) throw new IllegalArgumentException("A name and working area are required.");
         int start=project.tasks.size();
         PhaseTasks.append(project,kind,title.trim(),parts.stream().map(Part::phase).toList(),ids(targets));
-        for (int i=0;i<parts.size();i++) {
+        for (int i=0;start+i<project.tasks.size();i++) {
             var t=project.tasks.get(start+i);
-            t.label=title.trim()+" / "+parts.get(i).name;
+            t.label=kind==ProjectTask.Kind.STRIP_MINE?title.trim():title.trim()+" / "+parts.get(i).name;
             t.pickupAfter=pickup;
             t.dumpAfter=dump;
             if (kind==ProjectTask.Kind.FILL_WATER) t.block=fill.trim();

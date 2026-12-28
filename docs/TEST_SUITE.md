@@ -335,9 +335,9 @@ Faults that came up more than once in the Engine:
 
     python tests/suite/job_check.py --run NAME [--only REGEX] [--servers 15] [--engine EXE]
 
-The suite drives the bots step by step and never sends them a real Fleet job. The job checks do: 36 small jobs through
+The suite drives the bots step by step and never sends them a real Fleet job. The job checks do: 40 small jobs through
 the Fleet server, two bots per flat world, and a block-by-block check after each. They cover digging with locks,
-`preserve` and `protectedAreas`, chest trips, fill, drain, flood, dump, restock, mine, schematic builds (four rotations,
+`preserve` and `protectedAreas`, chest trips, fill, drain, flood, dump, restock, mine, strip mine, schematic builds (four rotations,
 three modes) and jobs a worker must refuse. With 15 servers they take under 3 minutes. Results are in
 `tmp/suite/job-checks/NAME/`.
 
@@ -455,6 +455,24 @@ One change to the cases: the 29 `eat_work` cases with hunger 20 empty a full sat
 
 Seen once or twice and not reproduced alone (128 runs of each chain passed twice): `chain_jobs` cases that place torches.
 
+## Real job: a strip mine with 256 bots (2026-12-28)
+
+A mine for copper beside a storage tower of 3,360 chests, on a copy of a real world: Y 16 to 61, four shafts, 10,108 sections.
+256 Engine bots on one local server, `botDropsToInventory` on, no beds, no `MINE` command.
+
+| | |
+|---|---|
+| Result | DONE, 0 failed sections, 0 Engine crashes, 19 deaths |
+| Time | 51 min 40 s: about 6 min until the shafts are open, 98 % of the ore after 30 min, the rest walks and last checks |
+| Dug | 229,733 blocks, 11,868 of them ore; 72,418 raw copper stored |
+| Tick time | 25 to 33 ms while digging, one minute at 67 ms, 18 to 23 ms towards the end |
+| Ore taken out of sight | 8 of 11,868 blocks; 6 of them the bot had seen seconds before |
+
+The harness notes every block broken that the bot could not see from where it stood. That is how the test knows nobody digs for
+ore behind rock. The job check `strip_mine` tests the same thing small: 15 ores that come to light are taken, 5 hidden ones stay.
+
+Open after this run: about seven bots were shut in under a lake the mine ran into, and rested there.
+
 ## Real job: the autobahn trench (2026-12-19 to 20)
 
 Two real dig jobs on a copy of a real world, Rust Engine bots on one server per run, with
@@ -550,6 +568,10 @@ reason. A run ends when the Fleet job ends (and leaves that decay by themselves 
   not count as left but make the verdict "partial go": in `add` mode, cells that held another block before the job and
   that no earlier task clears (`foreign`), and cells no bot can place, such as fluids (`unbuildable`).
 - **MINE without block names, or with an unknown one,** cannot pass (`REAL_INVALID`).
+
+**Strip mines** have no cells to count. `REAL_MINE` tells how many blocks and ores were broken and how many of them the bot could not see
+from where it stood (`blind`, `blind_ores`; checked by the server), `REAL_STORE` what is in the dump chests, on the bots and on the ground.
+`tests/suite/strip_world.py` makes such a job beside a storage tower, `dryrun_chain.py --paste ... --setting botDropsToInventory=true --fast 0` runs it.
 
 The log has a `REAL_TASK` line per task (start, left, foreign, unbuildable, pass) before `REAL_RESULT`. The end check
 reads schematics with its own code (`SchemPlan.java`, and `schem_plan.py` for the census), not the Engine's.

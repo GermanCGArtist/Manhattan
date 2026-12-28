@@ -61,6 +61,7 @@ pub(super) struct TunnelWork {
     /// Even the wide search found no cell nearer: from the end of a long tunnel the way leads out of it and round the hill.
     far: bool,
     tries: std::collections::HashMap<Cell, u32>,
+    pub(super) mine: Option<mine::Mine>,
 }
 
 impl TunnelWork {
@@ -85,6 +86,7 @@ impl TunnelWork {
             way: usize::MAX,
             seal: g.seal.iter().map(cell).collect(),
             torches: g.torches.iter().map(cell).collect(),
+            mine: (!g.route.is_empty()).then(|| mine::Mine::new(g)),
             ..Self::default()
         }
     }
@@ -303,7 +305,7 @@ pub(super) fn inside(boxes: &[Box3], c: Cell) -> bool {
     })
 }
 
-fn off(boxes: &[Box3], c: Cell) -> i32 {
+pub(super) fn off(boxes: &[Box3], c: Cell) -> i32 {
     boxes
         .iter()
         .map(|b| {
@@ -314,7 +316,7 @@ fn off(boxes: &[Box3], c: Cell) -> i32 {
         .unwrap_or(i32::MAX)
 }
 
-fn dist(a: Cell, b: Cell) -> f64 {
+pub(super) fn dist(a: Cell, b: Cell) -> f64 {
     let d = |p: i32, q: i32| f64::from(p - q).powi(2);
     (d(a.0, b.0) + d(a.1, b.1) + d(a.2, b.2)).sqrt()
 }
@@ -324,7 +326,7 @@ fn is_torch(world: &World, c: Cell) -> bool {
 }
 
 impl WorkerState {
-    fn tunnel(&mut self) -> &mut TunnelWork {
+    pub(super) fn tunnel(&mut self) -> &mut TunnelWork {
         self.active_lease.as_mut().and_then(|l| l.tunnel.as_mut()).expect("a tunnel section")
     }
 
@@ -362,7 +364,16 @@ impl WorkerState {
         let Some(t) = lease.tunnel.as_ref() else { return Ok(false) };
         let near = off(&lease.boxes, feet);
         let loaded = lease.boxes.iter().all(|b| self.world.is_box_loaded(b));
-        let there = loaded
+        // (beside the shaft on the grass is not in the mine)
+        let there = if t.mine.is_some() {
+            let out = off(&t.area, feet);
+            // (nor is the corridor over it: a bot dug the lower one through the floor; nor the branch beside it, 4 blocks
+            // off through the rock: one stood there for minutes)
+            // (afloat in water that runs down the stairs it is one higher: it came and went twice a second)
+            let swims = self.stepper.in_water && mine::level(&lease.boxes, (feet.0, feet.1 - 1, feet.2), LEASH);
+            loaded && if t.arrived { (swims || mine::level(&lease.boxes, feet, LEASH)) && out <= 3 } else { mine::level(&lease.boxes, feet, 1) && out == 0 || t.ways.iter().any(|w| dist(w.1, feet) < 1.8) }
+        } else {
+            loaded
             && !(t.arrived && self.world.off_tunnel(feet.0, feet.1, feet.2))
             && if t.arrived {
                 // (more than where it arrives: the way in may be at the far side of a wide tunnel, and a bot there
@@ -371,17 +382,23 @@ impl WorkerState {
                 near <= LEASH || near <= 64 && self.stepper.has_path()
             } else {
                 (near <= 6 && inside(&t.area, feet)) || t.ways.iter().any(|w| dist(w.1, feet) < 1.8)
-            };
+            }
+        };
         // (at an opening under water it is there once it is in: from outside it plugged the door it had just opened)
         let there = there && (t.arrived || step_in(&self.world, &t.area, feet).is_none());
         if !there {
             self.tunnel().arrived = false;
             self.world.roof = None;
-            self.tunnel_travel(tx, feet).await?;
+            if self.tunnel().mine.is_some() {
+                self.mine_in(tx, feet).await?;
+            } else {
+                self.tunnel_travel(tx, feet).await?;
+            }
             return Ok(true);
         }
         if !t.arrived {
             self.tunnel().arrived = true;
+            self.mine_arrived();
             crate::ledger::emit(json!({"event":"tunnel_at","worker":self.name,"pos":feet}));
             let now = self.tick_num;
             let l = self.active_lease.as_mut().unwrap();
@@ -390,7 +407,7 @@ impl WorkerState {
             self.stepper.clear_path();
             self.path_target = None;
         }
-        if self.world.roof.is_none() {
+        if self.world.roof.is_none() && self.tunnel().mine.is_none() {
             self.world.roof = Some(roof(&self.active_lease.as_ref().unwrap().tunnel.as_ref().unwrap().area));
         }
         if !self.tunnel().seal.is_empty() {
@@ -492,7 +509,7 @@ impl WorkerState {
     }
 
     /// In through an opening, on foot: outside the tunnel to the nearest one, inside on to the section.
-    async fn tunnel_travel(&mut self, tx: &mut WireWriter, feet: Cell) -> Result<()> {
+    pub(super) async fn tunnel_travel(&mut self, tx: &mut WireWriter, feet: Cell) -> Result<()> {
         let now = self.tick_num;
         let short = self.walk_short;
         let t = self.tunnel();
@@ -545,7 +562,9 @@ impl WorkerState {
         let gave_up = {
             let l = self.active_lease.as_mut().unwrap();
             l.progress_tick = now;
-            if on_route && now < l.started_tick + LONGEST_WAY {
+            // (from the shaft of one mine to the next it is not that far, but bots bobbed in a flooded one for so long)
+            let longest = if l.tunnel.as_ref().is_some_and(|t| t.mine.is_some()) { LONGEST_WAY / 2 } else { LONGEST_WAY };
+            if on_route && now < l.started_tick + longest {
                 l.travel_best.1 = now;
             }
             // the goal changes at the opening: the count starts again
@@ -711,13 +730,16 @@ impl WorkerState {
         }
     }
 
-    async fn tunnel_give_up(&mut self, tx: &mut WireWriter, why: &str) -> Result<()> {
+    pub(super) async fn tunnel_give_up(&mut self, tx: &mut WireWriter, why: &str) -> Result<()> {
         crate::ledger::emit(json!({"event":"lease_unreached","worker":self.name,"why":why,"pos":self.pose.xyz}));
         if let Some(pb) = self.pending_break.take() {
             self.maybe_abort_break(tx, pb.pos).await?;
         }
         self.chase = None;
         let feet = self.pose.block_pos();
+        if why.starts_with("no way on foot") && self.tunnel().mine.is_some() {
+            self.stranded_at(feet);
+        }
         let lease = self.active_lease.take().unwrap();
         self.report_lease(tx, lease, "DEFERRED".to_owned(), format!("{why} (bot at {}, {}, {})", feet.0, feet.1, feet.2)).await
     }
@@ -860,7 +882,10 @@ impl WorkerState {
                 if !self.fetch_drop_for_blocks() && now > since + 40 {
                     let base = self.base.as_ref().map(|b| b.1.clone());
                     let asked = self.trip_unmet_until.get("cobblestone").is_some_and(|t| *t > now);
-                    if base.is_some_and(|b| b.has_tools() && b.restock) && !asked {
+                    // (not out of a strip mine: up, five minutes from chest to chest and down again for one hole, three times.
+                    // Whoever needs a floor there lays it)
+                    let mine = self.tunnel().mine.is_some();
+                    if base.is_some_and(|b| b.has_tools() && b.restock) && !asked && !mine {
                         self.start_trip("restock cobblestone".into());
                         return Ok(true);
                     }
@@ -1088,6 +1113,11 @@ mod tests {
         assert!(w.touches_fluid_side_or_top(6, 60, 5));
         w.dig_only = Some(vec![Box3::from_bounds([0, 60, 4, 7, 62, 6])]);
         assert!(!w.touches_fluid_side_or_top(6, 60, 5) && w.adjacent_fluid_cells(6, 60, 5).is_empty());
+        // the floor under it is dug on like any other
+        let stair = [Box3::from_bounds([5, 58, 5, 5, 60, 5])];
+        w.dig_only.as_mut().unwrap().extend(stair);
+        let todo = clear_candidates(&w, &stair, &[], None, &HashSet::new(), false);
+        assert_eq!(todo.iter().map(|c| (c.0, c.1, c.2)).collect::<Vec<_>>(), vec![(5, 59, 5)]);
         w.set_block(5, 60, 5, water); // a source does
         assert!(w.touches_fluid_side_or_top(6, 60, 5));
         w.set_block(5, 63, 5, water + 3); // and what comes in through the roof

@@ -46,6 +46,10 @@ final class TunnelJobsTest {
         waitsForTheOneWithTorches();
         floorFirstOverABigCave();
         oldWorkersGetNone();
+        for (long seed = 1; seed <= 6; seed++) stripMine(seed);
+        stripMineOnlyForBotsThatKnowIt();
+        aFloodedBranchIsLeft();
+        goesOnInItsOwnMine();
         System.out.println("TunnelJobsTest: " + passed + " checks passed.");
         return passed;
     }
@@ -216,5 +220,125 @@ final class TunnelJobsTest {
         check(fm.claimWork("u0", DIM, 0, 64, 0, null).idle && job.status == JobStatus.ACTIVE, "waits for bots that know tunnels");
         fm.setTunnels("u1", true);
         check(!fm.claimWork("u1", DIM, 0, 64, 0, null).idle, "which get it");
+    }
+
+    private static FleetJob submitMine(FleetManager fm) { return submitMine(fm, 64); }
+
+    private static FleetJob submitMine(FleetManager fm, int reach) {
+        AssignmentPolicy policy = new AssignmentPolicy();
+        policy.maxBots = 64;
+        policy.maxDistance = 0;
+        List<ChunkSpec> chunks = new ArrayList<>();
+        for (int x = 0; x < 5; x++) for (int z = 0; z < 5; z++) chunks.add(new ChunkSpec("m/" + 16 * x + "," + 16 * z, x, z, 16 * x + 8, 16 * z + 8));
+        return fm.submitJob("p", "P", """
+                {"id":"p","places":{"areas":{"a":[[0,40,0,79,49,79]]}},"tasks":[{"id":"m","kind":"STRIP_MINE","areaName":"a",
+                 "mineBlocks":["minecraft:copper_ore"],"params":{"gap":4,"step":5,"reach":%d}}]}""".formatted(reach), DIM, policy, chunks, List.of(), "Ed");
+    }
+
+    private static void stripMine(long seed) {
+        AtomicLong clock = new AtomicLong(10_000_000L);
+        Hill hill = new Hill(500, 510);   // (flat ground here)
+        FleetManager fm = fleet(clock, hill, 8, true);
+        for (int i = 0; i < 8; i++) fm.setStripMines("u" + i, true);
+        FleetJob job = submitMine(fm);
+        check(job.chunks.values().stream().allMatch(c -> c.tunnel != null && c.tunnel.strip), "planned as a mine: " + job.tunnelNote);
+        Random r = new Random(seed);
+        Map<Integer, WorkGrant> held = new HashMap<>();
+        int most = 0;
+        for (int step = 0; step < 30_000 && job.status == JobStatus.ACTIVE; step++) {
+            clock.addAndGet(500);
+            int b = r.nextInt(8);
+            WorkGrant g = held.get(b);
+            if (g == null) {
+                g = fm.claimWork("u" + b, DIM, 40, 64, 40, null);
+                if (g.idle) continue;
+                var t = g.tunnel;
+                check(t.ores.equals(List.of("minecraft:copper_ore")), "told which ore");
+                check(!t.route.isEmpty() && t.route.get(0)[1] == 64, "in from the surface");
+                boolean dug = true, near = true;
+                for (int i = 0; i < t.route.size(); i++) {
+                    int[] c = t.route.get(i);
+                    if (i < t.route.size() - 1) dug &= !hill.solid(c[0], c[1], c[2]) && !hill.solid(c[0], c[1] + 1, c[2]) && hill.solid(c[0], c[1] - 1, c[2]);
+                    if (i > 0) near &= Math.abs(c[0] - t.route.get(i - 1)[0]) + Math.abs(c[2] - t.route.get(i - 1)[2]) <= 40;
+                }
+                check(dug && near, "the way leads through the dug part, " + g.chunkKey);
+                int[] last = t.route.get(t.route.size() - 1);
+                check(t.boxes.stream().anyMatch(c -> Math.max(Math.max(c[0] - last[0], last[0] - c[3]), Math.max(c[2] - last[2], last[2] - c[5])) <= 1), "and ends at the section");
+                held.put(b, g);
+                most = Math.max(most, held.size());
+                continue;
+            }
+            held.remove(b);
+            boolean fails = r.nextInt(15) == 0;
+            if (!fails) hill.dig(g.tunnel.boxes);
+            fm.reportChunk("u" + b, g.jobId, g.chunkKey, fails ? ChunkState.DEFERRED : ChunkState.DONE, fails ? "could not reach the chunk" : "cleared", g.leaseEpoch, null);
+        }
+        check(job.status == JobStatus.DONE, "the mine gets done, seed " + seed + ": " + job.status + " " + job.statusReason);
+        check(most >= 6, "many bots at once: " + most);
+    }
+
+    private static void stripMineOnlyForBotsThatKnowIt() {
+        AtomicLong clock = new AtomicLong(10_000_000L);
+        FleetManager fm = fleet(clock, new Hill(500, 510), 2, true);
+        submitMine(fm);
+        check(fm.claimWork("u0", DIM, 40, 64, 40, null).idle, "not for a bot that knows tunnels only");
+        fm.setStripMines("u1", true);
+        check(!fm.claimWork("u1", DIM, 40, 64, 40, null).idle, "for one that knows strip mines");
+    }
+
+    /** One branch gives up at a lake, another fails for good: the rest of the mine is dug, and the job says so. */
+    private static void aFloodedBranchIsLeft() {
+        AtomicLong clock = new AtomicLong(10_000_000L);
+        Hill hill = new Hill(500, 510);
+        FleetManager fm = fleet(clock, hill, 2, true);
+        for (int i = 0; i < 2; i++) fm.setStripMines("u" + i, true);
+        FleetJob job = submitMine(fm);
+        int lake = 0, bad = 0;
+        for (int step = 0; step < 30_000 && job.status == JobStatus.ACTIVE; step++) {
+            clock.addAndGet(2000);
+            WorkGrant g = fm.claimWork("u" + step % 2, DIM, 40, 64, 40, null);
+            if (g.idle) continue;
+            var p = job.chunks.get(g.chunkKey).tunnel;
+            if (p.branch > 0 && !p.finish) {
+                if (lake == 0) lake = p.branch; else if (bad == 0 && p.branch != lake) bad = p.branch;
+            }
+            boolean wet = p.branch == lake && lake > 0 && !p.finish, fails = p.branch == bad && bad > 0 && !p.finish;
+            if (!wet && !fails) hill.dig(g.tunnel.boxes);
+            fm.reportChunk("u" + step % 2, g.jobId, g.chunkKey, wet || fails ? ChunkState.DEFERRED : ChunkState.DONE,
+                    wet ? "branch left: water or a cave in the way (bot at 1, 2, 3)" : fails ? "1 left" : "cleared", g.leaseEpoch, null);
+        }
+        check(lake > 0 && bad > 0, "two branches in trouble");
+        check(job.status == JobStatus.DONE && job.statusReason.contains("2 branch(es)"), "done but for two: " + job.status + " " + job.statusReason);
+        for (ChunkEntry ce : job.chunks.values()) if (ce.tunnel.branch != lake && ce.tunnel.branch != bad && !ce.tunnel.finish) {
+            for (int[] b : ce.tunnel.boxes) check(!hill.solid(b[0], b[1], b[2]) && !hill.solid(b[3], b[4], b[5]), "the rest is dug");
+        }
+    }
+
+    /** Mines side by side: ten blocks through the rock are all the way up and down again on foot. */
+    private static void goesOnInItsOwnMine() {
+        AtomicLong clock = new AtomicLong(10_000_000L);
+        Hill hill = new Hill(500, 510);
+        FleetManager fm = fleet(clock, hill, 1, true);
+        fm.setStripMines("u0", true);
+        FleetJob job = submitMine(fm, 16);
+        int[] at = {40, 64, 40};
+        int in = -1, changes = 0;
+        Set<Integer> mines = new HashSet<>();
+        for (int step = 0; step < 30_000 && job.status == JobStatus.ACTIVE; step++) {
+            clock.addAndGet(2000);
+            WorkGrant g = fm.claimWork("u0", DIM, at[0], at[1], at[2], null);
+            if (g.idle) continue;
+            int piece = job.chunks.get(g.chunkKey).tunnel.piece;
+            mines.add(piece);
+            // (from the surface the next entrance may well be nearer than the end of the stairs)
+            if (in != piece && at[1] < 60) changes++;
+            in = piece;
+            hill.dig(g.tunnel.boxes);
+            int[] b = g.tunnel.boxes.get(g.tunnel.boxes.size() - 1);
+            at = new int[]{b[0], b[1], b[2]};
+            fm.reportChunk("u0", g.jobId, g.chunkKey, ChunkState.DONE, "cleared", g.leaseEpoch, null);
+        }
+        check(job.status == JobStatus.DONE && mines.size() >= 3, "several mines, all done: " + job.status + " " + mines);
+        check(changes == mines.size() - 1, "from below only when its mine is done: " + changes + " changes for " + mines.size());
     }
 }
