@@ -395,6 +395,9 @@ def run(a, names):
     tmp = os.path.join(REPO, "tmp", "jt")
     os.makedirs(tmp, exist_ok=True)
     env = dict(os.environ, TMP=tmp, TEMP=tmp)
+    # (each JVM makes threads for the whole machine: 16 of them starved the bots, which the server then dropped under water)
+    if a.cpus:
+        env["JDK_JAVA_OPTIONS"] = (env.get("JDK_JAVA_OPTIONS", "") + " -XX:ActiveProcessorCount=%d" % a.cpus).strip()
     git = lambda *x: subprocess.run(["git", "-C", REPO] + list(x), capture_output=True, text=True).stdout.strip()
     meta = {"run": a.run, "started": time.strftime("%Y-%m-%d %H:%M"), "commit": git("rev-parse", "--short", "HEAD") + ("+" if git("status", "--porcelain", "-uno") else ""),
             "build": {"engine": rounds.digest([engine]), "jars": rounds.digest(os.path.join(libs, j) for j in sorted(os.listdir(libs)) if j.endswith(".jar") and "sources" not in j),
@@ -502,6 +505,7 @@ def main():
     ap.add_argument("--servers", type=int, default=16)
     ap.add_argument("--per-server", type=int, default=1, help="cases that share a server run one after the other")
     ap.add_argument("--seconds", type=int, help="end every case after this long (a quick look: a bot that is stuck shows soon)")
+    ap.add_argument("--cpus", type=int, default=4, help="processors each server takes the machine to have; 0: all of them")
     ap.add_argument("--engine")
     ap.add_argument("--java")
     a = ap.parse_args()

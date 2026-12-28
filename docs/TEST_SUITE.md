@@ -402,6 +402,41 @@ one mob case failed in each.
 The existing suite on the same Engine and server jars: one clean round with 512 bots, 3,076 of 3,076 cases and 37 of 37
 job checks (`t1`, 16 min).
 
+## Water checks (`tests/suite/water_check.py`)
+
+    python tests/suite/water_check.py list [--group sea]
+    python tests/suite/water_check.py run --run NAME [--smoke | --group a,b | --only REGEX | --failed RUN] [--max-bots 512] [--engine EXE]
+    python tests/suite/water_check.py report NAME
+    python tests/suite/water_check.py compare OLD NEW
+    python tests/suite/water_check.py status
+
+100 Fleet jobs that fill water ([FLEET.md](FLEET.md#filling-water)) with 1 to 32 bots, up to 512 bots on 16 servers at once.
+
+| Group | Cases | What |
+|---|---|---|
+| pool | 12 | basins from 8x8 to 64x64, 1 to 24 deep, 1 to 16 bots |
+| ground | 12 | uneven beds: slope, trench, bowl, hills |
+| edge | 12 | the area ends in open water on one, two, three or all sides |
+| things | 16 | kelp, seagrass, coral, waterlogged blocks, bubble columns, ice, lily pads, a wreck |
+| flow | 6 | waterfalls, springs in the wall |
+| block | 8 | other blocks than dirt, with sand, gravel, concrete powder and "whatever the bot has" |
+| lava | 5 | `fluids`: lava, water beside lava, both |
+| mobs | 6 | drowned, guardians, cod, squid, at night |
+| trouble | 12 | deaths, disconnects, an Engine and a server restart, empty chests, a protected building beside the area |
+| sea | 10 | pieces of generated oceans, 64x64 and 128x128, up to 67 deep |
+| ocean | 1 | 256x256 of a generated ocean, up to 44 deep, 32 bots: 843,791 cells |
+
+A case passes when every cell of the fluid is a block of the right kind, no ground was dug, nothing was placed outside the
+area, no bot stood still for two minutes and no bot died (mob cases: at most one). Gravel and sand that come down by themselves
+do not count. In a sea, water in caves under the bed is not part of the job. The seas lie in worlds that
+`tunnel_sites.py worlds` generates once, from fixed seeds.
+
+Each server is told that the machine has 4 processors (`--cpus`). Without that, 16 servers on a PC with 32 threads kept each
+other from running: the bots heard nothing for up to 26 s, were dropped by the server, and drowned in the deepest seas. On a
+server that is overloaded for real that can still happen.
+
+WATER_RESULTS
+
 ## Merged Engine: full runs (2026-12-22)
 
 `suite/rust-merged` joins `suite/rust-server`, `sim/dryrun` and `feat/port-old-jar-to-rust`.
