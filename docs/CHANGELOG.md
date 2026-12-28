@@ -38,6 +38,14 @@ Update the Fleet server mod and the Engine together.
 ### Tested
 - A strip mine for copper with 256 bots on a copy of a real world: 10,108 sections, none failed, 72,418 raw copper stored in 51 minutes.
   Numbers in [TEST_SUITE.md](TEST_SUITE.md). Local servers only, so far not on a real one.
+  This run was on a slightly earlier build, before the last fixes to the Engine.
+- The final build, two full passes on local servers: test suite with up to 512 bots 3,076 of 3,076 and job checks 40 of 40, both times.
+  Tunnels 500 and 501 of 502. The three others are mob cases: a team of four bots died twice, the limit is one death. All three tunnels
+  were finished.
+- Not tried on a real server or against an anti-cheat. macOS is not checked: GitHub had no free machine.
+
+### Known problems
+- Bots still die to monsters while they dig: 17 and 12 deaths in the 60 mob cases of the two passes. Earlier builds had about 5 to 20.
 
 ## 3.4.0 – tunnels, bots that collect what they dig, and deep digs that finish (2026-12-27)
 Update the Fleet server mod and the Engine together.
