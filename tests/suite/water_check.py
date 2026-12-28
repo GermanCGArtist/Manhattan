@@ -234,6 +234,7 @@ def b_mobs(g, w, d, depth, mob, pack, sides="pool", **more):
     rng = random.Random("water/" + g.name)
     g.begin(w, d, depth)
     g.pool(SIDES[sides])
+    g.setup.append("gamerule mob_griefing false")  # (a creeper's crater in the shore is not the bots' doing)
     for _ in range(pack):
         x, y, z = g.at(rng.randrange(1, w - 1), rng.randrange(1 - depth, 0), rng.randrange(1, d - 1))
         g.setup.append('summon %s %d.5 %d %d.5 {Tags:["exp"],PersistenceRequired:1b}' % (mob, x, y, z))
