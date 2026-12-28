@@ -164,7 +164,7 @@ impl WorkerState {
             None => self.inv.has_placeable_block(None),
         };
         if !have {
-            return self.out_of_blocks(tx, sea, block, open.len()).await;
+            return self.out_of_blocks(tx, block, open.len()).await;
         }
         let me = self.pose.xyz;
         let feet = self.pose.block_pos();
@@ -186,6 +186,11 @@ impl WorkerState {
         // where to be next: over the lowest open cell of the piece
         let Some(low) = here.iter().copied().filter(|c| !full(&self.world, *c)).min_by_key(|c| c.1) else { return Ok(true) };
         let to = self.over(sea, tile, low);
+        if now % 40 == 0 && now > sea.since + 30 {
+            crate::ledger::emit(json!({"event":"sea_waits","worker":self.name,"left":open.len(),"ready":ready.len(),"low":low,"is":self.world.block_name(low.0, low.1, low.2),
+                "to":to,"column":sea.column,"tile":tile,"pos":me,"placed":placed,"pending":self.pending_places.len(),"path":self.stepper.waypoints.iter().take(4).collect::<Vec<_>>(),
+                "try":sea.tries.get(&low),"air":self.air_supply,"to_air":self.to_air,"surfacing":self.surfacing}));
+        }
         let Some(to) = to else {
             // only the hole the bot is in (or was) is left: onto the fill beside it
             if !placed && !self.stepper.has_path() {
@@ -305,18 +310,31 @@ impl WorkerState {
                 return Ok(());
             }
         }
-        // no way there on foot: as on every other way to a section
+        // no way there on foot: as on every other way to a section (never from the fill itself: that way digs)
+        if self.in_sea(feet) {
+            return Ok(());
+        }
         self.step_travel(tx, goal).await
+    }
+
+    /// In the section being filled, or on what is filled of it.
+    fn in_sea(&self, c: Pos) -> bool {
+        self.active_lease.as_ref().is_some_and(|l| l.boxes.iter().any(|b| (b.x..=b.east).contains(&c.0) && (b.z..=b.south).contains(&c.2) && c.1 >= b.y))
     }
 
     /// Nothing left to place: up its own column and onto the fill or the shore, and only then to the chests. (A trip
     /// that began in the hole dug its way out through what was filled.)
-    async fn out_of_blocks(&mut self, tx: &mut WireWriter, sea: &Sea, block: Option<&str>, left: usize) -> Result<bool> {
+    async fn out_of_blocks(&mut self, tx: &mut WireWriter, block: Option<&str>, left: usize) -> Result<bool> {
         if !self.pending_places.is_empty() {
             return Ok(true);
         }
         let feet = self.pose.block_pos();
-        if let Some(&top) = sea.top.get(&(feet.0, feet.2)).filter(|&&t| feet.1 <= t) {
+        // (in whichever water it is: on the way it may be in a neighbour's section)
+        let mut top = feet.1;
+        while self.world.is_water(feet.0, top + 1, feet.2) {
+            top += 1;
+        }
+        if self.world.is_water(feet.0, top, feet.2) {
             if feet.1 < top {
                 self.go_to(tx, (feet.0, top, feet.2)).await?;
                 return Ok(true);
@@ -380,6 +398,11 @@ impl WorkerState {
                         r?;
                         return Ok(true);
                     }
+                    continue;
+                }
+                // never a roof over open water: there is no way down to it any more
+                if wet(&self.world, (c.0, c.1 - 1, c.2)) && sea.set.contains(&(c.0, c.1 - 1, c.2)) {
+                    rest.push(c);
                     continue;
                 }
                 let tries = sea.tries.get(&c).map_or(0, |t| t.0);
