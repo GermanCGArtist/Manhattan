@@ -133,12 +133,14 @@ impl WorkerState {
         } else if self.air_supply >= 240 {
             self.surfacing = false;
         }
-        // Head under water: know the way to air, and turn back while the air lasts for it (about 10 ticks a block).
+        // Head under water: know the way to air, and turn back while the air lasts for it (about 10 ticks a block,
+        // or one at most in strides: with 10 for those too, a bot 24 deep in a shaft turned back as soon as it was down).
         // Straight up is rock in a flooded cave, and digging through it takes 25 times as long under water.
         if self.stepper.in_water && self.world.is_water(feet.0, feet.1 + 1, feet.2) {
             if self.tick_num % 10 == 0 && !self.surfacing {
                 if let Some(way) = movement::path_to_air(&self.world, feet) {
-                    if i64::from(self.air_supply) < way.len() as i64 * 10 + 60 {
+                    let each = if self.stepper.stride >= 2.0 { 2 } else { 10 };
+                    if i64::from(self.air_supply) < way.len() as i64 * each + 60 {
                         self.surfacing = true;
                     }
                 }

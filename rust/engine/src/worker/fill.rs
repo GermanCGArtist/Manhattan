@@ -656,7 +656,7 @@ impl WorkerState {
     }
 
     /// No way on from here: up out of the water, or up on blocks under its feet, which fills the hole it is in.
-    async fn climb(&mut self, tx: &mut WireWriter) -> Result<()> {
+    pub(super) async fn climb(&mut self, tx: &mut WireWriter) -> Result<()> {
         if self.rise() {
             return Ok(());
         }
