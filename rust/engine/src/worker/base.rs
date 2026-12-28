@@ -2,6 +2,8 @@
 
 use super::*;
 
+/// With so many of the job's blocks a bot does not go on to a chest farther off for more.
+const LADEN: u32 = 640;
 /// Stacks taken out of a chest with the clicks of one tick.
 const STACKS_AT_ONCE: usize = 9;
 
@@ -652,7 +654,17 @@ impl WorkerState {
             }
             self.close_container_if_open(tx_wire).await?;
             self.lease_chest_open_tick = 0;
-            next_chest(self.trip.as_mut().unwrap());
+            // most of a load of the job's blocks, and the next chest is far off: to work with it. (Filling a sea, half of
+            // the way to the chests was for the last stack or two.)
+            let laden = stage > 0
+                && kinds.iter().all(|k| self.job_need.iter().any(|n| n.0 == *k) && self.inv.count_kind(k) >= LADEN);
+            let me = self.pose.xyz;
+            let t = self.trip.as_mut().unwrap();
+            next_chest(t);
+            let near = t.chests.as_ref().and_then(|c| c.get(t.idx)).is_some_and(|c| (f64::from(c[0]) - me[0]).hypot(f64::from(c[2]) - me[2]) <= 12.0);
+            if laden && !near {
+                next_stage(t);
+            }
             return Ok(());
         };
         let t = self.trip.as_mut().unwrap();
