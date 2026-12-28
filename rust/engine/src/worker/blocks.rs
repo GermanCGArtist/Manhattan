@@ -138,7 +138,7 @@ impl WorkerState {
         {
             return Ok(PlaceOutcome::NoSupport);
         }
-        let Some((sup, face)) = self.world.find_place_support(target.0, target.1, target.2) else {
+        let Some((sup, face)) = self.click_on.take().or_else(|| self.world.find_place_support(target.0, target.1, target.2)) else {
             return Ok(PlaceOutcome::NoSupport);
         };
         let choice_opt = if exact_only {

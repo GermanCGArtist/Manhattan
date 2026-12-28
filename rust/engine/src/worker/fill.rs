@@ -1,0 +1,418 @@
+//! `FILL_WATER` in open water: a pool, a lake, a piece of the sea.
+//!
+//! The bot dives down one column to just over the lowest open layer and puts blocks into every cell in reach, from the
+//! bottom up and from its own column outward, then rises with the fill. Its own column stays open over its feet: that is
+//! its way to air. At the surface it steps onto the fill and closes the hole it came out of. No pillar and no step is
+//! built for it, so nothing is dug out again afterwards. Water under rock is `step_fill`'s work.
+
+use super::*;
+use crate::movement::is_open_for_body;
+
+type Pos = (i32, i32, i32);
+
+/// The side of the piece of a section filled from one column: its corners are in reach from the middle.
+const TILE: i32 = 8;
+/// Blocks sent that the server has not answered: more of them make a slow tick slower still.
+const AHEAD: usize = 192;
+/// Blocks a tick.
+const A_TICK: usize = 48;
+
+/// The open water of a section, as it was when the bot came to it.
+pub(super) struct Sea {
+    /// The cells to fill, bottom up.
+    cells: Vec<Pos>,
+    set: HashSet<Pos>,
+    /// Per column with open water: its top cell.
+    top: HashMap<(i32, i32), i32>,
+    /// The piece being filled (its lowest corner), and the column the bot is in for it.
+    tile: Option<(i32, i32)>,
+    column: Option<(i32, i32)>,
+    /// How often a cell was tried, and until when it is left alone.
+    tries: HashMap<Pos, (u32, u64)>,
+    /// Cells not filled as of the last tick, and when there were fewer than ever.
+    left: usize,
+    best: usize,
+    since: u64,
+    /// Given up: the old way does the rest.
+    over: bool,
+}
+
+/// Water, a plant in it, or a block that holds it: no block a fill leaves.
+fn wet(world: &World, c: Pos) -> bool {
+    world.is_water(c.0, c.1, c.2) || world.get_block(c.0, c.1, c.2).is_some_and(|s| registry::state_values(s).contains(&("waterlogged", "true")))
+}
+
+fn full(world: &World, c: Pos) -> bool {
+    world.is_solid(c.0, c.1, c.2) && !wet(world, c)
+}
+
+/// The server puts no block in its place: it is broken first and leaves water.
+fn in_the_way(world: &World, c: Pos) -> bool {
+    world.info(c.0, c.1, c.2).is_some_and(|b| !b.is_air() && !b.is_fluid() && !matches!(b.name, "seagrass" | "tall_seagrass" | "bubble_column"))
+}
+
+impl Sea {
+    /// The columns of the boxes with the sky over their water, down to the first ground.
+    pub(super) fn look(world: &World, boxes: &[Box3], tick: u64) -> Self {
+        let (mut cells, mut top) = (Vec::new(), HashMap::new());
+        for b in boxes {
+            for x in b.x..=b.east {
+                for z in b.z..=b.south {
+                    let Some(y0) = (b.y..=b.top).rev().find(|&y| wet(world, (x, y, z))) else { continue };
+                    // (water goes on over the box where only part of its depth is asked for)
+                    let mut up = y0;
+                    while up < y0 + 64 && wet(world, (x, up + 1, z)) {
+                        up += 1;
+                    }
+                    if (up + 1..up + 3).any(|y| world.is_solid(x, y, z)) || (up + 3..up + 40).any(|y| world.is_solid(x, y, z)) {
+                        continue;
+                    }
+                    let mut y = y0;
+                    while y >= b.y && wet(world, (x, y, z)) && !world.is_protected(x, y, z) {
+                        cells.push((x, y, z));
+                        y -= 1;
+                    }
+                    if y < y0 {
+                        top.insert((x, z), up);
+                    }
+                }
+            }
+        }
+        cells.sort_by_key(|c| (c.1, c.0, c.2));
+        cells.dedup();
+        let left = cells.len();
+        Self { set: cells.iter().copied().collect(), cells, top, tile: None, column: None, tries: HashMap::new(), left, best: left + 1, since: tick, over: left == 0 }
+    }
+
+    pub(super) fn has(&self, c: Pos) -> bool {
+        self.set.contains(&c)
+    }
+
+    /// Under the ground of a piece of open water: a cave there stays as it is.
+    pub(super) fn covers(&self, c: Pos) -> bool {
+        self.top.contains_key(&(c.0, c.2)) && !self.set.contains(&c)
+    }
+
+    fn tile_of(c: Pos) -> (i32, i32) {
+        (c.0.div_euclid(TILE), c.2.div_euclid(TILE))
+    }
+
+    fn waits(&self, c: &Pos, now: u64) -> bool {
+        self.tries.get(c).is_some_and(|t| t.1 > now)
+    }
+}
+
+/// The neighbour of `c` to click, the nearest in reach of the eye.
+fn support(world: &World, eye: [f64; 3], c: Pos) -> Option<((i32, i32, i32), Direction)> {
+    [
+        ((c.0, c.1 - 1, c.2), Direction::Up),
+        ((c.0 - 1, c.1, c.2), Direction::East),
+        ((c.0 + 1, c.1, c.2), Direction::West),
+        ((c.0, c.1, c.2 - 1), Direction::South),
+        ((c.0, c.1, c.2 + 1), Direction::North),
+        ((c.0, c.1 + 1, c.2), Direction::Down),
+    ]
+    .into_iter()
+    .filter(|(s, _)| world.is_solid(s.0, s.1, s.2) && !world.info(s.0, s.1, s.2).is_some_and(|b| opens_on_click(b.name)))
+    .map(|s| (dist_to_block(eye[0], eye[1], eye[2], s.0 .0, s.0 .1, s.0 .2), s))
+    .filter(|s| s.0 <= dig_reach())
+    .min_by(|a, b| a.0.total_cmp(&b.0))
+    .map(|s| s.1)
+}
+
+/// A click on it does something else than put the block there.
+fn opens_on_click(name: &str) -> bool {
+    name.ends_with("chest") || name.ends_with("shulker_box") || name.ends_with("_door") || name.ends_with("trapdoor") || name.ends_with("_gate") || matches!(name, "barrel" | "furnace" | "crafting_table")
+}
+
+impl WorkerState {
+    /// One tick of filling open water. False: there is none left here, or it is not to be filled this way.
+    pub(super) async fn step_sea(&mut self, tx: &mut WireWriter, boxes: &[Box3], block: Option<&str>) -> Result<bool> {
+        let now = self.tick_num;
+        let mut sea = match self.job_sea().take() {
+            Some(s) => s,
+            None => Box::new(Sea::look(&self.world, boxes, now)),
+        };
+        let r = if sea.over { Ok(false) } else { self.fill_sea(tx, &mut sea, block).await };
+        if self.active_lease.is_some() {
+            *self.job_sea() = Some(sea);
+        }
+        r
+    }
+
+    async fn fill_sea(&mut self, tx: &mut WireWriter, sea: &mut Sea, block: Option<&str>) -> Result<bool> {
+        let now = self.tick_num;
+        let open: Vec<Pos> = sea.cells.iter().copied().filter(|c| !full(&self.world, *c)).collect();
+        sea.left = open.len();
+        if sea.left < sea.best {
+            sea.best = sea.left;
+            sea.since = now;
+        }
+        self.sea_left(open.len());
+        if open.is_empty() {
+            // (all of it is there as the bot sees it: wait for the server's word)
+            return Ok(!self.pending_places.is_empty());
+        }
+        if now > sea.since + 1200 {
+            crate::ledger::emit(json!({"event":"sea_over","worker":self.name,"left":open.len(),"cells":open.iter().take(5).collect::<Vec<_>>(),"pos":self.pose.xyz}));
+            sea.over = true;
+            return Ok(false);
+        }
+        self.stepper.swim_up = false;
+        let have = match block {
+            Some(b) => self.inv.find_exact_placeable_block(b).is_some(),
+            None => self.inv.has_placeable_block(None),
+        };
+        if !have {
+            return self.out_of_blocks(tx, sea, block, open.len()).await;
+        }
+        let me = self.pose.xyz;
+        let feet = self.pose.block_pos();
+        let ready: Vec<Pos> = open.iter().copied().filter(|c| !sea.waits(c, now)).collect();
+        if ready.is_empty() {
+            return Ok(true);
+        }
+        // the piece at hand until it is full, then the nearest
+        if !sea.tile.is_some_and(|t| ready.iter().any(|c| Sea::tile_of(*c) == t)) {
+            let d = |c: &Pos| (f64::from(c.0) + 0.5 - me[0]).powi(2) + (f64::from(c.2) + 0.5 - me[2]).powi(2);
+            sea.tile = ready.iter().min_by(|a, b| d(a).total_cmp(&d(b))).map(|c| Sea::tile_of(*c));
+            sea.column = None;
+        }
+        let tile = sea.tile.unwrap();
+        let here: Vec<Pos> = ready.iter().copied().filter(|c| Sea::tile_of(*c) == tile).collect();
+
+        let placed = self.fill_in_reach(tx, sea, &ready, block).await?;
+
+        // where to be next: over the lowest open cell of the piece
+        let Some(low) = here.iter().copied().filter(|c| !full(&self.world, *c)).min_by_key(|c| c.1) else { return Ok(true) };
+        let to = self.over(sea, tile, low);
+        let Some(to) = to else {
+            // only the hole the bot is in (or was) is left: onto the fill beside it
+            if !placed && !self.stepper.has_path() {
+                if let Some(c) = self.beside(low) {
+                    if feet != c {
+                        self.go_to(tx, c).await?;
+                    } else {
+                        let t = sea.tries.entry(low).or_insert((0, 0));
+                        *t = (t.0 + 1, now + 10);
+                    }
+                } else {
+                    let t = sea.tries.entry(low).or_insert((0, 0));
+                    *t = (t.0 + 1, now + 40);
+                }
+            }
+            return Ok(true);
+        };
+        if feet != to || (me[0] - f64::from(to.0) - 0.5).abs() > 0.05 || (me[2] - f64::from(to.2) - 0.5).abs() > 0.05 || me[1] - f64::from(to.1) > 0.3 {
+            self.go_to(tx, to).await?;
+        }
+        Ok(true)
+    }
+
+    /// Where to be to fill `low` and what is round it; None when that is in the bot's own way.
+    fn over(&self, sea: &mut Sea, tile: (i32, i32), low: Pos) -> Option<Pos> {
+        // the column's water must be open from over the cell up to the air
+        let up = |x: i32, z: i32| -> Option<i32> {
+            let top = *sea.top.get(&(x, z))?;
+            (low.1 + 1..=top + 2).all(|y| is_open_for_body(&self.world, x, y, z)).then_some(top)
+        };
+        let mid = (f64::from(tile.0 * TILE) + f64::from(TILE) / 2.0, f64::from(tile.1 * TILE) + f64::from(TILE) / 2.0);
+        let off = |x: i32, z: i32| (f64::from(x) + 0.5 - mid.0).hypot(f64::from(z) + 0.5 - mid.1);
+        let flat = |x: i32, z: i32| f64::from(x - low.0).hypot(f64::from(z - low.2));
+        let keep = sea.column.filter(|c| flat(c.0, c.1) <= 4.6 && up(c.0, c.1).is_some());
+        let col = keep.or_else(|| {
+            sea.top
+                .keys()
+                .copied()
+                .filter(|c| Sea::tile_of((c.0, 0, c.1)) == tile && flat(c.0, c.1) <= 4.6 && up(c.0, c.1).is_some())
+                .min_by(|a, b| off(a.0, a.1).total_cmp(&off(b.0, b.1)).then(a.cmp(b)))
+        })?;
+        sea.column = Some(col);
+        let top = up(col.0, col.1)?;
+        let (x, z) = col;
+        // as high as the cell is still in reach: a tick saved for every block risen
+        let rise = if flat(x, z) <= 1.5 { 3 } else { 2 };
+        let y = (low.1 + rise).min(if full(&self.world, (x, top, z)) { top + 1 } else { top });
+        if y <= low.1 + 1 && (x, z) == (low.0, low.2) {
+            // at the surface, in the hole that is left
+            sea.column = None;
+            return None;
+        }
+        Some((x, y, z))
+    }
+
+    /// A place on dry ground from which `c` is in reach.
+    fn beside(&self, c: Pos) -> Option<Pos> {
+        let me = self.pose.xyz;
+        let mut out: Vec<(f64, Pos)> = Vec::new();
+        for dx in -2i32..=2 {
+            for dz in -2i32..=2 {
+                for dy in 0..=3 {
+                    let p = (c.0 + dx, c.1 + dy, c.2 + dz);
+                    if (dx, dz) != (0, 0) && self.world.is_solid(p.0, p.1 - 1, p.2) && is_standable(&self.world, p.0, p.1, p.2) && !self.cell_taken(p) {
+                        out.push(((f64::from(p.0) + 0.5 - me[0]).hypot(f64::from(p.2) + 0.5 - me[2]) + f64::from(dy), p));
+                    }
+                }
+            }
+        }
+        out.into_iter().min_by(|a, b| a.0.total_cmp(&b.0)).map(|p| p.1)
+    }
+
+    /// Straight there where only water and air are in between, else by a path.
+    async fn go_to(&mut self, tx: &mut WireWriter, to: Pos) -> Result<()> {
+        let feet = self.pose.block_pos();
+        if (feet.0, feet.2) == (to.0, to.2) || (feet.0 - to.0).abs().max((feet.2 - to.2).abs()) <= 1 && to.1 >= feet.1 {
+            // up or down its own column, or out of it onto the fill beside
+            let mut way = Vec::new();
+            let mut y = feet.1;
+            while y != to.1 {
+                y += (to.1 - y).signum();
+                way.push((feet.0, y, feet.2));
+            }
+            way.push(to);
+            if way.iter().all(|c| is_open_for_body(&self.world, c.0, c.1, c.2)) {
+                self.stepper.set_path(way);
+                self.path_target = None;
+                return Ok(());
+            }
+        }
+        if self.stepper.has_path() && self.path_target == Some(to) {
+            return Ok(());
+        }
+        // along the surface to the column, then down it
+        let top = (to.1..to.1 + 70).find(|&y| !self.world.is_water(to.0, y + 1, to.2)).unwrap_or(to.1);
+        let start = nearest_standable(&self.world, self.grounded_block_pos());
+        let goal = (to.0, top, to.2);
+        if self.tick_num < self.repath_cooldown_until && self.path_target == Some(to) {
+            return Ok(());
+        }
+        self.repath_cooldown_until = self.tick_num + 10;
+        let path = movement::find_path(
+            &self.world,
+            start,
+            |x, y, z| (x, z) == (goal.0, goal.2) && (y - goal.1).abs() <= 1,
+            |x, y, z| ((x - goal.0).abs() + (z - goal.2).abs()) * 10 + (y - goal.1).abs() * 5,
+            path_budget(start, goal, TRAVEL_NODES),
+        );
+        if let Some(mut p) = path {
+            let end = p.last().copied().unwrap_or(start);
+            if (end.0, end.2) == (to.0, to.2) {
+                p.extend((to.1..end.1).rev().map(|y| (to.0, y, to.2)));
+            }
+            if (end.0, end.2) == (to.0, to.2) && !p.is_empty() {
+                self.stepper.set_path(p);
+                self.path_target = Some(to);
+                return Ok(());
+            }
+        }
+        // no way there on foot: as on every other way to a section
+        self.step_travel(tx, goal).await
+    }
+
+    /// Nothing left to place: up its own column and onto the fill or the shore, and only then to the chests. (A trip
+    /// that began in the hole dug its way out through what was filled.)
+    async fn out_of_blocks(&mut self, tx: &mut WireWriter, sea: &Sea, block: Option<&str>, left: usize) -> Result<bool> {
+        if !self.pending_places.is_empty() {
+            return Ok(true);
+        }
+        let feet = self.pose.block_pos();
+        if let Some(&top) = sea.top.get(&(feet.0, feet.2)).filter(|&&t| feet.1 <= t) {
+            if feet.1 < top {
+                self.go_to(tx, (feet.0, top, feet.2)).await?;
+                return Ok(true);
+            }
+            let sides = [(1, 0), (-1, 0), (0, 1), (0, -1)].map(|(dx, dz)| (feet.0 + dx, top + 1, feet.2 + dz));
+            if let Some(&c) = sides.iter().find(|c| self.world.is_solid(c.0, c.1 - 1, c.2) && is_standable(&self.world, c.0, c.1, c.2)) {
+                self.go_to(tx, c).await?;
+                return Ok(true);
+            }
+        }
+        let room = (self.inv.free_player_slots() * 64).max(64);
+        let want = u32::try_from(left).unwrap_or(u32::MAX).clamp(1, room);
+        let need = match block {
+            Some(b) => vec![(b.strip_prefix("minecraft:").unwrap_or(b).to_owned(), want)],
+            None => self.fill_need(want),
+        };
+        if !self.fetch_blocks(need) {
+            let what = block.unwrap_or("blocks").to_owned();
+            self.finish_sea(tx, format!("supplies short: out of {what}, {left} fluid cell(s) left")).await?;
+        }
+        Ok(true)
+    }
+
+    /// Blocks into every open cell in reach, the lowest first, the nearest first in a layer. True when one was sent.
+    async fn fill_in_reach(&mut self, tx: &mut WireWriter, sea: &mut Sea, ready: &[Pos], block: Option<&str>) -> Result<bool> {
+        let now = self.tick_num;
+        let me = self.pose.xyz;
+        let eye = [me[0], me[1] + 1.62, me[2]];
+        // over its feet nothing goes into the columns its body is in: the way up
+        let mine = |c: &Pos| {
+            let hit = |p: f64, b: i32| p + 0.3 > f64::from(b) && p - 0.3 < f64::from(b + 1);
+            hit(me[0], c.0) && hit(me[2], c.2) && f64::from(c.1 + 1) + 0.02 > me[1]
+        };
+        let mut near: Vec<Pos> = ready
+            .iter()
+            .copied()
+            .filter(|c| (f64::from(c.0) + 0.5 - eye[0]).abs() < 6.5 && (f64::from(c.1) + 0.5 - eye[1]).abs() < 6.5 && (f64::from(c.2) + 0.5 - eye[2]).abs() < 6.5 && !mine(c))
+            .collect();
+        let flat = |c: &Pos| (f64::from(c.0) + 0.5 - me[0]).powi(2) + (f64::from(c.2) + 0.5 - me[2]).powi(2);
+        near.sort_by(|a, b| a.1.cmp(&b.1).then(flat(a).total_cmp(&flat(b))));
+        let mut sent = 0;
+        // (a cell may get its neighbour only in the same tick: once more over those left)
+        for _ in 0..3 {
+            let before = sent;
+            let mut rest = Vec::new();
+            for &c in &near {
+                if sent >= A_TICK || self.pending_places.len() >= AHEAD {
+                    return Ok(sent > 0);
+                }
+                if full(&self.world, c) || self.pending_places.iter().any(|p| p.target == c) {
+                    continue;
+                }
+                if in_the_way(&self.world, c) {
+                    if dist_to_block(eye[0], eye[1], eye[2], c.0, c.1, c.2) <= dig_reach() {
+                        // (wade: the dig may let water in, there is nothing but water here)
+                        let old = self.wade.replace(c);
+                        let path = std::mem::take(&mut self.stepper.waypoints);
+                        let r = self.drive_break(tx, c).await;
+                        self.stepper.waypoints = path;
+                        self.wade = old;
+                        r?;
+                        return Ok(true);
+                    }
+                    continue;
+                }
+                let tries = sea.tries.get(&c).map_or(0, |t| t.0);
+                if tries > 2 && self.hit_in_cell(tx, c).await? {
+                    return Ok(true);
+                }
+                let Some(at) = support(&self.world, eye, c) else {
+                    rest.push(c);
+                    continue;
+                };
+                self.click_on = Some(at);
+                let r = self.try_place_block_opts(tx, c, block, block.is_some()).await;
+                self.click_on = None;
+                match r? {
+                    PlaceOutcome::Placed => {
+                        sent += 1;
+                        self.world.own_placed.remove(&c);
+                        let t = sea.tries.entry(c).or_insert((0, 0));
+                        // (refused before: somebody is in it)
+                        *t = (t.0 + 1, if t.0 > 0 { now + 10 } else { 0 });
+                    }
+                    PlaceOutcome::NoBlocks | PlaceOutcome::Cooldown => return Ok(sent > 0),
+                    _ => {
+                        let t = sea.tries.entry(c).or_insert((0, 0));
+                        *t = (t.0 + 1, now + 20);
+                    }
+                }
+            }
+            if sent == before || rest.is_empty() {
+                break;
+            }
+            near = rest;
+        }
+        Ok(sent > 0)
+    }
+}

@@ -434,7 +434,7 @@ def run(a, names):
     for t in threads:
         t.join()
     save()
-    if len(names) == len(CASES):
+    if len(names) == len(CASES) and not a.seconds:
         ok = sum(not r["faults"] for r in results)
         with open(os.path.join(ROOT, "rounds.jsonl"), "a", encoding="utf-8") as f:
             f.write(json.dumps({"run": a.run, "started": meta["started"], "git": meta["commit"], "build": meta["build"], "pass": ok, "total": len(CASES),
@@ -489,11 +489,14 @@ def main():
     ap.add_argument("--smoke", action="store_true")
     ap.add_argument("--max-bots", type=int, default=512)
     ap.add_argument("--servers", type=int, default=16)
-    ap.add_argument("--per-server", type=int, default=4)
+    ap.add_argument("--per-server", type=int, default=1, help="cases that share a server run one after the other")
+    ap.add_argument("--seconds", type=int, help="end every case after this long (a quick look: a bot that is stuck shows soon)")
     ap.add_argument("--engine")
     ap.add_argument("--java")
     a = ap.parse_args()
     cases()
+    for c in CASES.values():
+        c["seconds"] = min(c["seconds"], a.seconds or c["seconds"])
     if a.cmd == "report":
         d = load(a.name[0])
         for r in d["results"]:

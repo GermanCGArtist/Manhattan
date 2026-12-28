@@ -43,6 +43,7 @@ use tokio::time::Instant;
 mod base;
 mod blocks;
 mod combat;
+mod fill;
 mod jobs;
 mod lease;
 mod mine;
@@ -775,6 +776,8 @@ struct WorkerState {
     gone_ahead: Vec<GoneAhead>,
     /// A dig ended or a block was placed this tick: there is time for the next one in it.
     acted_now: bool,
+    /// The neighbour the next block is placed against (none: whichever holds it).
+    click_on: Option<((i32, i32, i32), Direction)>,
     /// following the way to air (drown_guard)
     to_air: bool,
     dry: jobs::DryWay,
@@ -973,6 +976,7 @@ impl WorkerState {
             pending_break: None,
             gone_ahead: Vec::new(),
             acted_now: false,
+            click_on: None,
             to_air: false,
             dry: jobs::DryWay::default(),
             refused_run: 0,

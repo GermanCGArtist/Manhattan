@@ -60,6 +60,8 @@ pub(super) struct JobState {
     retried: bool,
     /// The cell of water under rock the bot is digging its way to.
     shaft: Option<Pos>,
+    /// The open water of a fill (`fill.rs`).
+    sea: Option<Box<fill::Sea>>,
 }
 
 /// A way the bot digs and builds for itself (`dry_way`), to water under rock and out into the open again.
@@ -154,6 +156,7 @@ fn next_fluid(
     pose: &Pose,
     stick: Option<Pos>,
     sources_only: bool,
+    counts: impl Fn(Pos) -> bool,
     usable: impl Fn(Pos) -> bool,
 ) -> (Option<Pos>, usize) {
     let eye = [pose.xyz[0], pose.xyz[1] + 1.62, pose.xyz[2]];
@@ -167,7 +170,7 @@ fn next_fluid(
                         continue;
                     }
                     let source = world.is_fluid_source(x, y, z);
-                    if sources_only && !source {
+                    if sources_only && !source || !counts((x, y, z)) {
                         continue;
                     }
                     left += 1;
@@ -662,6 +665,26 @@ fn shared_plan(hash: &str, project: &Project, placement: Option<&str>) -> Result
 }
 
 impl WorkerState {
+    pub(super) fn job_sea(&mut self) -> &mut Option<Box<fill::Sea>> {
+        &mut self.job().sea
+    }
+
+    pub(super) fn fetch_blocks(&mut self, need: Vec<(String, u32)>) -> bool {
+        self.job_fetch(need)
+    }
+
+    pub(super) fn fill_need(&self, want: u32) -> Vec<(String, u32)> {
+        self.filler_need().into_iter().map(|(k, n)| (k, n.max(want))).collect()
+    }
+
+    pub(super) async fn finish_sea(&mut self, tx: &mut WireWriter, why: String) -> Result<()> {
+        self.finish_job(tx, "DEFERRED", why).await
+    }
+
+    pub(super) fn sea_left(&mut self, left: usize) {
+        self.job_left(left);
+    }
+
     fn job(&mut self) -> &mut JobState {
         &mut self.active_lease.as_mut().expect("a job lease").job
     }
@@ -943,10 +966,14 @@ impl WorkerState {
         let now = self.tick_num;
         let block = self.active_lease.as_ref().unwrap().block.clone().filter(|b| !drain && !b.trim().is_empty());
         let stick = self.chase.map(|c| c.0);
+        if !drain && self.step_sea(tx, boxes, block.as_deref()).await? {
+            self.job().calm_since = None;
+            return Ok(());
+        }
         let calm = self.job().calm_since;
         let pick = |sources: bool| {
             let j = &self.active_lease.as_ref().unwrap().job;
-            next_fluid(&self.world, boxes, &self.pose, stick, sources, |c| {
+            next_fluid(&self.world, boxes, &self.pose, stick, sources, |c| !j.sea.as_ref().is_some_and(|s| s.covers(c)), |c| {
                 !j.skipped.contains_key(&c) && j.later.get(&c).is_none_or(|t| *t <= now)
             })
         };
@@ -970,7 +997,10 @@ impl WorkerState {
             if !drain {
                 // the blocks that closed a shaft behind the bot stay
                 let mut own = std::mem::take(&mut self.world.own_placed);
-                own.retain(|&c| !walled(&self.world, c));
+                // (nor is one taken out that stands where there was water)
+                let sea = self.job().sea.take();
+                own.retain(|&c| !walled(&self.world, c) && !sea.as_ref().is_some_and(|s| s.has(c)));
+                self.job().sea = sea;
                 self.world.own_placed = own;
             }
             if let Some(c) = self.next_teardown() {
@@ -1415,7 +1445,7 @@ impl WorkerState {
     }
 
     /// Hit the mob in `c`, from near enough. True while there is one and the bot is at it.
-    async fn hit_in_cell(&mut self, tx: &mut WireWriter, c: Pos) -> Result<bool> {
+    pub(super) async fn hit_in_cell(&mut self, tx: &mut WireWriter, c: Pos) -> Result<bool> {
         let Some((id, name)) = self.mob_in_cell(c) else { return Ok(false) };
         let p = self.pose.xyz;
         if dist_to_block(p[0], p[1] + 1.62, p[2], c.0, c.1, c.2) > HIT_REACH + 0.3 {
