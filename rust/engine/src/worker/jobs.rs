@@ -73,7 +73,7 @@ pub(super) struct JobState {
     /// Water under rock that stays. None: it is filled like any other.
     caves: Option<HashSet<Pos>>,
     /// The sea's surface here: water under a cliff that comes up to it is no cave.
-    level: Option<i32>,
+    pub(super) level: Option<i32>,
     /// The open water of a fill (`fill.rs`).
     sea: Option<Box<fill::Sea>>,
 }

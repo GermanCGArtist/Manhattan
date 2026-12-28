@@ -146,6 +146,17 @@ fn hard(world: &World, c: Pos) -> bool {
         && !world.block_name(c.0, c.1, c.2).is_some_and(|n| n.contains("coral"))
 }
 
+/// How long the way down through these cells of a column takes. A fence under water takes a whole breath: the bot went up
+/// for air each time before it was through, and began again.
+fn way_cost(world: &World, col: (i32, i32), ys: &[i32]) -> usize {
+    ys.iter().map(|&y| if hard(world, (col.0, y, col.1)) { 20 } else { 1 }).sum()
+}
+
+/// What the bot would stand on or in at the bottom of the way: no path ends on top of a fence.
+fn foot(low: i32, deep: i32) -> Vec<i32> {
+    (low..low + deep).collect()
+}
+
 /// The server puts no block in its place: it is broken first and leaves water.
 fn in_the_way(world: &World, c: Pos) -> bool {
     world.info(c.0, c.1, c.2).is_some_and(|b| !b.is_air() && !matches!(b.name, "water" | "seagrass" | "tall_seagrass" | "bubble_column"))
@@ -356,6 +367,13 @@ impl WorkerState {
             if now > sea.down_since + 600 {
                 let t = sea.tries.entry(cell).or_insert((0, 0));
                 *t = (t.0 + 1, now + 600);
+                // (its whole piece is put off: the lowest cell of it was the same one again, and the bot did nothing else.
+                // What is hard is not: with that out of the way there is a way down)
+                for c in ready.iter().filter(|c| Sea::tile_of(**c) == Sea::tile_of(cell) && !hard(&self.world, **c)) {
+                    let t = sea.tries.entry(*c).or_insert((0, 0));
+                    *t = (t.0, t.1.max(now + 300));
+                }
+                sea.tile = None;
                 sea.down = None;
             } else if wet(&self.world, (cell.0, cell.1 - 1, cell.2)) && sea.set.contains(&(cell.0, cell.1 - 1, cell.2)) && !hard(&self.world, (cell.0, cell.1 - 1, cell.2)) {
                 // (more water under it: that first)
@@ -518,7 +536,7 @@ impl WorkerState {
                 .filter(|(c, _)| (c.0 - low.0).abs().max((c.1 - low.2).abs()) <= wide)
                 .map(|(c, top)| (c, shut(c.0, c.1, *top)))
                 .filter(|(c, ys)| ys.iter().all(|&y| sea.set.contains(&(c.0, y, c.1)) && !self.world.is_kept(c.0, y, c.1)))
-                .min_by_key(|(c, ys)| (ys.len(), **c == (low.0, low.2), (c.0 - low.0).abs() + (c.1 - low.2).abs(), c.0, c.1))
+                .min_by_key(|(c, ys)| (way_cost(&self.world, **c, ys) + way_cost(&self.world, **c, &foot(low.1, deep)), **c == (low.0, low.2), (c.0 - low.0).abs() + (c.1 - low.2).abs(), c.0, c.1))
                 .map(|(c, _)| *c)
         });
         let Some(col) = col else {
@@ -632,6 +650,12 @@ impl WorkerState {
         }
         // no way there on foot: as on every other way to a section (never from the fill itself: that way digs)
         if self.in_sea(feet) {
+            // (climbing fills the hole it is in; over the surface there is none: with no way to the place it stood on a pillar
+            // 370 blocks high in the end)
+            let level = self.active_lease.as_ref().and_then(|l| l.job.level);
+            if level.is_some_and(|l| feet.1 > l + 1) {
+                return Ok(());
+            }
             return self.climb(tx).await;
         }
         self.step_travel(tx, goal).await
@@ -994,6 +1018,16 @@ mod tests {
         // the same roof over water that lies lower than the sea
         w.set_block(3, 62, 3, 0);
         assert!(!Sea::look(&w, &boxes, 0, None).has((3, 60, 3)));
+    }
+
+    #[test]
+    fn the_way_down_goes_round_a_fence() {
+        let (mut w, _) = pool();
+        w.set_block(2, 61, 2, registry::state_id("oak_fence", [("waterlogged", "true")]).unwrap());
+        for y in 60..63 {
+            w.set_block(3, y, 3, id("dirt"));
+        }
+        assert!(way_cost(&w, (2, 2), &[61]) > way_cost(&w, (3, 3), &[60, 61, 62]));
     }
 
     #[test]
