@@ -1338,7 +1338,7 @@ impl WorkerState {
                 crate::ledger::emit(json!({"event":"held","worker":self.name,"ticks":self.held_ticks,"lead":self.lead.blocks(),"marks":self.lead.marks.len(),
                     "oldest":self.lead.oldest().map(|t| self.tick_num - t),"heard":self.tick_num - self.heard_tick,"acked":self.acked_seq,"seq":self.block_seq,"pos":self.pose.xyz}));
             }
-            if self.lead.oldest().is_none_or(|t| self.tick_num > t + 100 && !self.server_quiet()) {
+            if self.lead.newest().is_none_or(|t| self.tick_num > t + 100 && !self.server_quiet()) {
                 self.mark_position(tx_wire).await?;
             }
             // the position once a second all the same, like a client that stands still: the server looks only at a
@@ -1494,10 +1494,15 @@ impl Lead {
         self.marks.front().map(|m| m.2)
     }
 
-    /// (a mark 100 ticks old is lost, with all before it)
+    fn newest(&self) -> Option<u64> {
+        self.marks.back().map(|m| m.2)
+    }
+
+    /// (one the server lost is made up for by the answer to the next. Old ones were dropped here: with a server 5 s
+    /// behind each answer came for a mark already gone, and bots were held for 18 s under water)
     fn marked(&mut self, seq: i32, tick: u64) {
-        while self.marks.front().is_some_and(|m| tick > m.2 + 100) {
-            self.marks.pop_front();
+        if self.marks.len() >= 256 {
+            self.marks.remove(128);
         }
         self.marks.push_back((seq, self.gone, tick));
     }
