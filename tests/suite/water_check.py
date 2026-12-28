@@ -270,9 +270,10 @@ def b_sea(g, w, d, depth, site, **more):
     g.finish(**more)
 
 
-# places in the generated worlds (tunnel_sites.WORLDS): the mean depth of the water there
+# places in the generated worlds (tunnel_sites.WORLDS and SEAS): the mean depth of the water there
 SITES = {"river": (501, -336, -768), "beach": (502, -160, 528), "ocean": (503, 512, -736), "shore": (504, -480, 752), "ocean128": (503, 480, -800),
-         "beach128": (502, -208, 480), "ocean256": (503, 400, -928)}
+         "beach128": (502, -208, 480), "ocean256": (503, 400, -928),
+         "deep": (505, 448, 352), "ravine": (506, -1440, 1424), "deep128": (505, 416, 288)}
 
 
 def cases():
@@ -303,7 +304,8 @@ def cases():
         add("mobs", b_mobs, 4, 24, 24, 8, mob=mob, pack=[3, 2, 8, 5, 12, 8][i], sides=["pool", "one"][i // 2 % 2], monsters=True, deaths=1)
     for i, what in enumerate(["death", "kick", "engine", "server", "empty_chest", "protected"] * 2):
         add("trouble", b_trouble, [4, 8][i // 6], 32, 32, [6, 16][i // 6], what=what, sides=["pool", "two"][i // 6], deaths=2 if what == "death" else 0)
-    for name, depth, bots in [("river", 31, 4), ("beach", 24, 8), ("ocean", 32, 16), ("shore", 30, 16), ("ocean", 32, 32), ("beach128", 28, 32), ("ocean128", 32, 32)]:
+    for name, depth, bots in [("river", 31, 4), ("beach", 24, 8), ("ocean", 32, 16), ("shore", 30, 16), ("ocean", 32, 32), ("beach128", 28, 32), ("ocean128", 32, 32),
+                              ("deep", 46, 16), ("ravine", 68, 16), ("deep128", 46, 32)]:
         seed, x, z = SITES[name]
         side = 128 if name.endswith("128") else 64
         add("sea", b_sea, bots, side, side, depth, seed=seed, site={"x": x, "z": z}, seconds=300 + 2 * side * side * 16 // min(bots, side * side // 256))
