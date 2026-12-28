@@ -315,6 +315,21 @@ where
 /// The way from a cell under water to the nearest one where the head is out of it.
 pub fn path_to_air(world: &World, from: (i32, i32, i32)) -> Option<Vec<(i32, i32, i32)>> {
     let airy = |x: i32, y: i32, z: i32| !world.is_water(x, y + 1, z);
+    // straight up where that is open: in a wide sea the search all round ran out of nodes 20 deep, found no way, and the
+    // bot stayed down there until it drowned
+    let (x, y, z) = from;
+    let mut up = Vec::new();
+    for h in y..y + 384 {
+        if !is_open_for_body(world, x, h, z) || !is_open_for_body(world, x, h + 1, z) {
+            break;
+        }
+        if h > y {
+            up.push((x, h, z));
+        }
+        if airy(x, h, z) {
+            return Some(up);
+        }
+    }
     let path = find_path(world, from, airy, |_, _, _| 0, 6000)?;
     path.last().is_none_or(|&(x, y, z)| airy(x, y, z)).then_some(path)
 }
@@ -979,6 +994,21 @@ mod tests {
         .unwrap();
         assert_eq!(p.last(), Some(&(14, -60, 0)));
         assert!(p.iter().all(|c| !world.is_water(c.0, c.1 + 1, c.2)), "{p:?}");
+    }
+
+    #[test]
+    fn the_way_to_air_in_a_wide_sea_is_straight_up() {
+        let mut world = flat_test_world();
+        let water = crate::registry::find_block_by_name("water").unwrap().start_id;
+        for x in -16..32 {
+            for z in -16..32 {
+                for y in -60..-20 {
+                    world.set_block(x, y, z, water);
+                }
+            }
+        }
+        let path = path_to_air(&world, (3, -60, 8)).unwrap();
+        assert_eq!(path.last(), Some(&(3, -21, 8)));
     }
 
     #[test]

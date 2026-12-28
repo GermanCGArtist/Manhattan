@@ -442,6 +442,21 @@ impl WorkerState {
         // the cell under the surface, for which there is no diving, and stood beside it for good)
         if !last {
             low = sea.bottom(&self.world, low);
+            // (where the area ends over deeper water nothing holds a block down there yet: from the side, where there is
+            // rock or fill. The bot waited over the middle of it until it was out of air)
+            let holds = |c: &Pos| self.world.find_place_support(c.0, c.1, c.2).is_some();
+            if !holds(&low) {
+                match here.iter().copied().filter(|c| !full(&self.world, *c) && holds(c)).min_by_key(|c| c.1) {
+                    Some(c) => low = c,
+                    None => {
+                        if let Some(c) = ready.iter().filter(|c| !full(&self.world, **c) && holds(c)).min_by_key(|c| c.1) {
+                            sea.tile = Some(Sea::tile_of(*c));
+                            sea.column = None;
+                            return Ok(true);
+                        }
+                    }
+                }
+            }
         }
         let to = self.over(sea, tile, low);
         if now % 40 == 0 && now > sea.since + 30 {
