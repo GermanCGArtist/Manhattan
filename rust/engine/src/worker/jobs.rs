@@ -64,6 +64,10 @@ pub(super) struct JobState {
     fluids: Option<Vec<String>>,
     /// The fluid cells a `FILL_WATER` found: one that is air later on is a hole, not done.
     was: Option<HashSet<Pos>>,
+    /// The cell worked at last and what came of it, for the log.
+    said: String,
+    /// All that is dug while only open water is filled: its cells (`no_ground`). None: there is other fluid too.
+    diggable: Option<HashSet<Pos>>,
     /// The open water of a fill (`fill.rs`).
     sea: Option<Box<fill::Sea>>,
 }
@@ -713,15 +717,23 @@ impl WorkerState {
     /// the sea's bed.
     pub(super) fn no_ground(&self, c: Pos) -> bool {
         let Some(l) = self.active_lease.as_ref().filter(|l| l.kind == "FILL_WATER") else { return false };
-        let (Some(sea), Some(was)) = (&l.job.sea, &l.job.was) else { return false };
-        !sea.is_empty()
-            && !sea.has(c)
-            && !was.contains(&c)
-            && was.iter().all(|w| sea.has(*w))
+        let Some(cells) = &l.job.diggable else { return false };
+        !cells.contains(&c)
             && !self.world.own_placed.contains(&c)
             && !self.surfacing
             && c != self.eye_cell()
             && self.world.is_solid(c.0, c.1, c.2)
+    }
+
+    /// Ground dug while filling, once per cell: what let it through.
+    pub(super) fn log_ground(&self, c: Pos) {
+        let Some(l) = self.active_lease.as_ref().filter(|l| l.kind == "FILL_WATER") else { return };
+        let ours = l.job.sea.as_ref().is_some_and(|s| s.has(c)) || l.job.was.as_ref().is_some_and(|w| w.contains(&c)) || self.world.own_placed.contains(&c);
+        if ours || !self.world.is_solid(c.0, c.1, c.2) || self.pending_break.as_ref().is_some_and(|p| p.pos == c) {
+            return;
+        }
+        let outside = l.job.was.as_ref().map(|w| w.iter().filter(|w| !l.job.sea.as_ref().is_some_and(|s| s.has(**w))).count());
+        crate::ledger::emit(json!({"event":"ground_dig","worker":self.name,"cell":c,"is":self.world.block_name(c.0, c.1, c.2),"pos":self.pose.xyz,"sea":l.job.sea.is_some(),"not_open":outside,"surfacing":self.surfacing,"eye":c == self.eye_cell()}));
     }
 
     pub(super) fn fetch_blocks(&mut self, need: Vec<(String, u32)>) -> bool {
@@ -855,7 +867,7 @@ impl WorkerState {
         if self.tick_num % 200 == 0 && self.tick_num > quiet + 400 {
             // 20 s without progress: what it is at
             let j = &self.active_lease.as_ref().unwrap().job;
-            crate::ledger::emit(json!({"event":"job_waits","worker":self.name,"kind":kind,"left":j.left,"pos":self.pose.xyz,
+            crate::ledger::emit(json!({"event":"job_waits","worker":self.name,"kind":kind,"left":j.left,"said":j.said,"pos":self.pose.xyz,
                     "path_target":self.path_target,"has_path":self.stepper.has_path(),"clicked":format!("{:?}", j.clicked),
                     "climb":format!("{:?}", j.climb),"wait_until":j.wait_until,"later":j.later.len(),"skipped":j.skipped.len(),
                     "own_placed":self.world.own_placed.iter().take(8).collect::<Vec<_>>(),"pending_places":self.pending_places.len(),
@@ -1045,6 +1057,8 @@ impl WorkerState {
                 }
             }
             fill::remember(key, j.sea.as_deref(), &was);
+            let diggable = j.sea.as_ref().filter(|s| !s.is_empty() && was.iter().all(|w| s.has(*w))).map(|s| s.cells().iter().copied().collect());
+            self.job().diggable = diggable;
             self.job().was = Some(was);
         }
         if !drain && water && self.step_sea(tx, boxes, block.as_deref()).await? {
@@ -1121,7 +1135,9 @@ impl WorkerState {
         if self.job().tries.get(&cell).is_some_and(|t| *t > 1) && self.hit_in_cell(tx, cell).await? {
             return Ok(());
         }
-        match self.try_place_block_opts(tx, cell, block.as_deref(), block.is_some()).await? {
+        let r = self.try_place_block_opts(tx, cell, block.as_deref(), block.is_some()).await?;
+        self.job().said = format!("{cell:?} {:?} {left} left: {r:?}, shaft {:?}", self.world.block_name(cell.0, cell.1, cell.2), self.job().shaft);
+        match r {
             PlaceOutcome::Placed => {
                 // (a fill stays: the clear's teardown of this bot's own pillars must not open it again)
                 self.world.own_placed.remove(&cell);

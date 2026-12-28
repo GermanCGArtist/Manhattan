@@ -153,6 +153,10 @@ impl Sea {
         self.cells.is_empty()
     }
 
+    pub(super) fn cells(&self) -> &[Pos] {
+        &self.cells
+    }
+
     pub(super) fn has(&self, c: Pos) -> bool {
         self.set.contains(&c)
     }
@@ -338,7 +342,7 @@ impl WorkerState {
             crate::ledger::emit(json!({"event":"sea_waits","worker":self.name,"left":open.len(),"ready":ready.len(),"low":low,"is":self.world.block_name(low.0, low.1, low.2),
                 "to":to,"column":sea.column,"tile":tile,"pos":me,"placed":placed,"pending":self.pending_places.len(),"path":self.stepper.waypoints.iter().take(4).collect::<Vec<_>>(),
                 "try":sea.tries.get(&low),"said":sea.said,"support":support(&self.world, [me[0], me[1] + 1.62, me[2]], low).map(|s| s.0),"below":self.world.block_name(low.0, low.1 - 1, low.2),"air":self.air_supply,"to_air":self.to_air,"surfacing":self.surfacing,
-                "near":self.entities.by_id.values().filter(|e| (e.xyz[0] - f64::from(low.0) - 0.5).abs() < 1.5 && (e.xyz[2] - f64::from(low.2) - 0.5).abs() < 1.5 && (e.xyz[1] - f64::from(low.1)).abs() < 4.0).map(|e| (e.name, e.xyz)).collect::<Vec<_>>(),
+                "near":self.entities.by_id.values().filter(|e| (e.xyz[0] - f64::from(low.0) - 0.5).abs() < 1.5 && (e.xyz[2] - f64::from(low.2) - 0.5).abs() < 1.5 && (e.xyz[1] - f64::from(low.1)).abs() < 8.0).map(|e| (e.name, e.xyz)).collect::<Vec<_>>(),
                 "round":(-1..=2).map(|y| [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)].map(|d| self.world.block_name(feet.0 + d.0, feet.1 + y, feet.2 + d.1))).collect::<Vec<_>>()}));
         }
         let Some(to) = to else {
