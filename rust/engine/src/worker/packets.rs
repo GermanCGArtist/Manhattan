@@ -369,13 +369,19 @@ impl WorkerState {
                 let _ = self.inv.apply_container_close(b);
             }
             CB_CONTAINER_SET_CONTENT => {
+                let before = self.inv.hotbar_writes();
                 let _ = self.inv.apply_set_content(b);
+                self.count_under_way(before);
             }
             CB_CONTAINER_SET_SLOT => {
+                let before = self.inv.hotbar_writes();
                 let _ = self.inv.apply_set_slot(b);
+                self.count_under_way(before);
             }
             CB_SET_PLAYER_INVENTORY => {
+                let before = self.inv.hotbar_writes();
                 let _ = self.inv.apply_set_player_inventory(b);
+                self.count_under_way(before);
             }
             CB_UPDATE_MOB_EFFECT => {
                 let _ = self.inv.apply_update_mob_effect(self.entity_id, b);

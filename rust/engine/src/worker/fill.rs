@@ -37,6 +37,8 @@ pub(super) struct Sea {
     since: u64,
     /// The column being dug open again, down to a cell that was left under the fill.
     down: Option<(i32, i32)>,
+    /// The last act was a dig: the others in reach come first, with the tool in the hand.
+    cutting: bool,
     /// Given up: the old way does the rest.
     over: bool,
 }
@@ -48,6 +50,14 @@ fn wet(world: &World, c: Pos) -> bool {
 
 fn full(world: &World, c: Pos) -> bool {
     world.is_solid(c.0, c.1, c.2) && !wet(world, c)
+}
+
+/// A fence, bars or stairs that hold water: under water a bot digs at them for longer than it has air. The fill goes up
+/// round them, and at the end a dry shaft goes down to each.
+fn hard(world: &World, c: Pos) -> bool {
+    in_the_way(world, c)
+        && !matches!(world.block_name(c.0, c.1, c.2), Some("ice" | "kelp" | "kelp_plant" | "sea_pickle"))
+        && !world.block_name(c.0, c.1, c.2).is_some_and(|n| n.contains("coral"))
 }
 
 /// The server puts no block in its place: it is broken first and leaves water.
@@ -85,7 +95,11 @@ impl Sea {
         cells.sort_by_key(|c| (c.1, c.0, c.2));
         cells.dedup();
         let left = cells.len();
-        Self { set: cells.iter().copied().collect(), cells, top, tile: None, column: None, tries: HashMap::new(), left, best: left + 1, since: tick, down: None, over: left == 0 }
+        Self { set: cells.iter().copied().collect(), cells, top, tile: None, column: None, tries: HashMap::new(), left, best: left + 1, since: tick, down: None, cutting: false, over: left == 0 }
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.cells.is_empty()
     }
 
     pub(super) fn has(&self, c: Pos) -> bool {
@@ -187,6 +201,19 @@ impl WorkerState {
             }
         }
         if ready.is_empty() {
+            return Ok(true);
+        }
+        // what is hard to dig under water comes last
+        let last = ready.iter().all(|c| hard(&self.world, *c));
+        if !last {
+            ready.retain(|c| !hard(&self.world, *c));
+        }
+        // in a dry shaft it goes up as on any pillar
+        let shaft = (feet.0, feet.1, feet.2);
+        if sea.down.is_none() && !last && !self.stepper.in_water && sea.set.contains(&shaft) && !full(&self.world, shaft) && !wet(&self.world, shaft) && full(&self.world, (feet.0, feet.1 - 1, feet.2)) {
+            self.stepper.clear_path();
+            self.try_place_block_opts(tx, shaft, block, block.is_some()).await?;
+            self.world.own_placed.remove(&shaft);
             return Ok(true);
         }
         // the piece at hand until it is full, then the nearest
@@ -313,6 +340,7 @@ impl WorkerState {
         self.stepper.waypoints = path;
         self.wade = old;
         let r = r?;
+        sea.cutting = true;
         if matches!(r, DigResult::Breaking | DigResult::Done) {
             return Ok(true);
         }
@@ -452,6 +480,8 @@ impl WorkerState {
         }
         let down = sea.down;
         let mut dig = None;
+        let ripe = |world: &World, c: Pos| !(wet(world, (c.0, c.1 - 1, c.2)) && sea.set.contains(&(c.0, c.1 - 1, c.2)) && !hard(world, (c.0, c.1 - 1, c.2)));
+        let in_reach = |c: Pos| dist_to_block(eye[0], eye[1], eye[2], c.0, c.1, c.2) <= dig_reach();
         let mut near: Vec<Pos> = ready
             .iter()
             .copied()
@@ -459,6 +489,12 @@ impl WorkerState {
             .collect();
         let flat = |c: &Pos| (f64::from(c.0) + 0.5 - me[0]).powi(2) + (f64::from(c.2) + 0.5 - me[2]).powi(2);
         near.sort_by(|a, b| a.1.cmp(&b.1).then(flat(a).total_cmp(&flat(b))));
+        if sea.cutting {
+            if let Some(c) = near.iter().copied().find(|&c| in_the_way(&self.world, c) && ripe(&self.world, c) && in_reach(c)) {
+                return self.cut(tx, sea, c).await;
+            }
+            sea.cutting = false;
+        }
         let mut sent = 0;
         // (a cell may get its neighbour only in the same tick: once more over those left)
         for _ in 0..3 {
@@ -472,12 +508,12 @@ impl WorkerState {
                     continue;
                 }
                 // never a roof over open water: there is no way down to it any more
-                if wet(&self.world, (c.0, c.1 - 1, c.2)) && sea.set.contains(&(c.0, c.1 - 1, c.2)) {
+                if !ripe(&self.world, c) {
                     rest.push(c);
                     continue;
                 }
                 if in_the_way(&self.world, c) {
-                    if dig.is_none() && dist_to_block(eye[0], eye[1], eye[2], c.0, c.1, c.2) <= dig_reach() {
+                    if dig.is_none() && in_reach(c) {
                         dig = Some(c);
                     }
                     continue;

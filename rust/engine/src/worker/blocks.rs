@@ -73,13 +73,31 @@ impl WorkerState {
             }
             let accepted = self.world.is_solid(p.target.0, p.target.1, p.target.2);
             if self.trace_clicks {
-                crate::ledger::emit(json!({"event":"place_settled","worker":self.name,"seq":p.seq,"target":p.target,"accepted":accepted}));
+                crate::ledger::emit(json!({"event":"place_settled","worker":self.name,"seq":p.seq,"target":p.target,"accepted":accepted,
+                    "told":p.ahead_of.is_none(),"ack":seq,"sent":p.sent_tick,"tick":self.tick_num,"teleports":self.teleports}));
             }
             if accepted {
                 self.refused_run = 0;
             } else {
                 self.refused_run += 1;
                 self.inv.give_back_hotbar(p.hotbar, p.item);
+            }
+        }
+    }
+
+    /// After the server wrote hotbar slots: the clicks it had not come to are taken off its counts.
+    pub(super) fn count_under_way(&mut self, before: [u32; 9]) {
+        let writes = self.inv.hotbar_writes();
+        for hb in (0..9u8).filter(|&h| writes[usize::from(h)] != before[usize::from(h)]) {
+            let mut item = None;
+            let mut n = 0;
+            for p in self.pending_places.iter_mut().filter(|p| p.hotbar == hb && p.ahead_of.is_some()) {
+                p.item.1 = writes[usize::from(hb)];
+                item = Some(p.item.0.item_id);
+                n += 1;
+            }
+            if let Some(id) = item {
+                self.inv.less_under_way(hb, id, n);
             }
         }
     }
@@ -302,6 +320,7 @@ impl WorkerState {
         fast()
             && !self.break_failures.contains_key(&target)
             && (self.active_lease.as_ref().is_some_and(|l| matches!(l.kind.as_str(), "CLEAR_AREA" | "CLEAR_TREES" | "MINE"))
+                || self.active_lease.as_ref().is_some_and(|l| l.kind == "FILL_WATER") && self.wade == Some(target)
                 || self.active_suite.as_ref().is_some_and(|s| matches!(s.steps.front(), Some(SuiteStep::ClearArea { .. } | SuiteStep::ClearTrees { .. }))))
     }
 
@@ -407,6 +426,9 @@ impl WorkerState {
     pub(super) async fn drive_break(&mut self, tx_wire: &mut WireWriter, target: (i32, i32, i32)) -> Result<DigResult> {
         DUG.store(true, std::sync::atomic::Ordering::Relaxed);
         let (bx, by, bz) = target;
+        if self.no_ground(target) {
+            return Ok(DigResult::Unbreakable);
+        }
         let state = self.world.get_block(bx, by, bz).unwrap_or(0);
         let kelp = registry::block_info(state).is_kelp();
         if registry::block_info(state).is_air() || (registry::block_info(state).is_fluid() && !kelp) {

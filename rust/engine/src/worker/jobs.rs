@@ -62,6 +62,8 @@ pub(super) struct JobState {
     shaft: Option<Pos>,
     /// The fluids a `FILL_WATER` turns into blocks: water unless the task says which. None: every fluid (`DRAIN`).
     fluids: Option<Vec<String>>,
+    /// The fluid cells a `FILL_WATER` found: one that is air later on is a hole, not done.
+    was: Option<HashSet<Pos>>,
     /// The open water of a fill (`fill.rs`).
     sea: Option<Box<fill::Sea>>,
 }
@@ -192,6 +194,7 @@ fn next_fluid(
     pose: &Pose,
     stick: Option<Pos>,
     sources_only: bool,
+    was: Option<&HashSet<Pos>>,
     counts: impl Fn(Pos) -> bool,
     usable: impl Fn(Pos) -> bool,
 ) -> (Option<Pos>, usize) {
@@ -202,11 +205,12 @@ fn next_fluid(
         for y in b.y..=b.top {
             for z in b.z..=b.south {
                 for x in b.x..=b.east {
-                    if !world.is_fluid(x, y, z) {
+                    let hole = was.is_some_and(|w| w.contains(&(x, y, z))) && !world.is_solid(x, y, z);
+                    if !hole && !world.is_fluid(x, y, z) {
                         continue;
                     }
                     let source = world.is_fluid_source(x, y, z);
-                    if sources_only && !source || !counts((x, y, z)) {
+                    if sources_only && !source || !hole && !counts((x, y, z)) {
                         continue;
                     }
                     left += 1;
@@ -705,6 +709,21 @@ impl WorkerState {
         &mut self.job().sea
     }
 
+    /// Filling open water nothing is dug but what the bots put there and what stands in the water: not the shore, not
+    /// the sea's bed.
+    pub(super) fn no_ground(&self, c: Pos) -> bool {
+        let Some(l) = self.active_lease.as_ref().filter(|l| l.kind == "FILL_WATER") else { return false };
+        let (Some(sea), Some(was)) = (&l.job.sea, &l.job.was) else { return false };
+        !sea.is_empty()
+            && !sea.has(c)
+            && !was.contains(&c)
+            && was.iter().all(|w| sea.has(*w))
+            && !self.world.own_placed.contains(&c)
+            && !self.surfacing
+            && c != self.eye_cell()
+            && self.world.is_solid(c.0, c.1, c.2)
+    }
+
     pub(super) fn fetch_blocks(&mut self, need: Vec<(String, u32)>) -> bool {
         self.job_fetch(need)
     }
@@ -1007,14 +1026,36 @@ impl WorkerState {
             self.job().calm_since = None;
             return Ok(());
         }
-        let calm = self.job().calm_since;
-        let pick = |sources: bool| {
+        if !drain && self.job().was.is_none() {
             let j = &self.active_lease.as_ref().unwrap().job;
-            next_fluid(&self.world, boxes, &self.pose, stick, sources, |c| j.fills(fluid_name(&self.world, c)) && !j.sea.as_ref().is_some_and(|s| s.covers(c)), |c| {
+            let mut was = HashSet::new();
+            for b in boxes {
+                for y in b.y..=b.top {
+                    for z in b.z..=b.south {
+                        for x in b.x..=b.east {
+                            let c = (x, y, z);
+                            if self.world.is_fluid(x, y, z) && j.fills(fluid_name(&self.world, c)) && !j.sea.as_ref().is_some_and(|s| s.covers(c)) {
+                                was.insert(c);
+                            }
+                        }
+                    }
+                }
+            }
+            self.job().was = Some(was);
+        }
+        let calm = self.job().calm_since;
+        let pick_of = |sources: bool, holes: bool| {
+            let j = &self.active_lease.as_ref().unwrap().job;
+            next_fluid(&self.world, boxes, &self.pose, stick, sources, j.was.as_ref().filter(|_| holes), |c| j.fills(fluid_name(&self.world, c)) && !j.sea.as_ref().is_some_and(|s| s.covers(c)), |c| {
                 !j.skipped.contains_key(&c) && j.later.get(&c).is_none_or(|t| *t <= now)
             })
         };
+        let pick = |sources: bool| pick_of(sources, false);
         let (mut target, mut left) = pick(drain);
+        if !drain && left == 0 {
+            // the fluid is gone: what was dug open on the way is closed
+            (target, left) = pick_of(false, true);
+        }
         if drain && left == 0 {
             // the sources are gone: 10 s for the flow to dry up
             let flow = pick(false);
@@ -1035,9 +1076,8 @@ impl WorkerState {
                 // the blocks that closed a shaft behind the bot stay
                 let mut own = std::mem::take(&mut self.world.own_placed);
                 // (nor is one taken out that stands where there was water)
-                let sea = self.job().sea.take();
-                own.retain(|&c| !walled(&self.world, c) && !sea.as_ref().is_some_and(|s| s.has(c)));
-                self.job().sea = sea;
+                let j = &self.active_lease.as_ref().unwrap().job;
+                own.retain(|&c| !walled(&self.world, c) && !j.sea.as_ref().is_some_and(|s| s.has(c)) && !j.was.as_ref().is_some_and(|w| w.contains(&c)));
                 self.world.own_placed = own;
             }
             if let Some(c) = self.next_teardown() {

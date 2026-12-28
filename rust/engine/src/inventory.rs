@@ -778,6 +778,25 @@ impl Inventory {
         }
     }
 
+    /// How often the server wrote each hotbar slot.
+    pub fn hotbar_writes(&self) -> [u32; 9] {
+        std::array::from_fn(|i| self.server_writes[36 + i])
+    }
+
+    /// The server wrote the slot before it came to `n` clicks that are still under way: those blocks are as good as gone.
+    /// (Without that a stack of 16 counted as 58 after a burst, and the last 42 clicks were refused.)
+    pub fn less_under_way(&mut self, hotbar: u8, item_id: u32, n: usize) {
+        let slot = &mut self.slots[36 + usize::from(hotbar.min(8))];
+        if let Some(st) = slot.as_mut().filter(|st| st.item_id == item_id) {
+            let have = i64::from(st.count) - n as i64;
+            if have > 0 {
+                st.count = have as _;
+            } else {
+                *slot = None;
+            }
+        }
+    }
+
     /// A shield is in the other hand.
     pub fn shield_ready(&self) -> bool {
         self.slots[45].as_ref().and_then(|s| item_info(s.item_id)).is_some_and(|i| i.name == "shield")
@@ -981,6 +1000,24 @@ mod tests {
     use crate::registry::find_block_by_name;
     use crate::registry::find_item_by_name;
     use crate::wire::var;
+
+    #[test]
+    fn a_late_slot_update_does_not_bring_blocks_back() {
+        let mut inv = Inventory::default();
+        let dirt = |count| Some(SlotItem { item_id: 28, count, efficiency: 0 });
+        inv.server_wrote(40, dirt(64));
+        for _ in 0..48 {
+            inv.consume_one_hotbar(4);
+        }
+        // the server had done 6 of the 48 clicks when it wrote the slot
+        inv.server_wrote(40, dirt(58));
+        inv.less_under_way(4, 28, 42);
+        assert_eq!(inv.hotbar_item(4).unwrap().count, 16);
+        inv.less_under_way(4, 1, 3);
+        assert_eq!(inv.hotbar_item(4).unwrap().count, 16);
+        inv.less_under_way(4, 28, 16);
+        assert!(inv.hotbar_item(4).is_none());
+    }
 
     #[test]
     fn picks_best_tool_and_swaps_from_main_inventory() {
