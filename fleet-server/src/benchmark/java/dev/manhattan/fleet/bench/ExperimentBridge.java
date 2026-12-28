@@ -316,6 +316,8 @@ public final class ExperimentBridge implements ModInitializer {
                     fallen.get(column(x, z)).add(name(is));
                     continue;
                 }
+                // (gravel came down and a cave lay open: filled like the rest)
+                if (name(is).equals(want) && fluid(was).equals("water") && inArea(x, y, z)) continue;
                 placed++;
                 if (placedAt.size() < 20) placedAt.add(name(was) + " -> " + name(is) + " @ " + q.toShortString());
             }
@@ -439,6 +441,15 @@ public final class ExperimentBridge implements ModInitializer {
         r.addProperty("dark", n);
         r.addProperty("floor", floor);
         r.add("dark_places", places);
+    }
+
+    /** In the boxes of the task, whatever is there. */
+    private boolean inArea(int x, int y, int z) {
+        for (JsonElement e : c.getAsJsonArray("work")) {
+            int[] b = box(e);
+            if (x >= b[0] && x <= b[3] && y >= b[1] && y <= b[4] && z >= b[2] && z <= b[5]) return true;
+        }
+        return false;
     }
 
     private boolean inWork(int x, int y, int z) {

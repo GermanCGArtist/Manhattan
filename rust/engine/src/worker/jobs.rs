@@ -68,6 +68,10 @@ pub(super) struct JobState {
     said: String,
     /// All that is dug while only open water is filled: its cells (`no_ground`). None: there is other fluid too.
     diggable: Option<HashSet<Pos>>,
+    /// The task's `caves`: water under rock is filled too where the area holds open water.
+    with_caves: bool,
+    /// Water under rock that stays. None: it is filled like any other.
+    caves: Option<HashSet<Pos>>,
     /// The open water of a fill (`fill.rs`).
     sea: Option<Box<fill::Sea>>,
 }
@@ -120,6 +124,16 @@ impl JobState {
             self.fluids = Some(asked_fluids(param));
         }
         self
+    }
+
+    pub(super) fn with_caves(mut self, param: Option<&serde_json::Value>) -> Self {
+        self.with_caves = param.and_then(serde_json::Value::as_bool).unwrap_or(false);
+        self
+    }
+
+    /// Water in a cave under a sea that is filled: it stays, and so does the rock over it.
+    fn leaves(&self, world: &World, c: Pos) -> bool {
+        self.caves.as_ref().is_some_and(|k| k.contains(&c) || !self.sea.as_ref().is_some_and(|s| s.has(c)) && !self.was.as_ref().is_some_and(|w| w.contains(&c)) && under_rock(world, c).is_some())
     }
 
     fn fills(&self, name: &str) -> bool {
@@ -1043,6 +1057,9 @@ impl WorkerState {
                 self.job().sea = Some(Box::new(sea));
             }
             let j = &self.active_lease.as_ref().unwrap().job;
+            // (a job for a flooded cave has no open water: there it is what is to be filled)
+            let stay = water && !j.with_caves && (j.sea.as_ref().is_some_and(|s| !s.is_empty()) || fill::open_water(&self.world, &j.area));
+            let mut caves = HashSet::new();
             let mut was = before.map(|b| b.was.clone()).unwrap_or_default();
             for b in boxes {
                 for y in b.y..=b.top {
@@ -1050,6 +1067,10 @@ impl WorkerState {
                         for x in b.x..=b.east {
                             let c = (x, y, z);
                             if self.world.is_fluid(x, y, z) && j.fills(fluid_name(&self.world, c)) && !j.sea.as_ref().is_some_and(|s| s.covers(c)) {
+                                if stay && !was.contains(&c) && !j.sea.as_ref().is_some_and(|s| s.has(c)) && self.world.is_water(x, y, z) && under_rock(&self.world, c).is_some() {
+                                    caves.insert(c);
+                                    continue;
+                                }
                                 was.insert(c);
                             }
                         }
@@ -1059,6 +1080,7 @@ impl WorkerState {
             fill::remember(key, j.sea.as_deref(), &was);
             let diggable = j.sea.as_ref().filter(|s| !s.is_empty() && was.iter().all(|w| s.has(*w))).map(|s| s.cells().iter().copied().collect());
             self.job().diggable = diggable;
+            self.job().caves = stay.then_some(caves);
             self.job().was = Some(was);
         }
         if !drain && water && self.step_sea(tx, boxes, block.as_deref()).await? {
@@ -1068,7 +1090,7 @@ impl WorkerState {
         let calm = self.job().calm_since;
         let pick_of = |sources: bool, holes: bool| {
             let j = &self.active_lease.as_ref().unwrap().job;
-            next_fluid(&self.world, boxes, &self.pose, stick, sources, j.was.as_ref().filter(|_| holes), |c| j.fills(fluid_name(&self.world, c)) && !j.sea.as_ref().is_some_and(|s| s.covers(c)), |c| {
+            next_fluid(&self.world, boxes, &self.pose, stick, sources, j.was.as_ref().filter(|_| holes), |c| j.fills(fluid_name(&self.world, c)) && !j.sea.as_ref().is_some_and(|s| s.covers(c)) && !j.leaves(&self.world, c), |c| {
                 !j.skipped.contains_key(&c) && j.later.get(&c).is_none_or(|t| *t <= now)
             })
         };
@@ -1233,7 +1255,7 @@ impl WorkerState {
         let now = self.tick_num;
         let eye = [self.pose.xyz[0], self.pose.xyz[1] + 1.62, self.pose.xyz[2]];
         let j = &self.active_lease.as_ref().unwrap().job;
-        let usable = |c: Pos| !j.skipped.contains_key(&c) && j.later.get(&c).is_none_or(|t| *t <= now) && self.world.is_fluid(c.0, c.1, c.2);
+        let usable = |c: Pos| !j.skipped.contains_key(&c) && j.later.get(&c).is_none_or(|t| *t <= now) && self.world.is_fluid(c.0, c.1, c.2) && !j.leaves(&self.world, c);
         let near = cells(boxes)
             .filter(|&c| dist_to_block(eye[0], eye[1], eye[2], c.0, c.1, c.2) <= 7.0 && usable(c) && !body_in(self.pose.xyz, c))
             .filter(|c| self.world.find_place_support(c.0, c.1, c.2).is_some_and(|(s, _)| dist_to_block(eye[0], eye[1], eye[2], s.0, s.1, s.2) <= dig_reach()))

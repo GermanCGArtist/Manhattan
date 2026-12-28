@@ -224,7 +224,7 @@ impl WorkerState {
                     travelling: false,
                     block: work.block,
                     mine_blocks: work.mine_blocks,
-                    job: jobs::JobState::new(refuse, work.placement, &work.schem_mode, work.area_boxes).with_fluids(&work.kind.to_ascii_uppercase(), work.params.get("fluids")),
+                    job: jobs::JobState::new(refuse, work.placement, &work.schem_mode, work.area_boxes).with_fluids(&work.kind.to_ascii_uppercase(), work.params.get("fluids")).with_caves(work.params.get("caves")),
                     collect: Collect::default(),
                     tunnel,
                 });

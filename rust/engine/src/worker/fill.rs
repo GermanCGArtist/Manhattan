@@ -91,6 +91,18 @@ fn wet(world: &World, c: Pos) -> bool {
     world.is_water(c.0, c.1, c.2) || world.block_name(c.0, c.1, c.2) == Some("ice") || world.get_block(c.0, c.1, c.2).is_some_and(|s| registry::state_values(s).contains(&("waterlogged", "true")))
 }
 
+/// Whether there is water under the open sky in the area, as far as it is loaded. Every fourth column will do.
+pub(super) fn open_water(world: &World, area: &[Box3]) -> bool {
+    area.iter().any(|b| {
+        (b.x..=b.east).step_by(4).any(|x| {
+            (b.z..=b.south).step_by(4).any(|z| {
+                let top = (b.y..=b.top + 40).rev().find(|&y| world.is_solid(x, y, z) || wet(world, (x, y, z)));
+                top.is_some_and(|y| wet(world, (x, y, z)))
+            })
+        })
+    })
+}
+
 fn full(world: &World, c: Pos) -> bool {
     world.is_solid(c.0, c.1, c.2) && !wet(world, c)
 }
@@ -829,6 +841,18 @@ mod tests {
         assert!(hard(&w, (2, 60, 2)) && !full(&w, (2, 60, 2)));
         assert!(!hard(&w, (3, 60, 3)) && full(&w, (3, 60, 3)));
         assert!(!hard(&w, (4, 60, 4)));
+    }
+
+    #[test]
+    fn water_in_a_cave_is_no_open_water() {
+        let (mut w, boxes) = pool();
+        assert!(open_water(&w, &boxes));
+        for x in 2..6 {
+            for z in 2..6 {
+                w.set_block(x, 63, z, id("stone"));
+            }
+        }
+        assert!(!open_water(&w, &boxes));
     }
 
     #[test]
