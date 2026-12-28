@@ -104,6 +104,12 @@ fn visible(world: &World, eye: [f64; 3], c: Cell) -> bool {
     })
 }
 
+/// When the leg to `goal` began, and whether it is a new one. A fight or a breath of air on the way stops its clock.
+/// (It set the clock back, and a bot that had to come up for air every 15 s was never late.)
+fn leg_began(leg: (Cell, u64), goal: Cell, now: u64, paused: u64) -> (u64, bool) {
+    if leg.0 != goal || leg.1 == 0 || paused > 1200 { (now, true) } else { (leg.1 + paused, false) }
+}
+
 /// How many cells of the way `have` lie on the way `want`, counted from the entrance.
 fn shared(have: &[Cell], want: &[Cell]) -> usize {
     have.iter().zip(want).take_while(|(a, b)| a == b).count()
@@ -137,6 +143,9 @@ impl WorkerState {
                 m.died += 1;
             }
         }
+        // (it comes back up in the open and goes in by the entrance: on the way it had, two bots dived for it into the
+        // pond over the mine for half an hour)
+        self.mine_way.clear();
     }
 
     /// A branch it died at twice is left. (Beside a spawner's room one bot came back sixteen times.)
@@ -559,10 +568,11 @@ impl WorkerState {
     async fn mine_leg(&mut self, tx: &mut WireWriter, goal: Cell, feet: Cell) -> Result<bool> {
         let now = self.tick_num;
         // (also when it did something else meanwhile: a bot that had waited was lost on its first step)
-        let paused = now > self.mine_leg_at + 20;
+        let paused = now.saturating_sub(self.mine_leg_at + 1);
         self.mine_leg_at = now;
-        if self.mine_leg.0 != goal || self.mine_leg.1 == 0 || paused {
-            self.mine_leg = (goal, now);
+        let (began, new) = leg_began(self.mine_leg, goal, now, paused);
+        self.mine_leg = (goal, began);
+        if new || paused >= 20 {
             self.stepper.clear_path();
             self.path_target = None;
             self.chase = None;
@@ -613,6 +623,25 @@ impl WorkerState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_leg_with_breaks_is_late_in_the_end() {
+        let goal = (5, 40, 5);
+        assert_eq!(leg_began(((0, 0, 0), 7), goal, 100, 0), (100, true));
+        // 300 ticks on the way, 40 up for air, over and over
+        let (mut now, mut began, mut last) = (100, 100, 100);
+        for _ in 0..4 {
+            now += 300;
+            last = now;
+            now += 40;
+            let (b, new) = leg_began((goal, began), goal, now, now - last);
+            assert!(!new);
+            began = b;
+        }
+        assert_eq!(now - began, 1200);
+        assert!(now - began > LEG_LOST);
+        assert!(leg_began((goal, began), goal, last + 5000, 4960).1, "back from a trip");
+    }
 
     #[test]
     fn ways_share_what_they_begin_with() {
