@@ -608,13 +608,16 @@ impl WorkerState {
         if self.active_lease.as_ref().is_some_and(|l| l.kind == "FILL_WATER") {
             self.may_dig_out();
         }
-        if (!clear || self.dry.leaving()) && self.step_way_out(tx_wire).await? {
+        let d = (f64::from(center.0) + 0.5 - self.pose.xyz[0]).hypot(f64::from(center.2) + 0.5 - self.pose.xyz[2]);
+        // (to a section under it out is the wrong way: it dug itself up to the grass, climbed down into the pit again and
+        // dug itself up again, for 7 minutes. S1 End Portal)
+        let down = center.1 + 4 < self.pose.block_pos().1 && d < 130.0;
+        if (!(clear || down) || self.dry.leaving()) && self.step_way_out(tx_wire).await? {
             return Ok(());
         }
         // no closer for 5 s (no way out of the pit the job dug: the walls are higher than a step):
         // goto's fallbacks, carve steps or pillar, toward the lease. The 64-bot trench ended with
         // dozens of bots standing in the pit with no path to their next lease.
-        let d = (f64::from(center.0) + 0.5 - self.pose.xyz[0]).hypot(f64::from(center.2) + 0.5 - self.pose.xyz[2]);
         // 3 minutes without getting 8 closer: hand the section back for a bot that can get there (a
         // 64-bot trench bot sat in a stone pit 196 off for the rest of the run, holding the last lease)
         let gave_up = {
@@ -642,7 +645,7 @@ impl WorkerState {
         }
         let stalled = self.stall_ticks((center.0, center.1 + 8192, center.2), d);
         self.expire_fallback_path();
-        if clear && stalled > 60 && d < 130.0 && (self.step_work_way(tx_wire, center).await? || self.step_way_out(tx_wire).await?) {
+        if (clear || down) && stalled > 60 && d < 130.0 && (clear && self.step_work_way(tx_wire, center).await? || self.step_way_out(tx_wire).await?) {
             return Ok(());
         }
         let reached = if stalled > self.climb_wait() && !self.keeps_its_way(center, stalled) {
