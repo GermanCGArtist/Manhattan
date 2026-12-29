@@ -40,6 +40,7 @@ final class FleetReliabilityTest {
         testUnreachedUsesNoRetry();
         testSupplyShortUsesNoRetry();
         testHandOverFarFromTheChests();
+        testFarBotLeavesTheChunkToANearerOne();
         testUnchangedWetLeftoverUsesNoRetry();
         testUnchangedCountLeftoverUsesNoRetry();
         testStuckBotUsesNoRetry();
@@ -612,6 +613,18 @@ final class FleetReliabilityTest {
             fm.reportChunk("u0", x.jobId, x.chunkKey, ChunkState.DEFERRED, "supplies short: no dirt", x.leaseEpoch, "c" + i, null);
         }
         check(ce.state == ChunkState.FAILED, "a never-refilled base still ends: " + ce.state + " short " + ce.supplyShort);
+        passed++;
+    }
+
+    private static void testFarBotLeavesTheChunkToANearerOne() {
+        AtomicLong clock = new AtomicLong(15_000_000L);
+        FleetManager fm = oneJob(clock, 1, "A");
+        check(!fm.claimWork("u0", "minecraft:overworld", 1100, 64, 0, null).idle, "nobody nearer: it goes");
+        fm = oneJob(clock, 1, "A", "B"); // (B is at 0, 64, 0)
+        check(fm.claimWork("u0", "minecraft:overworld", 1100, 64, 0, null).idle, "left to B, who stands beside it");
+        clock.addAndGet(16_000L);
+        fm.registerBot("u1", "B", ClientMode.WORKER, List.of(), null, "minecraft:overworld", 0, 64, 0);
+        check(!fm.claimWork("u0", "minecraft:overworld", 1100, 64, 0, null).idle, "B did not take it");
         passed++;
     }
 

@@ -1316,6 +1316,10 @@ public final class FleetManager {
                 continue;
             }
             ChunkEntry chosen = pickChunkForBot(bot, job, now, false);
+            if (chosen != null && leftToNearer(bot, chosen, now)) {
+                skipped.add(job.jobId + ": an idle bot closer by takes it");
+                continue;
+            }
             if (chosen != null) {
                 return grantChunk(bot, job, chosen, knownProjectHash, now, false, true);
             }
@@ -1324,6 +1328,36 @@ public final class FleetManager {
         return idle(bot, skipped.isEmpty() ? "no active job in " + shortDim(bot.dimension)
                 : String.join("; ", skipped.subList(0, Math.min(4, skipped.size())))
                 + (skipped.size() > 4 ? "; +" + (skipped.size() - 4) + " more" : ""));
+    }
+
+    /** A chunk farther off than this is left to an idle bot at half the way or less, for so long. */
+    static final double FAR_CHUNK = 200.0;
+    static final long FAR_WAIT_MS = 15_000L;
+
+    /**
+     * Two bots at the chests, 1,100 blocks off, took the last two sections of a band and walked there for 4 minutes,
+     * with fourteen idle bots beside those sections (S1 End Portal, day 723).
+     */
+    private boolean leftToNearer(BotRecord bot, ChunkEntry ce, long now) {
+        double d = distSq2D(bot.x, bot.z, ce.centerX, ce.centerZ);
+        boolean nearer = false;
+        if (d > FAR_CHUNK * FAR_CHUNK) {
+            for (BotRecord b : bots.values()) {
+                if (b != bot && b.online && !b.held && b.activeChunkKey == null && b.pinnedJobId == null
+                        && (b.mode == ClientMode.WORKER || b.mode == ClientMode.BOTH)
+                        && b.dimension.equals(bot.dimension) && now - b.lastHeartbeatMs < 10_000L
+                        && distSq2D(b.x, b.z, ce.centerX, ce.centerZ) * 4 < d) {
+                    nearer = true;
+                    break;
+                }
+            }
+        }
+        if (!nearer) {
+            bot.farSinceMs = 0;
+            return false;
+        }
+        if (bot.farSinceMs == 0) bot.farSinceMs = now;
+        return now - bot.farSinceMs < FAR_WAIT_MS;
     }
 
     private WorkGrant idle(BotRecord bot, String why) {
