@@ -437,7 +437,7 @@ impl WorkerState {
     fn first_load(&self) -> Vec<(String, u32)> {
         let Some(l) = self.active_lease.as_ref().filter(|l| l.kind == "FILL_WATER") else { return Vec::new() };
         let Some(b) = l.boxes.first() else { return Vec::new() };
-        if self.base_far_from([f64::from(b.x), f64::from(b.y), f64::from(b.z)]) <= FAR_BASE {
+        if self.base_far_from([f64::from(b.x), f64::from(b.y), f64::from(b.z)]) <= LOAD_FAR {
             return Vec::new();
         }
         match l.block.as_ref().filter(|b| !b.trim().is_empty()) {
@@ -838,6 +838,8 @@ impl WorkerState {
 
 /// Chests farther off than this are not gone back to for a few blocks.
 const FAR_BASE: f64 = 150.0;
+/// For water farther off than this they set off with `FIRST_LOAD`. (Most sections of the S1 Airport are 80 to 150 off.)
+const LOAD_FAR: f64 = 50.0;
 /// Blocks taken along to water that far off: more than a bot's share of the S1 jobs' seas, and room for drops.
 const FIRST_LOAD: u32 = 640;
 
