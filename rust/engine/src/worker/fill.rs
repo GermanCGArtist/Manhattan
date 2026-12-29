@@ -219,6 +219,11 @@ impl Sea {
         self.cells.iter().filter(|c| !full(world, **c)).count()
     }
 
+    /// Those of them that hold water; the others are holes of air.
+    pub(super) fn wet(&self, world: &World) -> usize {
+        self.cells.iter().filter(|c| wet(world, **c)).count()
+    }
+
     /// From the start with those, once. False: it has been.
     pub(super) fn once_more(&mut self, now: u64) -> bool {
         if std::mem::replace(&mut self.again, true) {
@@ -335,7 +340,8 @@ impl WorkerState {
         }
         // (it stood for the whole minute where there was no way to the last cells: 22 % of the S1 Airport's fill)
         let idle = now > sea.still.1.max(sea.since) + 300 && !open.iter().any(|c| hard(&self.world, *c));
-        if idle || now > sea.since + 1200 {
+        let air = now > sea.since + 600 && !open.iter().any(|c| wet(&self.world, *c));
+        if idle || air || now > sea.since + 1200 {
             crate::ledger::emit(json!({"event":"sea_over","worker":self.name,"left":open.len(),"cells":open.iter().take(5).collect::<Vec<_>>(),"pos":self.pose.xyz}));
             sea.over = true;
             return Ok(false);

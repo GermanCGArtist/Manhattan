@@ -14,6 +14,9 @@ type Pos = (i32, i32, i32);
 const QUIET_TICKS: u64 = 6000;
 /// Clicks at one cell before it is given up.
 const MAX_TRIES: u32 = 6;
+/// Without a hole of air less in a fill, or a block of its own less to take down, the rest stays.
+const AIR_TICKS: u64 = 600;
+const TEAR_TICKS: u64 = 400;
 /// From the eye to the cell with a mob to hit (the server allows 3 to the mob).
 pub(super) const HIT_REACH: f64 = 2.4;
 
@@ -67,6 +70,8 @@ pub(super) struct JobState {
     /// The fill cell it walks or swims to, with no dry way there, and where it stood when that got it no closer.
     on_foot: Option<Pos>,
     stuck_at: Option<Pos>,
+    /// How many of its own blocks stood, or how many holes of air were open, when that last got fewer, and the tick.
+    fewer: Option<(&'static str, usize, u64)>,
     /// The fluid cells a `FILL_WATER` found: one that is air later on is a hole, not done.
     was: Option<HashSet<Pos>>,
     /// The cell worked at last and what came of it, for the log.
@@ -1151,9 +1156,11 @@ impl WorkerState {
         };
         let pick = |sources: bool| pick_of(sources, false);
         let (mut target, mut left) = pick(drain);
+        let mut only_air = false;
         if !drain && left == 0 {
             // the fluid is gone: what was dug open on the way is closed
             (target, left) = pick_of(false, true);
+            only_air = left > 0;
         }
         if drain && left == 0 {
             // the sources are gone: 10 s for the flow to dry up
@@ -1166,6 +1173,10 @@ impl WorkerState {
                 }
                 (target, left) = flow;
             }
+        }
+        // (a pocket of air it cannot get at is no water: two bots stood shut in beside one for 5 minutes each. S1 End Portal)
+        if only_air && self.no_fewer("holes", left, now, AIR_TICKS) {
+            return self.finish_job(tx, "DONE", format!("filled, {left} hole(s) of air left")).await;
         }
         if left == 0 {
             // the last clicks are answered and the fluid around has settled
@@ -1182,7 +1193,14 @@ impl WorkerState {
                 self.world.own_placed = own;
             }
             if let Some(c) = self.next_teardown() {
-                return self.job_dig(tx, c).await;
+                // (which one is near changes as it walks: it went to and fro in a cave under them for 6 minutes. S1 End Portal)
+                let own = self.world.own_placed.len();
+                if drain || !self.no_fewer("own", own, now, TEAR_TICKS) {
+                    return self.job_dig(tx, c).await;
+                }
+                self.world.own_placed.clear();
+                self.chase = None;
+                self.stepper.clear_path();
             }
             if now >= since + 20 && now >= self.settle_until_tick {
                 let l = self.active_lease.as_ref().unwrap();
@@ -1192,7 +1210,14 @@ impl WorkerState {
                         self.job().calm_since = None;
                         return Ok(());
                     }
-                    return self.finish_sea(tx, format!("{missing} cell(s) of the open water left")).await;
+                    let l = self.active_lease.as_ref().unwrap();
+                    let wet = l.job.sea.as_ref().map_or(0, |s| s.wet(&self.world));
+                    if wet > 0 {
+                        return self.finish_sea(tx, format!("{wet} cell(s) of the open water left")).await;
+                    }
+                    let key = (l.job_id.clone(), l.chunk_key.clone());
+                    fill::forget(&key);
+                    return self.finish_job(tx, "DONE", format!("filled, {missing} hole(s) of air left")).await;
                 }
                 fill::forget(&(l.job_id.clone(), l.chunk_key.clone()));
                 return self.finish_job(tx, "DONE", if drain { "drained" } else { "filled" }.into()).await;
@@ -1766,6 +1791,17 @@ impl WorkerState {
     fn as_planned(&self, c: Pos) -> bool {
         let want = self.world.built.as_ref().and_then(|p| p.cells.get(&c).copied());
         want.zip(self.world.get_block(c.0, c.1, c.2)).is_some_and(|(want, state)| schem::same(state, want))
+    }
+
+    /// `n` has not gone down for that long.
+    fn no_fewer(&mut self, of: &'static str, n: usize, now: u64, ticks: u64) -> bool {
+        match self.job().fewer {
+            Some((what, best, since)) if what == of && n >= best => now > since + ticks,
+            _ => {
+                self.job().fewer = Some((of, n, now));
+                false
+            }
+        }
     }
 
     /// The highest pillar or step this bot built nearby: taken down when the work is done.
