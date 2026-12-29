@@ -589,6 +589,10 @@ pub fn source(want: u32) -> Option<&'static str> {
 }
 
 pub fn same(world_state: u32, want: u32) -> bool {
+    // (a bamboo is a sapling until the next one stands on it)
+    if registry::block_info(world_state).name == "bamboo_sapling" && registry::block_info(want).name == "bamboo" {
+        return true;
+    }
     world_state == want || (registry::block_info(world_state).start_id == registry::block_info(want).start_id && norm(world_state) == want)
 }
 
@@ -843,6 +847,20 @@ pub fn clicks(want: u32) -> Vec<Click> {
     out
 }
 
+/// A block without a body that still takes a click on its side: what is placed goes beside it. Only for a block that holds by
+/// itself; a sign hangs on another sign too.
+pub fn takes_click(on: &str, want: u32) -> bool {
+    let sign = on.ends_with("_sign");
+    if registry::block_info(want).name.ends_with("wall_sign") {
+        return sign;
+    }
+    if registry::block_info(want).name == "bamboo" {
+        return on == "bamboo_sapling";
+    }
+    !is_attached(want) && !stands(want) && (sign || on.ends_with("rail") || on.ends_with("torch") || on.ends_with("_button") || on.ends_with("pressure_plate")
+        || matches!(on, "lever" | "redstone_wire" | "tripwire_hook"))
+}
+
 /// Turns by the player's head, not the body: the server moves that with the player's next tick only, so the look has to be
 /// there before the click.
 pub fn turns_by_head(name: &str) -> bool {
@@ -858,6 +876,8 @@ pub fn opens(name: &str) -> bool {
             | "grindstone" | "smithing_table" | "lectern" | "jukebox" | "crafter" | "daylight_detector" | "cake" | "flower_pot" | "respawn_anchor"
             | "beehive" | "bee_nest" | "chain_command_block" | "command_block" | "structure_block" | "dragon_egg" | "cauldron" | "candle"
             | "composter" | "chiseled_bookshelf" | "decorated_pot" | "bell" | "redstone_wire"
+            // (without sneaking a click on its top goes on sideways)
+            | "scaffolding"
     ) || name.ends_with("chest") || name.ends_with("shulker_box") || name.ends_with("anvil") || name.ends_with("door") || name.ends_with("fence_gate")
         || name.ends_with("_button") || name.ends_with("_bed") || name.ends_with("_sign") || name.ends_with("_shelf")
 }

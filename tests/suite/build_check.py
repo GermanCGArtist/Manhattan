@@ -56,6 +56,9 @@ def difference(is_, want):
         return None if wet else "fluid flow"
     if n in schem_plan.AIR:
         return None if m in schem_plan.AIR else "fluid spilled" if m in FLOWS else "left behind"
+    if m == "bamboo_sapling" and n == "bamboo":
+        # (one bamboo is a sapling until it grows or the next one stands on it)
+        return None
     if m != n:
         # (the torch of a circuit that is off is another state, never another block)
         return "missing" if m in schem_plan.AIR or m in FLOWS else "wrong block"

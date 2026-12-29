@@ -60,10 +60,17 @@ pub(super) struct JobState {
     perch: Option<(Pos, Pos, u64)>,
     /// No such place for this cell since then.
     no_perch: Option<(Pos, u64)>,
+    /// The height it was at then: each block up or down starts the wait again.
+    no_perch_y: i32,
     /// The planned block under the bot's own feet goes in first, with a jump: the way out of a hole in the build.
     rise: Option<Pos>,
     /// The cell a filler goes in while the bot is in the air over it.
     lift: Option<Pos>,
+    /// The next search for a way up onto the build.
+    climbs_at: u64,
+    /// The bot dug itself out of the finished part of the build this often, and is at it.
+    let_free: u32,
+    freeing: bool,
     /// The look held for a block that turns by the head, since this tick.
     aimed: Option<([f32; 2], u64)>,
     /// What came of a click where another state was wanted.
@@ -709,7 +716,14 @@ fn open_clicks(world: &World, cell: Pos, want: u32) -> Vec<(schem::Click, Pos)> 
         Some(f) if name.ends_with("rail") => schem::rail_clicks(f),
         _ => schem::clicks(want),
     };
-    let mut open: Vec<(schem::Click, Pos)> = clicks.into_iter().filter_map(|c| click_support(world, cell, c.face).map(|s| (c, s))).collect();
+    let mut open: Vec<(schem::Click, Pos)> = clicks.iter().filter_map(|c| click_support(world, cell, c.face).map(|s| (*c, s))).collect();
+    if open.is_empty() {
+        open.extend(clicks.iter().filter_map(|c| {
+            let n = schem::step(c.face);
+            let sup = (cell.0 - n.0, cell.1 - n.1, cell.2 - n.2);
+            world.block_name(sup.0, sup.1, sup.2).is_some_and(|b| schem::takes_click(b, want)).then_some((*c, sup))
+        }));
+    }
     if schem::is_chest(name) {
         // sneaking, a click on a chest's side makes one chest of the two, and any other click a single one
         let half = full.and_then(schem::other_half).map(|o| (cell.0 + o.0, cell.1, cell.2 + o.2));
@@ -767,6 +781,8 @@ fn perches(world: &World, plan: &schem::Plan, feet: Pos, target: Pos, own: &Hash
                     y -= 1;
                 }
                 let ground = y;
+                // (free cells over a ceiling are another place)
+                let here = here && ground <= feet.1 && feet.1 <= head;
                 if world.holds(x, ground - 1, z) {
                     let walk = (x - feet.0).abs() + (z - feet.2).abs();
                     let eye = |h: i32| [f64::from(x) + 0.5, f64::from(h) + 1.62, f64::from(z) + 0.5];
@@ -781,6 +797,38 @@ fn perches(world: &World, plan: &schem::Plan, feet: Pos, target: Pos, own: &Hash
         }
     }
     out.sort_by_key(|p| (p.cost, p.top));
+    out
+}
+
+/// The columns free of the build beside a place to stand up on it, within 16 blocks of `target`, with that place: up a
+/// pillar there, and on over the build (into a basin over its wall).
+fn climbs(world: &World, plan: &schem::Plan, feet: Pos, target: Pos) -> Vec<(Perch, Pos)> {
+    let open = |x: i32, y: i32, z: i32| {
+        world.is_passable(x, y, z) && !world.is_fluid(x, y, z) && plan.cells.get(&(x, y, z)).is_none_or(|s| registry::block_info(*s).is_air())
+    };
+    let mut out = Vec::new();
+    for x in target.0 - 16..=target.0 + 16 {
+        for z in target.2 - 16..=target.2 + 16 {
+            for h in target.1 - 8..=target.1 + 8 {
+                if !open(x, h, z) || !open(x, h + 1, z) {
+                    continue;
+                }
+                let on = [(1, 0), (-1, 0), (0, 1), (0, -1)].map(|(dx, dz)| (x + dx, h, z + dz)).into_iter().find(|c| is_standable(world, c.0, c.1, c.2));
+                let Some(on) = on else { continue };
+                let mut ground = h;
+                while open(x, ground - 1, z) && ground > h - 48 {
+                    ground -= 1;
+                }
+                if h < ground + 2 || !world.holds(x, ground - 1, z) {
+                    continue;
+                }
+                let walk = |a: Pos, b: Pos| (a.0 - b.0).abs() + (a.2 - b.2).abs();
+                let cost = 2 * (h - ground) + walk((x, 0, z), feet) + (ground - feet.1).abs() + walk(on, target);
+                out.push((Perch { cost, top: (x, h, z), ground }, on));
+            }
+        }
+    }
+    out.sort_by_key(|(p, _)| (p.cost, p.top));
     out
 }
 
@@ -2240,6 +2288,9 @@ impl WorkerState {
             if self.walled_in(tx, &built).await? {
                 return Ok(());
             }
+            if self.job().freeing {
+                (self.job().freeing, self.job().leaving) = (false, None);
+            }
         }
         if left > 0 {
             self.job_left(left);
@@ -2278,6 +2329,7 @@ impl WorkerState {
         let mut hanging: Option<(PlaceRank, Pos, Pos)> = None;
         let me = self.pose.xyz;
         let mut stuck: Vec<Pos> = Vec::new();
+        let mut climbing: Option<(Pos, u32)> = None;
         let plan = self.world.built.clone().context("no schematic")?;
         for (c, want) in place.iter().filter(|(c, _)| open(c)) {
             let item = schem::item_for(*want).unwrap_or_default();
@@ -2291,17 +2343,27 @@ impl WorkerState {
                 continue;
             }
             let rank = place_rank(me, *c, *want);
-            if best.as_ref().is_some_and(|b| b.0 <= rank) {
+            if best.as_ref().is_some_and(|b| b.0 <= rank) && j.perch.is_none_or(|p| p.0 != *c) {
                 continue;
             }
             if !open_clicks(&self.world, *c, *want).is_empty() {
-                best = Some((rank, *c, *want));
+                if j.perch.is_some_and(|p| p.0 == *c) {
+                    // on its way up to this one: the nearest changes as it goes
+                    climbing = Some((*c, *want));
+                }
+                if best.as_ref().is_none_or(|b| rank < b.0) {
+                    best = Some((rank, *c, *want));
+                }
             } else if hanging.is_none_or(|h| rank < h.0) {
                 match scaffold_cell(&self.world, &plan, *c, *want) {
                     Some(s) => hanging = Some((rank, *c, s)),
                     None => stuck.push(*c),
                 }
             }
+        }
+        if let Some((c, want)) = climbing {
+            self.job().doing = format!("place {c:?}");
+            return self.schem_place(tx, c, want).await;
         }
         // (what hangs in the air may get its support from the layer over it; two layers on it would be out of reach)
         if let Some((_, c, want)) = best.filter(|b| hanging.is_none_or(|h| b.0 .0 <= h.0 .0 + 3)) {
@@ -2417,8 +2479,25 @@ impl WorkerState {
             self.job().dry_since = None;
             return Ok(false);
         }
-        open.sort_by(|(a, _), (b, _)| a.1.cmp(&b.1).then(near(a).total_cmp(&near(b))));
-        let ready = open.iter().copied().find(|(c, _)| !unbuilt_near(&self.world, plan, *c));
+        let held = self.job().perch.map(|p| p.0);
+        open.sort_by(|(a, _), (b, _)| (Some(*b) == held).cmp(&(Some(*a) == held)).then(a.1.cmp(&b.1)).then(near(a).total_cmp(&near(b))));
+        // a cell between two sources fills by itself, and one with nothing but water round it takes no bucket
+        let itself = |w: &World, c: Pos, want: u32| {
+            let same = |p: Pos| w.get_block(p.0, p.1, p.2).is_some_and(|s| schem::source(s) == Some("water_bucket"));
+            let beside = [(1, 0), (-1, 0), (0, 1), (0, -1)].into_iter().filter(|(x, z)| same((c.0 + x, c.1, c.2 + z))).count();
+            schem::source(want) == Some("water_bucket") && beside >= 2 && (same((c.0, c.1 - 1, c.2)) || w.is_solid(c.0, c.1 - 1, c.2))
+        };
+        let low = open[0].0 .1;
+        let ready = open
+            .iter()
+            .copied()
+            .filter(|(c, w)| c.1 == low && !itself(&self.world, *c, *w) && can_pour(&self.world, *c))
+            .find(|(c, _)| !unbuilt_near(&self.world, plan, *c))
+            .or_else(|| {
+                // (one that did not fill in ten seconds is poured after all)
+                let since = self.active_lease.as_ref().and_then(|l| l.job.dry_since);
+                open.iter().copied().filter(|_| since.is_some_and(|t| now > t + 200)).find(|(c, _)| can_pour(&self.world, *c) && !unbuilt_near(&self.world, plan, *c))
+            });
         let Some((cell, want)) = ready else {
             // the neighbours' sections: a minute, then others may have this one
             if now > *self.job().dry_since.get_or_insert(now) + 1200 {
@@ -2590,7 +2669,7 @@ impl WorkerState {
             _ => {
                 let mut found = None;
                 for p in perches(&self.world, &plan, feet, target, &self.world.own_placed, &ok).into_iter().take(12) {
-                    if (p.top.0, p.top.2) == (feet.0, feet.2) {
+                    if (p.top.0, p.top.2) == (feet.0, feet.2) && p.ground <= feet.1 {
                         found = Some((p.top, None));
                         break;
                     }
@@ -2603,6 +2682,26 @@ impl WorkerState {
                     if let Some(way) = way.filter(|w| w.last() == Some(&foot)) {
                         found = Some((p.top, Some(way)));
                         break;
+                    }
+                }
+                if found.is_none() && now >= self.job().climbs_at {
+                    self.job().climbs_at = now + 40;
+                    let near = |x: i32, y: i32, z: i32| (x - target.0).abs() <= 5 && (y - target.1).abs() <= 6 && (z - target.2).abs() <= 5;
+                    let eye = |c: Pos| [f64::from(c.0) + 0.5, f64::from(c.1) + 1.62, f64::from(c.2) + 0.5];
+                    let far = |x: i32, y: i32, z: i32| ((x - target.0).abs() + (y - target.1).abs() + (z - target.2).abs() - 5).max(0) * 10;
+                    for (p, off) in climbs(&self.world, &plan, feet, target).into_iter().take(24) {
+                        let foot = (p.top.0, p.ground, p.top.2);
+                        let on = movement::find_path(&self.world, off, |x, y, z| near(x, y, z) && ok(&self.world, eye((x, y, z)), (x, y, z)), far, 3000);
+                        let end = on.as_ref().map(|w| w.last().copied().unwrap_or(off));
+                        if !end.is_some_and(|e| near(e.0, e.1, e.2) && ok(&self.world, eye(e), e)) {
+                            continue;
+                        }
+                        let h = |x: i32, y: i32, z: i32| ((x - foot.0).abs() + (y - foot.1).abs() + (z - foot.2).abs()) * 10;
+                        let way = if foot == feet { Some(vec![foot]) } else { movement::find_path(&self.world, feet, |x, y, z| (x, y, z) == foot, h, 6000) };
+                        if let Some(way) = way.filter(|w| w.last() == Some(&foot)) {
+                            found = Some((p.top, Some(way)));
+                            break;
+                        }
                     }
                 }
                 let Some((top, way)) = found else {
@@ -2650,11 +2749,13 @@ impl WorkerState {
     /// block goes under its feet if there is one, else a filler. True: given up.
     async fn leave_hole(&mut self, tx: &mut WireWriter, plan: &schem::Plan, target: Pos, feet: Pos) -> Result<bool> {
         let now = self.tick_num;
+        let same_height = self.job().no_perch_y == feet.1;
         let since = match self.job().no_perch {
-            Some((t, s)) if t == target => s,
+            Some((t, s)) if t == target && same_height => s,
             _ => now,
         };
         self.job().no_perch = Some((target, since));
+        self.job().no_perch_y = feet.1;
         self.job().way = format!("no perch, from {feet:?}, over it {:?}", self.world.block_name(feet.0, feet.1 + 2, feet.2));
         if now > since + 300 {
             self.job().no_perch = None;
@@ -2665,8 +2766,30 @@ impl WorkerState {
             self.job_dig(tx, under).await?;
             return Ok(false);
         }
+        if self.stepper.in_water {
+            return self.chase_out_of_reach(tx, target).await;
+        }
+        // on the build with no way down but the pillar it came up on
+        if feet.1 > target.1 + 2 {
+            let tops: Vec<Pos> = self.world.own_placed.iter().copied().filter(|c| is_standable(&self.world, c.0, c.1 + 1, c.2) && !self.as_planned(*c)).collect();
+            if !tops.is_empty() {
+                let way = movement::find_path(&self.world, feet, |x, y, z| tops.contains(&(x, y - 1, z)), |_, _, _| 0, 6000);
+                if let Some(way) = way.filter(|w| w.last().is_some_and(|c| tops.contains(&(c.0, c.1 - 1, c.2)))) {
+                    self.path_target = Some(target);
+                    self.stepper.set_path(way);
+                    return Ok(false);
+                }
+            }
+        }
         // (a bot or a block in the way may be gone in a second)
         if now < since + 20 {
+            return Ok(false);
+        }
+        if self.world.is_solid(feet.0, feet.1 + 2, feet.2) && now > since + 60 && self.job().let_free < 8 {
+            // the build closed over it: out through a hole, which is closed from outside
+            let j = self.job();
+            (j.let_free, j.freeing, j.leaving, j.no_perch) = (j.let_free + 1, true, None, None);
+            self.walled_in(tx, plan).await?;
             return Ok(false);
         }
         if self.world.is_solid(feet.0, feet.1 + 2, feet.2) || feet.1 > target.1 + 2 {
