@@ -1333,9 +1333,7 @@ impl WorkerState {
     /// to, else the top of `cell`'s column. Bottom up, the bot had to get to the floor of a flooded cave, and the way it
     /// tried led down through the lake beside it (S1 Airport: nine drowned at one pocket). Water under the sky: `cell`.
     fn rock_target(&mut self, boxes: &[Box3], cell: Pos) -> Pos {
-        if self.dry.area.is_empty() {
-            self.dry.area = self.job().area.clone();
-        }
+        self.may_dig_out();
         let now = self.tick_num;
         let eye = [self.pose.xyz[0], self.pose.xyz[1] + 1.62, self.pose.xyz[2]];
         let j = &self.active_lease.as_ref().unwrap().job;
@@ -1433,6 +1431,13 @@ impl WorkerState {
         }
         self.dry.cells = way.into();
         true
+    }
+
+    /// The area of its job is where it may dig a way out.
+    pub(super) fn may_dig_out(&mut self) {
+        if self.dry.area.is_empty() {
+            self.dry.area = self.job().area.clone();
+        }
     }
 
     /// Down under rock where the bot dug itself in, with no way to walk out: it digs one. True while it does. (Bots that

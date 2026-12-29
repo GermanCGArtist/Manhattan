@@ -603,6 +603,11 @@ impl WorkerState {
             l.travel_best.1 = now;
             return Ok(());
         }
+        // (it had not worked under rock yet, and knew of no way it may dig: fallen into a flooded mineshaft under the fill it
+        // went round in there for minutes, on its way to a section 80 higher. S1 Airport)
+        if self.active_lease.as_ref().is_some_and(|l| l.kind == "FILL_WATER") {
+            self.may_dig_out();
+        }
         if (!clear || self.dry.leaving()) && self.step_way_out(tx_wire).await? {
             return Ok(());
         }
