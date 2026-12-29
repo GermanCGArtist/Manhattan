@@ -420,13 +420,34 @@ impl WorkerState {
         self.stepper.clear_path();
         self.path_target = None;
         let limit = trip_limit(self.base_far());
+        // (they set off for the S1 End Portal with a pickaxe and 128 dirt, and half of them walked the 1,100 blocks back for
+        // more while the rest waited)
+        if self.job_need.is_empty() {
+            self.job_need = self.first_load();
+        }
         self.trip = Some(Trip { started: self.tick_num, limit, reason, ..Trip::default() });
     }
 
     /// Blocks to the nearest chest with tools or blocks, as the crow flies; 0 without one.
     fn base_far(&self) -> f64 {
+        self.base_far_from(self.pose.xyz)
+    }
+
+    /// Blocks for the water of a section far from the chests, on any trip there: it is a long way back for them.
+    fn first_load(&self) -> Vec<(String, u32)> {
+        let Some(l) = self.active_lease.as_ref().filter(|l| l.kind == "FILL_WATER") else { return Vec::new() };
+        let Some(b) = l.boxes.first() else { return Vec::new() };
+        if self.base_far_from([f64::from(b.x), f64::from(b.y), f64::from(b.z)]) <= FAR_BASE {
+            return Vec::new();
+        }
+        match l.block.as_ref().filter(|b| !b.trim().is_empty()) {
+            Some(b) => vec![(b.strip_prefix("minecraft:").unwrap_or(b).to_owned(), FIRST_LOAD)],
+            None => Vec::new(),
+        }
+    }
+
+    fn base_far_from(&self, me: [f64; 3]) -> f64 {
         let Some((_, base)) = self.base.as_ref() else { return 0.0 };
-        let me = self.pose.xyz;
         let far = |x: i32, z: i32| (f64::from(x) - me[0]).hypot(f64::from(z) - me[2]);
         let near = [&base.tools, &base.scaffold].into_iter().flat_map(|s| {
             s.0.iter().map(|c| far(c[0], c[2])).chain(s.1.iter().map(|b| far((b.x + b.east) / 2, (b.z + b.south) / 2)))
@@ -810,17 +831,22 @@ impl WorkerState {
     }
 }
 
+/// Chests farther off than this are not gone back to for a few blocks.
+const FAR_BASE: f64 = 150.0;
+/// Blocks taken along to water that far off: more than a bot's share of the S1 jobs' seas, and room for drops.
+const FIRST_LOAD: u32 = 640;
+
 /// Ticks a trip may take: 5 minutes, and for the way there half as long again as at a normal walk. (The chests of the S1
 /// End Portal are 1,100 blocks off: at the speed of a normal client a bot turned back 29 s before it was there.)
 fn trip_limit(far: f64) -> u64 {
     6000 + (far * 7.0) as u64
 }
 
-/// Blocks to fetch. From chests more than 150 blocks off as many as there is room for, with four slots left over: the
+/// Blocks to fetch. From chests more than `FAR_BASE` off as many as there is room for, with four slots left over: the
 /// sections after this one need them too.
 fn full_load(far: f64, left: usize, slots: usize) -> u32 {
     let most = slots.saturating_sub(4).max(1) * 64;
-    let want = if far > 150.0 { most } else { left.min(slots.max(1) * 64) };
+    let want = if far > FAR_BASE { most } else { left.min(slots.max(1) * 64) };
     u32::try_from(want).unwrap_or(u32::MAX).max(1)
 }
 
