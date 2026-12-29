@@ -2540,19 +2540,22 @@ public final class FleetManager {
         }
 
         // Collect all distinct Y-bands of this task (including DONE/FAILED) so band ranks stay geometrically stable.
-        TreeSet<Integer> allBandsDesc = new TreeSet<>(Comparator.reverseOrder());
+        // Digging goes from the top down. A fill goes from the bottom up: with the upper band filled first, the water
+        // under it was shut in, and the bots stood on the fill 35 blocks over their section (S1 Airport, day 723).
+        boolean bottomUp = isFillTask(projectMetaFor(job), task.taskId());
+        TreeSet<Integer> bandsInOrder = bottomUp ? new TreeSet<>() : new TreeSet<>(Comparator.reverseOrder());
         for (ChunkEntry ce : own) {
             Integer y = parseBandY(ce.chunkKey);
-            if (y != null) allBandsDesc.add(y);
+            if (y != null) bandsInOrder.add(y);
         }
         Map<Integer, Integer> bandRank = new HashMap<>();
         int rankIdx = 0;
-        for (Integer y : allBandsDesc) {
+        for (Integer y : bandsInOrder) {
             bandRank.put(y, rankIdx++);
         }
 
         // Hybrid terraced Y-band gating:
-        //   - Rank 0 is the highest Y-band; topBandRank is the smallest rank with any unfinished chunk.
+        //   - Rank 0 is the highest Y-band (of a fill the lowest, and "above" is "below" here); topBandRank is the smallest rank with any unfinished chunk.
         //   - On topBandRank, all free chunks are eligible first (strict top-down preference).
         //   - Below topBandRank, a chunk at (col, rank) is eligible when:
         //       1. All bands above it in the same column are DONE/FAILED (rank == topUnfinishedRankByCol[col]),
