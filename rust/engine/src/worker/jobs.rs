@@ -64,6 +64,9 @@ pub(super) struct JobState {
     fluids: Option<Vec<String>>,
     /// Cells there was no way to on foot: one is built, once.
     hung: HashSet<Pos>,
+    /// The fill cell it walks or swims to, with no dry way there, and where it stood when that got it no closer.
+    on_foot: Option<Pos>,
+    stuck_at: Option<Pos>,
     /// The fluid cells a `FILL_WATER` found: one that is air later on is a hole, not done.
     was: Option<HashSet<Pos>>,
     /// The cell worked at last and what came of it, for the log.
@@ -1247,17 +1250,29 @@ impl WorkerState {
                 }
             }
             PlaceOutcome::TooFar => {
-                let given_up = match self.step_shaft(tx, cell).await? {
+                let on_foot = self.job().on_foot == Some(cell);
+                let shaft = if on_foot { None } else { self.step_shaft(tx, cell).await? };
+                let given_up = match shaft {
                     Some(over) => over,
                     None => self.chase_out_of_reach(tx, cell).await?,
                 };
+                let here = self.grounded_block_pos();
+                let moved = |c: Pos| (c.0 - here.0).abs().max((c.1 - here.1).abs()).max((c.2 - here.2).abs()) > 2;
                 if given_up && self.job().hung.insert(cell) && !drain {
                     // no way on foot: one it builds, over a gap too. (One cell of water stood in a cup of dirt over the pit
                     // the job had dug, 8 blocks from its rim: S1 End Portal, three bots looked at it from there)
                     self.job().shaft = Some(cell);
                     let area = self.job().area.clone();
                     self.dry = DryWay { area, shut: std::mem::take(&mut self.dry.shut), tick: now, ..DryWay::default() };
+                } else if given_up && !drain && !on_foot && self.job().stuck_at.is_none_or(moved) {
+                    // no dry way at all: through the water. (From a ledge in a flooded cave it gave up 55 cells in two
+                    // seconds and never took a step: S1 Airport)
+                    self.job().on_foot = Some(cell);
+                    self.chase = None;
                 } else if given_up {
+                    if on_foot {
+                        self.job().stuck_at = Some(here);
+                    }
                     self.job_skip(cell, "out of reach");
                 }
             }
