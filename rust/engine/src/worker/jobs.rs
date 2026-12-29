@@ -450,6 +450,22 @@ fn walks_off(world: &World, area: &[Box3], c: Pos) -> bool {
     movement::find_path(world, c, off, |_, _, _| 0, 600).is_some_and(|w| w.last().is_some_and(|l| off(l.0, l.1, l.2)))
 }
 
+/// Where else a way can begin for a bot that floats or falls at `c`: on the floor of its column, up to three below, and at
+/// the top of its water, each with the cells to rise through to get there.
+fn column_ends(world: &World, c: Pos) -> Vec<(Pos, Vec<Pos>)> {
+    let mut out = Vec::new();
+    let floor = (1..=3).take_while(|d| world.is_passable(c.0, c.1 - d, c.2)).last().map(|d| (c.0, c.1 - d, c.2));
+    out.extend(floor.filter(|f| world.is_solid(f.0, f.1 - 1, f.2)).map(|f| (f, Vec::new())));
+    let rise: Vec<Pos> = (c.1 + 1..c.1 + 24).take_while(|&y| world.is_water(c.0, y, c.2)).map(|y| (c.0, y, c.2)).collect();
+    out.extend(rise.last().copied().filter(|t| movement::is_open_for_body(world, t.0, t.1, t.2)).map(|t| (t, rise)));
+    out
+}
+
+/// Water that only runs through, with nothing beside it to hold a block: it dries up with its spring.
+fn runs_through(world: &World, c: Pos) -> bool {
+    world.is_water(c.0, c.1, c.2) && !world.is_fluid_source(c.0, c.1, c.2) && world.find_place_support(c.0, c.1, c.2).is_none()
+}
+
 /// `dry_way` into the open.
 fn way_out(world: &World, area: &[Box3], shut: &HashSet<Pos>, start: Pos, pillar: bool) -> Option<Vec<Pos>> {
     let ground = |x: i32, z: i32| (start.1..start.1 + 160).filter(|&y| world.is_solid(x, y, z)).last().unwrap_or(start.1) + 1;
@@ -1183,6 +1199,13 @@ impl WorkerState {
                 return Ok(());
             }
             let why = self.skip_reasons();
+            // (from the section beside, not filled yet, into a cave with no wall there: three bots looked at that one cell, and
+            // the section failed. S1 Airport)
+            let j = &self.active_lease.as_ref().unwrap().job;
+            let only_runs = |c: Pos| !self.world.is_fluid(c.0, c.1, c.2) || !j.fills(fluid_name(&self.world, c)) || j.leaves(&self.world, c) || runs_through(&self.world, c);
+            if !drain && j.sea.as_ref().is_none_or(|s| s.cells().iter().all(|&c| self.world.is_solid(c.0, c.1, c.2) || runs_through(&self.world, c))) && cells(boxes).all(only_runs) {
+                return self.finish_job(tx, "DONE", format!("filled, {left} cell(s) of running water dry up with their spring")).await;
+            }
             return self.finish_job(tx, "DEFERRED", format!("{left} fluid cell(s) left: {}", if why.is_empty() { "nothing to build against" } else { &why })).await;
         };
         let cell = if drain { cell } else { self.rock_target(boxes, cell) };
@@ -1265,9 +1288,15 @@ impl WorkerState {
                         return Ok(());
                     }
                     let dry = [(0, 1, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1)].iter().all(|d| !self.world.is_fluid(roof.0 + d.0, roof.1 + d.1, roof.2 + d.2));
-                    if dry && holes.contains(&roof) {
+                    // (rock of the area too, as on every way it digs. The bot stood under it, waiting to jump, until its
+                    // section was taken back, and the next one could not fill the cell it stood in: S1 End Portal)
+                    let ours = in_any_box(&self.dry.area, roof.0, roof.1, roof.2) && !self.world.is_kept(roof.0, roof.1, roof.2);
+                    if dry && (holes.contains(&roof) || ours) {
                         return self.job_dig(tx, roof).await;
                     }
+                    self.job().later.insert(cell, now + 60);
+                    self.step_aside();
+                    return Ok(());
                 }
                 // (in a dry hole it is the jump that puts the block under its feet)
                 let over = (cell.0, cell.2) == (feet.0, feet.2) && cell.1 > feet.1 && !self.world.is_solid(feet.0, feet.1, feet.2);
@@ -1358,7 +1387,13 @@ impl WorkerState {
         let (start, pillar) = self.way_start(here);
         let reach = if self.mob_in_cell(cell).is_some() { HIT_REACH } else { dig_reach() - 0.4 };
         let bridge = self.job().hung.contains(&cell);
-        let way = way_to_water(&self.world, &self.dry.area, &self.dry.shut, start, cell, sup, reach, pillar, bridge);
+        let plan = |from: Pos| way_to_water(&self.world, &self.dry.area, &self.dry.shut, from, cell, sup, reach, pillar, bridge);
+        // (afloat or in a jump there was no way from where it was, but one from the floor two below: the bot gave up every
+        // cell of a flooded cave, one a second. S1 Airport)
+        let way = plan(start).or_else(|| if self.stepper.on_ground && !self.stepper.in_water { None } else { column_ends(&self.world, start).into_iter().find_map(|(from, mut rise)| {
+            rise.extend(plan(from)?);
+            Some(rise)
+        }) });
         Ok(Some(!self.take_way(way, [cell.0, cell.1, cell.2], here)))
     }
 
@@ -2477,6 +2512,39 @@ mod tests {
             at = c;
         }
         assert!(way_to_water(&w, &area, &none, (2, 64, 2), cup, sup, 4.1, false, true).is_none(), "nothing to build with");
+    }
+
+    #[test]
+    fn a_way_begins_at_the_ends_of_the_column() {
+        let mut w = super::super::tests::world_with_floor();
+        for y in 60..80 {
+            w.set_block(4, y, 4, 0);
+        }
+        w.set_block(4, 60, 4, state("stone", &[]));
+        // in a jump over the floor
+        assert_eq!(column_ends(&w, (4, 63, 4)), vec![((4, 61, 4), vec![])]);
+        // too high over it
+        assert!(column_ends(&w, (4, 66, 4)).is_empty());
+        // afloat under the top of the water
+        for y in 61..70 {
+            w.set_block(4, y, 4, state("water", &[("level", "0")]));
+        }
+        assert_eq!(column_ends(&w, (4, 67, 4)), vec![((4, 69, 4), vec![(4, 68, 4), (4, 69, 4)])]);
+    }
+
+    #[test]
+    fn running_water_with_nothing_beside_it_is_no_cell_to_fill() {
+        let mut w = super::super::tests::world_with_floor();
+        for (x, y, z) in cells(&[Box3::from_bounds([2, 68, 2, 6, 72, 6])]).collect::<Vec<_>>() {
+            w.set_block(x, y, z, 0);
+        }
+        w.set_block(4, 70, 4, state("water", &[("level", "8")]));
+        assert!(runs_through(&w, (4, 70, 4)));
+        w.set_block(4, 70, 4, state("water", &[("level", "0")]));
+        assert!(!runs_through(&w, (4, 70, 4)), "a spring is filled");
+        w.set_block(4, 70, 4, state("water", &[("level", "8")]));
+        w.set_block(3, 70, 4, state("stone", &[]));
+        assert!(!runs_through(&w, (4, 70, 4)), "a block holds there");
     }
 
     #[test]
