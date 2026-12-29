@@ -661,6 +661,19 @@ impl Inventory {
         })
     }
 
+    /// An empty bucket to hand in at the chest the full ones come from. Each one emptied stays in its own slot: after 30
+    /// of them the pack was full, and the bot came back from every trip without water.
+    pub fn empty_bucket_back(&self, keep: &[(String, u32)]) -> Option<(usize, i32, i16)> {
+        let oc = self.open_container.as_ref()?;
+        let need = keep.iter().filter(|(k, _)| k.strip_prefix("minecraft:").unwrap_or(k) == "bucket").map(|k| k.1).max().unwrap_or(0);
+        let have = self.count_kind("bucket");
+        (0..36).find_map(|pk| {
+            let st = self.player_item(pk)?;
+            (item_info(st.item_id)?.name == "bucket" && have.saturating_sub(st.count) >= need && self.container_has_space_for(st.item_id))
+                .then(|| (oc.id, oc.state_id, (oc.slot_count + pk) as i16))
+        })
+    }
+
     /// Something a dump trip would put away (see trip_dump_slot).
     pub fn has_trip_dumpable(&self, keep: &[(String, u32)]) -> bool {
         (0..36)

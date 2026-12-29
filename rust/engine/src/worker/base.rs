@@ -641,6 +641,17 @@ impl WorkerState {
             }
             self.trip.as_mut().unwrap().carried_at_click = None;
         }
+        if stage > 0 && kinds.iter().any(|k| k.ends_with("_bucket")) {
+            if let Some((cid, sid, slot)) = self.inv.empty_bucket_back(&keep) {
+                let t = self.trip.as_mut().unwrap();
+                t.same_slot = if t.same_slot.0 == slot { (slot, t.same_slot.1 + 1) } else { (slot, 1) };
+                if t.same_slot.1 < 5 {
+                    t.click_cd = now + 3;
+                    t.carried_at_click = Some((carried, now));
+                    return tx_wire.send(SB_CONTAINER_CLICK, &encode_container_quick_move(cid as i32, sid, slot)).await;
+                }
+            }
+        }
         let pick = if stage == 0 {
             self.inv.trip_dump_slot(&keep)
         } else {

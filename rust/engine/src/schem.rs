@@ -477,14 +477,17 @@ fn derived(block: &str, prop: &str) -> bool {
     if (block.ends_with("rail") && prop == "shape") || (block == "bamboo" && prop == "leaves") {
         return true;
     }
-    let connects = block == "redstone_wire"
+    if matches!((block, prop), ("pointed_dripstone", "thickness") | ("scaffolding", "bottom")) {
+        return true;
+    }
+    let connects = matches!(block, "redstone_wire" | "tripwire" | "chorus_plant" | "mushroom_stem" | "brown_mushroom_block" | "red_mushroom_block")
         || block == "iron_bars"
         || block.ends_with("fence")
         || block.ends_with("_pane")
         || block.ends_with("_bars")
         || block.ends_with("_wall");
     let config = matches!(block, "repeater" | "comparator" | "note_block") || block.contains("door") || block.ends_with("chest") || block.ends_with("fence_gate");
-    (connects && matches!(prop, "north" | "east" | "south" | "west" | "up"))
+    (connects && matches!(prop, "north" | "east" | "south" | "west" | "up" | "down"))
         || (block.ends_with("stairs") && prop == "shape")
         || (block.ends_with("chest") && prop == "type")
         || (block.ends_with("fence_gate") && prop == "in_wall")
@@ -856,6 +859,9 @@ pub fn takes_click(on: &str, want: u32) -> bool {
     }
     if registry::block_info(want).name == "bamboo" {
         return on == "bamboo_sapling";
+    }
+    if on == "tripwire" {
+        return registry::block_info(want).name.ends_with("carpet");
     }
     !is_attached(want) && !stands(want) && (sign || on.ends_with("rail") || on.ends_with("torch") || on.ends_with("_button") || on.ends_with("pressure_plate")
         || matches!(on, "lever" | "redstone_wire" | "tripwire_hook"))

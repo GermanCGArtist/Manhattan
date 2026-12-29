@@ -523,13 +523,13 @@ impl Stepper {
             self.vy <= 0.0 && has_floor_support(world, pose.xyz[0], pose.xyz[1], pose.xyz[2]);
         if grounded_now {
             let floor_y = pose.xyz[1].floor();
-            if (pose.xyz[1] - floor_y).abs() < 0.08 {
+            if (pose.xyz[1] - floor_y).abs() < 0.08 && !on_fence(world, pose.xyz) {
                 pose.xyz[1] = floor_y;
                 self.vy = 0.0;
                 self.on_ground = true;
             }
         } else {
-            self.on_ground = false;
+            self.on_ground = self.vy <= 0.0 && on_fence(world, pose.xyz);
         }
 
         // The world changed under the plan: another bot dug the block the next step up stands on (this one jumped in
@@ -705,7 +705,19 @@ impl Stepper {
             }
         } else if !self.on_ground {
             let next_y = pose.xyz[1] + self.vy;
-            if self.vy <= 0.0 {
+            // a fence or wall is half a block higher than its cell: fallen onto its cell's top, the server set the bot back
+            // up every tick, for good
+            let (cx, cz) = (pose.xyz[0].floor() as i32, pose.xyz[2].floor() as i32);
+            let fence = [next_y.floor() as i32, next_y.floor() as i32 - 1]
+                .into_iter()
+                .filter(|y| world.info(cx, *y, cz).is_some_and(|b| b.tall && b.is_solid()))
+                .map(|y| f64::from(y) + 1.5)
+                .find(|top| next_y <= *top && pose.xyz[1] >= *top - 0.01);
+            if let Some(top) = fence.filter(|_| self.vy <= 0.0) {
+                pose.xyz[1] = top;
+                self.vy = 0.0;
+                self.on_ground = true;
+            } else if self.vy <= 0.0 {
                 // the top of the block the feet would enter (floor() was one block too low)
                 let test_floor = next_y.ceil();
                 if has_floor_support(world, pose.xyz[0], test_floor, pose.xyz[2])
@@ -770,6 +782,12 @@ impl Stepper {
 fn under_ceiling(y: f64, vy: f64) -> Option<f64> {
     let top = (y + vy + PLAYER_H).floor() - PLAYER_H - 1e-9;
     (vy > 0.0 && top > y).then_some(top)
+}
+
+/// On top of a fence or wall, half a block over its cell.
+fn on_fence(world: &World, at: [f64; 3]) -> bool {
+    let y = (at[1] - 1.5).round();
+    (at[1] - 1.5 - y).abs() < 0.02 && world.info(at[0].floor() as i32, y as i32, at[2].floor() as i32).is_some_and(|b| b.tall && b.is_solid())
 }
 
 pub fn has_floor_support(world: &World, x: f64, feet_y: f64, z: f64) -> bool {
@@ -1241,6 +1259,24 @@ mod tests {
     }
 
     /// From a ledge five over the floor of a tunnel, never elsewhere.
+    #[test]
+    fn lands_on_a_fence_half_a_block_up_and_walks_off() {
+        let mut world = flat_test_world();
+        let fence = crate::registry::state_id("oak_fence", []).unwrap();
+        world.set_block(0, -60, 0, fence);
+        let mut pose = Pose { xyz: [0.5, -57.0, 0.5], angles: [0.0, 0.0] };
+        let mut s = Stepper::default();
+        for _ in 0..40 {
+            s.tick(&mut pose, &world);
+        }
+        assert!(s.on_ground && (pose.xyz[1] + 58.5).abs() < 1e-6, "{:?}", pose.xyz);
+        s.set_path(vec![(1, -60, 0)]);
+        for _ in 0..40 {
+            s.tick(&mut pose, &world);
+        }
+        assert!(s.on_ground && pose.xyz == [1.5, -60.0, 0.5], "{:?}", pose.xyz);
+    }
+
     #[test]
     fn drops_five_into_a_tunnel() {
         let mut world = flat_test_world();
