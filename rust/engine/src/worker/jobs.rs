@@ -1654,6 +1654,9 @@ impl WorkerState {
         if (n.0, n.2) == (here.0, here.2) {
             if n.1 < here.1 {
                 dig.push((here.0, here.1 - 1, here.2));
+            } else {
+                // (afloat under a roof: a bot swam against one for four and a half minutes. S1 Airport)
+                dig.push((here.0, here.1 + 2, here.2));
             }
         } else {
             if n.1 > here.1 {
