@@ -1480,7 +1480,7 @@ public final class FleetManager {
         // Neither does a bot whose base ran out of materials (B2 Los2, 2026-12-08: empty dirt chests failed eight fill
         // chunks): the chunk waits for the chests to be refilled, up to SUPPLY_LIMIT x the retries.
         boolean supplyShort = !unreached && outcome == ChunkState.DEFERRED && isSupplyShort(reason)
-                && ce.supplyShort < config.maxChunkRetries * SUPPLY_LIMIT;
+                && ce.supplyShort < config.maxChunkRetries * SUPPLY_LIMIT * (isHandOver(reason) ? 5 : 1);
         // A chunk whose only leftovers touch water outside anything the fleet fills never changes by itself (B2 Los2,
         // 2026-12-09: bots handed 16 such chunks back in 0 s each from 200 blocks away and failed them in minutes).
         // The same wet count again uses no retry and waits wetCooldownSeconds; after WET_LIMIT such looks the chunk
@@ -1560,7 +1560,7 @@ public final class FleetManager {
         } else {
             clearChunkOwner(job, ce, ChunkState.DEFERRED);
             ce.nextRetryAtMs = clockMs.getAsLong()
-                    + (supplyShort ? config.supplyCooldownSeconds
+                    + (supplyShort && isHandOver(reason) ? 1 : supplyShort ? config.supplyCooldownSeconds
                         : wetRepeat ? config.wetCooldownSeconds : config.deferCooldownSeconds) * 1000L;
         }
 
@@ -1836,6 +1836,12 @@ public final class FleetManager {
     static boolean isSupplyShort(String reason) {
         return reason != null && reason.startsWith("supplies short");
     }
+
+    /** The chests are far off and may well have blocks: the bot goes for more, and one that has some goes on at once. */
+    static boolean isHandOver(String reason) {
+        return isSupplyShort(reason) && reason.contains(" far from the chests");
+    }
+
     /** A bot this far from a chunk's centre did not get there (its chunk-load range is far smaller). */
     static final double UNREACHED_DISTANCE = 96.0;
 

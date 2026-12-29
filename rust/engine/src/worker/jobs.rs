@@ -800,6 +800,12 @@ impl WorkerState {
         self.filler_need().into_iter().map(|(k, n)| (k, n.max(want))).collect()
     }
 
+    /// Out of blocks a long way from the chests: the section is for a bot that has some, and this one goes for more. (One
+    /// was 6 minutes on its way there and back, with 15 bots and their dirt waiting for its section: S1 End Portal.)
+    pub(super) async fn hand_over(&mut self, tx: &mut WireWriter, what: &str, left: usize) -> Result<()> {
+        self.finish_job(tx, "DEFERRED", format!("supplies short: out of {what} far from the chests, {left} fluid cell(s) left")).await
+    }
+
     pub(super) async fn finish_sea(&mut self, tx: &mut WireWriter, why: String) -> Result<()> {
         self.finish_job(tx, "DEFERRED", why).await
     }
@@ -1314,6 +1320,9 @@ impl WorkerState {
                 }
             }
             PlaceOutcome::NoBlocks if self.fetch_drop_for_blocks() => {}
+            PlaceOutcome::NoBlocks if !drain && self.far_off() => {
+                return self.hand_over(tx, block.as_deref().unwrap_or("blocks"), left).await;
+            }
             PlaceOutcome::NoBlocks => {
                 let need = match &block {
                     Some(b) => vec![(b.strip_prefix("minecraft:").unwrap_or(b).to_owned(), self.load_of(left.min(1280)))],

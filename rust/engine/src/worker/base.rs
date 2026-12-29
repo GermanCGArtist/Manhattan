@@ -455,6 +455,11 @@ impl WorkerState {
         near.min_by(f64::total_cmp).unwrap_or(0.0)
     }
 
+    /// The chests are too far off to go back to for a few blocks.
+    pub(super) fn far_off(&self) -> bool {
+        self.base_far() > FAR_BASE
+    }
+
     /// Of a block the job needs `left` more of: that many, or a full load when the chests are far off.
     pub(super) fn load_of(&self, left: usize) -> u32 {
         full_load(self.base_far(), left, self.inv.free_player_slots() as usize)

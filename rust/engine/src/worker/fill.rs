@@ -813,6 +813,11 @@ impl WorkerState {
         if self.rise() {
             return Ok(true);
         }
+        if self.far_off() {
+            let what = block.unwrap_or("blocks").to_owned();
+            self.hand_over(tx, &what, left).await?;
+            return Ok(true);
+        }
         let want = self.load_of(left);
         let need = match block {
             Some(b) => vec![(b.strip_prefix("minecraft:").unwrap_or(b).to_owned(), want)],
