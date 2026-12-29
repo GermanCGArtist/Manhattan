@@ -14,12 +14,13 @@ fn up_time(from: (i32, i32, i32), way: &[(i32, i32, i32)]) -> i64 {
     std::iter::once(&from).chain(way).zip(way).map(|(a, b)| if (a.0, a.2) == (b.0, b.2) { 5 } else { 10 }).sum()
 }
 
-/// On a long way only an archer this close is fought.
-const ARCHER_AT_HAND: f64 = 5.0;
+/// On a long way only a mob this close is fought.
+const AT_HAND: f64 = 2.5;
 
 impl WorkerState {
-    /// On the way over land with more than 48 blocks to go. It runs past archers: on the 1,100 blocks to the S1 End Portal
-    /// bots turned to every skeleton within 16 blocks, came under fire from two or three, and seven of 16 died in one night.
+    /// On the way over land with more than 48 blocks to go. It runs on past mobs, faster than a creeper or a
+    /// zombie: on the 1,100 blocks to the S1 End Portal bots turned to each skeleton and creeper or stopped to eat under fire,
+    /// and ten of 16 died in one night.
     fn passing(&self) -> bool {
         if self.active_suite.is_some() || self.stepper.in_water || !self.stepper.has_path() {
             return false;
@@ -154,7 +155,11 @@ impl WorkerState {
         // (a server that is behind tells of the air late and holds the bot where it is: up sooner, by twice what it lags.
         // With 16 servers on one machine bots 40 deep lost up to 13 hearts of 20)
         let late = self.lead.oldest().map_or(0, |t| self.tick_num.saturating_sub(t).min(60) as i32) * 2;
-        if self.air_supply < (150 + late).min(230) {
+        // (with the way up known the bot stays down for as long as that allows: in a pool 24 deep it had the 150 left as it
+        // got to the bottom, and came up without a block placed)
+        let known = self.tick_num < self.air_need.0 + 12;
+        let least = if known { self.air_need.1.min(150) as i32 } else { 150 };
+        if self.air_supply < (least + late).min(230) {
             self.surfacing = true;
         } else if self.air_supply >= 240 {
             self.surfacing = false;
@@ -167,7 +172,8 @@ impl WorkerState {
                 if let Some(way) = movement::path_to_air(&self.world, feet) {
                     // (a block straight up takes 5 ticks, one sideways 9)
                     let need = if self.stepper.stride >= 2.0 { way.len() as i64 * 2 } else { up_time(feet, &way) };
-                    if i64::from(self.air_supply) < need + 80 + i64::from(late) {
+                    self.air_need = (self.tick_num, need + 50);
+                    if i64::from(self.air_supply) < need + 50 + i64::from(late) {
                         self.surfacing = true;
                     }
                 }
@@ -265,7 +271,8 @@ impl WorkerState {
         }
         // low on health under an archer it cannot hit: walk away from it (out of its range or sight), and from what is
         // slower than the bot. Once away it eats: 9 of 20 bots fought on among zombies to their last heart
-        if self.health < 8.0 && self.active_suite.is_none() {
+        let passing = self.passing();
+        if self.health < 8.0 && self.active_suite.is_none() && !passing {
             let threat = self
                 .hurt_by
                 .filter(|(_, t)| self.tick_num < t + 100)
@@ -313,7 +320,8 @@ impl WorkerState {
         if (hungry || hurting)
             && !self.suite_bot
             && self.tick_num >= self.lease_eat_cd
-            && self.entities.nearest_hostile(self.pose.xyz, if hurting { 4.0 } else { 8.0 }).is_none()
+            // (nor where it can be shot at, on a long way: it runs on and eats out of range)
+            && self.entities.nearest_hostile(self.pose.xyz, if passing && self.food > 6 { 20.0 } else if hurting { 4.0 } else { 8.0 }).is_none()
             && self.start_eating(tx_wire).await?
         {
             self.act = Some("eat");
@@ -351,14 +359,12 @@ impl WorkerState {
         // (one given up on that has come after all: a zombie the bot had not got at for 5 s beat it to death at work)
         let here = |e: &TrackedEntity| d3(e) <= 2.5 || self.hurt_by.is_some_and(|(id, t)| id == e.id && now < t + 60);
         let walled = now < self.walled_until;
-        let passing = self.passing();
-        let archery = |e: &TrackedEntity| matches!(e.name, "pillager" | "skeleton" | "stray" | "bogged");
         let fightable = |e: &&TrackedEntity| {
             // (a zombie's horse does nothing either: its rider does)
             e.is_hostile && !matches!(e.name, "creeper" | "zombie_horse" | "skeleton_horse") && (e.name != "enderman" || hurt_by == Some(e.id)) && (!skip.contains_key(&e.id) || here(e))
                 && !(swims && e.xyz[1] < me[1] - 3.0 && d3(e) > 4.0)
                 && !(at_sea && matches!(e.name, "drowned" | "guardian" | "elder_guardian") && d3(e) > 3.2)
-                && !(passing && archery(e) && d3(e) > ARCHER_AT_HAND)
+                && !(passing && d3(e) > AT_HAND)
                 && (!walled || here(e) || clear_shot(&self.world, eye, [e.xyz[0], e.xyz[1] + 1.0, e.xyz[2]]))
         };
         // (of all in reach: with a creeper or one to skip nearest, the zombie behind it hit the bot unanswered)
@@ -425,6 +431,7 @@ impl WorkerState {
             // (one given up on only when it is close by: down in a cave two blocks lower it was gone for again every 5 s)
             .filter(|e| {
                 e.name == "creeper"
+                    && !passing
                     && creeper_counts(d3(e), e.xyz[1] - me[1], skip.contains_key(&e.id), || clear_shot(&self.world, [e.xyz[0], e.xyz[1] + 1.0, e.xyz[2]], eye))
             })
             .min_by(|a, b| d3(a).total_cmp(&d3(b)))

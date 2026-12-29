@@ -634,6 +634,8 @@ struct WorkerState {
     health: f32,
     food: i32,
     air_supply: i32,
+    /// Air the way up from where it dives takes, and when that was looked at.
+    air_need: (u64, i64),
     /// the server's LivingEntity flags for this bot: 0x01 = using an item
     living_flags: u8,
     /// eats in a row the server did not start (the next goes 30 s later)
@@ -905,6 +907,7 @@ impl WorkerState {
             health: 20.0,
             food: 20,
             air_supply: 300,
+            air_need: (0, 0),
             living_flags: 0,
             eat_fail: 0,
             lease_eat_until: 0,

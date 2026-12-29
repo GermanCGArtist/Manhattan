@@ -15,6 +15,8 @@ type Pos = (i32, i32, i32);
 const TILE: i32 = 8;
 /// Blocks sent that the server has not answered: more of them make a slow tick slower still.
 const AHEAD: usize = 192;
+/// How deep a bot gets with one breath, with some time at the bottom (without the long strides of the fast mode).
+const ONE_BREATH: i32 = 26;
 /// Blocks a tick.
 const A_TICK: usize = 48;
 /// Blocks kept back for cells the server refused.
@@ -371,7 +373,8 @@ impl WorkerState {
         let air = now > sea.since + 600 && !open.iter().any(|c| wet(&self.world, *c));
         // (too deep for one breath: seven bots went half the way down a waterfall 40 high and up again, for a minute or two
         // each. The old way builds a dry one: S1 Airport)
-        let deep = sea.dives >= 3 && sea.down.is_none() && self.stepper.in_water;
+        let under = |c: &Pos| sea.top.get(&(c.0, c.2)).map_or(0, |t| t - c.1);
+        let deep = sea.dives >= 3 && sea.down.is_none() && self.stepper.in_water && open.iter().all(|c| under(c) > ONE_BREATH);
         if idle || air || deep || now > sea.since + 1200 {
             crate::ledger::emit(json!({"event":"sea_over","worker":self.name,"why":if deep { "deep" } else if idle { "idle" } else { "time" },"left":open.len(),"cells":open.iter().take(5).collect::<Vec<_>>(),"pos":self.pose.xyz}));
             sea.over = true;

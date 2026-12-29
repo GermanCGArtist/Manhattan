@@ -17,6 +17,7 @@ const MAX_TRIES: u32 = 6;
 /// Without a hole of air less in a fill, or a block of its own less to take down, the rest stays.
 const AIR_TICKS: u64 = 600;
 const TEAR_TICKS: u64 = 400;
+const FEW_HOLES: usize = 8;
 /// From the eye to the cell with a mob to hit (the server allows 3 to the mob).
 pub(super) const HIT_REACH: f64 = 2.4;
 
@@ -1186,7 +1187,7 @@ impl WorkerState {
         }
         // (a pocket of air it cannot get at is no water: two bots stood shut in beside one for 5 minutes each. S1 End Portal)
         if only_air && self.no_fewer("holes", left, now, AIR_TICKS) {
-            return self.finish_job(tx, "DONE", format!("filled, {left} hole(s) of air left")).await;
+            return self.holes_left(tx, left).await;
         }
         if left == 0 {
             // the last clicks are answered and the fluid around has settled
@@ -1227,7 +1228,7 @@ impl WorkerState {
                     }
                     let key = (l.job_id.clone(), l.chunk_key.clone());
                     fill::forget(&key);
-                    return self.finish_job(tx, "DONE", format!("filled, {missing} hole(s) of air left")).await;
+                    return self.holes_left(tx, missing).await;
                 }
                 fill::forget(&(l.job_id.clone(), l.chunk_key.clone()));
                 return self.finish_job(tx, "DONE", if drain { "drained" } else { "filled" }.into()).await;
@@ -1839,6 +1840,12 @@ impl WorkerState {
     fn as_planned(&self, c: Pos) -> bool {
         let want = self.world.built.as_ref().and_then(|p| p.cells.get(&c).copied());
         want.zip(self.world.get_block(c.0, c.1, c.2)).is_some_and(|(want, state)| schem::same(state, want))
+    }
+
+    /// No fluid left, but holes of air the bot does not get at: a few are no matter, more are for the next one.
+    async fn holes_left(&mut self, tx: &mut WireWriter, n: usize) -> Result<()> {
+        let outcome = if n <= FEW_HOLES { "DONE" } else { "DEFERRED" };
+        self.finish_job(tx, outcome, format!("filled, {n} hole(s) of air left")).await
     }
 
     /// `n` has not gone down for that long.
