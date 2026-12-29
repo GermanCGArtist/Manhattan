@@ -34,7 +34,8 @@ pub(super) struct JobState {
     /// A base trip was started and its result is not looked at yet.
     fetching: bool,
     /// Items the base had none of.
-    unavailable: HashSet<String>,
+    /// (each: not before this tick, and how often there was none; u64::MAX: not any more)
+    unavailable: HashMap<String, (u64, u32)>,
     /// Cells left at the last count: fewer is progress.
     left: Option<usize>,
     /// Nothing left to do since this tick (fluids still move).
@@ -1077,6 +1078,11 @@ fn pour_side(world: &World, cell: Pos, face: Direction) -> bool {
 /// layer, which may shut it in: grass under a floor), then the nearest.
 type PlaceRank = (i32, bool, i64);
 
+/// When to look into the chests again for what they had none of: after 10, 20 and 40 s, then not any more.
+fn next_look(now: u64, times: u32) -> u64 {
+    if times > 3 { u64::MAX } else { now + (100 << times) }
+}
+
 /// The cell the bot stands in is the last of its layer: it is the nearest one, and with a second open cell beside it the
 /// bot stepped out of the one into the other and back for good.
 fn place_rank(me: [f64; 3], c: Pos, want: u32) -> PlaceRank {
@@ -1211,7 +1217,7 @@ impl WorkerState {
     /// Go to the base for `need`. False when there is no base to go to or it has none of it.
     fn job_fetch(&mut self, need: Vec<(String, u32)>) -> bool {
         let has_base = self.base.as_ref().is_some_and(|b| b.1.has_tools() || b.1.has_scaffold());
-        let need: Vec<(String, u32)> = need.into_iter().filter(|(k, _)| !self.job().unavailable.contains(k)).collect();
+        let need: Vec<(String, u32)> = need.into_iter().filter(|(k, _)| !self.out_of(k)).collect();
         if !has_base || need.is_empty() {
             return false;
         }
@@ -1221,6 +1227,16 @@ impl WorkerState {
         self.job().fetching = true;
         self.start_trip(reason);
         true
+    }
+
+    /// The chests had none of it, and it is not yet time for the next look.
+    fn out_of(&self, kind: &str) -> bool {
+        self.active_lease.as_ref().and_then(|l| l.job.unavailable.get(kind)).is_some_and(|u| u.0 > self.tick_num)
+    }
+
+    /// The chests had none of it, but there is going to be another look.
+    fn looks_again(&self, kind: &str) -> bool {
+        self.active_lease.as_ref().and_then(|l| l.job.unavailable.get(kind)).is_some_and(|u| u.0 > self.tick_num && u.0 != u64::MAX)
     }
 
     /// Blocks to fill holes with: the project's keep blocks, else dirt and cobblestone.
@@ -1263,9 +1279,14 @@ impl WorkerState {
         }
         if self.job().fetching {
             // back from the base: what it had none of is not asked for again
+            // for a while (another bot had emptied the chest a moment before it was filled up again), and the fourth
+            // time not at all
+            let now = self.tick_num;
             for (k, _) in self.job_need.clone() {
                 if self.inv.count_kind(&k) == 0 {
-                    self.job().unavailable.insert(k);
+                    let e = self.job().unavailable.entry(k).or_default();
+                    e.1 += 1;
+                    e.0 = next_look(now, e.1);
                 }
             }
             self.job().fetching = false;
@@ -2637,14 +2658,20 @@ impl WorkerState {
         // out of what is needed: a trip for as much as fits
         let mut slots = self.inv.free_player_slots().saturating_sub(4).clamp(4, 24);
         let mut ask = Vec::new();
+        let mut again = false;
         for item in order {
             let n = need[&item].min(slots * 64);
-            if n > 0 && !self.job().unavailable.contains(&item) {
+            again |= self.looks_again(&item);
+            if n > 0 && !self.out_of(&item) {
                 slots -= n.div_ceil(64);
                 ask.push((item, n));
             }
         }
-        if !ask.is_empty() && self.job_fetch(ask) {
+        // (what it carries has no place yet: more of that alone is no reason to go, it went five times a second)
+        if ask.iter().any(|(k, _)| self.inv.count_kind(k) == 0) && self.job_fetch(ask) {
+            return Ok(());
+        }
+        if again {
             return Ok(());
         }
         if self.job().later.values().any(|t| *t > now) {
@@ -2765,6 +2792,9 @@ impl WorkerState {
         let bucket = schem::source(want).unwrap_or("water_bucket");
         let Some(full) = self.inv.find_item_named(bucket) else {
             if !self.job_fetch(vec![(bucket.to_owned(), (open.len() as u32).min(8))]) {
+                if self.looks_again(bucket) {
+                    return Ok(true);
+                }
                 for (c, w) in open {
                     if schem::source(w) == Some(bucket) {
                         self.job_skip(c, "fluid(s) with no full bucket");
@@ -2847,7 +2877,7 @@ impl WorkerState {
             }
             schem::Finish::Water => {
                 let Some(full) = self.inv.find_item_named("water_bucket") else {
-                    if !self.job_fetch(vec![("water_bucket".to_owned(), 4)]) {
+                    if !self.job_fetch(vec![("water_bucket".to_owned(), 4)]) && !self.looks_again("water_bucket") {
                         self.job_skip(c, "to fill with water, with no full bucket");
                     }
                     return Ok(true);
@@ -3463,6 +3493,12 @@ mod tests {
             plan.cells.insert(*c, dirt);
         });
         assert!(way(&w, &plan, (0, 90, 0), (0, 64, 0), &own).is_none_or(|s| s.iter().all(|s| s.dig.is_none())));
+    }
+
+    #[test]
+    fn looks_into_an_empty_chest_three_more_times() {
+        assert_eq!([1, 2, 3].map(|t| next_look(1000, t)), [1200, 1400, 1800]);
+        assert_eq!(next_look(1000, 4), u64::MAX);
     }
 
     #[test]
