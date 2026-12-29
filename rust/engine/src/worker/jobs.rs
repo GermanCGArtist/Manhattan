@@ -60,6 +60,8 @@ pub(super) struct JobState {
     retried: bool,
     /// How often a block that stood was touched again: clicked to its setting, or taken out and placed anew.
     touched: HashMap<Pos, u32>,
+    /// What the bot is at, for the report of a job that stands still.
+    doing: String,
     /// Water waits for the blocks round it since this tick.
     dry_since: Option<u64>,
     /// The cell of water under rock the bot is digging its way to.
@@ -780,6 +782,16 @@ fn pour_side(world: &World, cell: Pos, face: Direction) -> bool {
     })
 }
 
+/// Which block of a schematic comes first: what hangs on others last, then the lowest, then the nearest.
+type PlaceRank = (bool, i32, bool, i64);
+
+/// The cell the bot stands in is the last of its layer: it is the nearest one, and with a second open cell beside it the
+/// bot stepped out of the one into the other and back for good.
+fn place_rank(me: [f64; 3], c: Pos, want: u32) -> PlaceRank {
+    let d2 = (f64::from(c.0) + 0.5 - me[0]).powi(2) + (f64::from(c.2) + 0.5 - me[2]).powi(2);
+    (schem::is_attached(want), c.1, !registry::block_info(want).is_passable() && body_in(me, c), d2 as i64)
+}
+
 fn body_in(xyz: [f64; 3], c: Pos) -> bool {
     let hit = |lo: f64, hi: f64, b: i32| hi > f64::from(b) && lo < f64::from(b + 1);
     hit(xyz[0] - 0.3, xyz[0] + 0.3, c.0) && hit(xyz[1], xyz[1] + 1.8, c.1) && hit(xyz[2] - 0.3, xyz[2] + 0.3, c.2)
@@ -967,7 +979,7 @@ impl WorkerState {
         if self.tick_num % 200 == 0 && self.tick_num > quiet + 400 {
             // 20 s without progress: what it is at
             let j = &self.active_lease.as_ref().unwrap().job;
-            crate::ledger::emit(json!({"event":"job_waits","worker":self.name,"kind":kind,"left":j.left,"said":j.said,"pos":self.pose.xyz,
+            crate::ledger::emit(json!({"event":"job_waits","worker":self.name,"kind":kind,"left":j.left,"said":j.said,"doing":j.doing,"pos":self.pose.xyz,
                     "path_target":self.path_target,"has_path":self.stepper.has_path(),"clicked":format!("{:?}", j.clicked),
                     "climb":format!("{:?}", j.climb),"wait_until":j.wait_until,"later":j.later.len(),"skipped":j.skipped.len(),
                     "own_placed":self.world.own_placed.iter().take(8).collect::<Vec<_>>(),"pending_places":self.pending_places.len(),
@@ -2146,6 +2158,7 @@ impl WorkerState {
         // exact mode digs from the top, the rest as it comes: wrong blocks before new ones
         let next_dig = dig.iter().copied().filter(|c| open(c)).min_by(|a, b| b.1.cmp(&a.1).then(near(a).total_cmp(&near(b))));
         if let Some(c) = next_dig {
+            self.job().doing = format!("dig {c:?}");
             if far(c) > 20.0 {
                 return self.step_travel(tx, c).await;
             }
@@ -2156,8 +2169,9 @@ impl WorkerState {
         let mut carried: HashMap<String, bool> = HashMap::new();
         let mut need: BTreeMap<String, u32> = BTreeMap::new();
         let mut order: Vec<String> = Vec::new();
-        let mut best: Option<((bool, i32, i64), Pos, u32)> = None;
-        let mut hanging: Option<((i32, i64), Pos, Pos)> = None;
+        let mut best: Option<(PlaceRank, Pos, u32)> = None;
+        let mut hanging: Option<(PlaceRank, Pos, Pos)> = None;
+        let me = self.pose.xyz;
         let mut stuck: Vec<Pos> = Vec::new();
         let plan = self.world.built.clone().context("no schematic")?;
         for (c, want) in place.iter().filter(|(c, _)| open(c)) {
@@ -2171,26 +2185,28 @@ impl WorkerState {
             if !have {
                 continue;
             }
-            let rank = (schem::is_attached(*want), c.1, near(c) as i64);
+            let rank = place_rank(me, *c, *want);
             if best.as_ref().is_some_and(|b| b.0 <= rank) {
                 continue;
             }
             if !open_clicks(&self.world, *c, *want).is_empty() {
                 best = Some((rank, *c, *want));
-            } else if best.is_none() && hanging.is_none_or(|h| (rank.1, rank.2) < h.0) {
+            } else if best.is_none() && hanging.is_none_or(|h| (false, rank.1, rank.2, rank.3) < h.0) {
                 match scaffold_cell(&self.world, &plan, *c, *want) {
-                    Some(s) => hanging = Some(((rank.1, rank.2), *c, s)),
+                    Some(s) => hanging = Some(((false, rank.1, rank.2, rank.3), *c, s)),
                     None => stuck.push(*c),
                 }
             }
         }
         if let Some((_, c, want)) = best {
+            self.job().doing = format!("place {c:?}");
             if far(c) > 20.0 {
                 return self.step_travel(tx, c).await;
             }
             return self.schem_place(tx, c, want).await;
         }
         if let Some((_, c, under)) = hanging {
+            self.job().doing = format!("scaffold {under:?} for {c:?}");
             if far(c) > 20.0 {
                 return self.step_travel(tx, c).await;
             }
@@ -2200,6 +2216,7 @@ impl WorkerState {
         if self.pending_places.iter().any(|p| p.ahead_of.is_some()) {
             return Ok(());
         }
+        self.job().doing = format!("finish, or fetch {order:?}");
         for c in stuck {
             self.job_skip(c, "with nothing to build against");
         }
@@ -2666,6 +2683,17 @@ mod tests {
             let clicks = open_clicks(&w, (1, 66, 1), full);
             assert!(clicks.len() == 1 && clicks[0].0.face as u8 == face as u8 && clicks[0].1 == (1, 66, 1), "{t}");
         }
+    }
+
+    #[test]
+    fn the_cell_under_the_bots_feet_is_filled_last_of_its_layer() {
+        let stone = state("stone", &[]);
+        let me = [0.5, 64.0, 0.5];
+        let rank = |c| place_rank(me, c, stone);
+        assert!(rank((1, 64, 0)) < rank((0, 64, 0)) && rank((9, 64, 0)) < rank((0, 64, 0)));
+        assert!(rank((0, 64, 0)) < rank((1, 65, 0)));
+        // a carpet goes in the cell it stands in
+        assert!(place_rank(me, (0, 64, 0), state("short_grass", &[])) < place_rank(me, (1, 64, 0), state("short_grass", &[])));
     }
 
     #[test]
