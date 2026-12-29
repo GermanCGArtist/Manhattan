@@ -1034,7 +1034,8 @@ impl WorkerState {
             let nearest = target;
             let target = target.filter(|t| {
                 // (not the one it was sent to from its footing, below: the two took turns, and two bots stood still for good)
-                !only_own || long || self.reach_goal == Some(*t)
+                // (nor away from a dig that has begun: its pillar and a block above it took turns every tick for three minutes)
+                !only_own || long || self.reach_goal == Some(*t) || self.pending_break.as_ref().is_some_and(|p| p.pos == *t)
             });
             // the section is clear: take down this bot's own pillars and steps nearby, top first
             // (not while it fetches the drops: a drop on one side and a pillar on the other took turns every tick, and the
