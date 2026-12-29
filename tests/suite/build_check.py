@@ -149,9 +149,15 @@ def cases(which=("folder", "redstone", "made"), turns=(0,)):
             name = "%s-%s-%s%s" % (s[0], stem, hashlib.md5(rel.encode()).hexdigest()[:4], "-r%d" % turn if turn else "")
             columns = {(c[0] - b[0] >> 4, c[2] - b[2] >> 4) for c in solid}
             bots = next((n for n in (2, 4, 8, 16) if len(columns) <= n * 2), 32)
-            CASES[name] = {"group": s, "file": rel, "data": data, "turn": turn, "bounds": b, "blocks": len(solid), "bots": bots, "f": Build.make, "args": {},
+            CASES[name] = {"group": s, "tricky": any(tricky(x) for x in set(solid.values())), "file": rel, "data": data, "turn": turn, "bounds": b, "blocks": len(solid), "bots": bots, "f": Build.make, "args": {},
                            "category": "build", "delay": 0, "reps": 1, "seconds": int(240 + 1.5 * len(solid) / min(bots, len(columns)) + 2 * (b[4] - b[1]))}
     return CASES
+
+
+def tricky(block):
+    """more than a click with the right item: a direction, a setting, a fluid, something to hang on"""
+    n, p = schem_plan.split(block)
+    return n in FLOWS or bool(set(p) - {"axis", "type", "waterlogged", "snowy", "north", "south", "east", "west", "up"}) or n.endswith("chest")
 
 
 class Build(experiments.Ground):
@@ -365,6 +371,7 @@ def main():
     ap.add_argument("--turn", default="0", help="quarter turns, e.g. 0,1,2,3: each schematic once per turn")
     ap.add_argument("--only")
     ap.add_argument("--smoke", action="store_true")
+    ap.add_argument("--tricky", action="store_true", help="only schematics with directions, settings, fluids or hanging blocks")
     ap.add_argument("--failed", metavar="RUN")
     ap.add_argument("--max-bots", type=int, default=512)
     ap.add_argument("--servers", type=int, default=16)
@@ -390,6 +397,8 @@ def main():
     names = [n for n in CASES if not a.only or re.search(a.only, n)]
     if a.smoke:
         names = [n for n in names if re.search(SMOKE, n)]
+    if a.tricky:
+        names = [n for n in names if CASES[n]["tricky"]]
     if a.failed:
         d = load(a.failed)
         good = {r["case"] for r in d["results"] if not r["faults"]}

@@ -322,6 +322,8 @@ impl Turn {
                 "facing" => (k, self.facing(v).to_owned()),
                 // the sides of a vine, a wire or a fence
                 "north" | "south" | "west" | "east" => (self.facing(k), v.to_owned()),
+                // a crafter's front and top
+                "orientation" => (k, v.split('_').map(|d| self.facing(d)).collect::<Vec<_>>().join("_")),
                 "shape" if name.ends_with("rail") => (k, self.rail(v)),
                 // a mirror swaps left and right
                 "type" if self.mirror != 0 && name.ends_with("chest") => (k, match v { "left" => "right", "right" => "left", _ => v }.to_owned()),
@@ -782,6 +784,15 @@ pub fn clicks(want: u32) -> Vec<Click> {
     let looks: Vec<Option<[f32; 2]>> = if let Some(r) = value(want, "rotation").and_then(|r| r.parse::<f32>().ok()) {
         let deg = r * 22.5;
         vec![Some([deg - 180.0, 0.0]), Some([deg, 0.0])]
+    } else if let Some((front, top)) = value(want, "orientation").and_then(|o| o.split_once('_')).and_then(|(f, t)| Some((dir(f)?, dir(t)?))) {
+        // a crafter faces the player; one that faces up or down has its top away from the player, or towards
+        let [_, pitch] = look(opposite(front));
+        let ahead = match front {
+            Direction::Up => top,
+            Direction::Down => opposite(top),
+            f => opposite(f),
+        };
+        vec![Some([look(ahead)[0], pitch])]
     } else if let Some(f) = facing.filter(|_| !on_wall && name != "hopper") {
         // stairs, doors, beds, gates and campfires face where the player looks; the rest face the player
         let along = name.ends_with("stairs") || name.ends_with("door") && !name.ends_with("trapdoor") || name.ends_with("_bed")
