@@ -51,6 +51,27 @@ pub(super) fn remember(key: (String, String), sea: Option<&Sea>, was: &HashSet<P
     }
 }
 
+/// What the bots of this Engine placed while filling. (A neighbour's fill passed for the shore: a bot on it was not let
+/// down to a cell left under it, and stood there until it gave the section up. S1 Airport)
+fn filled() -> &'static std::sync::Mutex<HashSet<Pos>> {
+    static FILLED: std::sync::OnceLock<std::sync::Mutex<HashSet<Pos>>> = std::sync::OnceLock::new();
+    FILLED.get_or_init(|| std::sync::Mutex::new(HashSet::new()))
+}
+
+pub(super) fn note_filled(c: Pos) {
+    if let Ok(mut f) = filled().lock() {
+        // (a long life of jobs: it only costs a way through old fill)
+        if f.len() >= 2_000_000 {
+            f.clear();
+        }
+        f.insert(c);
+    }
+}
+
+pub(super) fn is_filled(c: Pos) -> bool {
+    filled().lock().is_ok_and(|f| f.contains(&c))
+}
+
 pub(super) fn forget(key: &(String, String)) {
     if let Ok(mut m) = sections().lock() {
         m.remove(key);
@@ -83,6 +104,8 @@ pub(super) struct Sea {
     still: ([f64; 3], u64),
     /// The last tick the bot was at it: trips and fights are not time without headway.
     seen: u64,
+    /// How often it came up for air since a cell was last filled.
+    dives: u32,
     /// The column being dug open again, and the cell under the fill it goes down to.
     down: Option<((i32, i32), Pos)>,
     down_since: u64,
@@ -207,7 +230,7 @@ impl Sea {
         cells.sort_by_key(|c| (c.1, c.0, c.2));
         cells.dedup();
         let left = cells.len();
-        Self { set: cells.iter().copied().collect(), cells, top, tile: None, column: None, tries: HashMap::new(), left, best: left + 1, since: tick, still: ([f64::MAX; 3], tick), seen: tick, down: None, down_since: 0, cutting: false, said: String::new(), over: left == 0, again: false }
+        Self { set: cells.iter().copied().collect(), cells, top, tile: None, column: None, tries: HashMap::new(), left, best: left + 1, since: tick, still: ([f64::MAX; 3], tick), seen: tick, dives: 0, down: None, down_since: 0, cutting: false, said: String::new(), over: left == 0, again: false }
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -230,6 +253,7 @@ impl Sea {
             return false;
         }
         self.still.1 = now;
+        self.dives = 0;
         (self.over, self.since, self.best, self.down, self.tile, self.column) = (false, now, usize::MAX, None, None, None);
         self.tries.clear();
         true
@@ -301,6 +325,9 @@ impl WorkerState {
         };
         if now > sea.seen + 5 {
             let away = now - sea.seen;
+            if away < 300 && self.stepper.in_water && self.trip.is_none() {
+                sea.dives += 1;
+            }
             sea.since += away;
             sea.still.1 += away;
             sea.down_since += away;
@@ -327,6 +354,7 @@ impl WorkerState {
         if sea.left < sea.best {
             sea.best = sea.left;
             sea.since = now;
+            sea.dives = 0;
         }
         self.sea_left(open.len());
         if open.is_empty() {
@@ -341,8 +369,11 @@ impl WorkerState {
         // (it stood for the whole minute where there was no way to the last cells: 22 % of the S1 Airport's fill)
         let idle = now > sea.still.1.max(sea.since) + 300 && !open.iter().any(|c| hard(&self.world, *c));
         let air = now > sea.since + 600 && !open.iter().any(|c| wet(&self.world, *c));
-        if idle || air || now > sea.since + 1200 {
-            crate::ledger::emit(json!({"event":"sea_over","worker":self.name,"left":open.len(),"cells":open.iter().take(5).collect::<Vec<_>>(),"pos":self.pose.xyz}));
+        // (too deep for one breath: seven bots went half the way down a waterfall 40 high and up again, for a minute or two
+        // each. The old way builds a dry one: S1 Airport)
+        let deep = sea.dives >= 3 && sea.down.is_none() && self.stepper.in_water;
+        if idle || air || deep || now > sea.since + 1200 {
+            crate::ledger::emit(json!({"event":"sea_over","worker":self.name,"why":if deep { "deep" } else if idle { "idle" } else { "time" },"left":open.len(),"cells":open.iter().take(5).collect::<Vec<_>>(),"pos":self.pose.xyz}));
             sea.over = true;
             return Ok(false);
         }

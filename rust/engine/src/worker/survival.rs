@@ -9,6 +9,11 @@ fn creeper_counts(dist: f64, dy: f64, given_up: bool, seen: impl Fn() -> bool) -
     if given_up { by && seen() } else { by || seen() }
 }
 
+/// Ticks to swim that way up: 5 for a block straight up, 10 for one sideways.
+fn up_time(from: (i32, i32, i32), way: &[(i32, i32, i32)]) -> i64 {
+    std::iter::once(&from).chain(way).zip(way).map(|(a, b)| if (a.0, a.2) == (b.0, b.2) { 5 } else { 10 }).sum()
+}
+
 impl WorkerState {
     /// Gravel or sand has come down on the bot and it stands in it: that dug away first. Its pillar's cell counted as built
     /// (it is solid) and it waited 50 s to rise, then suffocated under the next one. True when it used the tick.
@@ -142,8 +147,9 @@ impl WorkerState {
         if self.stepper.in_water && self.world.is_water(feet.0, feet.1 + 1, feet.2) {
             if self.tick_num % 10 == 0 && !self.surfacing {
                 if let Some(way) = movement::path_to_air(&self.world, feet) {
-                    let each = if self.stepper.stride >= 2.0 { 2 } else { 10 };
-                    if i64::from(self.air_supply) < way.len() as i64 * each + 80 + i64::from(late) {
+                    // (a block straight up takes 5 ticks, one sideways 9)
+                    let need = if self.stepper.stride >= 2.0 { way.len() as i64 * 2 } else { up_time(feet, &way) };
+                    if i64::from(self.air_supply) < need + 80 + i64::from(late) {
                         self.surfacing = true;
                     }
                 }

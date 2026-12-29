@@ -310,6 +310,9 @@ impl WorkerState {
         self.pillar_jump_until = 0;
         if self.active_suite.is_none() {
             self.world.own_placed.insert(target);
+            if self.active_lease.as_ref().is_some_and(|l| l.kind == "FILL_WATER") {
+                fill::note_filled(target);
+            }
         }
         // every block placed while felling trees is scaffolding to take down at the end (the fallbacks
         // place pillar blocks and steps the step itself never sees). In a build the ones that are not what

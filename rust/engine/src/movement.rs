@@ -218,11 +218,14 @@ where
                         // a drop of 3 or more into water is a way into a pond whose walls are as high: nothing
                         // in the path climbs back out, and where the Engine may not place or break blocks
                         // (outside the job's boxes) the bots stay there. Go round.
+                        // (under water it costs what every step there does. Without that a dive went from side to side, a
+                        // block down for each one sideways, at half the speed of a straight one)
+                        let under = if world.is_water(nx, ny + 1, nz) { SUBMERGED_COST } else { 0 };
                         if drop <= 2 && is_standable(world, nx, ny, nz) {
                             push_neighbor(
                                 cur,
                                 (nx, ny, nz),
-                                g + 25 + drop * 2,
+                                g + 25 + drop * 2 + under,
                                 &heuristic,
                                 &mut nodes,
                                 &mut open,
@@ -681,6 +684,10 @@ impl Stepper {
                 } else {
                     0.06
                 };
+            } else if has_waypoint && target_y < pose.xyz[1] - 0.5 {
+                // (as a player who sneaks in water sinks: 0.8 of it stays, 0.04 for the key and 0.005 of its weight come on
+                // top, 0.225 a tick in the end)
+                self.vy = (self.vy.min(0.0) * 0.8 - 0.045).max(-0.225);
             } else {
                 self.vy = (self.vy - 0.02).max(-0.12);
             }
@@ -971,6 +978,31 @@ mod tests {
             st.tick(&mut pose, &world);
         }
         assert!(pose.xyz[0] < 0.0, "still at {:?}", pose.xyz);
+    }
+
+    #[test]
+    fn dives_straight_down_at_a_sneaking_players_speed() {
+        let mut w = flat_test_world();
+        let water = crate::registry::find_block_by_name("water").unwrap().start_id;
+        for x in 2..14 {
+            for z in 2..14 {
+                for y in 1..=30 {
+                    w.set_block(x, y, z, water);
+                }
+            }
+        }
+        let path = find_path(&w, (8, 30, 8), |x, y, z| (x, y, z) == (8, 5, 8), |_, y, _| (y - 5).abs() * 10, 20_000).unwrap();
+        assert!(path.iter().all(|c| (c.0, c.2) == (8, 8)), "{path:?}");
+        let mut s = Stepper::default();
+        let mut pose = Pose { xyz: [8.5, 30.0, 8.5], angles: [0.0, 0.0] };
+        s.set_path(path);
+        let ticks = (0..400).take_while(|_| {
+            let y = pose.xyz[1];
+            s.tick(&mut pose, &w);
+            assert!(y - pose.xyz[1] <= 0.2251, "faster than a player");
+            s.has_path()
+        }).count();
+        assert!((110..=140).contains(&ticks), "{ticks} ticks for 25 blocks");
     }
 
     #[test]

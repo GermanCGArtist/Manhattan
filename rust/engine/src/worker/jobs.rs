@@ -790,6 +790,7 @@ impl WorkerState {
             && !self.surfacing
             && c != self.eye_cell()
             && self.world.is_solid(c.0, c.1, c.2)
+            && !fill::is_filled(c)
     }
 
     /// A block into the water outside the area that is filled: nothing there needs one, a bot swims.
