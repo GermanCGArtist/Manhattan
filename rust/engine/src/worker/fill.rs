@@ -201,6 +201,9 @@ fn hard(world: &World, c: Pos) -> bool {
     !full(world, c)
         && in_the_way(world, c)
         && !matches!(world.block_name(c.0, c.1, c.2), Some("ice" | "kelp" | "kelp_plant" | "sea_pickle"))
+        // (gone in a second or two under water too: three bots each dug at a dry way down to one glow lichen until their time
+        // was up, and the section failed. S1 End Portal)
+        && !matches!(world.block_name(c.0, c.1, c.2), Some("glow_lichen" | "sculk_vein" | "resin_clump" | "hanging_roots" | "small_dripleaf" | "big_dripleaf" | "big_dripleaf_stem" | "mangrove_propagule"))
         && !world.block_name(c.0, c.1, c.2).is_some_and(|n| n.contains("coral"))
 }
 
@@ -1179,6 +1182,15 @@ mod tests {
         let next = Sea::look(&w, &boxes, 0, before(&key).as_deref());
         assert_eq!(next.missing(&w), 1);
         forget(&key);
+    }
+
+    #[test]
+    fn a_glow_lichen_in_the_water_is_no_hard_block() {
+        let (mut w, _) = pool();
+        w.set_block(2, 60, 2, registry::state_id("glow_lichen", [("down", "true"), ("waterlogged", "true")]).unwrap());
+        w.set_block(3, 60, 3, registry::state_id("oak_fence", [("waterlogged", "true")]).unwrap());
+        assert!(!hard(&w, (2, 60, 2)) && !full(&w, (2, 60, 2)) && in_the_way(&w, (2, 60, 2)));
+        assert!(hard(&w, (3, 60, 3)));
     }
 
     #[test]
