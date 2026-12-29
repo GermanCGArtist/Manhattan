@@ -227,6 +227,14 @@ impl World {
     /// the task preserves. Every dig asks (drive_break), so travel, pillars and carving keep off it too.
     /// So is a container outside the section's boxes: bots on their way dug through the chests they had just used.
     pub fn is_kept(&self, x: i32, y: i32, z: i32) -> bool {
+        self.is_kept_beside_build(x, y, z)
+            || self.built.as_ref().filter(|_| !self.let_out).and_then(|p| p.cells.get(&(x, y, z))).is_some_and(|&want| {
+                !registry::block_info(want).is_air() && self.get_block(x, y, z).is_some_and(|s| crate::schem::same(s, want))
+            })
+    }
+
+    /// `is_kept`, but for the blocks of the schematic that stand as planned.
+    pub fn is_kept_beside_build(&self, x: i32, y: i32, z: i32) -> bool {
         self.is_protected(x, y, z)
             || self.plug_only.as_ref().is_some_and(|w| !w.iter().any(|b| b.covers(x, y, z)))
             || self.dig_only.as_ref().is_some_and(|d| {
@@ -241,9 +249,6 @@ impl World {
                 && !self.basins.iter().any(|b| b.covers(x, y, z)))
             || (!self.kept_names.is_empty()
                 && self.block_name(x, y, z).is_some_and(|n| self.kept_names.iter().any(|k| k == n)))
-            || self.built.as_ref().filter(|_| !self.let_out).and_then(|p| p.cells.get(&(x, y, z))).is_some_and(|&want| {
-                !registry::block_info(want).is_air() && self.get_block(x, y, z).is_some_and(|s| crate::schem::same(s, want))
-            })
     }
 
     /// A block here would keep a container shut: a chest under a solid block, or a shulker box against one, does not

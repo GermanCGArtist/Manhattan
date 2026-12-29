@@ -18,13 +18,14 @@ impl WorkerState {
                 self.start_trip(reason);
             }
         }
-        if self.trip.is_some() {
+        if let Some((began, idle)) = self.trip.as_ref().map(|t| (t.started, t.took.is_empty() && t.dumped == 0)) {
             self.step_trip(tx_wire).await?;
             if self.trip.is_none() {
-                // back to the section: its watchdogs start over
+                // back to the section: its watchdogs start over (after a trip for nothing they only leave its time out:
+                // bots that went five times a second were never found out)
                 let now = self.tick_num;
                 if let Some(l) = &mut self.active_lease {
-                    l.progress_tick = now;
+                    l.progress_tick = if idle { (l.progress_tick + now.saturating_sub(began)).min(now) } else { now };
                     l.started_tick = now;
                     l.travel_best = (f64::MAX, now);
                 }

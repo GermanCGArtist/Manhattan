@@ -621,6 +621,11 @@ impl WorkerState {
             let far = d[0].hypot(d[2]) > 3.0 || d[0].hypot(d[1]).hypot(d[2]) > 3.9;
             if now > since + 100 && far && !self.stepper.has_path() {
                 // no way there on foot (down in the pit it was digging or filling, or the build closed round it)
+                if let Some(plan) = self.world.built.clone().filter(|_| self.active_lease.is_some()) {
+                    if self.walled_in(tx_wire, &plan).await? {
+                        return Ok(());
+                    }
+                }
                 self.world.let_out = now > since + 160;
                 self.unstick_toward(tx_wire, chest, true, false).await?;
             }

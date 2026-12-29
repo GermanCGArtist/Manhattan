@@ -87,6 +87,8 @@ pub(super) struct JobState {
     /// The bot dug itself out of the finished part of the build this often, and is at it.
     let_free: u32,
     freeing: bool,
+    /// Where the trail out through the build ends.
+    way_out: Option<Pos>,
     /// The look held for a block that turns by the head, since this tick.
     aimed: Option<([f32; 2], u64)>,
     /// What came of a click where another state was wanted.
@@ -869,11 +871,14 @@ fn trail(world: &World, plan: &schem::Plan, start: Pos, rules: &TrailRules, ok: 
     // a block of the build that can be taken out and put back
     let gate = |c: Pos| {
         rules.through
+            && !rules.no_fill.contains(&c)
             && world.info(c.0, c.1, c.2).is_some_and(|b| b.is_solid() && !b.is_unbreakable() && !b.is_falling() && !schem::opens(b.name))
             && plan.cells.get(&c).is_some_and(|w| world.get_block(c.0, c.1, c.2).is_some_and(|s| schem::same(s, *w)))
-            && !world.is_kept(c.0, c.1, c.2)
+            && !world.is_kept_beside_build(c.0, c.1, c.2)
             && !world.touches_fluid_side_or_top(c.0, c.1, c.2)
     };
+    // (what stands or hangs on it falls off with it and has to be built again)
+    let out_cost = |c: Pos| if holds_others(world, c) { 390 } else { 90 };
     let own = |c: Pos| {
         rules.own.contains(&c) && world.is_solid(c.0, c.1, c.2) && !plan.cells.get(&c).is_some_and(|w| world.get_block(c.0, c.1, c.2).is_some_and(|s| schem::same(s, *w)))
     };
@@ -906,13 +911,17 @@ fn trail(world: &World, plan: &schem::Plan, start: Pos, rules: &TrailRules, ok: 
         let walk = |to: Pos| Step { to, put: None, dig: None, dig2: None };
         for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
             let (nx, nz) = (x + dx, z + dz);
-            if body(x, y + 2, z) && is_standable(world, nx, y + 1, nz) {
-                next.push((18, walk((nx, y + 1, nz))));
+            if is_standable(world, nx, y + 1, nz) {
+                if body(x, y + 2, z) {
+                    next.push((18, walk((nx, y + 1, nz))));
+                } else if gate((x, y + 2, z)) {
+                    next.push((18 + out_cost((x, y + 2, z)), Step { dig: Some((x, y + 2, z)), ..walk((nx, y + 1, nz)) }));
+                }
             }
             let shut: Vec<Pos> = [(nx, y, nz), (nx, y + 1, nz)].into_iter().filter(|c| !body(c.0, c.1, c.2)).collect();
             if !shut.is_empty() {
                 if shut.iter().all(|c| gate(*c)) && world.holds(nx, y - 1, nz) {
-                    next.push((10 + 90 * shut.len() as i32, Step { to: (nx, y, nz), put: None, dig: Some(shut[0]), dig2: shut.get(1).copied() }));
+                    next.push((10 + shut.iter().map(|c| out_cost(*c)).sum::<i32>(), Step { to: (nx, y, nz), put: None, dig: Some(shut[0]), dig2: shut.get(1).copied() }));
                 }
                 continue;
             }
@@ -937,6 +946,8 @@ fn trail(world: &World, plan: &schem::Plan, start: Pos, rules: &TrailRules, ok: 
             next.extend([y + 1, y - 1].into_iter().filter(|ny| is_standable(world, x, *ny, z)).map(|ny| (20, walk((x, ny, z)))));
         } else if let Some(more) = fill((x, y, z)).filter(|_| body(x, y + 2, z)) {
             next.push((50 + more, Step { put: Some((x, y, z)), ..walk((x, y + 1, z)) }));
+        } else if let Some(more) = fill((x, y, z)).filter(|_| gate((x, y + 2, z))) {
+            next.push((50 + more + out_cost((x, y + 2, z)), Step { put: Some((x, y, z)), dig: Some((x, y + 2, z)), ..walk((x, y + 1, z)) }));
         }
         // a plant or a wire of the build where it stands, and shut in: it comes out for a filler and goes in again after
         let sprout = world.info(x, y, z).is_some_and(|b| b.is_passable() && !b.is_air() && !b.is_fluid() && !schem::opens(b.name));
@@ -946,7 +957,7 @@ fn trail(world: &World, plan: &schem::Plan, start: Pos, rules: &TrailRules, ok: 
         let under = (x, y - 1, z);
         if own(under) || gate(under) {
             if let Some(d) = (1..=rules.deep.max(3)).take_while(|d| *d == 1 || body(x, y - d, z)).find(|d| world.holds(x, y - d - 1, z)) {
-                let through = if own(under) { 0 } else { 80 };
+                let through = if own(under) { 0 } else { out_cost(under) - 10 };
                 next.push((25 + through + if d > 3 { 200 + 10 * d } else { 0 }, Step { dig: Some(under), ..walk((x, y - d, z)) }));
             }
         }
@@ -993,13 +1004,37 @@ fn climbs(world: &World, plan: &schem::Plan, feet: Pos, target: Pos) -> Vec<(Per
     out
 }
 
+/// Something stands on this block or hangs on its side that falls off without it (a wire, a torch, a rail).
+fn holds_others(world: &World, c: Pos) -> bool {
+    [(1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 1, 0)]
+        .iter()
+        .any(|d| world.info(c.0 + d.0, c.1 + d.1, c.2 + d.2).is_some_and(|b| b.is_passable() && !b.is_air() && !b.is_fluid()))
+}
+
+/// (the lids stay open for these: the section is handed in and comes back)
+const WAITS_BESIDE: &str = "fluid(s) waiting for blocks beside them";
+
+/// The lid of a fluid that is closed in on all sides: once it stands nobody gets a bucket in any more, so it comes after
+/// the fluid (a glass tube of water was closed and stayed dry, with the last bots in it).
+fn lid(plan: &schem::Plan, c: Pos) -> bool {
+    let stands = |p: Pos, fluid: bool| {
+        plan.cells.get(&p).is_some_and(|w| {
+            let b = registry::block_info(*w);
+            b.is_solid() || fluid && b.is_fluid()
+        })
+    };
+    stands(c, false)
+        && plan.cells.get(&(c.0, c.1 - 1, c.2)).is_some_and(|w| registry::block_info(*w).is_fluid() && schem::source(*w).is_some())
+        && [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().all(|(x, z)| stands((c.0 + x, c.1 - 1, c.2 + z), true))
+}
+
 /// Cells of the build near a fluid's that are not built yet: poured now it would run out, or wash them away.
 fn unbuilt_near(world: &World, plan: &schem::Plan, c: Pos) -> bool {
     (-7..=7).any(|dx: i32| {
         (-7..=7).filter(|dz: &i32| dx.abs() + dz.abs() <= 8).any(|dz| {
             (-1..=1).any(|dy| {
                 let p = (c.0 + dx, c.1 + dy, c.2 + dz);
-                plan.cells.get(&p).is_some_and(|w| {
+                !lid(plan, p) && plan.cells.get(&p).is_some_and(|w| {
                     let b = registry::block_info(*w);
                     !b.is_air() && !b.is_fluid() && !schem::comes_along(*w) && schem::item_for(*w).is_some()
                         && world.get_block(p.0, p.1, p.2).is_some_and(|s| registry::block_info(s).is_air() || registry::block_info(s).is_fluid())
@@ -1225,6 +1260,8 @@ impl WorkerState {
         let reason = format!("material {}", names.join(","));
         self.job_need = need;
         self.job().fetching = true;
+        self.job().leaving = None;
+        self.job().trail = None;
         self.start_trip(reason);
         true
     }
@@ -1290,6 +1327,7 @@ impl WorkerState {
                 }
             }
             self.job().fetching = false;
+            self.job().leaving = None;
         }
         if self.tick_num > quiet + QUIET_TICKS {
             self.finish_job(tx, "DEFERRED", "no progress in 5 minutes".into()).await?;
@@ -2557,7 +2595,13 @@ impl WorkerState {
         let mut climbing: Option<(Pos, u32)> = None;
         let mut on_way: Option<(Pos, Pos)> = None;
         let plan = self.world.built.clone().context("no schematic")?;
+        let dry: HashSet<Pos> = pour.iter().map(|p| p.0).filter(|c| j.skipped.get(c).is_none_or(|why| *why == WAITS_BESIDE)).collect();
+        let (mut lids, mut short) = (false, false);
         for (c, want) in place.iter().filter(|(c, _)| open(c)) {
+            if dry.contains(&(c.0, c.1 - 1, c.2)) && lid(&plan, *c) {
+                lids = true;
+                continue;
+            }
             let item = schem::item_for(*want).unwrap_or_default();
             let have = *carried.entry(item.clone()).or_insert_with(|| self.inv.find_item_named(&item).is_some());
             let n = need.entry(item.clone()).or_insert_with(|| {
@@ -2566,6 +2610,7 @@ impl WorkerState {
             });
             *n += 1;
             if !have {
+                short = true;
                 continue;
             }
             let rank = place_rank(me, *c, *want);
@@ -2624,6 +2669,18 @@ impl WorkerState {
                 return self.step_travel(tx, c).await;
             }
             return self.schem_place(tx, c, want).await;
+        }
+        // all but the lids stands (and what is on them): the fluids under them first
+        if lids && !short && !self.pending_places.iter().any(|p| p.ahead_of.is_some()) {
+            if let Some(c) = self.next_teardown().filter(|_| !self.job().poured) {
+                self.job().doing = format!("take down {c:?} before the lids");
+                return self.schem_dig(tx, c).await;
+            }
+            self.job().poured = true;
+            self.job().doing = "pour under the lids".into();
+            if self.step_pour(tx, &plan, &pour).await? {
+                return Ok(());
+            }
         }
         if let Some((_, c, under)) = hanging {
             self.job().doing = format!("scaffold {under:?} for {c:?}");
@@ -2783,7 +2840,7 @@ impl WorkerState {
             // the neighbours' sections: a minute, then others may have this one
             if now > *self.job().dry_since.get_or_insert(now) + 1200 {
                 for (c, _) in open {
-                    self.job_skip(c, "fluid(s) waiting for blocks beside them");
+                    self.job_skip(c, WAITS_BESIDE);
                 }
             }
             return Ok(true);
@@ -2991,12 +3048,16 @@ impl WorkerState {
                     let mut rules = TrailRules { own: &self.world.own_placed, no_fill: &j.no_fill, deep, put: !j.tearing || j.fillers_late < 64, boxes, through: false };
                     let goal = |c: Pos| near(c) && ok(&self.world, eye(c), c) && !self.cell_taken(c);
                     let mut way = trail(&self.world, &plan, feet, &rules, goal, h, 9000);
-                    if way.is_none() && j.tearing && j.opened < 3 {
+                    // (or shut in for three seconds: through the build, which is closed again behind it)
+                    let shut_in = !j.tearing && j.let_free < 8 && j.no_perch.is_some_and(|p| p.0 == target && now > p.1 + 60);
+                    if way.is_none() && (j.tearing && j.opened < 3 || shut_in) {
                         rules.through = true;
                         way = trail(&self.world, &plan, feet, &rules, goal, h, 9000);
                     }
                     if let Some(way) = way {
-                        if rules.through {
+                        if rules.through && shut_in {
+                            self.job().let_free += 1;
+                        } else if rules.through {
                             self.job().open = true;
                         }
                         let end = way.last().map_or(feet, |s| s.to);
@@ -3087,8 +3148,11 @@ impl WorkerState {
             self.job().trail = None;
             return Ok(false);
         }
-        if let Some(c) = step.put.filter(|c| step.dig == Some(*c) && !self.world.is_air(c.0, c.1, c.2) && !self.world.is_solid(c.0, c.1, c.2)) {
-            self.job_dig(tx, c).await?;
+        let over = step.dig.filter(|c| step.put.is_some_and(|p| p != *c) && self.world.is_solid(c.0, c.1, c.2));
+        if let Some(c) = over {
+            self.dig_through(tx, c).await?;
+        } else if let Some(c) = step.put.filter(|c| step.dig == Some(*c) && !self.world.is_air(c.0, c.1, c.2) && !self.world.is_solid(c.0, c.1, c.2)) {
+            self.dig_through(tx, c).await?;
         } else if let Some(c) = step.put.filter(|c| !self.world.is_solid(c.0, c.1, c.2)) {
             if c == feet {
                 self.job().lift = Some(feet);
@@ -3110,13 +3174,30 @@ impl WorkerState {
                 _ => {}
             }
         } else if let Some(c) = [step.dig, step.dig2].into_iter().flatten().find(|c| step.put.is_none() && self.world.is_solid(c.0, c.1, c.2)) {
-            self.opens_build(c);
-            self.job_dig(tx, c).await?;
+            self.dig_through(tx, c).await?;
         } else if (step.to.0, step.to.2) != (feet.0, feet.2) || step.dig.is_none() && step.put.is_none() {
             self.path_target = Some(target);
             self.stepper.set_path(if walks.is_empty() { vec![step.to] } else { walks });
         }
         Ok(false)
+    }
+
+    /// One tick of digging a block on a trail, also one of the build: with what is on it, it is this section's to put back.
+    async fn dig_through(&mut self, tx: &mut WireWriter, c: Pos) -> Result<()> {
+        for d in [(0, 0, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 1, 0)] {
+            self.opens_build((c.0 + d.0, c.1 + d.1, c.2 + d.2));
+        }
+        let old = std::mem::replace(&mut self.world.let_out, true);
+        let done = self.job_dig(tx, c).await;
+        self.world.let_out = old;
+        done?;
+        if self.job().skipped.contains_key(&c) {
+            // it stays: another way (one bot tried to dig up the same bamboo 9385 times)
+            let j = self.job();
+            j.no_fill.insert(c);
+            j.trail = None;
+        }
+        Ok(())
     }
 
     /// One tick of digging a block of or round the build: from beside it, if it is what the bot stands on high up.
@@ -3170,7 +3251,7 @@ impl WorkerState {
         if now < since + 20 {
             return Ok(false);
         }
-        if self.world.is_solid(feet.0, feet.1 + 2, feet.2) && now > since + 60 && self.job().let_free < 8 {
+        if self.world.is_solid(feet.0, feet.1 + 2, feet.2) && now > since + 120 && self.job().let_free < 8 {
             // the build closed over it: out through a hole, which is closed from outside
             let j = self.job();
             (j.let_free, j.freeing, j.leaving, j.no_perch) = (j.let_free + 1, true, None, None);
@@ -3229,7 +3310,7 @@ impl WorkerState {
 
     /// The build closed round the bot: it digs a way out through it, and puts the blocks back from outside. True while
     /// that goes on (30 s at most, natural walls are not the build's).
-    async fn walled_in(&mut self, tx: &mut WireWriter, plan: &schem::Plan) -> Result<bool> {
+    pub(super) async fn walled_in(&mut self, tx: &mut WireWriter, plan: &schem::Plan) -> Result<bool> {
         let now = self.tick_num;
         let since = *self.job().leaving.get_or_insert(now);
         let feet = self.pose.block_pos();
@@ -3252,6 +3333,25 @@ impl WorkerState {
             self.stepper.set_path(p);
             self.path_target = None;
             return Ok(true);
+        }
+        // through the build where it can be opened (straight on there was a hopper, and it stood before that for minutes)
+        let on = self.active_lease.as_ref().and_then(|l| l.job.way_out.filter(|o| l.job.trail.as_ref().is_some_and(|t| t.0 == *o)));
+        if let Some(end) = on {
+            self.step_trail(tx, end, self.grounded_block_pos()).await?;
+            return Ok(true);
+        }
+        if self.stepper.on_ground && self.pending_break.is_none() && now >= self.job().trail_at {
+            self.job().trail_at = now + 40;
+            let feet = self.grounded_block_pos();
+            let j = &self.active_lease.as_ref().unwrap().job;
+            let rules = TrailRules { own: &self.world.own_placed, no_fill: &j.no_fill, deep: 3, put: true, boxes: &self.active_lease.as_ref().unwrap().boxes, through: true };
+            if let Some(way) = trail(&self.world, plan, feet, &rules, |c| out(c.0, c.1, c.2), |_| 0, 9000) {
+                let end = way.last().map_or(feet, |s| s.to);
+                let j = self.job();
+                (j.way_out, j.trail) = (Some(end), Some((end, way.into(), now)));
+                j.way = format!("out through the build to {end:?}");
+                return Ok(true);
+            }
         }
         // the nearest side of the build
         let away = (1..=48).find_map(|d| {
@@ -3493,6 +3593,48 @@ mod tests {
             plan.cells.insert(*c, dirt);
         });
         assert!(way(&w, &plan, (0, 90, 0), (0, 64, 0), &own).is_none_or(|s| s.iter().all(|s| s.dig.is_none())));
+    }
+
+    #[test]
+    fn a_trail_leads_out_through_the_build_when_it_may() {
+        let mut w = flat();
+        let (stone, hopper) = (state("stone", &[]), state("hopper", &[("facing", "down")]));
+        let mut plan = schem::Plan::default();
+        // a cell one wide with a lid: hoppers on three sides, stone on the fourth and over it
+        for (c, s) in [((1, 0), hopper), ((-1, 0), hopper), ((0, -1), hopper), ((0, 1), stone)] {
+            for y in 64..66 {
+                w.set_block(c.0, y, c.1, s);
+                plan.cells.insert((c.0, y, c.1), s);
+            }
+        }
+        w.set_block(0, 66, 0, stone);
+        plan.cells.insert((0, 66, 0), stone);
+        let plan = std::sync::Arc::new(plan);
+        w.built = Some(plan.clone());
+        let none = HashSet::new();
+        let look = |through: bool| {
+            let rules = TrailRules { own: &none, no_fill: &none, deep: 3, put: true, boxes: &[], through };
+            trail(&w, &plan, (0, 64, 0), &rules, |c| c == (0, 64, 3), |_| 0, 9000)
+        };
+        assert!(look(false).is_none());
+        let digs: Vec<Pos> = look(true).unwrap().iter().flat_map(|s| [s.dig, s.dig2]).flatten().collect();
+        assert!(!digs.is_empty() && digs.iter().all(|c| plan.cells[c] == stone), "{digs:?}");
+    }
+
+    #[test]
+    fn a_lid_is_over_a_fluid_closed_in_on_all_sides() {
+        let (glass, water) = (state("glass", &[]), state("water", &[("level", "0")]));
+        let mut plan = schem::Plan::default();
+        for x in -1..=2 {
+            for z in -1..=1 {
+                plan.cells.insert((x, 64, z), if z == 0 && (0..=1).contains(&x) { water } else { glass });
+                plan.cells.insert((x, 65, z), glass);
+            }
+        }
+        assert!(lid(&plan, (0, 65, 0)) && lid(&plan, (1, 65, 0)) && !lid(&plan, (0, 65, 1)));
+        // open to a side: the bucket gets in there
+        plan.cells.remove(&(0, 64, 1));
+        assert!(!lid(&plan, (0, 65, 0)));
     }
 
     #[test]
