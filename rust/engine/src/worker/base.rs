@@ -496,11 +496,9 @@ impl WorkerState {
                 let far = self.active_lease.as_ref().and_then(|l| l.boxes.first()).is_some_and(|b| {
                     self.base_far_from([f64::from(b.x), f64::from(b.y), f64::from(b.z)]) > FAR_BASE
                 });
-                if far && stuffed {
-                    if let Ok(mut m) = full_dumps().lock() {
-                        m.insert(dump_key(&base), Instant::now() + FULL_DUMP);
-                    }
-                }
+                // (a bot between two sections does not know how far they are, and told no one: the 45 minutes ran out, and the
+                // last two bots left the last section with 43 blocks to go, each up a new tower of 64)
+                note_full(dump_key(&base), far && stuffed);
                 unmet.push("dump".to_owned());
             }
             // the next look a minute later, then 2, 4, 8, 10: 47 of 64 bots came to a chest that was still being
@@ -878,6 +876,15 @@ fn dump_key(base: &BasePlan) -> String {
     format!("{:?}", base.dump)
 }
 
+/// These dump chests were found full. `first`: also when no bot had said so before.
+fn note_full(key: String, first: bool) {
+    if let Ok(mut m) = full_dumps().lock() {
+        if first || m.contains_key(&key) {
+            m.insert(key, Instant::now() + FULL_DUMP);
+        }
+    }
+}
+
 fn dump_is_full(base: &BasePlan) -> bool {
     full_dumps().lock().is_ok_and(|m| !m.is_empty() && m.get(&dump_key(base)).is_some_and(|t| *t > Instant::now()))
 }
@@ -893,6 +900,18 @@ fn full_load(far: f64, left: usize, slots: usize) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dump_known_as_full_is_noted_again_by_any_bot() {
+        let until = |k: &str| full_dumps().lock().unwrap().get(k).copied();
+        note_full("test near".into(), false);
+        assert!(until("test near").is_none());
+        note_full("test far".into(), true);
+        let was = until("test far").unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+        note_full("test far".into(), false);
+        assert!(until("test far").unwrap() > was);
+    }
 
     #[test]
     fn a_far_base_gets_more_time_and_a_full_load() {
