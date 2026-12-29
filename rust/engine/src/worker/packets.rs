@@ -235,6 +235,7 @@ impl WorkerState {
                 }
                 self.world.let_out = false;
                 self.job_need.clear();
+                self.last_load = self.first_load();
                 self.set_kept_boxes();
                 self.pending_break = None;
                 self.path_target = None;

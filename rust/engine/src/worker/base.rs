@@ -434,8 +434,12 @@ impl WorkerState {
     }
 
     /// Blocks for the water of a section far from the chests, on any trip there: it is a long way back for them.
-    fn first_load(&self) -> Vec<(String, u32)> {
-        let Some(l) = self.active_lease.as_ref().filter(|l| l.kind == "FILL_WATER") else { return Vec::new() };
+    /// (Between two sections as for the last one: they walked 5 minutes for 128 dirt. S1 End Portal)
+    pub(super) fn first_load(&self) -> Vec<(String, u32)> {
+        let Some(l) = self.active_lease.as_ref() else { return self.last_load.clone() };
+        if l.kind != "FILL_WATER" {
+            return Vec::new();
+        }
         let Some(b) = l.boxes.first() else { return Vec::new() };
         if self.base_far_from([f64::from(b.x), f64::from(b.y), f64::from(b.z)]) <= LOAD_FAR {
             return Vec::new();
