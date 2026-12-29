@@ -435,7 +435,24 @@ Each server is told that the machine has 4 processors (`--cpus`). Without that, 
 other from running: the bots heard nothing for up to 26 s, were dropped by the server, and drowned in the deepest seas. On a
 server that is overloaded for real that can still happen.
 
-WATER_RESULTS
+Results of 2026-12-29 (d9c43e4, 16 servers, 512 bots, 11 min a round):
+
+| Engine | Cases | passed | drowning damage | crashes |
+|---|---|---|---|---|
+| 3.5.0 | short round | 6 of 24 | | |
+| d9c43e4 | full round | 100 of 100 | 0 | 0 |
+| d9c43e4 | full round again | 100 of 100 | 0 | 0 |
+| d9c43e4 | ocean-01, three more times | 3 of 3 | | |
+
+| Blocks a minute per bot | 3.5.0 | d9c43e4 (both rounds) |
+|---|---|---|
+| sea-02 | 267, 9,669 of 61,252 left | 4,554 and 4,807 |
+| sea-03 | 167, 83,460 of 96,833 left when stopped | 4,126 and 4,719 |
+| sea-06 | 574, 89,589 of 181,502 left when stopped | 4,143 and 2,583 |
+| all seas | | 2,291 to 6,160 |
+| ocean-01 (five runs) | | 4,745 to 6,419 |
+
+Other jobs against 3.5.0: job checks 40 of 40 on both. Tunnels with mobs, three times 60 cases: 180 passed (3.5.0: 179), 31 deaths (36).
 
 ## Merged Engine: full runs (2026-12-22)
 
