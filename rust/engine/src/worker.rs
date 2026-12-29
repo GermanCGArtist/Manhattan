@@ -1,7 +1,7 @@
 //! Autonomous Fleet v5 & Suite worker over Minecraft 26.3 (protocol 777).
 
 use crate::entities::{EntityTracker, TrackedEntity};
-use crate::inventory::{decode_login_entity_id, Inventory, SlotChoice};
+use crate::inventory::{decode_login_entity_id, Inventory, SlotChoice, SlotOp};
 use crate::movement::{self, is_standable, look_at, Stepper};
 use crate::protocol::{
     encode_attack, encode_container_close, encode_container_quick_move, encode_container_swap, encode_move_pos, encode_move_pos_rot, encode_move_rot, encode_move_status,
@@ -43,6 +43,7 @@ use tokio::time::Instant;
 mod base;
 mod blocks;
 mod combat;
+mod fill;
 mod jobs;
 mod lease;
 mod mine;
@@ -735,6 +736,8 @@ struct WorkerState {
     pillar_next_until: u64,
     /// Short of air on a dive: up until it is back.
     surfacing: bool,
+    /// The block over a bot that others closed in while they filled: it may dig it (`break_out`).
+    way_up: Option<(i32, i32, i32)>,
     /// The bridge block just placed, and until when the chase it is for keeps its target and steps onto it.
     bridge_step: Option<((i32, i32, i32), u64)>,
     /// blocks this bot placed (pillars, steps): taken down before a lease is reported, so a pillar built from
@@ -775,6 +778,12 @@ struct WorkerState {
     gone_ahead: Vec<GoneAhead>,
     /// A dig ended or a block was placed this tick: there is time for the next one in it.
     acted_now: bool,
+    /// The last placement the server has answered with what is in the cell (it does so at once, the ack comes a tick later).
+    told_seq: i32,
+    /// Clicks under way that change slots: sequence number, when, what.
+    slot_ops: Vec<(i32, u64, SlotOp)>,
+    /// The neighbour the next block is placed against (none: whichever holds it).
+    click_on: Option<((i32, i32, i32), Direction)>,
     /// following the way to air (drown_guard)
     to_air: bool,
     dry: jobs::DryWay,
@@ -950,6 +959,7 @@ impl WorkerState {
             pillar_jump_until: 0,
             pillar_next_until: 0,
             surfacing: false,
+            way_up: None,
             bridge_step: None,
             climb_until: 0,
             sleep_beds: (Vec::new(), None),
@@ -973,6 +983,9 @@ impl WorkerState {
             pending_break: None,
             gone_ahead: Vec::new(),
             acted_now: false,
+            told_seq: 0,
+            slot_ops: Vec::new(),
+            click_on: None,
             to_air: false,
             dry: jobs::DryWay::default(),
             refused_run: 0,
@@ -1280,7 +1293,7 @@ impl WorkerState {
                 if !self.survive(tx_wire).await? {
                     if self.trip.is_some() {
                         self.step_trip(tx_wire).await?;
-                    } else if !self.step_off_island(tx_wire).await? {
+                    } else if !self.break_out(tx_wire).await? && !self.step_off_island(tx_wire).await? {
                         self.make_room();
                     }
                 }
@@ -1325,7 +1338,7 @@ impl WorkerState {
                 crate::ledger::emit(json!({"event":"held","worker":self.name,"ticks":self.held_ticks,"lead":self.lead.blocks(),"marks":self.lead.marks.len(),
                     "oldest":self.lead.oldest().map(|t| self.tick_num - t),"heard":self.tick_num - self.heard_tick,"acked":self.acked_seq,"seq":self.block_seq,"pos":self.pose.xyz}));
             }
-            if self.lead.oldest().is_none_or(|t| self.tick_num > t + 100 && !self.server_quiet()) {
+            if self.lead.newest().is_none_or(|t| self.tick_num > t + 100 && !self.server_quiet()) {
                 self.mark_position(tx_wire).await?;
             }
             // the position once a second all the same, like a client that stands still: the server looks only at a
@@ -1481,10 +1494,15 @@ impl Lead {
         self.marks.front().map(|m| m.2)
     }
 
-    /// (a mark 100 ticks old is lost, with all before it)
+    fn newest(&self) -> Option<u64> {
+        self.marks.back().map(|m| m.2)
+    }
+
+    /// (one the server lost is made up for by the answer to the next. Old ones were dropped here: with a server 5 s
+    /// behind each answer came for a mark already gone, and bots were held for 18 s under water)
     fn marked(&mut self, seq: i32, tick: u64) {
-        while self.marks.front().is_some_and(|m| tick > m.2 + 100) {
-            self.marks.pop_front();
+        if self.marks.len() >= 256 {
+            self.marks.remove(128);
         }
         self.marks.push_back((seq, self.gone, tick));
     }
@@ -1892,7 +1910,10 @@ impl WorkerState {
 pub async fn run_worker(name: &str, port: u16) -> Result<()> {
     let (io, efficiency_ench_id) = connect_play(name, port, true).await?;
     let compression = io.compression;
-    let (mut rx_half, tx_half) = io.socket.into_split();
+    let (rx_half, tx_half) = io.socket.into_split();
+    // (a fill sends each bot thousands of small packets a second: read one by one, two calls each, a bot on a busy machine
+    // fell behind, heard nothing for up to 26 s, and was dropped by the server under water)
+    let mut rx_half = tokio::io::BufReader::with_capacity(256 * 1024, rx_half);
     let mut writer = WireWriter {
         compression,
         tx: tx_half,

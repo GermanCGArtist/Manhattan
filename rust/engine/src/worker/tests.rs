@@ -30,6 +30,15 @@ fn counts_only_the_moves_the_server_has_not_answered() {
 }
 
 #[test]
+fn an_answer_that_comes_late_still_counts() {
+    let mut l = Lead { gone: 9.0, ..Lead::default() };
+    l.marked(1, 10);
+    l.marked(2, 200);
+    l.answered(1);
+    assert_eq!(l.blocks(), 0.0);
+}
+
+#[test]
 fn a_body_swims_among_water_plants() {
     for (name, wet) in [("water", true), ("tall_seagrass", true), ("kelp_plant", true), ("sea_pickle", false), ("lava", false), ("short_grass", false)] {
         let info = (0..40_000).map(registry::block_info).find(|b| b.name == name).unwrap();

@@ -128,17 +128,22 @@ impl WorkerState {
         let feet = self.pose.block_pos();
         // A route that dives (under an ice sheet there is no other) is swum while the air lasts. Swimming up
         // at once, the bot bobbed over the first waypoint under water until the time ran out (terrain_nav).
-        if self.air_supply < 140 {
+        // (a server that is behind tells of the air late and holds the bot where it is: up sooner, by twice what it lags.
+        // With 16 servers on one machine bots 40 deep lost up to 13 hearts of 20)
+        let late = self.lead.oldest().map_or(0, |t| self.tick_num.saturating_sub(t).min(60) as i32) * 2;
+        if self.air_supply < (150 + late).min(230) {
             self.surfacing = true;
         } else if self.air_supply >= 240 {
             self.surfacing = false;
         }
-        // Head under water: know the way to air, and turn back while the air lasts for it (about 10 ticks a block).
+        // Head under water: know the way to air, and turn back while the air lasts for it (about 10 ticks a block,
+        // or one at most in strides: with 10 for those too, a bot 24 deep in a shaft turned back as soon as it was down).
         // Straight up is rock in a flooded cave, and digging through it takes 25 times as long under water.
         if self.stepper.in_water && self.world.is_water(feet.0, feet.1 + 1, feet.2) {
             if self.tick_num % 10 == 0 && !self.surfacing {
                 if let Some(way) = movement::path_to_air(&self.world, feet) {
-                    if i64::from(self.air_supply) < way.len() as i64 * 10 + 60 {
+                    let each = if self.stepper.stride >= 2.0 { 2 } else { 10 };
+                    if i64::from(self.air_supply) < way.len() as i64 * each + 80 + i64::from(late) {
                         self.surfacing = true;
                     }
                 }
@@ -315,6 +320,8 @@ impl WorkerState {
         let skip = &self.mob_skip;
         // (no dive after a drowned with a trident: seven bots died that way in one lake, they swim on)
         let swims = self.stepper.in_water;
+        // (filling water, a bot hits what comes to it and swims after nothing: a third of the time went into that)
+        let at_sea = self.active_lease.as_ref().is_some_and(|l| l.kind == "FILL_WATER");
         // (an enderman does nothing to who leaves it alone)
         let hurt_by = self.hurt_by.filter(|(_, t)| now < t + 300).map(|(id, _)| id);
         // (one given up on that has come after all: a zombie the bot had not got at for 5 s beat it to death at work)
@@ -324,6 +331,7 @@ impl WorkerState {
             // (a zombie's horse does nothing either: its rider does)
             e.is_hostile && !matches!(e.name, "creeper" | "zombie_horse" | "skeleton_horse") && (e.name != "enderman" || hurt_by == Some(e.id)) && (!skip.contains_key(&e.id) || here(e))
                 && !(swims && e.xyz[1] < me[1] - 3.0 && d3(e) > 4.0)
+                && !(at_sea && matches!(e.name, "drowned" | "guardian" | "elder_guardian") && d3(e) > 3.2)
                 && (!walled || here(e) || clear_shot(&self.world, eye, [e.xyz[0], e.xyz[1] + 1.0, e.xyz[2]]))
         };
         // (of all in reach: with a creeper or one to skip nearest, the zombie behind it hit the bot unanswered)

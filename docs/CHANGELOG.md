@@ -2,6 +2,24 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## Unreleased
+
+### Filling water (`FILL_WATER`, Rust Engine)
+- New: open water is filled by diving bots, from the bed up, with no roof over it and no scaffold.
+  256x256 of a generated ocean, up to 44 deep (843,791 cells), is filled without a gap by 32 bots at 4,700 to 6,400 blocks a minute per bot.
+  In pieces of ocean where 3.5.0 placed 170 to 570 a minute and did not finish, it is now 2,300 to 6,200.
+- New: the task's `fluids` says what is filled. **Changed:** without it only water is filled, no longer lava too.
+- **Changed:** in an area with open water, water in caves under the bed stays. The task's `caves` fills it too.
+- Ice, kelp, seagrass and waterlogged blocks are filled as well. A section is not reported done while a waterlogged block is left.
+- Fixed: bots dug the shore and the bed, built over open water, and took out blocks of the fill again.
+- Fixed: a bot that took over a section did not see the holes and the water the one before had left under the fill.
+- Fixed: bots drowned in deep open water: the search for air gave up before it reached the surface. It now looks straight up first (all jobs).
+- Fixed: cutting a waterlogged block could take longer than a bot's breath. The way down now goes round such blocks.
+- Fixed: a late inventory update from the server made a bot believe it still held blocks: hundreds of refused clicks a minute.
+- Faster: up to nine stacks a tick out of a chest, and no walk to a far second chest for the last stacks of a load (all jobs).
+- Filling water, bots no longer swim after drowned and guardians that are out of reach.
+- See "Filling water" in [FLEET.md](FLEET.md#filling-water); tests: "Water checks" in [TEST_SUITE.md](TEST_SUITE.md).
+
 ## 3.5.0 – strip mines, and many bots on one server (2026-12-28)
 Update the Fleet server mod and the Engine together.
 

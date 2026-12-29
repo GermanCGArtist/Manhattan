@@ -37,7 +37,9 @@ impl WorkerState {
                         ),
                     )
                     .await?;
+                let had = self.inv.slots[usize::from(inv_slot)];
                 self.inv.apply_local_swap(inv_slot, hotbar_slot);
+                self.slot_ops.push((self.block_seq + 1, self.tick_num, SlotOp::Swap { inv: inv_slot, hotbar: hotbar_slot, had }));
                 if self.held_slot != i16::from(hotbar_slot) {
                     self.held_slot = i16::from(hotbar_slot);
                     self.inv.held_hotbar = hotbar_slot;
@@ -73,7 +75,8 @@ impl WorkerState {
             }
             let accepted = self.world.is_solid(p.target.0, p.target.1, p.target.2);
             if self.trace_clicks {
-                crate::ledger::emit(json!({"event":"place_settled","worker":self.name,"seq":p.seq,"target":p.target,"accepted":accepted}));
+                crate::ledger::emit(json!({"event":"place_settled","worker":self.name,"seq":p.seq,"target":p.target,"accepted":accepted,
+                    "told":p.ahead_of.is_none(),"ack":seq,"sent":p.sent_tick,"tick":self.tick_num,"teleports":self.teleports}));
             }
             if accepted {
                 self.refused_run = 0;
@@ -81,6 +84,26 @@ impl WorkerState {
                 self.refused_run += 1;
                 self.inv.give_back_hotbar(p.hotbar, p.item);
             }
+        }
+    }
+
+    /// After the server wrote slots: the clicks it had not come to are done on top of what it said.
+    pub(super) fn count_under_way(&mut self, before: u32) {
+        let (mut done, now) = (self.told_seq.max(self.acked_seq), self.tick_num);
+        // (the server says what a swap changed at once, before it comes to the click after it)
+        let swapped = self.slot_ops.iter().rposition(|o| matches!(o.2, SlotOp::Swap { inv, had, .. } if self.inv.truth[usize::from(inv)] != had));
+        if let Some(i) = swapped {
+            done = done.max(self.slot_ops[i].0 - 1);
+            self.slot_ops.drain(..=i);
+        }
+        self.slot_ops.retain(|o| o.0 > done && now < o.1 + ACTION_ACK_TICKS);
+        if self.inv.writes() == before || self.slot_ops.is_empty() {
+            return;
+        }
+        let ops: Vec<SlotOp> = self.slot_ops.iter().map(|o| o.2).collect();
+        self.inv.replay(&ops);
+        for p in self.pending_places.iter_mut().filter(|p| p.seq > done) {
+            p.item.1 = self.inv.server_writes[36 + usize::from(p.hotbar.min(8))];
         }
     }
 
@@ -138,7 +161,12 @@ impl WorkerState {
         {
             return Ok(PlaceOutcome::NoSupport);
         }
-        let Some((sup, face)) = self.world.find_place_support(target.0, target.1, target.2) else {
+        if self.strays(target) {
+            crate::ledger::emit(json!({"event":"stray","worker":self.name,"cell":target,"pos":self.pose.xyz,"trip":self.trip.is_some(),"surfacing":self.surfacing,
+                "swims":self.stepper.in_water,"path":self.stepper.waypoints.iter().take(3).collect::<Vec<_>>()}));
+            return Ok(PlaceOutcome::NoSupport);
+        }
+        let Some((sup, face)) = self.click_on.take().or_else(|| self.world.find_place_support(target.0, target.1, target.2)) else {
             return Ok(PlaceOutcome::NoSupport);
         };
         let choice_opt = if exact_only {
@@ -254,6 +282,7 @@ impl WorkerState {
         }
         let mut ahead_of = None;
         if let Some(item) = self.inv.consume_one_hotbar(hb) {
+            self.slot_ops.push((self.block_seq, self.tick_num, SlotOp::Use { hotbar: hb }));
             self.last_place_tick = self.tick_num;
             // the cell counts as built at once: the next block may stand on it in the same tick (the server works
             // through the clicks in order and has no limit on them)
@@ -302,6 +331,7 @@ impl WorkerState {
         fast()
             && !self.break_failures.contains_key(&target)
             && (self.active_lease.as_ref().is_some_and(|l| matches!(l.kind.as_str(), "CLEAR_AREA" | "CLEAR_TREES" | "MINE"))
+                || self.active_lease.as_ref().is_some_and(|l| l.kind == "FILL_WATER") && self.wade == Some(target)
                 || self.active_suite.as_ref().is_some_and(|s| matches!(s.steps.front(), Some(SuiteStep::ClearArea { .. } | SuiteStep::ClearTrees { .. }))))
     }
 
@@ -407,6 +437,10 @@ impl WorkerState {
     pub(super) async fn drive_break(&mut self, tx_wire: &mut WireWriter, target: (i32, i32, i32)) -> Result<DigResult> {
         DUG.store(true, std::sync::atomic::Ordering::Relaxed);
         let (bx, by, bz) = target;
+        if self.no_ground(target) {
+            return Ok(DigResult::Unbreakable);
+        }
+        self.log_ground(target);
         let state = self.world.get_block(bx, by, bz).unwrap_or(0);
         let kelp = registry::block_info(state).is_kelp();
         if registry::block_info(state).is_air() || (registry::block_info(state).is_fluid() && !kelp) {

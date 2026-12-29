@@ -212,6 +212,28 @@ every level, and 1x2 branches to both sides. Only bots of the Rust Engine dig it
 - **Chests need** pickaxes (Fortune pays), food, and a torch for every 19 blocks of branch.
 - With `botDropsToInventory` on, the drops of the branch and of the ore beside it go straight into the bot's inventory.
 
+## Filling water
+
+A task of the kind `FILL_WATER` turns the water in its area into blocks: a pond, a harbour, a piece of the ocean.
+
+- **What is filled.** Every cell that holds water, from the bed to the surface, with seagrass, kelp and ice, and blocks that are
+  waterlogged. Nothing outside the area is touched, and the shore and the bed are not dug.
+- **With what.** The task's `block`, any full block; without one, what the bots have. Put it into the project's restock chests, and
+  spread those round the area: on open water most of the time goes into the way to the chests. A bot carries about 2,000 blocks.
+- **Other fluids.** `"params": {"fluids": ["lava"]}` fills lava and leaves water, `["water", "lava"]` fills both. Without it only
+  water is filled. Lava is filled from the edge and through dry shafts, so it is several times slower.
+- **Caves.** Where the area holds open water, water in caves under the bed stays. `"params": {"caves": true}` fills it too; the
+  bots dig down to it for that. In an area without open water flooded caves are filled in any case.
+- **How it goes.** A bot dives to the lowest open layer, fills all it can reach and rises with the fill. Its own column stays open to
+  the surface until last: that is its way to air. No scaffold is built. One bot works in each 16x16 section, so up to one bot
+  a section has work at a time.
+- **Waterlogged fences, bars, ladders and stairs** come last, each through a dry shaft: about 5 seconds apiece.
+- **Mobs.** Bots hit what comes close and do not swim after it. A fish or squid in the last cell is killed.
+- **Sand and gravel** that hang over water may come down when the block beside them changes, also just outside the area.
+- **Many bots.** Minecraft crushes players with 24 others in the same spot: spread more than that over several chests at the start.
+
+`DRAIN` takes water away instead.
+
 ## When chunks fail
 
 A job ends **DONE** once every chunk is done or failed. The Fleet page lists such a job under

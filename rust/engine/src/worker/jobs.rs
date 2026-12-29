@@ -15,7 +15,7 @@ const QUIET_TICKS: u64 = 6000;
 /// Clicks at one cell before it is given up.
 const MAX_TRIES: u32 = 6;
 /// From the eye to the cell with a mob to hit (the server allows 3 to the mob).
-const HIT_REACH: f64 = 2.4;
+pub(super) const HIT_REACH: f64 = 2.4;
 
 /// What a job lease keeps between ticks.
 #[derive(Default)]
@@ -60,6 +60,22 @@ pub(super) struct JobState {
     retried: bool,
     /// The cell of water under rock the bot is digging its way to.
     shaft: Option<Pos>,
+    /// The fluids a `FILL_WATER` turns into blocks: water unless the task says which. None: every fluid (`DRAIN`).
+    fluids: Option<Vec<String>>,
+    /// The fluid cells a `FILL_WATER` found: one that is air later on is a hole, not done.
+    was: Option<HashSet<Pos>>,
+    /// The cell worked at last and what came of it, for the log.
+    said: String,
+    /// All that is dug while only open water is filled: its cells (`no_ground`). None: there is other fluid too.
+    diggable: Option<HashSet<Pos>>,
+    /// The task's `caves`: water under rock is filled too where the area holds open water.
+    with_caves: bool,
+    /// Water under rock that stays. None: it is filled like any other.
+    caves: Option<HashSet<Pos>>,
+    /// The sea's surface here: water under a cliff that comes up to it is no cave.
+    pub(super) level: Option<i32>,
+    /// The open water of a fill (`fill.rs`).
+    sea: Option<Box<fill::Sea>>,
 }
 
 /// A way the bot digs and builds for itself (`dry_way`), to water under rock and out into the open again.
@@ -103,6 +119,59 @@ impl DryWay {
 impl JobState {
     pub(super) fn new(refuse: Option<String>, placement: Option<String>, schem_mode: &str, area: Vec<Box3>) -> Self {
         Self { refuse, placement, schem_mode: schem_mode.to_ascii_lowercase(), area, ..Self::default() }
+    }
+
+    pub(super) fn with_fluids(mut self, kind: &str, param: Option<&serde_json::Value>) -> Self {
+        if kind == "FILL_WATER" {
+            self.fluids = Some(asked_fluids(param));
+        }
+        self
+    }
+
+    pub(super) fn with_caves(mut self, param: Option<&serde_json::Value>) -> Self {
+        self.with_caves = param.and_then(serde_json::Value::as_bool).unwrap_or(false);
+        self
+    }
+
+    /// Water in a cave under a sea that is filled: it stays, and so does the rock over it.
+    fn leaves(&self, world: &World, c: Pos) -> bool {
+        self.caves.as_ref().is_some_and(|k| k.contains(&c) || !self.sea.as_ref().is_some_and(|s| s.has(c)) && !self.was.as_ref().is_some_and(|w| w.contains(&c)) && self.in_cave(world, c))
+    }
+
+    fn in_cave(&self, world: &World, c: Pos) -> bool {
+        under_rock(world, c).is_some_and(|top| self.level.is_none_or(|l| top.1 < l))
+    }
+
+    /// In the area of the whole job, not only in this section.
+    pub(super) fn in_job(&self, c: Pos) -> bool {
+        in_any_box(&self.area, c.0, c.1, c.2)
+    }
+
+    fn fills(&self, name: &str) -> bool {
+        self.fluids.as_ref().is_none_or(|f| f.iter().any(|k| k == name))
+    }
+}
+
+/// The task's `fluids`: a list of names, or one name.
+fn asked_fluids(param: Option<&serde_json::Value>) -> Vec<String> {
+    let name = |v: &serde_json::Value| {
+        v.as_str().map(|s| s.trim().trim_start_matches("minecraft:").to_ascii_lowercase()).filter(|s| !s.is_empty())
+    };
+    let out: Vec<String> = match param {
+        Some(serde_json::Value::Array(a)) => a.iter().filter_map(name).collect(),
+        Some(v) => name(v).into_iter().collect(),
+        None => Vec::new(),
+    };
+    if out.is_empty() { vec!["water".into()] } else { out }
+}
+
+/// The fluid in a cell, by the name a task gives it (a plant in water is water).
+fn fluid_name(world: &World, c: Pos) -> &'static str {
+    match world.info(c.0, c.1, c.2) {
+        Some(b) if b.is_lava() => "lava",
+        Some(_) if world.is_water(c.0, c.1, c.2) => "water",
+        Some(b) => b.name,
+        None => "",
     }
 }
 
@@ -154,6 +223,8 @@ fn next_fluid(
     pose: &Pose,
     stick: Option<Pos>,
     sources_only: bool,
+    was: Option<&HashSet<Pos>>,
+    counts: impl Fn(Pos) -> bool,
     usable: impl Fn(Pos) -> bool,
 ) -> (Option<Pos>, usize) {
     let eye = [pose.xyz[0], pose.xyz[1] + 1.62, pose.xyz[2]];
@@ -163,11 +234,12 @@ fn next_fluid(
         for y in b.y..=b.top {
             for z in b.z..=b.south {
                 for x in b.x..=b.east {
-                    if !world.is_fluid(x, y, z) {
+                    let hole = was.is_some_and(|w| w.contains(&(x, y, z))) && !world.is_solid(x, y, z);
+                    if !hole && !world.is_fluid(x, y, z) {
                         continue;
                     }
                     let source = world.is_fluid_source(x, y, z);
-                    if sources_only && !source {
+                    if sources_only && !source || !hole && !counts((x, y, z)) {
                         continue;
                     }
                     left += 1;
@@ -203,7 +275,7 @@ fn under_rock(world: &World, c: Pos) -> Option<Pos> {
 }
 
 /// Rock on three sides or more, as at the bottom of a shaft.
-fn walled(world: &World, c: Pos) -> bool {
+pub(super) fn walled(world: &World, c: Pos) -> bool {
     [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().filter(|d| world.is_solid(c.0 + d.0, c.1, c.2 + d.1)).count() >= 3
 }
 
@@ -662,6 +734,56 @@ fn shared_plan(hash: &str, project: &Project, placement: Option<&str>) -> Result
 }
 
 impl WorkerState {
+    pub(super) fn job_sea(&mut self) -> &mut Option<Box<fill::Sea>> {
+        &mut self.job().sea
+    }
+
+    /// Filling open water nothing is dug but what the bots put there and what stands in the water: not the shore, not
+    /// the sea's bed.
+    pub(super) fn no_ground(&self, c: Pos) -> bool {
+        let Some(l) = self.active_lease.as_ref().filter(|l| l.kind == "FILL_WATER") else { return false };
+        let Some(cells) = &l.job.diggable else { return false };
+        !cells.contains(&c)
+            && self.way_up != Some(c)
+            && !self.world.own_placed.contains(&c)
+            && !self.surfacing
+            && c != self.eye_cell()
+            && self.world.is_solid(c.0, c.1, c.2)
+    }
+
+    /// A block into the water outside the area that is filled: nothing there needs one, a bot swims.
+    pub(super) fn strays(&self, c: Pos) -> bool {
+        let Some(l) = self.active_lease.as_ref().filter(|l| l.kind == "FILL_WATER") else { return false };
+        !l.job.area.is_empty() && !in_any_box(&l.job.area, c.0, c.1, c.2) && self.world.is_water(c.0, c.1, c.2) && under_rock(&self.world, c).is_none()
+    }
+
+    /// Ground dug while filling, once per cell: what let it through.
+    pub(super) fn log_ground(&self, c: Pos) {
+        let Some(l) = self.active_lease.as_ref().filter(|l| l.kind == "FILL_WATER") else { return };
+        let ours = l.job.sea.as_ref().is_some_and(|s| s.has(c)) || l.job.was.as_ref().is_some_and(|w| w.contains(&c)) || self.world.own_placed.contains(&c);
+        if ours || self.world.block_name(c.0, c.1, c.2) == Some("ice") || !self.world.is_solid(c.0, c.1, c.2) || self.pending_break.as_ref().is_some_and(|p| p.pos == c) {
+            return;
+        }
+        let outside = l.job.was.as_ref().map(|w| w.iter().filter(|w| !l.job.sea.as_ref().is_some_and(|s| s.has(**w))).count());
+        crate::ledger::emit(json!({"event":"ground_dig","worker":self.name,"cell":c,"is":self.world.block_name(c.0, c.1, c.2),"pos":self.pose.xyz,"sea":l.job.sea.is_some(),"not_open":outside,"surfacing":self.surfacing,"eye":c == self.eye_cell()}));
+    }
+
+    pub(super) fn fetch_blocks(&mut self, need: Vec<(String, u32)>) -> bool {
+        self.job_fetch(need)
+    }
+
+    pub(super) fn fill_need(&self, want: u32) -> Vec<(String, u32)> {
+        self.filler_need().into_iter().map(|(k, n)| (k, n.max(want))).collect()
+    }
+
+    pub(super) async fn finish_sea(&mut self, tx: &mut WireWriter, why: String) -> Result<()> {
+        self.finish_job(tx, "DEFERRED", why).await
+    }
+
+    pub(super) fn sea_left(&mut self, left: usize) {
+        self.job_left(left);
+    }
+
     fn job(&mut self) -> &mut JobState {
         &mut self.active_lease.as_mut().expect("a job lease").job
     }
@@ -777,7 +899,7 @@ impl WorkerState {
         if self.tick_num % 200 == 0 && self.tick_num > quiet + 400 {
             // 20 s without progress: what it is at
             let j = &self.active_lease.as_ref().unwrap().job;
-            crate::ledger::emit(json!({"event":"job_waits","worker":self.name,"kind":kind,"left":j.left,"pos":self.pose.xyz,
+            crate::ledger::emit(json!({"event":"job_waits","worker":self.name,"kind":kind,"left":j.left,"said":j.said,"pos":self.pose.xyz,
                     "path_target":self.path_target,"has_path":self.stepper.has_path(),"clicked":format!("{:?}", j.clicked),
                     "climb":format!("{:?}", j.climb),"wait_until":j.wait_until,"later":j.later.len(),"skipped":j.skipped.len(),
                     "own_placed":self.world.own_placed.iter().take(8).collect::<Vec<_>>(),"pending_places":self.pending_places.len(),
@@ -943,14 +1065,63 @@ impl WorkerState {
         let now = self.tick_num;
         let block = self.active_lease.as_ref().unwrap().block.clone().filter(|b| !drain && !b.trim().is_empty());
         let stick = self.chase.map(|c| c.0);
-        let calm = self.job().calm_since;
-        let pick = |sources: bool| {
+        let water = self.job().fills("water");
+        if !drain && self.job().was.is_none() {
+            let l = self.active_lease.as_ref().unwrap();
+            let key = (l.job_id.clone(), l.chunk_key.clone());
+            let before = fill::before(&key);
+            if water {
+                let sea = fill::Sea::look(&self.world, boxes, now, before.as_deref());
+                self.job().sea = Some(Box::new(sea));
+                self.job().level = fill::level(&self.world, boxes);
+            }
             let j = &self.active_lease.as_ref().unwrap().job;
-            next_fluid(&self.world, boxes, &self.pose, stick, sources, |c| {
+            // (a job for a flooded cave has no open water: there it is what is to be filled)
+            let stay = water && !j.with_caves && (j.sea.as_ref().is_some_and(|s| !s.is_empty()) || fill::open_water(&self.world, &j.area));
+            let mut caves = HashSet::new();
+            let mut was = before.map(|b| b.was.clone()).unwrap_or_default();
+            for b in boxes {
+                for y in b.y..=b.top {
+                    for z in b.z..=b.south {
+                        for x in b.x..=b.east {
+                            let c = (x, y, z);
+                            if self.world.is_fluid(x, y, z) && j.fills(fluid_name(&self.world, c)) && !j.sea.as_ref().is_some_and(|s| s.covers(c)) {
+                                if stay && !was.contains(&c) && !j.sea.as_ref().is_some_and(|s| s.has(c)) && self.world.is_water(x, y, z) && j.in_cave(&self.world, c) {
+                                    caves.insert(c);
+                                    continue;
+                                }
+                                was.insert(c);
+                            }
+                        }
+                    }
+                }
+            }
+            fill::remember(key, j.sea.as_deref(), &was);
+            let diggable = j.sea.as_ref().filter(|s| !s.is_empty() && was.iter().all(|w| s.has(*w))).map(|s| s.cells().iter().copied().collect());
+            self.job().diggable = diggable;
+            self.job().caves = stay.then_some(caves);
+            self.job().was = Some(was);
+        }
+        if !drain && water && self.step_sea(tx, boxes, block.as_deref()).await? {
+            // (out of blocks with none in the chests it gave the section back: there is no job any more. That crashed the bot)
+            if let Some(l) = &mut self.active_lease {
+                l.job.calm_since = None;
+            }
+            return Ok(());
+        }
+        let calm = self.job().calm_since;
+        let pick_of = |sources: bool, holes: bool| {
+            let j = &self.active_lease.as_ref().unwrap().job;
+            next_fluid(&self.world, boxes, &self.pose, stick, sources, j.was.as_ref().filter(|_| holes), |c| j.fills(fluid_name(&self.world, c)) && !j.sea.as_ref().is_some_and(|s| s.covers(c)) && !j.leaves(&self.world, c), |c| {
                 !j.skipped.contains_key(&c) && j.later.get(&c).is_none_or(|t| *t <= now)
             })
         };
+        let pick = |sources: bool| pick_of(sources, false);
         let (mut target, mut left) = pick(drain);
+        if !drain && left == 0 {
+            // the fluid is gone: what was dug open on the way is closed
+            (target, left) = pick_of(false, true);
+        }
         if drain && left == 0 {
             // the sources are gone: 10 s for the flow to dry up
             let flow = pick(false);
@@ -970,13 +1141,27 @@ impl WorkerState {
             if !drain {
                 // the blocks that closed a shaft behind the bot stay
                 let mut own = std::mem::take(&mut self.world.own_placed);
-                own.retain(|&c| !walled(&self.world, c));
+                // (nor is one taken out that stands where there was water)
+                let j = &self.active_lease.as_ref().unwrap().job;
+                // (nor a step in the sea of another section: it is part of the fill there)
+                let step = |c: Pos| j.in_job(c) && j.level.is_some_and(|l| c.1 <= l);
+                own.retain(|&c| !walled(&self.world, c) && !step(c) && !j.sea.as_ref().is_some_and(|s| s.has(c)) && !j.was.as_ref().is_some_and(|w| w.contains(&c)));
                 self.world.own_placed = own;
             }
             if let Some(c) = self.next_teardown() {
                 return self.job_dig(tx, c).await;
             }
             if now >= since + 20 && now >= self.settle_until_tick {
+                let l = self.active_lease.as_ref().unwrap();
+                let missing = l.job.sea.as_ref().map_or(0, |s| s.missing(&self.world));
+                if !drain && missing > 0 {
+                    if self.job().sea.as_mut().is_some_and(|s| s.once_more(now)) {
+                        self.job().calm_since = None;
+                        return Ok(());
+                    }
+                    return self.finish_sea(tx, format!("{missing} cell(s) of the open water left")).await;
+                }
+                fill::forget(&(l.job_id.clone(), l.chunk_key.clone()));
                 return self.finish_job(tx, "DONE", if drain { "drained" } else { "filled" }.into()).await;
             }
             return Ok(());
@@ -1004,7 +1189,9 @@ impl WorkerState {
         if self.job().tries.get(&cell).is_some_and(|t| *t > 1) && self.hit_in_cell(tx, cell).await? {
             return Ok(());
         }
-        match self.try_place_block_opts(tx, cell, block.as_deref(), block.is_some()).await? {
+        let r = self.try_place_block_opts(tx, cell, block.as_deref(), block.is_some()).await?;
+        self.job().said = format!("{cell:?} {:?} {left} left: {r:?}, shaft {:?}", self.world.block_name(cell.0, cell.1, cell.2), self.job().shaft);
+        match r {
             PlaceOutcome::Placed => {
                 // (a fill stays: the clear's teardown of this bot's own pillars must not open it again)
                 self.world.own_placed.remove(&cell);
@@ -1041,7 +1228,42 @@ impl WorkerState {
             }
             PlaceOutcome::NeedJumpWait => {
                 // floating in the cell it wants to fill: another one first, and out of this one
-                if self.stepper.in_water || !self.stepper.on_ground {
+                let feet = self.grounded_block_pos();
+                let roof = (feet.0, feet.1 + 2, feet.2);
+                if !drain && self.stepper.on_ground && !self.world.is_fluid(cell.0, cell.1, cell.2) && self.world.is_solid(roof.0, roof.1, roof.2) {
+                    // in the low way it dug there is no room for the jump: the other holes in reach first, the farthest
+                    // before the nearer, then up through the fill, which closes the way behind it
+                    let eye = [self.pose.xyz[0], self.pose.xyz[1] + 1.62, self.pose.xyz[2]];
+                    let at = self.pose.xyz;
+                    let holes = self.job().was.clone().unwrap_or_default();
+                    let far = |c: &Pos| dist_to_block(eye[0], eye[1], eye[2], c.0, c.1, c.2);
+                    let other = holes
+                        .iter()
+                        .filter(|c| !self.world.is_solid(c.0, c.1, c.2) && !body_in(at, **c) && far(c) <= dig_reach())
+                        .filter(|c| !self.pending_places.iter().any(|p| p.target == **c))
+                        .filter(|c| self.world.find_place_support(c.0, c.1, c.2).is_some_and(|(s, _)| far(&s) <= dig_reach()))
+                        .max_by(|a, b| far(a).total_cmp(&far(b)).then(a.cmp(b)))
+                        .copied();
+                    if let Some(c) = other {
+                        if matches!(self.try_place_block_opts(tx, c, block.as_deref(), block.is_some()).await?, PlaceOutcome::Placed) {
+                            self.world.own_placed.remove(&c);
+                        }
+                        return Ok(());
+                    }
+                    let dry = [(0, 1, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1)].iter().all(|d| !self.world.is_fluid(roof.0 + d.0, roof.1 + d.1, roof.2 + d.2));
+                    if dry && holes.contains(&roof) {
+                        return self.job_dig(tx, roof).await;
+                    }
+                }
+                // (in a dry hole it is the jump that puts the block under its feet)
+                let over = (cell.0, cell.2) == (feet.0, feet.2) && cell.1 > feet.1 && !self.world.is_solid(feet.0, feet.1, feet.2);
+                if !drain && !self.stepper.in_water && over {
+                    // (over the cell it stands in no jump is high enough: the one under its feet first)
+                    self.climb(tx).await?;
+                } else if self.stepper.in_water && !drain && walled(&self.world, self.pose.block_pos()) {
+                    // (afloat in a hole one wide there is no jump and no stepping aside: up with the fill)
+                    self.climb(tx).await?;
+                } else if self.stepper.in_water || !self.stepper.on_ground && self.world.is_fluid(cell.0, cell.1, cell.2) {
                     self.job().later.insert(cell, now + 60);
                     self.step_aside();
                 }
@@ -1072,7 +1294,7 @@ impl WorkerState {
         let now = self.tick_num;
         let eye = [self.pose.xyz[0], self.pose.xyz[1] + 1.62, self.pose.xyz[2]];
         let j = &self.active_lease.as_ref().unwrap().job;
-        let usable = |c: Pos| !j.skipped.contains_key(&c) && j.later.get(&c).is_none_or(|t| *t <= now) && self.world.is_fluid(c.0, c.1, c.2);
+        let usable = |c: Pos| !j.skipped.contains_key(&c) && j.later.get(&c).is_none_or(|t| *t <= now) && self.world.is_fluid(c.0, c.1, c.2) && !j.leaves(&self.world, c);
         let near = cells(boxes)
             .filter(|&c| dist_to_block(eye[0], eye[1], eye[2], c.0, c.1, c.2) <= 7.0 && usable(c) && !body_in(self.pose.xyz, c))
             .filter(|c| self.world.find_place_support(c.0, c.1, c.2).is_some_and(|(s, _)| dist_to_block(eye[0], eye[1], eye[2], s.0, s.1, s.2) <= dig_reach()))
@@ -1083,7 +1305,11 @@ impl WorkerState {
         }
         // (the top of a cave lake has air over it and water round it: nothing to build against, and no way was planned there)
         let held = |c: Pos| usable(c) && self.world.find_place_support(c.0, c.1, c.2).is_some();
-        if let Some(c) = j.shaft.filter(|&c| held(c)) {
+        // (a hole left in the fill holds no fluid: its way was planned anew every tick, and the bot never took a step)
+        let hole = |c: Pos| {
+            c == cell && !j.skipped.contains_key(&c) && !self.world.is_solid(c.0, c.1, c.2) && self.world.find_place_support(c.0, c.1, c.2).is_some()
+        };
+        if let Some(c) = j.shaft.filter(|&c| held(c) || hole(c)) {
             return c;
         }
         // (in a hole in the ground the way to water under the sky is dug too)
@@ -1403,7 +1629,7 @@ impl WorkerState {
     }
 
     /// A mob in `c`: the server puts no block there. A fish in the last water of a hole kept it open.
-    fn mob_in_cell(&self, c: Pos) -> Option<(i32, &'static str)> {
+    pub(super) fn mob_in_cell(&self, c: Pos) -> Option<(i32, &'static str)> {
         self.entities
             .by_id
             .values()
@@ -1415,7 +1641,7 @@ impl WorkerState {
     }
 
     /// Hit the mob in `c`, from near enough. True while there is one and the bot is at it.
-    async fn hit_in_cell(&mut self, tx: &mut WireWriter, c: Pos) -> Result<bool> {
+    pub(super) async fn hit_in_cell(&mut self, tx: &mut WireWriter, c: Pos) -> Result<bool> {
         let Some((id, name)) = self.mob_in_cell(c) else { return Ok(false) };
         let p = self.pose.xyz;
         if dist_to_block(p[0], p[1] + 1.62, p[2], c.0, c.1, c.2) > HIT_REACH + 0.3 {
@@ -2140,6 +2366,16 @@ impl WorkerState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fill_takes_the_fluids_it_is_told() {
+        let job = |p: serde_json::Value| JobState::default().with_fluids("FILL_WATER", Some(&p));
+        let plain = JobState::default().with_fluids("FILL_WATER", None);
+        assert!(plain.fills("water") && !plain.fills("lava"));
+        assert!(job(serde_json::json!(["minecraft:lava"])).fills("lava") && !job(serde_json::json!("lava")).fills("water"));
+        assert!(job(serde_json::json!([])).fills("water"));
+        assert!(JobState::default().with_fluids("DRAIN", None).fills("lava"));
+    }
 
     fn state(name: &str, props: &[(&str, &str)]) -> u32 {
         registry::state_id(name, props.iter().copied()).unwrap()

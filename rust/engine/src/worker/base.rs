@@ -2,6 +2,11 @@
 
 use super::*;
 
+/// With so many of the job's blocks a bot does not go on to a chest farther off for more.
+const LADEN: u32 = 640;
+/// Stacks taken out of a chest with the clicks of one tick.
+const STACKS_AT_ONCE: usize = 9;
+
 /// Dump chests a bot of this Engine found without room, and until when that counts.
 static FULL: std::sync::LazyLock<std::sync::Mutex<HashMap<[i32; 3], i64>>> = std::sync::LazyLock::new(Default::default);
 
@@ -649,7 +654,17 @@ impl WorkerState {
             }
             self.close_container_if_open(tx_wire).await?;
             self.lease_chest_open_tick = 0;
-            next_chest(self.trip.as_mut().unwrap());
+            // most of a load of the job's blocks, and the next chest is far off: to work with it. (Filling a sea, half of
+            // the way to the chests was for the last stack or two.)
+            let laden = stage > 0
+                && kinds.iter().all(|k| self.job_need.iter().any(|n| n.0 == *k) && self.inv.count_kind(k) >= LADEN);
+            let me = self.pose.xyz;
+            let t = self.trip.as_mut().unwrap();
+            next_chest(t);
+            let near = t.chests.as_ref().and_then(|c| c.get(t.idx)).is_some_and(|c| (f64::from(c[0]) - me[0]).hypot(f64::from(c[2]) - me[2]) <= 12.0);
+            if laden && !near {
+                next_stage(t);
+            }
             return Ok(());
         };
         let t = self.trip.as_mut().unwrap();
@@ -682,6 +697,27 @@ impl WorkerState {
             None => encode_container_quick_move(cid as i32, sid, slot),
         };
         tx_wire.send(SB_CONTAINER_CLICK, &click).await?;
+        // whole stacks of what the job places, several in one go (one every 3 ticks, a full load took 5 s)
+        if fast() && stage > 0 && swap.is_none() {
+            let kind = name.to_owned();
+            let want = self.job_need.iter().find(|n| n.0 == kind).map_or(0, |n| n.1);
+            let mut have = self.inv.count_kind(&kind) + 64;
+            let mut room = self.inv.free_player_slots().saturating_sub(1);
+            self.inv.asked_for(slot);
+            for _ in 1..STACKS_AT_ONCE {
+                if have + 64 > want || room == 0 {
+                    break;
+                }
+                let Some((cid, sid, slot, more)) = self.inv.best_container_take(std::slice::from_ref(&kind)) else { break };
+                if more != kind {
+                    break;
+                }
+                tx_wire.send(SB_CONTAINER_CLICK, &encode_container_quick_move(cid as i32, sid, slot)).await?;
+                self.inv.asked_for(slot);
+                have += 64;
+                room -= 1;
+            }
+        }
         Ok(())
     }
 

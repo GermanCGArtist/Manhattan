@@ -19,6 +19,14 @@ pub struct SlotItem {
     pub efficiency: u8,
 }
 
+/// A click on the way to the server that changes slots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SlotOp {
+    /// `had`: what was in the inventory slot. It is something else there as soon as the server has done the swap.
+    Swap { inv: u8, hotbar: u8, had: Option<SlotItem> },
+    Use { hotbar: u8 },
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlotChoice {
     Hotbar(u8),
@@ -42,6 +50,8 @@ pub struct Inventory {
     pub slots: [Option<SlotItem>; 46],
     /// How often the server wrote each slot: a count it sent replaces what was counted off locally.
     pub server_writes: [u32; 46],
+    /// What the server last said is in each slot.
+    pub truth: [Option<SlotItem>; 46],
     pub state_id: i32,
     pub held_hotbar: u8,
     pub haste_amp: Option<u8>,
@@ -58,6 +68,7 @@ impl Default for Inventory {
         Self {
             slots: [None; 46],
             server_writes: [0; 46],
+            truth: [None; 46],
             state_id: 0,
             held_hotbar: 0,
             haste_amp: None,
@@ -72,6 +83,7 @@ impl Default for Inventory {
 impl Inventory {
     fn server_wrote(&mut self, slot: usize, stack: Option<SlotItem>) {
         self.slots[slot] = stack;
+        self.truth[slot] = stack;
         self.server_writes[slot] = self.server_writes[slot].wrapping_add(1);
     }
 
@@ -161,6 +173,7 @@ impl Inventory {
                         let pk = i - oc.slot_count;
                         if pk < 36 {
                             self.slots[9 + pk] = stack;
+                            self.truth[9 + pk] = stack;
                             self.server_writes[9 + pk] = self.server_writes[9 + pk].wrapping_add(1);
                         }
                     }
@@ -216,7 +229,8 @@ impl Inventory {
                             let pk = u - oc.slot_count;
                             if pk < 36 {
                                 self.slots[9 + pk] = stack;
-                                self.server_writes[9 + pk] = self.server_writes[9 + pk].wrapping_add(1);
+                            self.truth[9 + pk] = stack;
+                            self.server_writes[9 + pk] = self.server_writes[9 + pk].wrapping_add(1);
                             }
                         }
                     }
@@ -565,6 +579,13 @@ impl Inventory {
         (9..=44).filter(|&i| self.slots.get(i).is_none_or(|s| s.is_none())).count() as u32
     }
 
+    /// A stack asked of the open container: gone from there until the server says otherwise.
+    pub fn asked_for(&mut self, slot: i16) {
+        if let Some(s) = self.open_container.as_mut().and_then(|c| c.slots.get_mut(slot as usize)) {
+            *s = None;
+        }
+    }
+
     /// The best item in the open container for one of `kinds` (see count_kind): the highest tier of a tool
     /// (netherite, diamond, iron, copper, stone, gold, wood), else the biggest stack.
     pub fn best_container_take(&self, kinds: &[String]) -> Option<(usize, i32, i16, &'static str)> {
@@ -778,6 +799,38 @@ impl Inventory {
         }
     }
 
+    /// How often the server wrote any slot.
+    pub fn writes(&self) -> u32 {
+        self.server_writes.iter().fold(0, |a, w| a.wrapping_add(*w))
+    }
+
+    /// The server wrote slots before it came to the clicks still under way (`ops`, in order): what those slots will be
+    /// once it has. (Without that a stack of 16 counted as 58 after a burst, or one swapped away was still there, and the
+    /// clicks with it were all refused.)
+    pub fn replay(&mut self, ops: &[SlotOp]) {
+        for op in ops {
+            let (hb, inv) = match op {
+                SlotOp::Swap { inv, hotbar, .. } => (*hotbar, Some(usize::from(*inv))),
+                SlotOp::Use { hotbar } => (*hotbar, None),
+            };
+            for i in [Some(36 + usize::from(hb.min(8))), inv].into_iter().flatten() {
+                self.slots[i] = self.truth[i];
+            }
+        }
+        for op in ops {
+            match op {
+                SlotOp::Swap { inv, hotbar, .. } => self.slots.swap(usize::from(*inv), 36 + usize::from((*hotbar).min(8))),
+                SlotOp::Use { hotbar } => {
+                    let slot = &mut self.slots[36 + usize::from((*hotbar).min(8))];
+                    match slot {
+                        Some(st) if st.count > 1 => st.count -= 1,
+                        _ => *slot = None,
+                    }
+                }
+            }
+        }
+    }
+
     /// A shield is in the other hand.
     pub fn shield_ready(&self) -> bool {
         self.slots[45].as_ref().and_then(|s| item_info(s.item_id)).is_some_and(|i| i.name == "shield")
@@ -981,6 +1034,27 @@ mod tests {
     use crate::registry::find_block_by_name;
     use crate::registry::find_item_by_name;
     use crate::wire::var;
+
+    #[test]
+    fn a_late_slot_update_does_not_bring_blocks_back() {
+        let mut inv = Inventory::default();
+        let dirt = |count| Some(SlotItem { item_id: 28, count, efficiency: 0 });
+        inv.server_wrote(40, dirt(64));
+        for _ in 0..48 {
+            inv.consume_one_hotbar(4);
+        }
+        // the server had done 6 of the 48 clicks when it wrote the slot
+        inv.server_wrote(40, dirt(58));
+        inv.replay(&[SlotOp::Use { hotbar: 4 }; 42]);
+        assert_eq!(inv.hotbar_item(4).unwrap().count, 16);
+        // and had not come to the swap of the next stack
+        inv.server_wrote(40, dirt(2));
+        inv.server_wrote(9, dirt(64));
+        let (used, swap) = (SlotOp::Use { hotbar: 4 }, SlotOp::Swap { inv: 9, hotbar: 4, had: dirt(64) });
+        inv.replay(&[used, used, swap, used]);
+        assert_eq!(inv.hotbar_item(4).unwrap().count, 63);
+        assert!(inv.slots[9].is_none());
+    }
 
     #[test]
     fn picks_best_tool_and_swaps_from_main_inventory() {

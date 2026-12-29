@@ -25,6 +25,9 @@ WORLDS = {
     401: ("forest", "dark_forest"), 402: ("forest", "taiga"), 403: ("forest", "birch_forest"), 404: ("forest", "jungle"),
     501: ("water", "river"), 502: ("water", "beach"), 503: ("water", "ocean"), 504: ("water", "stony_shore"),
 }
+# (for the water fill only: no tunnels are laid through them)
+SEAS = {505: ("deep", "deep_ocean"), 506: ("deep", "deep_lukewarm_ocean"), 507: ("deep", "deep_cold_ocean")}
+BIOMES = {**WORLDS, **SEAS}
 
 
 def world_dir(seed):
@@ -54,7 +57,7 @@ def generate(seeds, java=None, at_once=3):
                 r["p"].kill()
                 sys.exit("world of seed %d was not generated, see %s" % (r["seed"], r["d"]))
             if r["step"] == 0 and "Done (" in log:
-                say("locate biome minecraft:" + WORLDS[r["seed"]][1])
+                say("locate biome minecraft:" + BIOMES[r["seed"]][1])
                 r["step"] = 1
             m = re.search(r"nearest .*?\[(-?\d+), [^,]+, (-?\d+)\]", log)
             if r["step"] == 1 and m:
@@ -65,7 +68,7 @@ def generate(seeds, java=None, at_once=3):
                 say("say GENERATED", "forceload remove all", "stop")
                 r["step"] = 2
             elif r["step"] == 1 and "Could not find a biome" in log:
-                sys.exit("seed %d has no %s near its spawn" % (r["seed"], WORLDS[r["seed"]][1]))
+                sys.exit("seed %d has no %s near its spawn" % (r["seed"], BIOMES[r["seed"]][1]))
             if r["step"] == 2 and "GENERATED" in log:
                 try:
                     r["p"].wait(1)
@@ -75,7 +78,7 @@ def generate(seeds, java=None, at_once=3):
                 json.dump(r["at"], open(os.path.join(r["d"], "world", "area.json"), "w"))
                 shutil.move(os.path.join(r["d"], "world"), world_dir(r["seed"]))
                 shutil.rmtree(r["d"], ignore_errors=True)
-                print("seed %d (%s) in %.0f s" % (r["seed"], WORLDS[r["seed"]][1], time.time() - r["t0"]), flush=True)
+                print("seed %d (%s) in %.0f s" % (r["seed"], BIOMES[r["seed"]][1], time.time() - r["t0"]), flush=True)
         time.sleep(0.5)
 
 
@@ -191,6 +194,6 @@ if __name__ == "__main__":
     a = ap.parse_args()
     if a.what == "worlds":
         os.makedirs(KEPT, exist_ok=True)
-        generate(list(WORLDS), at_once=a.at_once)
+        generate(list(BIOMES), at_once=a.at_once)
     else:
         fill()
