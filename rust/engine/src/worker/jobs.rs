@@ -62,6 +62,8 @@ pub(super) struct JobState {
     shaft: Option<Pos>,
     /// The fluids a `FILL_WATER` turns into blocks: water unless the task says which. None: every fluid (`DRAIN`).
     fluids: Option<Vec<String>>,
+    /// Cells there was no way to on foot: one is built, once.
+    hung: HashSet<Pos>,
     /// The fluid cells a `FILL_WATER` found: one that is air later on is a hole, not done.
     was: Option<HashSet<Pos>>,
     /// The cell worked at last and what came of it, for the log.
@@ -308,8 +310,8 @@ fn open_cost(world: &World, area: &[Box3], shut: &HashSet<Pos>, c: Pos) -> Optio
 }
 
 /// The cheapest way from `start` to a cell that is a `goal`, the head never under water: walking, digging inside the area
-/// where no fluid is behind the block, and (`pillar`) building up.
-fn dry_way(world: &World, area: &[Box3], shut: &HashSet<Pos>, start: Pos, pillar: bool, goal: impl Fn(Pos) -> bool, guess: impl Fn(Pos) -> i32) -> Option<Vec<Pos>> {
+/// where no fluid is behind the block, and (`pillar`) building up, (`bridge`) or out over a gap on the level.
+fn dry_way(world: &World, area: &[Box3], shut: &HashSet<Pos>, start: Pos, pillar: bool, bridge: bool, goal: impl Fn(Pos) -> bool, guess: impl Fn(Pos) -> i32) -> Option<Vec<Pos>> {
     let wet = |c: Pos| world.is_water(c.0, c.1, c.2);
     let up = |c: Pos, n: i32| (c.0, c.1 + n, c.2);
     // feet in water are fine: the bot swims at the top of it
@@ -368,6 +370,12 @@ fn dry_way(world: &World, area: &[Box3], shut: &HashSet<Pos>, start: Pos, pillar
                         next.push((up(n, -d), 40 + b + 3 * d, true));
                     }
                 }
+                // out over the gap: a block against the one it stands on
+                let under = up(n, -1);
+                let on = world.is_solid(c.0, c.1 - 1, c.2) || from[&c].2;
+                if bridge && pillar && on && a == 0 && !wet(n) && world.info(under.0, under.1, under.2).is_some_and(|b| b.is_air()) {
+                    next.push((n, 40 + b, true));
+                }
             }
             if let (Some(a), Some(b), Some(o)) = (feet(up(n, 1)), head(up(n, 2)), head(up(c, 2))) {
                 if floor(up(n, 1)) {
@@ -407,11 +415,11 @@ fn dry_way(world: &World, area: &[Box3], shut: &HashSet<Pos>, start: Pos, pillar
 
 /// `dry_way` to where `sup` is in reach: a block is placed through rock, so water in a closed cave is filled from the
 /// dry side.
-fn way_to_water(world: &World, area: &[Box3], shut: &HashSet<Pos>, start: Pos, target: Pos, sup: Pos, reach: f64, pillar: bool) -> Option<Vec<Pos>> {
+fn way_to_water(world: &World, area: &[Box3], shut: &HashSet<Pos>, start: Pos, target: Pos, sup: Pos, reach: f64, pillar: bool, bridge: bool) -> Option<Vec<Pos>> {
     let dist = |c: Pos| dist_to_block(f64::from(c.0) + 0.5, f64::from(c.1) + 1.62, f64::from(c.2) + 0.5, sup.0, sup.1, sup.2);
     let goal = |c: Pos| dist(c) <= reach && c != target && (c.0, c.1 + 1, c.2) != target;
     // (three times what walking costs, about what digging does: with less, 35 blocks down was beyond the search)
-    dry_way(world, area, shut, start, pillar, goal, |c| ((dist(c) - reach).max(0.0) * 30.0) as i32)
+    dry_way(world, area, shut, start, pillar, bridge, goal, |c| ((dist(c) - reach).max(0.0) * 30.0) as i32)
 }
 
 /// `dry_way` to firm, dry ground that has `sup` in reach.
@@ -421,7 +429,7 @@ fn way_to_work(world: &World, area: &[Box3], shut: &HashSet<Pos>, start: Pos, su
     let goal = |c: Pos| {
         dist(c) <= 4.1 && !world.is_water(c.0, c.1, c.2) && c != sup && (c.0, c.1 + 1, c.2) != sup && ((c.0, c.2) != (sup.0, sup.2) || c.1 < sup.1)
     };
-    dry_way(world, area, shut, start, pillar, goal, |c| ((dist(c) - 4.1).max(0.0) * 30.0) as i32)
+    dry_way(world, area, shut, start, pillar, false, goal, |c| ((dist(c) - 4.1).max(0.0) * 30.0) as i32)
 }
 
 /// Beside the area or over it, under the sky, and not in a hole one block wide. (Inside, the bottom of a pit the bots dug
@@ -458,7 +466,7 @@ fn way_out(world: &World, area: &[Box3], shut: &HashSet<Pos>, start: Pos, pillar
         let inside = area.iter().filter(|b| b.covers(c.0, c.1.clamp(b.y, b.top), c.2));
         inside.map(|b| (c.0 - b.x).min(b.east - c.0).min(c.2 - b.z).min(b.south - c.2) + 1).max().unwrap_or(0)
     };
-    dry_way(world, area, shut, start, pillar, |c| in_the_open(world, area, c), |c| (top - c.1).max(0) * 40 + side(c) * 10)
+    dry_way(world, area, shut, start, pillar, false, |c| in_the_open(world, area, c), |c| (top - c.1).max(0) * 40 + side(c) * 10)
 }
 
 /// Cells beside or below the section where water would run out of the whole area. (Protected cells get no water, so
@@ -1212,7 +1220,13 @@ impl WorkerState {
                     Some(over) => over,
                     None => self.chase_out_of_reach(tx, cell).await?,
                 };
-                if given_up {
+                if given_up && self.job().hung.insert(cell) && !drain {
+                    // no way on foot: one it builds, over a gap too. (One cell of water stood in a cup of dirt over the pit
+                    // the job had dug, 8 blocks from its rim: S1 End Portal, three bots looked at it from there)
+                    self.job().shaft = Some(cell);
+                    let area = self.job().area.clone();
+                    self.dry = DryWay { area, shut: std::mem::take(&mut self.dry.shut), tick: now, ..DryWay::default() };
+                } else if given_up {
                     self.job_skip(cell, "out of reach");
                 }
             }
@@ -1343,7 +1357,8 @@ impl WorkerState {
         }
         let (start, pillar) = self.way_start(here);
         let reach = if self.mob_in_cell(cell).is_some() { HIT_REACH } else { dig_reach() - 0.4 };
-        let way = way_to_water(&self.world, &self.dry.area, &self.dry.shut, start, cell, sup, reach, pillar);
+        let bridge = self.job().hung.contains(&cell);
+        let way = way_to_water(&self.world, &self.dry.area, &self.dry.shut, start, cell, sup, reach, pillar, bridge);
         Ok(Some(!self.take_way(way, [cell.0, cell.1, cell.2], here)))
     }
 
@@ -2435,6 +2450,36 @@ mod tests {
     }
 
     #[test]
+    fn water_in_a_cup_over_a_pit_is_reached_by_a_bridge() {
+        let mut w = super::super::tests::world_with_floor();
+        let stone = crate::registry::find_block_by_name("stone").unwrap().start_id as u32;
+        let water = crate::registry::find_block_by_name("water").unwrap().start_id as u32;
+        // a rim at y 63 for z 0..3, then a pit too deep to climb down, and the cup 9 off
+        for x in 0..16 {
+            for z in 0..16 {
+                for y in 0..64 {
+                    w.set_block(x, y, z, if z <= 3 { stone } else { 0 });
+                }
+            }
+        }
+        let cup = (8, 60, 12);
+        for c in [(8, 59, 12), (7, 60, 12), (9, 60, 12), (8, 60, 11), (8, 60, 13)] {
+            w.set_block(c.0, c.1, c.2, stone);
+        }
+        w.set_block(cup.0, cup.1, cup.2, water);
+        let area = [Box3::from_bounds([0, 0, 4, 15, 70, 15])];
+        let (none, sup) = (HashSet::new(), w.find_place_support(cup.0, cup.1, cup.2).unwrap().0);
+        let way = way_to_water(&w, &area, &none, (2, 64, 2), cup, sup, 4.1, true, true).expect("over the gap");
+        // every step is on ground, or on a block that has the one before to hold on to
+        let mut at = (2, 64, 2);
+        for c in way {
+            assert!((c.0 - at.0).abs() + (c.2 - at.2).abs() <= 1 && (c.1 - at.1).abs() <= 4, "{at:?} -> {c:?}");
+            at = c;
+        }
+        assert!(way_to_water(&w, &area, &none, (2, 64, 2), cup, sup, 4.1, false, true).is_none(), "nothing to build with");
+    }
+
+    #[test]
     fn water_under_rock_is_reached_by_a_dry_way() {
         let (stone, water) = (state("stone", &[]), state("water", &[("level", "0")]));
         let mut w = flat();
@@ -2452,16 +2497,16 @@ mod tests {
         let area = [Box3::new(-8, 40, -8, 12, 70, 12).unwrap()];
         let none = HashSet::new();
         let (target, sup) = ((2, 50, 2), (2, 51, 2));
-        let way = way_to_water(&w, &area, &none, (2, 64, 2), target, sup, 4.1, true).unwrap();
+        let way = way_to_water(&w, &area, &none, (2, 64, 2), target, sup, 4.1, true, false).unwrap();
         assert!(way.last().unwrap().1 <= 54 && way.iter().all(|c| !w.is_fluid(c.0, c.1 + 1, c.2)), "{way:?}");
         // nothing outside the job's area is dug
         let far = [Box3::new(40, 40, 40, 41, 70, 41).unwrap()];
-        assert_eq!(way_to_water(&w, &far, &none, (2, 64, 2), target, sup, 4.1, true), None);
+        assert_eq!(way_to_water(&w, &far, &none, (2, 64, 2), target, sup, 4.1, true, false), None);
         // from the bottom of a closed hole up again and over to the next water; without blocks it digs steps
         w.set_block(-6, 44, -6, 0);
         w.set_block(-6, 45, -6, 0);
         for pillar in [true, false] {
-            assert!(way_to_water(&w, &area, &none, (-6, 44, -6), target, sup, 4.1, pillar).is_some());
+            assert!(way_to_water(&w, &area, &none, (-6, 44, -6), target, sup, 4.1, pillar, false).is_some());
             let out = way_out(&w, &area, &none, (-6, 44, -6), pillar).unwrap();
             assert!(in_the_open(&w, &area, *out.last().unwrap()) && out.last().unwrap().1 >= 64, "{out:?}");
         }

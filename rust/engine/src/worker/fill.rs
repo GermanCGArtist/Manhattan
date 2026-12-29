@@ -79,6 +79,8 @@ pub(super) struct Sea {
     left: usize,
     best: usize,
     since: u64,
+    /// Where the bot stands with nothing under way, and since when.
+    still: ([f64; 3], u64),
     /// The last tick the bot was at it: trips and fights are not time without headway.
     seen: u64,
     /// The column being dug open again, and the cell under the fill it goes down to.
@@ -205,7 +207,7 @@ impl Sea {
         cells.sort_by_key(|c| (c.1, c.0, c.2));
         cells.dedup();
         let left = cells.len();
-        Self { set: cells.iter().copied().collect(), cells, top, tile: None, column: None, tries: HashMap::new(), left, best: left + 1, since: tick, seen: tick, down: None, down_since: 0, cutting: false, said: String::new(), over: left == 0, again: false }
+        Self { set: cells.iter().copied().collect(), cells, top, tile: None, column: None, tries: HashMap::new(), left, best: left + 1, since: tick, still: ([f64::MAX; 3], tick), seen: tick, down: None, down_since: 0, cutting: false, said: String::new(), over: left == 0, again: false }
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -222,6 +224,7 @@ impl Sea {
         if std::mem::replace(&mut self.again, true) {
             return false;
         }
+        self.still.1 = now;
         (self.over, self.since, self.best, self.down, self.tile, self.column) = (false, now, usize::MAX, None, None, None);
         self.tries.clear();
         true
@@ -294,6 +297,7 @@ impl WorkerState {
         if now > sea.seen + 5 {
             let away = now - sea.seen;
             sea.since += away;
+            sea.still.1 += away;
             sea.down_since += away;
         }
         sea.seen = now;
@@ -324,7 +328,14 @@ impl WorkerState {
             // (all of it is there as the bot sees it: wait for the server's word)
             return Ok(!self.pending_places.is_empty());
         }
-        if now > sea.since + 1200 {
+        let (me, at) = (self.pose.xyz, sea.still.0);
+        let acts = self.pending_break.is_some() || !self.pending_places.is_empty() || now <= self.last_dig_tick.max(self.last_place_tick) + 5;
+        if acts || (0..3).any(|k| (me[k] - at[k]).abs() > 1.5) {
+            sea.still = (me, now);
+        }
+        // (it stood for the whole minute where there was no way to the last cells: 22 % of the S1 Airport's fill)
+        let idle = now > sea.still.1.max(sea.since) + 300 && !open.iter().any(|c| hard(&self.world, *c));
+        if idle || now > sea.since + 1200 {
             crate::ledger::emit(json!({"event":"sea_over","worker":self.name,"left":open.len(),"cells":open.iter().take(5).collect::<Vec<_>>(),"pos":self.pose.xyz}));
             sea.over = true;
             return Ok(false);
