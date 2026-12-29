@@ -473,7 +473,9 @@ fn flatten_cut_rails(plan: &mut Plan) {
         let Some(d) = up.and_then(dir) else { continue };
         let n = step(d);
         let high = (c.0 + n.0, c.1 + n.1, c.2 + n.2);
-        if plan.cells.get(&high).is_some_and(|s| registry::block_info(*s).is_solid()) {
+        // (nor does one go up where no rail is up there: a rail turns by the ones around it when it is placed)
+        let on = plan.cells.get(&(high.0, high.1 + 1, high.2)).is_some_and(|s| registry::block_info(*s).name.ends_with("rail"));
+        if on && plan.cells.get(&high).is_some_and(|s| registry::block_info(*s).is_solid()) {
             continue;
         }
         let shape = if matches!(d, Direction::East | Direction::West) { "east_west" } else { "north_south" };
@@ -1049,6 +1051,21 @@ pub mod tests {
         let flipped = Turn { quarters: 0, mirror: 2 };
         let chest = |f, t| s("chest", &[("facing", f), ("type", t)]);
         assert_eq!(flipped.state(chest("north", "left")), chest("north", "right"));
+    }
+
+    #[test]
+    fn a_rail_goes_up_only_to_a_rail() {
+        let up = s("rail", &[("shape", "ascending_east")]);
+        let mut plan = Plan::default();
+        plan.finish.insert((0, 64, 0), up);
+        plan.cells.insert((0, 64, 0), up);
+        plan.cells.insert((1, 64, 0), s("stone", &[]));
+        plan.cells.insert((1, 65, 0), s("rail", &[("shape", "east_west")]));
+        flatten_cut_rails(&mut plan);
+        assert_eq!(plan.finish[&(0, 64, 0)], up);
+        plan.cells.remove(&(1, 65, 0));
+        flatten_cut_rails(&mut plan);
+        assert_eq!(plan.finish[&(0, 64, 0)], s("rail", &[("shape", "east_west")]));
     }
 
     #[test]

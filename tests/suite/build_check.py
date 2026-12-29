@@ -80,13 +80,14 @@ def difference(is_, want):
 
 
 def cannot_stand(plan, c, want, is_):
-    """What the schematic has there breaks at once in the game: it was cut out of a bigger build."""
+    """What the schematic has there breaks at once in the game or cannot be placed: it was cut out of a bigger build."""
     n, b = schem_plan.split(want)
     around = {"east": (1, 0), "west": (-1, 0), "south": (0, 1), "north": (0, -1)}
     shape = b.get("shape", "")
     if n.endswith("rail") and shape.startswith("ascending_"):
         dx, dz = around[shape[10:]]
-        return mca.base(is_ or "air") == n and mca.base(plan.cells.get((c[0] + dx, c[1], c[2] + dz)) or "air") in schem_plan.AIR
+        up = mca.base(plan.cells.get((c[0] + dx, c[1] + 1, c[2] + dz)) or "air")
+        return mca.base(is_ or "air") == n and (mca.base(plan.cells.get((c[0] + dx, c[1], c[2] + dz)) or "air") in schem_plan.AIR or not up.endswith("rail"))
     if n == "sugar_cane":
         x, y, z = c
         while mca.base(plan.cells.get((x, y, z)) or "air") == "sugar_cane":

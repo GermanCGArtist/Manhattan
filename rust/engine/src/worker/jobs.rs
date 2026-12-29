@@ -1393,6 +1393,9 @@ impl WorkerState {
             "FILL_WATER" | "DRAIN" | "FLOOD" | "SCHEM_BUILD" | "DUMP" | "RESTOCK" => {}
             _ => return Ok(false),
         }
+        if self.tick_num % 40 == 0 {
+            self.hand_on_far_blocks();
+        }
         if now_ms() >= expires {
             self.pending_break = None;
             self.stepper.clear_path();
@@ -2232,14 +2235,30 @@ impl WorkerState {
                     && !self.world.is_kept(c.0, c.1, c.2)
                     && !self.as_planned(**c)
                     // (the way there may lead farther off)
-                    && (held == Some(**c) || (c.0 - feet.0).abs() <= 24 && (c.2 - feet.2).abs() <= 24)
+                    && (held == Some(**c) || (c.0 - feet.0).abs() <= 80 && (c.2 - feet.2).abs() <= 80)
             })
             // the end of a bridge before its middle; one it is on its way to stays the next
             .max_by_key(|c| {
                 let beside = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().filter(|d| self.world.is_solid(c.0 + d.0, c.1, c.2 + d.1)).count();
-                (held == Some(**c), c.1, std::cmp::Reverse(beside), **c)
+                let near = (c.0 - feet.0).abs() <= 24 && (c.2 - feet.2).abs() <= 24;
+                (held == Some(**c), near, c.1, std::cmp::Reverse(beside), **c)
             })
             .copied()
+    }
+
+    /// A forgotten filler in a cell of a section that is done: the block that belongs there is this section's now.
+    fn close_after_old_blocks(&mut self) {
+        let Some(plan) = self.world.built.clone() else { return };
+        let mut more: Vec<(Pos, u32)> =
+            self.world.own_placed.iter().filter_map(|c| plan.cells.get(c).filter(|w| !registry::block_info(**w).is_air()).map(|w| (*c, *w))).collect();
+        if let Some(cells) = &mut self.job().cells {
+            more.retain(|m| !cells.contains(m));
+            if !more.is_empty() {
+                let cells = Arc::make_mut(cells);
+                cells.extend(more);
+                cells.sort_unstable_by_key(|(p, _)| (p.1, p.2, p.0));
+            }
+        }
     }
 
     /// To the nearest cell beside this one the bot can stand in.
@@ -2885,7 +2904,14 @@ impl WorkerState {
         if let Some(c) = self.next_teardown() {
             self.job().doing = format!("take down {c:?}");
             self.job().tearing = true;
+            if far(c) > 20.0 {
+                return self.step_travel(tx, c).await;
+            }
             return self.schem_dig(tx, c).await;
+        }
+        if left == 0 && self.take_on_old_blocks() {
+            self.close_after_old_blocks();
+            return Ok(());
         }
         if left == 0 && self.walled_in(tx, &plan).await? {
             return Ok(());

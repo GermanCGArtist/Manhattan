@@ -1901,8 +1901,11 @@ impl Drop for WorkerState {
 
 /// The fillers and pillars of a schematic build whose bot lost its section or gave it back, by job: the next one there
 /// takes them down. (Two bots fell, others built on, and 85 blocks of their pillars stayed.)
-fn handed_on() -> &'static std::sync::Mutex<HashMap<String, HashSet<(i32, i32, i32)>>> {
-    static LEFT: std::sync::OnceLock<std::sync::Mutex<HashMap<String, HashSet<(i32, i32, i32)>>>> = std::sync::OnceLock::new();
+/// (With the time each was handed on.)
+type HandedOn = HashMap<String, HashMap<(i32, i32, i32), i64>>;
+
+fn handed_on() -> &'static std::sync::Mutex<HandedOn> {
+    static LEFT: std::sync::OnceLock<std::sync::Mutex<HandedOn>> = std::sync::OnceLock::new();
     LEFT.get_or_init(Default::default)
 }
 
@@ -1914,8 +1917,50 @@ impl WorkerState {
             return;
         }
         if let Ok(mut left) = handed_on().lock() {
-            left.entry(format!("{} {}", l.project_hash, l.job_id)).or_default().extend(self.world.own_placed.drain());
+            let now = now_ms();
+            left.entry(format!("{} {}", l.project_hash, l.job_id)).or_default().extend(self.world.own_placed.drain().map(|c| (c, now)));
         }
+    }
+
+    /// What it placed on its way to its section and left behind is the others' to take down: a pillar over a half-built
+    /// track stood in another section's cells, and the bot there took it for somebody else's.
+    fn hand_on_far_blocks(&mut self) {
+        let Some(l) = self.active_lease.as_ref().filter(|l| l.kind == "SCHEM_BUILD") else { return };
+        let me = self.pose.block_pos();
+        let far = |c: &(i32, i32, i32)| {
+            (c.0 - me.0).abs().max((c.2 - me.2).abs()) > 12
+                && !l.boxes.iter().any(|b| c.0 >= b.x - 8 && c.0 <= b.east + 8 && c.2 >= b.z - 8 && c.2 <= b.south + 8)
+        };
+        let gone: Vec<_> = self.world.own_placed.iter().filter(|c| far(c)).copied().collect();
+        if gone.is_empty() {
+            return;
+        }
+        let key = format!("{} {}", l.project_hash, l.job_id);
+        for c in &gone {
+            self.world.own_placed.remove(c);
+        }
+        if let Ok(mut left) = handed_on().lock() {
+            let now = now_ms();
+            left.entry(key).or_default().extend(gone.into_iter().map(|c| (c, now)));
+        }
+    }
+
+    /// The section is done: what nobody took down in a minute, nearest first, up to 80 blocks off. True: there is some.
+    fn take_on_old_blocks(&mut self) -> bool {
+        let Some(l) = self.active_lease.as_ref() else { return false };
+        let me = self.pose.block_pos();
+        let Ok(mut left) = handed_on().lock() else { return false };
+        let Some(all) = left.get_mut(&format!("{} {}", l.project_hash, l.job_id)) else { return false };
+        let now = now_ms();
+        let d = |c: &(i32, i32, i32)| (c.0 - me.0).abs().max((c.2 - me.2).abs());
+        let mut old: Vec<_> = all.iter().filter(|(c, t)| now > **t + 60_000 && d(c) <= 80).map(|(c, _)| *c).collect();
+        old.sort_unstable_by_key(|c| (d(c), *c));
+        old.truncate(16);
+        for c in &old {
+            all.remove(c);
+            self.world.own_placed.insert(*c);
+        }
+        !old.is_empty()
     }
 
     /// See handed_on: what stands within 8 blocks of the section it holds.
@@ -1925,7 +1970,7 @@ impl WorkerState {
         let Some(all) = left.get_mut(&format!("{} {}", l.project_hash, l.job_id)) else { return };
         let boxes = &l.boxes;
         let near = |c: &(i32, i32, i32)| boxes.iter().any(|b| c.0 >= b.x - 8 && c.0 <= b.east + 8 && c.2 >= b.z - 8 && c.2 <= b.south + 8);
-        let mine: Vec<_> = all.iter().filter(|c| near(c)).copied().collect();
+        let mine: Vec<_> = all.keys().filter(|c| near(c)).copied().collect();
         for c in mine {
             all.remove(&c);
             self.world.own_placed.insert(c);
