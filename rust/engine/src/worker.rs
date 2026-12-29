@@ -296,6 +296,8 @@ struct ActiveLease {
     own_since: Option<u64>,
     /// Where the bot is headed (x, z) while the section is far off.
     aim: Option<(i32, i32)>,
+    /// It has come near: `aim` stays off until it is well away again.
+    near: bool,
     /// The block the bot travels to.
     heading: Option<(i32, i32, i32)>,
     /// Sources plugged further than a block outside the boxes.

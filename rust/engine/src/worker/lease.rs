@@ -2,6 +2,11 @@
 
 use super::*;
 
+/// Whether a section this far off is one to head for over ground.
+fn still_far(dist: f64, near: bool) -> bool {
+    dist > if near { 96.0 } else { 64.0 }
+}
+
 impl WorkerState {
     pub(super) async fn step_active_lease(&mut self, tx_wire: &mut WireWriter) -> Result<()> {
         if self.survive(tx_wire).await? {
@@ -1119,10 +1124,14 @@ impl WorkerState {
         };
         // from far off over ground, a section that is not loaded yet too: aimed at one 40 down, the way led through the caves
         // between the base and it (S1 End Portal, a dozen bots)
-        let far_off = (f64::from(center.0) - self.pose.xyz[0]).hypot(f64::from(center.2) - self.pose.xyz[2]) > 64.0;
+        let far_off = (f64::from(center.0) - self.pose.xyz[0]).hypot(f64::from(center.2) - self.pose.xyz[2]);
         // (and at one place all the way: 100 off the section came into sight and went out of it again every few steps, its next
         // block one way and its middle the other, and a bot ran to and fro there for minutes)
+        // (near it stays near until it is well away: the way down to a section at the bottom of the pit led two steps back, over
+        // the 64 again, and three bots went to and fro there for 3 minutes each. S1 End Portal)
         let l = self.active_lease.as_mut().unwrap();
+        let far_off = still_far(far_off, l.near);
+        l.near = !far_off;
         l.aim = if far_off { l.aim.or(Some((center.0, center.2))) } else { None };
         let center = match l.aim {
             Some((x, z)) => (x, over_ground(&self.world, self.pose.block_pos(), (x, center.1, z)), z),
@@ -1572,5 +1581,16 @@ impl WorkerState {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::still_far;
+
+    #[test]
+    fn a_section_that_is_near_stays_near_a_few_steps_back() {
+        assert!(still_far(64.5, false) && !still_far(63.5, false));
+        assert!(!still_far(64.5, true) && still_far(97.0, true));
     }
 }

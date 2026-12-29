@@ -215,6 +215,7 @@ impl WorkerState {
                     spared: HashMap::new(),
                     own_since: None,
                     aim: None,
+                    near: false,
                     heading: None,
                     plugged_out: HashSet::new(),
                     started_tick: self.tick_num,
