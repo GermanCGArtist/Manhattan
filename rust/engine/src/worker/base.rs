@@ -419,7 +419,24 @@ impl WorkerState {
         );
         self.stepper.clear_path();
         self.path_target = None;
-        self.trip = Some(Trip { started: self.tick_num, reason, ..Trip::default() });
+        let limit = trip_limit(self.base_far());
+        self.trip = Some(Trip { started: self.tick_num, limit, reason, ..Trip::default() });
+    }
+
+    /// Blocks to the nearest chest with tools or blocks, as the crow flies; 0 without one.
+    fn base_far(&self) -> f64 {
+        let Some((_, base)) = self.base.as_ref() else { return 0.0 };
+        let me = self.pose.xyz;
+        let far = |x: i32, z: i32| (f64::from(x) - me[0]).hypot(f64::from(z) - me[2]);
+        let near = [&base.tools, &base.scaffold].into_iter().flat_map(|s| {
+            s.0.iter().map(|c| far(c[0], c[2])).chain(s.1.iter().map(|b| far((b.x + b.east) / 2, (b.z + b.south) / 2)))
+        });
+        near.min_by(f64::total_cmp).unwrap_or(0.0)
+    }
+
+    /// Of a block the job needs `left` more of: that many, or a full load when the chests are far off.
+    pub(super) fn load_of(&self, left: usize) -> u32 {
+        full_load(self.base_far(), left, self.inv.free_player_slots() as usize)
     }
 
     pub(super) async fn end_trip(&mut self, tx_wire: &mut WireWriter, why: &str) -> Result<()> {
@@ -514,9 +531,9 @@ impl WorkerState {
             return Ok(());
         };
         let now = self.tick_num;
-        let (stage, started) = {
+        let (stage, started, limit) = {
             let t = self.trip.as_ref().unwrap();
-            (t.stage, t.started)
+            (t.stage, t.started, t.limit)
         };
         if self.mine_out(tx_wire).await? {
             // (the way up does not count)
@@ -525,7 +542,7 @@ impl WorkerState {
             t.chest_since = 0;
             return Ok(());
         }
-        if now >= started + 6000 {
+        if now >= started + limit {
             return self.end_trip(tx_wire, "timeout").await;
         }
         // the job is over and it is still down in the pit: a pillar up would stay there for good
@@ -793,9 +810,34 @@ impl WorkerState {
     }
 }
 
+/// Ticks a trip may take: 5 minutes, and for the way there half as long again as at a normal walk. (The chests of the S1
+/// End Portal are 1,100 blocks off: at the speed of a normal client a bot turned back 29 s before it was there.)
+fn trip_limit(far: f64) -> u64 {
+    6000 + (far * 7.0) as u64
+}
+
+/// Blocks to fetch. From chests more than 150 blocks off as many as there is room for, with four slots left over: the
+/// sections after this one need them too.
+fn full_load(far: f64, left: usize, slots: usize) -> u32 {
+    let most = slots.saturating_sub(4).max(1) * 64;
+    let want = if far > 150.0 { most } else { left.min(slots.max(1) * 64) };
+    u32::try_from(want).unwrap_or(u32::MAX).max(1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_far_base_gets_more_time_and_a_full_load() {
+        assert_eq!(trip_limit(0.0), 6000);
+        // 1,100 blocks at 0.2 a tick are 5,500 ticks
+        assert!(trip_limit(1100.0) >= 6000 + 5500);
+        assert_eq!(full_load(50.0, 100, 28), 100);
+        assert_eq!(full_load(50.0, 5000, 28), 28 * 64);
+        assert_eq!(full_load(1100.0, 100, 28), 24 * 64);
+        assert_eq!(full_load(1100.0, 100, 0), 64);
+    }
 
     #[test]
     fn dumps_on_its_own_floor_and_not_into_a_full_chest() {

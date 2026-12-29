@@ -813,8 +813,7 @@ impl WorkerState {
         if self.rise() {
             return Ok(true);
         }
-        let room = (self.inv.free_player_slots() * 64).max(64);
-        let want = u32::try_from(left).unwrap_or(u32::MAX).clamp(1, room);
+        let want = self.load_of(left);
         let need = match block {
             Some(b) => vec![(b.strip_prefix("minecraft:").unwrap_or(b).to_owned(), want)],
             None => self.fill_need(want),

@@ -1285,7 +1285,7 @@ impl WorkerState {
             PlaceOutcome::NoBlocks if self.fetch_drop_for_blocks() => {}
             PlaceOutcome::NoBlocks => {
                 let need = match &block {
-                    Some(b) => vec![(b.strip_prefix("minecraft:").unwrap_or(b).to_owned(), (left as u32).clamp(1, 1280))],
+                    Some(b) => vec![(b.strip_prefix("minecraft:").unwrap_or(b).to_owned(), self.load_of(left.min(1280)))],
                     None => self.filler_need(),
                 };
                 if !self.job_fetch(need) {

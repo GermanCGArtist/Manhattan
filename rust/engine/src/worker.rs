@@ -1608,6 +1608,8 @@ struct Trip {
     idx: usize,
     chest_since: u64,
     started: u64,
+    /// Ticks it may take.
+    limit: u64,
     click_cd: u64,
     same_slot: (i16, u32),
     /// items the bot carried when it last clicked: the next click waits for the inventory to change (or
