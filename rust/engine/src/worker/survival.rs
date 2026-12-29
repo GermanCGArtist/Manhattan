@@ -14,7 +14,25 @@ fn up_time(from: (i32, i32, i32), way: &[(i32, i32, i32)]) -> i64 {
     std::iter::once(&from).chain(way).zip(way).map(|(a, b)| if (a.0, a.2) == (b.0, b.2) { 5 } else { 10 }).sum()
 }
 
+/// On a long way only an archer this close is fought.
+const ARCHER_AT_HAND: f64 = 5.0;
+
 impl WorkerState {
+    /// On the way over land with more than 48 blocks to go. It runs past archers: on the 1,100 blocks to the S1 End Portal
+    /// bots turned to every skeleton within 16 blocks, came under fire from two or three, and seven of 16 died in one night.
+    fn passing(&self) -> bool {
+        if self.active_suite.is_some() || self.stepper.in_water || !self.stepper.has_path() {
+            return false;
+        }
+        if self.trip.is_some() {
+            return self.base_far() > 48.0;
+        }
+        self.active_lease.as_ref().and_then(|l| l.boxes.first()).is_some_and(|b| {
+            let (x, z) = (f64::from(b.x + b.east) / 2.0, f64::from(b.z + b.south) / 2.0);
+            (x - self.pose.xyz[0]).hypot(z - self.pose.xyz[2]) > 48.0
+        })
+    }
+
     /// Gravel or sand has come down on the bot and it stands in it: that dug away first. Its pillar's cell counted as built
     /// (it is solid) and it waited 50 s to rise, then suffocated under the next one. True when it used the tick.
     pub(super) async fn dig_free(&mut self, tx_wire: &mut WireWriter) -> Result<bool> {
@@ -333,11 +351,14 @@ impl WorkerState {
         // (one given up on that has come after all: a zombie the bot had not got at for 5 s beat it to death at work)
         let here = |e: &TrackedEntity| d3(e) <= 2.5 || self.hurt_by.is_some_and(|(id, t)| id == e.id && now < t + 60);
         let walled = now < self.walled_until;
+        let passing = self.passing();
+        let archery = |e: &TrackedEntity| matches!(e.name, "pillager" | "skeleton" | "stray" | "bogged");
         let fightable = |e: &&TrackedEntity| {
             // (a zombie's horse does nothing either: its rider does)
             e.is_hostile && !matches!(e.name, "creeper" | "zombie_horse" | "skeleton_horse") && (e.name != "enderman" || hurt_by == Some(e.id)) && (!skip.contains_key(&e.id) || here(e))
                 && !(swims && e.xyz[1] < me[1] - 3.0 && d3(e) > 4.0)
                 && !(at_sea && matches!(e.name, "drowned" | "guardian" | "elder_guardian") && d3(e) > 3.2)
+                && !(passing && archery(e) && d3(e) > ARCHER_AT_HAND)
                 && (!walled || here(e) || clear_shot(&self.world, eye, [e.xyz[0], e.xyz[1] + 1.0, e.xyz[2]]))
         };
         // (of all in reach: with a creeper or one to skip nearest, the zombie behind it hit the bot unanswered)

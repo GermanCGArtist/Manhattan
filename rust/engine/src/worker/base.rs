@@ -429,7 +429,7 @@ impl WorkerState {
     }
 
     /// Blocks to the nearest chest with tools or blocks, as the crow flies; 0 without one.
-    fn base_far(&self) -> f64 {
+    pub(super) fn base_far(&self) -> f64 {
         self.base_far_from(self.pose.xyz)
     }
 
