@@ -1197,6 +1197,16 @@ impl WorkerState {
             // the fluid is gone: what was dug open on the way is closed
             (target, left) = pick_of(false, true);
             only_air = left > 0;
+            // on its way to a hole it goes there first, and closes the way behind it after. (The way it had just dug was the
+            // nearest hole: it filled that and dug it open again, six times, and gave the cells up as refused: pool-09)
+            let j = &self.active_lease.as_ref().unwrap().job;
+            let open = |c: &Pos| {
+                in_any_box(boxes, c.0, c.1, c.2) && !self.world.is_solid(c.0, c.1, c.2) && j.was.as_ref().is_some_and(|w| w.contains(c))
+                    && !j.skipped.contains_key(c) && j.later.get(c).is_none_or(|t| *t <= now)
+            };
+            if let Some(c) = j.shaft.filter(|c| target.is_some() && !self.dry.cells.is_empty() && open(c)) {
+                target = Some(c);
+            }
         }
         if drain && left == 0 {
             // the sources are gone: 10 s for the flow to dry up
