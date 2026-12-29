@@ -17,6 +17,14 @@ fn up_time(from: (i32, i32, i32), way: &[(i32, i32, i32)]) -> i64 {
 /// On a long way only a mob this close is fought.
 const AT_HAND: f64 = 2.5;
 
+/// Whether the way to `next` leads towards `mob`, or by it.
+fn ahead(me: [f64; 3], next: Option<(i32, i32, i32)>, mob: [f64; 3]) -> bool {
+    let Some(n) = next else { return true };
+    let (nx, nz) = (f64::from(n.0) + 0.5 - me[0], f64::from(n.2) + 0.5 - me[2]);
+    let (mx, mz) = (mob[0] - me[0], mob[2] - me[2]);
+    nx * mx + nz * mz > -0.3 * nx.hypot(nz) * mx.hypot(mz)
+}
+
 impl WorkerState {
     /// On the way over land with more than 48 blocks to go. It runs on past mobs, faster than a creeper or a
     /// zombie: on the 1,100 blocks to the S1 End Portal bots turned to each skeleton and creeper or stopped to eat under fire,
@@ -423,6 +431,9 @@ impl WorkerState {
         // (and one at hand until it is well away: at 5 blocks the bot turned to the next mob and back twice a second, and
         // the creeper went off 3 blocks behind it: 7 of 9 blasts)
         let at_one = self.fight.and_then(|f| self.entities.by_id.get(&f.0)).is_some_and(|e| e.name == "creeper") || now < self.creeper_until;
+        // (with nothing in its way the bot is faster than one behind it. One beside or before it went off as it ran by: five of
+        // 16 died on their first way to the S1 Airport)
+        let way = self.stepper.waypoints.iter().take(4).last().copied();
         let creeper = self
             .entities
             .hostiles_near(me, if at_one { 8.0 } else { 5.0 })
@@ -431,7 +442,7 @@ impl WorkerState {
             // (one given up on only when it is close by: down in a cave two blocks lower it was gone for again every 5 s)
             .filter(|e| {
                 e.name == "creeper"
-                    && !passing
+                    && !(passing && !ahead(me, way, e.xyz))
                     && creeper_counts(d3(e), e.xyz[1] - me[1], skip.contains_key(&e.id), || clear_shot(&self.world, [e.xyz[0], e.xyz[1] + 1.0, e.xyz[2]], eye))
             })
             .min_by(|a, b| d3(a).total_cmp(&d3(b)))
@@ -533,6 +544,15 @@ impl WorkerState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_creeper_on_the_way_counts_and_one_behind_does_not() {
+        let me = [0.5, 64.0, 0.5];
+        assert!(ahead(me, Some((3, 64, 0)), [5.0, 64.0, 1.0]));
+        assert!(ahead(me, Some((3, 64, 0)), [0.5, 64.0, 3.0]), "beside it");
+        assert!(!ahead(me, Some((3, 64, 0)), [-3.0, 64.0, 1.0]));
+        assert!(ahead(me, None, [-3.0, 64.0, 1.0]));
+    }
 
     #[test]
     fn a_creeper_behind_the_wall_is_left_once_given_up_on() {
