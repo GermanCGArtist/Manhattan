@@ -101,6 +101,8 @@ pub(super) struct JobState {
     /// Fluids to pour before the build closes over them, and when that was last looked at.
     early: Vec<Pos>,
     early_at: u64,
+    /// The cell it is pouring into: the nearest one changed with every step, and the bot ran to and fro between two.
+    pouring: Option<Pos>,
     /// Buckets filled again out of poured water.
     scooped: u32,
     /// The look held for a block that turns by the head, since this tick.
@@ -986,6 +988,14 @@ fn trail(world: &World, plan: &schem::Plan, start: Pos, rules: &TrailRules, ok: 
         }
     }
     None
+}
+
+/// How many steps of a trail lie behind a bot at these feet. It goes over several cells in one tick: with only the next
+/// step looked at, one that had gone past it waited there until the trail ran out, went back and set out again, for minutes.
+fn steps_gone(steps: &std::collections::VecDeque<Step>, feet: Pos) -> usize {
+    let walks = steps.iter().take_while(|s| s.put.is_none() && s.dig.is_none()).count();
+    // (the first that has to be dug or built may be done too)
+    steps.iter().take(walks.max(1)).rposition(|s| s.to == feet).map_or(0, |i| i + 1)
 }
 
 /// The columns free of the build beside a place to stand up on it, within 16 blocks of `target`, with that place: up a
@@ -2967,7 +2977,7 @@ impl WorkerState {
             self.job().dry_since = None;
             return Ok(false);
         }
-        let held = self.held();
+        let held = self.held().filter(|h| open.iter().any(|(c, _)| c == h)).or(self.job().pouring);
         open.sort_by(|(a, _), (b, _)| (Some(*b) == held).cmp(&(Some(*a) == held)).then(a.1.cmp(&b.1)).then(near(a).total_cmp(&near(b))));
         // a cell between two sources fills by itself, and one with nothing but water round it takes no bucket
         let itself = |w: &World, c: Pos, want: u32| {
@@ -2996,6 +3006,7 @@ impl WorkerState {
             return Ok(true);
         };
         self.job().dry_since = None;
+        self.job().pouring = Some(cell);
         let bucket = schem::source(want).unwrap_or("water_bucket");
         let Some(full) = self.inv.find_item_named(bucket) else {
             // out of a pool it poured, if that fills up again by itself
@@ -3302,8 +3313,9 @@ impl WorkerState {
         let now = self.tick_num;
         let Some((_, steps, since)) = self.job().trail.as_mut() else { return Ok(false) };
         let before = steps.len();
-        while steps.front().is_some_and(|s| s.to == feet) {
-            steps.pop_front();
+        let gone = steps_gone(steps, feet);
+        if gone > 0 {
+            steps.drain(..gone);
             *since = now;
         }
         let on = steps.len() < before;
@@ -3319,6 +3331,14 @@ impl WorkerState {
         if now > since + 120 {
             self.job().trail = None;
             return Ok(false);
+        }
+        if now == since + 40 {
+            // what holds it up
+            let is = |c: Option<Pos>| c.map(|c| (c, self.world.block_name(c.0, c.1, c.2)));
+            crate::ledger::emit(json!({"event":"trail_waits","worker":self.name,"feet":feet,"to":step.to,"put":is(step.put),"dig":is(step.dig),"dig2":is(step.dig2),
+                "pos":self.pose.xyz,"ground":self.stepper.on_ground,"path":self.stepper.waypoints.iter().take(3).collect::<Vec<_>>(),"trip":self.trip.is_some(),
+                "breaking":self.pending_break.as_ref().map(|p| p.pos),"in":self.world.block_name(feet.0, feet.1, feet.2),"places":self.pending_places.len(),
+                "taken":self.cell_taken(feet),"cooldown":self.place_cooldown_until.saturating_sub(now)}));
         }
         let over = step.dig.filter(|c| step.put.is_some_and(|p| p != *c) && self.world.is_solid(c.0, c.1, c.2));
         if let Some(c) = over {
@@ -3808,6 +3828,21 @@ impl WorkerState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_trail_goes_on_from_where_the_stride_ended() {
+        let walk = |x: i32| Step { to: (x, 0, 0), put: None, dig: None, dig2: None };
+        let mut steps: std::collections::VecDeque<Step> = [walk(1), walk(2), walk(3)].into();
+        steps.push_back(Step { put: Some((4, -1, 0)), ..walk(4) });
+        steps.push_back(walk(5));
+        assert_eq!(steps_gone(&steps, (0, 0, 0)), 0);
+        assert_eq!(steps_gone(&steps, (1, 0, 0)), 1);
+        assert_eq!(steps_gone(&steps, (3, 0, 0)), 3);
+        // not past what is still to be built
+        assert_eq!(steps_gone(&steps, (5, 0, 0)), 0);
+        steps.drain(..3);
+        assert_eq!(steps_gone(&steps, (4, 0, 0)), 1);
+    }
 
     #[test]
     fn a_fill_takes_the_fluids_it_is_told() {
