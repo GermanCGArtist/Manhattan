@@ -106,6 +106,8 @@ pub(super) struct DryWay {
     /// On the way out (`step_way_out`), and when to look next whether there is need of one.
     out: bool,
     look: u64,
+    /// Straight up through what is wet, with no dry way out, until that tick.
+    up: u64,
     /// What clear work is on its way to (`step_work_way`).
     work: Option<Pos>,
 }
@@ -467,6 +469,13 @@ fn column_ends(world: &World, c: Pos) -> Vec<(Pos, Vec<Pos>)> {
     let rise: Vec<Pos> = (c.1 + 1..c.1 + 24).take_while(|&y| world.is_water(c.0, y, c.2)).map(|y| (c.0, y, c.2)).collect();
     out.extend(rise.last().copied().filter(|t| movement::is_open_for_body(world, t.0, t.1, t.2)).map(|t| (t, rise)));
     out
+}
+
+/// A block (or open cell) over a bot shut in under water: in the area, nobody's, and no lava comes down with it.
+fn may_dig_wet(world: &World, area: &[Box3], c: Pos) -> bool {
+    in_any_box(area, c.0, c.1, c.2)
+        && !(world.is_solid(c.0, c.1, c.2) && world.is_unbreakable(c.0, c.1, c.2))
+        && ![(0, 0, 0), (1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, 0, 1), (0, 0, -1)].iter().any(|d| world.is_lava(c.0 + d.0, c.1 + d.1, c.2 + d.2))
 }
 
 /// Water that only runs through, with nothing beside it to hold a block: it dries up with its spring.
@@ -1526,16 +1535,54 @@ impl WorkerState {
             self.dry.cells.clear();
             return Ok(false);
         }
+        if now < self.dry.up {
+            if self.straight_up(tx, here).await? {
+                return Ok(true);
+            }
+            self.dry.up = 0;
+        }
         if self.follow_way(tx).await? {
             return Ok(true);
         }
         let (start, pillar) = self.way_start(here);
-        let way = way_out(&self.world, &self.dry.area, &self.dry.shut, start, pillar);
+        let plan = |from: Pos| way_out(&self.world, &self.dry.area, &self.dry.shut, from, pillar);
+        let way = plan(start).or_else(|| if self.stepper.on_ground && !self.stepper.in_water { None } else { column_ends(&self.world, start).into_iter().find_map(|(from, mut rise)| {
+            rise.extend(plan(from)?);
+            Some(rise)
+        }) });
+        // (in a water hole two wide the fill had closed over, with water behind every block: five bots went round in it
+        // until their trips ran out. S1 Airport)
+        if way.is_none() && self.stepper.in_water && self.can_go_up(here) {
+            crate::ledger::emit(json!({"event":"straight_up","worker":self.name,"pos":self.pose.xyz,"trip":self.trip.is_some()}));
+            self.stepper.clear_path();
+            self.dry.up = now + 1200;
+            return self.straight_up(tx, here).await;
+        }
         if self.dry.tries > 8 || !self.take_way(way, [here.0, here.1 + 160, here.2], here) {
             self.dry.out = false;
             self.dry.look = now + 400;
             return Ok(false);
         }
+        Ok(true)
+    }
+
+    /// The block over its head may be dug although it is wet: in the job's area, and no lava behind it.
+    fn can_go_up(&self, here: Pos) -> bool {
+        let roof = (here.0, here.1 + 2, here.2);
+        may_dig_wet(&self.world, &self.dry.area, roof)
+    }
+
+    /// Up its own column: the block over its head dug, one under its feet. False: that is not to be dug.
+    async fn straight_up(&mut self, tx: &mut WireWriter, here: Pos) -> Result<bool> {
+        let roof = (here.0, here.1 + 2, here.2);
+        if !self.world.is_solid(roof.0, roof.1, roof.2) {
+            self.climb(tx).await?;
+            return Ok(true);
+        }
+        if !self.can_go_up(here) {
+            return Ok(false);
+        }
+        self.dig_up(tx, roof).await?;
         Ok(true)
     }
 
@@ -2597,6 +2644,18 @@ mod tests {
             w.set_block(4, y, 4, state("water", &[("level", "0")]));
         }
         assert_eq!(column_ends(&w, (4, 67, 4)), vec![((4, 69, 4), vec![(4, 68, 4), (4, 69, 4)])]);
+    }
+
+    #[test]
+    fn a_wet_roof_is_dug_but_not_under_lava() {
+        let mut w = super::super::tests::world_with_floor();
+        let area = [Box3::from_bounds([0, 60, 0, 15, 80, 15])];
+        w.set_block(4, 66, 4, state("stone", &[]));
+        w.set_block(5, 66, 4, state("water", &[("level", "0")]));
+        assert!(may_dig_wet(&w, &area, (4, 66, 4)));
+        assert!(!may_dig_wet(&w, &[Box3::from_bounds([8, 60, 0, 15, 80, 15])], (4, 66, 4)), "not outside the job");
+        w.set_block(4, 67, 4, state("lava", &[("level", "0")]));
+        assert!(!may_dig_wet(&w, &area, (4, 66, 4)));
     }
 
     #[test]

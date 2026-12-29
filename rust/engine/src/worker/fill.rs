@@ -729,7 +729,7 @@ impl WorkerState {
     }
 
     /// Digs the block of the fill over the bot's head.
-    async fn dig_up(&mut self, tx: &mut WireWriter, roof: Pos) -> Result<()> {
+    pub(super) async fn dig_up(&mut self, tx: &mut WireWriter, roof: Pos) -> Result<()> {
         self.stepper.clear_path();
         self.way_up = Some(roof);
         let old = self.wade.replace(roof);
