@@ -615,6 +615,13 @@ impl WorkerState {
             next_chest(self.trip.as_mut().unwrap());
             return Ok(());
         }
+        // (the time for a chest starts when the bot is down where the chests are)
+        let schem = self.world.built.is_some() && self.active_lease.is_some();
+        let off = (chest[0] as f64 + 0.5 - self.pose.xyz[0]).hypot(chest[2] as f64 + 0.5 - self.pose.xyz[2]) > 3.0;
+        if schem && off && now > since + 40 && self.way_home(tx_wire, (chest[0], chest[1], chest[2])).await? {
+            self.trip.as_mut().unwrap().chest_since += 1;
+            return Ok(());
+        }
         if !self.ensure_chest_open(tx_wire, chest).await? {
             let d = [0, 1, 2].map(|i| f64::from(chest[i]) + 0.5 - self.pose.xyz[i] - if i == 1 { 1.62 } else { 0.0 });
             // (or right over it: in a hole under the floor it waited 20 s at each of the chests above its head)

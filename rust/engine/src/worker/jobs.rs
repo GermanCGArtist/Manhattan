@@ -94,6 +94,15 @@ pub(super) struct JobState {
     spills: Vec<(Pos, u64)>,
     /// Where the trail out through the build ends.
     way_out: Option<Pos>,
+    /// Where the trail to the ground round the chests ends, since when the bot has no other way there, the next search.
+    home: Option<Pos>,
+    home_since: Option<u64>,
+    home_at: u64,
+    /// Fluids to pour before the build closes over them, and when that was last looked at.
+    early: Vec<Pos>,
+    early_at: u64,
+    /// Buckets filled again out of poured water.
+    scooped: u32,
     /// The look held for a block that turns by the head, since this tick.
     aimed: Option<([f32; 2], u64)>,
     /// What came of a click where another state was wanted.
@@ -949,6 +958,8 @@ fn trail(world: &World, plan: &schem::Plan, start: Pos, rules: &TrailRules, ok: 
         }
         if world.is_water(x, y, z) {
             next.extend([y + 1, y - 1].into_iter().filter(|ny| is_standable(world, x, *ny, z)).map(|ny| (20, walk((x, ny, z)))));
+        } else if world.is_water(x, y - 1, z) && seen[&at].2.put != Some((x, y - 1, z)) {
+            // (afloat: nothing to set a filler on. It bobbed in the pool for minutes, waiting to land)
         } else if let Some(more) = fill((x, y, z)).filter(|_| body(x, y + 2, z)) {
             next.push((50 + more, Step { put: Some((x, y, z)), ..walk((x, y + 1, z)) }));
         } else if let Some(more) = fill((x, y, z)).filter(|_| gate((x, y + 2, z))) {
@@ -1036,6 +1047,44 @@ fn lid(plan: &schem::Plan, c: Pos) -> bool {
     stands(c, false)
         && plan.cells.get(&(c.0, c.1 - 1, c.2)).is_some_and(|w| registry::block_info(*w).is_fluid() && schem::source(*w).is_some())
         && [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().all(|(x, z)| stands((c.0 + x, c.1 - 1, c.2 + z), true))
+}
+
+/// The next block of the build over a fluid's cell (up to 24 over it) is not there yet.
+fn roof_to_come(world: &World, plan: &schem::Plan, c: Pos) -> bool {
+    let roof = (1..=24).map(|d| (c.0, c.1 + d, c.2)).find(|p| plan.cells.get(p).is_some_and(|w| !registry::block_info(*w).is_air()));
+    roof.is_some_and(|p| !registry::block_info(plan.cells[&p]).is_fluid() && world.is_air(p.0, p.1, p.2))
+}
+
+/// The cells one can walk between and to this chest and back (up and down a block at a time).
+fn ground_round(world: &World, chest: Pos, budget: usize) -> HashSet<Pos> {
+    let mut seen: HashSet<Pos> = HashSet::new();
+    let mut next = std::collections::VecDeque::new();
+    for x in -2..=2 {
+        for z in -2..=2 {
+            for y in -2..=1 {
+                let c = (chest.0 + x, chest.1 + y, chest.2 + z);
+                if is_standable(world, c.0, c.1, c.2) && seen.insert(c) {
+                    next.push_back(c);
+                }
+            }
+        }
+    }
+    while let Some(c) = next.pop_front() {
+        if seen.len() >= budget {
+            break;
+        }
+        for (x, z) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            for y in -1..=1 {
+                let q = (c.0 + x, c.1 + y, c.2 + z);
+                // (room for the head over the lower of the two)
+                let head = if y > 0 { (c.0, c.1 + 2, c.2) } else { (q.0, c.1 + 1, q.2) };
+                if is_standable(world, q.0, q.1, q.2) && movement::is_open_for_body(world, head.0, head.1, head.2) && seen.insert(q) {
+                    next.push_back(q);
+                }
+            }
+        }
+    }
+    seen
 }
 
 /// Cells of the build near a fluid's that are not built yet: poured now it would run out, or wash them away.
@@ -1296,6 +1345,7 @@ impl WorkerState {
         self.job().fetching = true;
         self.job().leaving = None;
         self.job().trail = None;
+        (self.job().home, self.job().home_since) = (None, None);
         self.start_trip(reason);
         true
     }
@@ -2487,6 +2537,10 @@ impl WorkerState {
         if self.job().leaving.is_none() {
             self.world.let_out = false;
         }
+        // (what a trip left of its way to the chests)
+        if self.job().home.take().is_some() {
+            self.job().trail = None;
+        }
         let Some(&(first, _)) = cells.first() else {
             return self.finish_job(tx, "DONE", "nothing of the schematic in this section".into()).await;
         };
@@ -2630,6 +2684,26 @@ impl WorkerState {
             }
             let j = self.job();
             (j.open, j.opened) = (false, j.opened + 1);
+        }
+        if !pour.is_empty() && !place.is_empty() && !self.pending_places.iter().any(|p| p.ahead_of.is_some()) {
+            let built = self.world.built.clone().context("no schematic")?;
+            let early = self.early_pour(&built, &pour);
+            if !early.is_empty() {
+                // (a filler in or beside it could not be dug any more)
+                let by = |c: &Pos| early.iter().any(|(f, _)| (f.0 - c.0).abs() + (f.1 - c.1).abs() + (f.2 - c.2).abs() <= 1);
+                let filler = self.world.own_placed.iter().copied().filter(|c| {
+                    by(c) && self.world.is_solid(c.0, c.1, c.2) && !self.world.is_kept(c.0, c.1, c.2) && !self.as_planned(*c)
+                });
+                let j = &self.active_lease.as_ref().unwrap().job;
+                if let Some(c) = filler.filter(|c| !j.skipped.contains_key(c)).max_by_key(|c| (Some(*c) == held, c.1, *c)) {
+                    self.job().doing = format!("take down {c:?} before the fluid");
+                    return self.schem_dig(tx, c).await;
+                }
+                self.job().doing = format!("pour {:?} before its roof", early[0].0);
+                if self.step_pour(tx, &built, &early).await? {
+                    return Ok(());
+                }
+            }
         }
         let j = &self.active_lease.as_ref().unwrap().job;
         let open = |c: &Pos| !j.skipped.contains_key(c) && j.later.get(c).is_none_or(|t| *t <= now);
@@ -2898,7 +2972,23 @@ impl WorkerState {
         self.job().dry_since = None;
         let bucket = schem::source(want).unwrap_or("water_bucket");
         let Some(full) = self.inv.find_item_named(bucket) else {
-            if !self.job_fetch(vec![(bucket.to_owned(), (open.len() as u32).min(8))]) {
+            // out of a pool it poured, if that fills up again by itself
+            let eye = [me[0], me[1] + 1.62, me[2]];
+            let f = self.pose.block_pos();
+            let empty = self.inv.find_item_named("bucket").filter(|_| bucket == "water_bucket");
+            let well = empty.and_then(|slot| {
+                let near = (-5..=3).flat_map(|y| (-4..=4).flat_map(move |z| (-4..=4).map(move |x| (f.0 + x, f.1 + y, f.2 + z))));
+                near.filter(|c| refills(&self.world, *c) && !self.world.is_protected(c.0, c.1, c.2)).find_map(|c| scoop_aim(&self.world, eye, c)).map(|aim| (slot, aim))
+            });
+            if let Some((slot, aim)) = well.filter(|_| self.job().scooped < 2000) {
+                self.stepper.clear_path();
+                if self.use_bucket(tx, slot, eye, aim).await? {
+                    self.job().scooped += 1;
+                }
+                return Ok(true);
+            }
+            let room = self.inv.free_player_slots().saturating_sub(4).clamp(4, 20);
+            if !self.job_fetch(vec![(bucket.to_owned(), (open.len() as u32).min(room))]) {
                 if self.looks_again(bucket) {
                     return Ok(true);
                 }
@@ -3273,7 +3363,9 @@ impl WorkerState {
         let feet = self.grounded_block_pos();
         let reach = |eye: [f64; 3], c: Pos| dist_to_block(eye[0], eye[1], eye[2], cell.0, cell.1, cell.2) <= 4.3 && (c.0, c.1 - 1, c.2) != cell;
         let high = (feet.0, feet.1 - 1, feet.2) == cell && !(2..=4).any(|d| self.world.is_solid(feet.0, feet.1 - d, feet.2));
-        if self.pending_break.is_none() && (high || !reach([me[0], me[1] + 1.62, me[2]], (feet.0, i32::MAX, feet.2))) {
+        // (a dig of another block is one on the way there. Taken for this one's, it was aborted for a block out of reach, and
+        // the bot stood on the roof over its own pillar until the section ran out of time)
+        if self.pending_break.as_ref().is_none_or(|p| p.pos != cell) && (high || !reach([me[0], me[1] + 1.62, me[2]], (feet.0, i32::MAX, feet.2))) {
             if self.job_walk(tx, cell, |_, eye, c| reach(eye, c)).await? {
                 self.job_skip(cell, "out of reach");
             }
@@ -3379,6 +3471,86 @@ impl WorkerState {
                 cells.sort_unstable_by_key(|(p, _)| (p.1, p.2, p.0));
             }
         }
+    }
+
+    /// To the chests when no path leads there, from inside the build as from on top of it: by a trail to the ground they
+    /// stand on. (Out from under the build was not enough: bots stood on a filler beside its top, 30 up, for minutes.)
+    /// False: there is a path, or no such way.
+    pub(super) async fn way_home(&mut self, tx: &mut WireWriter, chest: Pos) -> Result<bool> {
+        let now = self.tick_num;
+        let feet = self.grounded_block_pos();
+        if let Some(end) = self.job().home {
+            if self.stepper.has_path() {
+                return Ok(true);
+            }
+            if self.job().trail.as_ref().is_some_and(|t| t.0 == end) && !self.step_trail(tx, end, feet).await? && self.job().trail.is_some() {
+                return Ok(true);
+            }
+            self.job().trail = None;
+            self.job().home = None;
+            self.job().home_at = now + 10;
+            return Ok(true);
+        }
+        if self.stepper.has_path() || !(self.stepper.on_ground || self.stepper.in_water) || now < self.job().home_at {
+            return Ok(false);
+        }
+        self.job().home_at = now + 60;
+        let ground = ground_round(&self.world, chest, 30_000);
+        if ground.is_empty() || ground.contains(&feet) {
+            self.job().home_since = None;
+            return Ok(false);
+        }
+        let plan = self.world.built.clone().context("no schematic")?;
+        let since = *self.job().home_since.get_or_insert(now);
+        let fillers = self.inv.count_placeable() as usize;
+        let l = self.active_lease.as_ref().unwrap();
+        let far_down = ((self.health - 8.0) as i32 + 3).clamp(3, 15);
+        let h = |c: Pos| (c.1 - chest.1).abs() * 10;
+        // on fillers as far as it has any; else down as deep as it can fall, and after ten seconds however deep: it comes
+        // back at its spawn, and up there it would stay for good
+        let last = if now > since + 200 { 80 } else { far_down };
+        let mut way = None;
+        for (put, deep) in [(true, 3), (true, far_down), (false, far_down), (false, last)] {
+            if put && fillers == 0 {
+                continue;
+            }
+            let rules = TrailRules { own: &self.world.own_placed, no_fill: &l.job.no_fill, deep, put, boxes: &l.boxes, through: true };
+            way = trail(&self.world, &plan, feet, &rules, |c| ground.contains(&c), h, 12_000)
+                .filter(|w| w.iter().filter(|s| s.put.is_some()).count() <= fillers);
+            if way.is_some() {
+                break;
+            }
+        }
+        crate::ledger::emit(json!({"event":"way_home","worker":self.name,"feet":feet,"chest":chest,"steps":way.as_ref().map(Vec::len),"fillers":fillers,"ground":ground.len()}));
+        let Some(way) = way else { return Ok(false) };
+        let end = way.last().map_or(feet, |s| s.to);
+        let j = self.job();
+        (j.home, j.trail) = (Some(end), Some((end, way.into(), now)));
+        j.way = format!("to the chests by {end:?}");
+        Ok(true)
+    }
+
+    /// The fluids whose roof is still to come and that would run into nothing unbuilt: the lowest layer of them. Poured now;
+    /// once the build is closed over them nobody gets in (the water of a drop shaft, on signs, every eleven blocks).
+    fn early_pour(&mut self, plan: &schem::Plan, pour: &[(Pos, u32)]) -> Vec<(Pos, u32)> {
+        let now = self.tick_num;
+        if now >= self.job().early_at {
+            let mut found: Vec<Pos> = Vec::new();
+            let j = &self.active_lease.as_ref().unwrap().job;
+            let mut roofed: Vec<Pos> = pour.iter().map(|p| p.0).filter(|c| !j.skipped.contains_key(c) && roof_to_come(&self.world, plan, *c)).collect();
+            roofed.sort_unstable_by_key(|c| (c.1, c.0, c.2));
+            for c in roofed {
+                if found.first().is_some_and(|f| f.1 < c.1) {
+                    break;
+                }
+                if can_pour(&self.world, c) && !unbuilt_near(&self.world, plan, c) {
+                    found.push(c);
+                }
+            }
+            (self.job().early, self.job().early_at) = (found, now + 20);
+        }
+        let early = &self.job().early;
+        pour.iter().filter(|(c, _)| early.contains(c)).copied().collect()
     }
 
     /// The build closed round the bot: it digs a way out through it, and puts the blocks back from outside. True while
@@ -3746,6 +3918,38 @@ mod tests {
         assert!(unbuilt_near(&w, &plan, (0, 64, 0)), "it would flow to the one still to come");
         plan.cells.remove(&(3, 64, 0));
         assert!(!unbuilt_near(&w, &plan, (0, 64, 0)));
+    }
+
+    #[test]
+    fn a_fluid_is_poured_before_its_roof_stands() {
+        let (sign, water) = (state("glass", &[]), state("water", &[("level", "0")]));
+        let mut w = flat();
+        let mut plan = schem::Plan::default();
+        plan.cells.insert((0, 64, 0), water);
+        assert!(!roof_to_come(&w, &plan, (0, 64, 0)), "open to the sky for good");
+        plan.cells.insert((0, 74, 0), sign);
+        assert!(roof_to_come(&w, &plan, (0, 64, 0)));
+        w.set_block(0, 74, 0, sign);
+        assert!(!roof_to_come(&w, &plan, (0, 64, 0)));
+    }
+
+    #[test]
+    fn the_ground_round_a_chest_is_not_the_top_of_a_tower() {
+        let mut w = flat();
+        let stone = state("stone", &[]);
+        w.set_block(3, 64, 3, stone);
+        for y in 64..80 {
+            w.set_block(6, y, 6, stone);
+        }
+        let g = ground_round(&w, (0, 64, 0), 30_000);
+        assert!(g.contains(&(10, 64, 10)) && g.contains(&(3, 65, 3)) && !g.contains(&(6, 80, 6)));
+        // from the tower down with nothing in hand: too deep, and as the last way out however deep
+        let none = HashSet::new();
+        let down = |deep: i32| {
+            let rules = TrailRules { own: &none, no_fill: &none, deep, put: false, boxes: &[], through: true };
+            trail(&w, &schem::Plan::default(), (6, 80, 6), &rules, |c| g.contains(&c), |_| 0, 12_000)
+        };
+        assert!(down(15).is_none() && down(80).is_some());
     }
 
     #[test]
