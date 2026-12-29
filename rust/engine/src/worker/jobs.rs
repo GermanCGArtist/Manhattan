@@ -245,6 +245,7 @@ fn next_fluid(
     let eye = [pose.xyz[0], pose.xyz[1] + 1.62, pose.xyz[2]];
     let (mut left, mut stick_ok) = (0, false);
     let mut best: Option<(f64, Pos, bool)> = None;
+    let low = boxes.iter().map(|b| b.y).min().unwrap_or(0);
     for b in boxes {
         for y in b.y..=b.top {
             for z in b.z..=b.south {
@@ -265,7 +266,7 @@ fn next_fluid(
                     let Some((sup, _)) = world.find_place_support(x, y, z) else { continue };
                     stick_ok |= stick == Some(c);
                     let near = dist_to_block(eye[0], eye[1], eye[2], sup.0, sup.1, sup.2) <= dig_reach();
-                    let score = (f64::from(x) + 0.5 - eye[0]).powi(2) + (f64::from(z) + 0.5 - eye[2]).powi(2) + f64::from(y - b.y) * 4.0
+                    let score = (f64::from(x) + 0.5 - eye[0]).powi(2) + (f64::from(z) + 0.5 - eye[2]).powi(2) + f64::from(y - low) * 4.0
                         - if source { 20.0 } else { 0.0 };
                     if best.is_none_or(|b| score < b.0) {
                         best = Some((score, c, near));
@@ -1171,9 +1172,13 @@ impl WorkerState {
             let j = self.job();
             let level = j.level;
             if let Some(sea) = j.sea.as_mut() {
-                for c in j.reopened.drain(..) {
+                for &c in &j.reopened {
                     sea.also(c, level.unwrap_or(c.1).max(c.1));
                 }
+            }
+            let more = std::mem::take(&mut j.reopened);
+            if let Some(was) = j.was.as_mut() {
+                was.extend(more);
             }
         }
         if !drain && water && self.step_sea(tx, boxes, block.as_deref()).await? {
@@ -1184,9 +1189,14 @@ impl WorkerState {
             return Ok(());
         }
         let calm = self.job().calm_since;
+        // (the holes it has to close outside its section too)
+        let mut around = boxes.to_vec();
+        if let Some(was) = self.job().was.as_ref() {
+            around.extend(was.iter().filter(|c| !in_any_box(boxes, c.0, c.1, c.2)).map(|c| Box3 { x: c.0, y: c.1, z: c.2, east: c.0, top: c.1, south: c.2 }));
+        }
         let pick_of = |sources: bool, holes: bool| {
             let j = &self.active_lease.as_ref().unwrap().job;
-            next_fluid(&self.world, boxes, &self.pose, stick, sources, j.was.as_ref().filter(|_| holes), |c| j.fills(fluid_name(&self.world, c)) && !j.sea.as_ref().is_some_and(|s| s.covers(c)) && !j.leaves(&self.world, c), |c| {
+            next_fluid(&self.world, if holes { &around } else { boxes }, &self.pose, stick, sources, j.was.as_ref().filter(|_| holes), |c| j.fills(fluid_name(&self.world, c)) && !j.sea.as_ref().is_some_and(|s| s.covers(c)) && !j.leaves(&self.world, c), |c| {
                 !j.skipped.contains_key(&c) && j.later.get(&c).is_none_or(|t| *t <= now)
             })
         };
@@ -1201,7 +1211,7 @@ impl WorkerState {
             // nearest hole: it filled that and dug it open again, six times, and gave the cells up as refused: pool-09)
             let j = &self.active_lease.as_ref().unwrap().job;
             let open = |c: &Pos| {
-                in_any_box(boxes, c.0, c.1, c.2) && !self.world.is_solid(c.0, c.1, c.2) && j.was.as_ref().is_some_and(|w| w.contains(c))
+                !self.world.is_solid(c.0, c.1, c.2) && j.was.as_ref().is_some_and(|w| w.contains(c))
                     && !j.skipped.contains_key(c) && j.later.get(c).is_none_or(|t| *t <= now)
             };
             if let Some(c) = j.shaft.filter(|c| target.is_some() && !self.dry.cells.is_empty() && open(c)) {
@@ -1261,8 +1271,12 @@ impl WorkerState {
                     if wet > 0 {
                         return self.finish_sea(tx, format!("{wet} cell(s) of the open water left")).await;
                     }
-                    let key = (l.job_id.clone(), l.chunk_key.clone());
-                    fill::forget(&key);
+                    // (what is left stays known to the next bot: it had been told of nothing, found its section full and was done
+                    // in two seconds, with 50 cells of the shafts beside it open)
+                    if missing <= FEW_HOLES {
+                        let key = (l.job_id.clone(), l.chunk_key.clone());
+                        fill::forget(&key);
+                    }
                     return self.holes_left(tx, missing).await;
                 }
                 fill::forget(&(l.job_id.clone(), l.chunk_key.clone()));

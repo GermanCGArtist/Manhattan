@@ -101,6 +101,7 @@ pub(super) fn reopen(key: &(String, String), c: Pos, top: i32) {
         if !b.cells.contains(&c) {
             b.cells.push(c);
             b.top.entry((c.0, c.2)).or_insert(top);
+            b.was.insert(c);
         }
     }
 }
@@ -1181,6 +1182,7 @@ mod tests {
         reopen(&key, (10, 60, 10), 62);
         let next = Sea::look(&w, &boxes, 0, before(&key).as_deref());
         assert_eq!(next.missing(&w), 1);
+        assert!(before(&key).unwrap().was.contains(&(10, 60, 10)));
         forget(&key);
     }
 
