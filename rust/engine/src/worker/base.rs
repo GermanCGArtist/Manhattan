@@ -94,6 +94,7 @@ impl WorkerState {
         (base.dump_on || self.trip.as_ref().is_some_and(|t| t.only == Some(TripPart::Dump)))
             && !(base.dump.0.is_empty() && base.dump.1.is_empty())
             && (fill || self.trip_unmet_until.get("dump").is_none_or(|t| *t <= self.tick_num))
+            && (fill || !dump_is_full(base))
             && self.inv.has_trip_dumpable(&keep)
             && (fill || self.inv.free_player_slots() <= base.dump_free_below)
     }
@@ -490,6 +491,16 @@ impl WorkerState {
                 && self.inv.has_trip_dumpable(&self.trip_keep(&base));
             if stuffed || self.trip_dump_due(&base, false) {
                 self.trip_unmet_until.insert("dump".to_owned(), self.tick_num + 12_000);
+                // (from far off for all bots of this Engine, and for longer: 29 of 31 trips over the 1,100 blocks from the S1 End
+                // Portal, 5 minutes one way, ended at full chests, and each bot found that out for itself every 10 minutes)
+                let far = self.active_lease.as_ref().and_then(|l| l.boxes.first()).is_some_and(|b| {
+                    self.base_far_from([f64::from(b.x), f64::from(b.y), f64::from(b.z)]) > FAR_BASE
+                });
+                if far && stuffed {
+                    if let Ok(mut m) = full_dumps().lock() {
+                        m.insert(dump_key(&base), Instant::now() + FULL_DUMP);
+                    }
+                }
                 unmet.push("dump".to_owned());
             }
             // the next look a minute later, then 2, 4, 8, 10: 47 of 64 bots came to a chest that was still being
@@ -851,6 +862,24 @@ const FIRST_LOAD: u32 = 640;
 /// End Portal are 1,100 blocks off: at the speed of a normal client a bot turned back 29 s before it was there.)
 fn trip_limit(far: f64) -> u64 {
     6000 + (far * 7.0) as u64
+}
+
+/// How long far bots leave dump chests alone that one of them found full. Their drops stay on the ground meanwhile, as they
+/// do for a bot with full pockets and no dump chest.
+const FULL_DUMP: Duration = Duration::from_secs(45 * 60);
+
+/// The dump chests found full, and until when.
+fn full_dumps() -> &'static std::sync::Mutex<HashMap<String, Instant>> {
+    static FULL: std::sync::OnceLock<std::sync::Mutex<HashMap<String, Instant>>> = std::sync::OnceLock::new();
+    FULL.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+fn dump_key(base: &BasePlan) -> String {
+    format!("{:?}", base.dump)
+}
+
+fn dump_is_full(base: &BasePlan) -> bool {
+    full_dumps().lock().is_ok_and(|m| !m.is_empty() && m.get(&dump_key(base)).is_some_and(|t| *t > Instant::now()))
 }
 
 /// Blocks to fetch. From chests more than `FAR_BASE` off as many as there is room for, with four slots left over: the
