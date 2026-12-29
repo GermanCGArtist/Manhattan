@@ -259,6 +259,10 @@ impl WorkerState {
         );
         self.pose.angles = [yaw, pitch];
         self.block_seq += 1;
+        // (without it a filler block against a repeater set its delay instead)
+        let opens = self.world.block_name(sup.0, sup.1, sup.2).is_some_and(crate::schem::opens);
+        let sneaked = self.sneaking;
+        self.set_sneak(tx_wire, sneaked || opens).await?;
         tx_wire
             .send(
                 SB_USE_ITEM_ON,
@@ -276,6 +280,7 @@ impl WorkerState {
             )
             .await?;
         tx_wire.send(SB_PUNCH, &[]).await?;
+        self.set_sneak(tx_wire, sneaked).await?;
         if self.trace_clicks {
             crate::ledger::emit(json!({"event":"place_click","worker":self.name,"seq":self.block_seq,"target":target,"support":sup,
                 "pos":self.pose.xyz,"hotbar":hb,"held":self.inv.slots[36 + usize::from(hb)].as_ref().map(|i| i.count)}));

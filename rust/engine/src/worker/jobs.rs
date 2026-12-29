@@ -58,6 +58,10 @@ pub(super) struct JobState {
     leaving: Option<u64>,
     /// The cells given up got their second chance.
     retried: bool,
+    /// How often a block that stood was touched again: clicked to its setting, or taken out and placed anew.
+    touched: HashMap<Pos, u32>,
+    /// Water waits for the blocks round it since this tick.
+    dry_since: Option<u64>,
     /// The cell of water under rock the bot is digging its way to.
     shaft: Option<Pos>,
     /// The fluids a `FILL_WATER` turns into blocks: water unless the task says which. None: every fluid (`DRAIN`).
@@ -181,6 +185,8 @@ enum CellWork {
     Fine,
     Dig,
     Place,
+    /// A fluid source to pour.
+    Pour,
     /// Another block stands there and the mode leaves it.
     Foreign,
     /// Not something a bot can place: a fluid, or a block without an item.
@@ -203,7 +209,24 @@ fn cell_work(world_state: u32, want: u32, mode: &str, ours: bool) -> CellWork {
     if schem::same(world_state, want) || schem::comes_along(want) {
         return CellWork::Fine;
     }
-    if w.is_fluid() || schem::item_for(want).is_none() {
+    if schem::source(want).is_some() {
+        // (a source or a bubble column of the same fluid)
+        let there = schem::source(world_state) == schem::source(want);
+        return if there {
+            CellWork::Fine
+        } else if is.is_air() || is.is_fluid() {
+            CellWork::Pour
+        } else if ours || grows_over(is.name) || matches!(mode, "fix" | "exact") {
+            CellWork::Dig
+        } else {
+            CellWork::Foreign
+        };
+    }
+    if w.is_fluid() {
+        // it runs there from the sources by itself
+        return if is.is_solid() && (ours || matches!(mode, "fix" | "exact")) { CellWork::Dig } else { CellWork::Fine };
+    }
+    if schem::item_for(want).is_none() {
         return CellWork::CannotBuild;
     }
     if is.is_air() || is.is_fluid() || grows_over(is.name) || schem::unfinished(world_state, want) {
@@ -657,12 +680,57 @@ fn open_clicks(world: &World, cell: Pos, want: u32) -> Vec<(schem::Click, Pos)> 
             Some("top") => vec![Direction::Down],
             _ => vec![Direction::Up, Direction::Down],
         };
-        return faces.into_iter().map(|face| (schem::Click { face, y: 0.5, look: None }, cell)).collect();
+        return faces.into_iter().map(|face| (schem::Click { face, y: 0.5, look: None, spot: [0.5; 2] }, cell)).collect();
     }
     if registry::block_info(want).is_falling() && !world.is_solid(cell.0, cell.1 - 1, cell.2) {
         return Vec::new();
     }
-    schem::clicks(want).into_iter().filter_map(|c| click_support(world, cell, c.face).map(|s| (c, s))).collect()
+    let name = registry::block_info(want).name;
+    let full = world.built.as_ref().and_then(|p| p.finish.get(&cell).copied());
+    let clicks = match full {
+        Some(f) if name.ends_with("rail") => schem::rail_clicks(f),
+        _ => schem::clicks(want),
+    };
+    let mut open: Vec<(schem::Click, Pos)> = clicks.into_iter().filter_map(|c| click_support(world, cell, c.face).map(|s| (c, s))).collect();
+    if schem::is_chest(name) {
+        // sneaking, a click on a chest's side makes one chest of the two, and any other click a single one
+        let half = full.and_then(schem::other_half).map(|o| (cell.0 + o.0, cell.1, cell.2 + o.2));
+        let joins = half.is_some_and(|h| {
+            world.get_block(h.0, h.1, h.2).zip(full).is_some_and(|(s, f)| schem::finish(schem::norm(f), f, |_| s) == schem::Finish::Again)
+        });
+        let beside = |s: &Pos| s.1 == cell.1 && world.block_name(s.0, s.1, s.2).is_some_and(schem::is_chest);
+        open.retain(|(_, s)| if joins { Some(*s) == half } else { !beside(s) });
+    }
+    open
+}
+
+/// Where to aim a bucket at a block that takes the water into itself: a face of it in sight.
+fn soak_aim(world: &World, eye: [f64; 3], c: Pos) -> Option<[f64; 3]> {
+    use Direction::*;
+    [Up, North, South, West, East, Down].into_iter().find_map(|face| {
+        let n = schem::step(face);
+        let at = |base: i32, n: i32, past: f64| f64::from(base) + 0.5 + f64::from(n) * (0.5 + past);
+        let (out, inside) = ([at(c.0, n.0, 0.001), at(c.1, n.1, 0.001), at(c.2, n.2, 0.001)], [at(c.0, n.0, -0.1), at(c.1, n.1, -0.1), at(c.2, n.2, -0.1)]);
+        let d2 = (0..3).map(|i| (out[i] - eye[i]).powi(2)).sum::<f64>();
+        let front = (eye[0] - out[0]) * f64::from(n.0) + (eye[1] - out[1]) * f64::from(n.1) + (eye[2] - out[2]) * f64::from(n.2);
+        (d2 <= 4.3 * 4.3 && front > 0.05 && sees(world, eye, out)).then_some(inside)
+    })
+}
+
+/// Cells of the build near a fluid's that are not built yet: poured now it would run out, or wash them away.
+fn unbuilt_near(world: &World, plan: &schem::Plan, c: Pos) -> bool {
+    (-7..=7).any(|dx: i32| {
+        (-7..=7).filter(|dz: &i32| dx.abs() + dz.abs() <= 8).any(|dz| {
+            (-1..=1).any(|dy| {
+                let p = (c.0 + dx, c.1 + dy, c.2 + dz);
+                plan.cells.get(&p).is_some_and(|w| {
+                    let b = registry::block_info(*w);
+                    !b.is_air() && !b.is_fluid() && !schem::comes_along(*w) && schem::item_for(*w).is_some()
+                        && world.get_block(p.0, p.1, p.2).is_some_and(|s| registry::block_info(s).is_air() || registry::block_info(s).is_fluid())
+                })
+            })
+        })
+    })
 }
 
 /// Where a filler block helps a schematic block that has nothing to be clicked onto: beside or under it, on a face the
@@ -2026,6 +2094,7 @@ impl WorkerState {
         let mode = self.job().schem_mode.clone();
         let mut dig: Vec<Pos> = Vec::new();
         let mut place: Vec<(Pos, u32)> = Vec::new();
+        let mut pour: Vec<(Pos, u32)> = Vec::new();
         let (mut foreign, mut cannot, mut unloaded) = (0, 0, None);
         let mut foreign_at = None;
         for &(c, want) in cells.iter() {
@@ -2044,6 +2113,7 @@ impl WorkerState {
                 CellWork::Fine => {}
                 CellWork::Dig => dig.push(c),
                 CellWork::Place => place.push((c, want)),
+                CellWork::Pour => pour.push((c, want)),
                 CellWork::Foreign => {
                     foreign += 1;
                     foreign_at.get_or_insert((c, state, want));
@@ -2054,7 +2124,7 @@ impl WorkerState {
         if let Some(c) = unloaded {
             return self.step_travel(tx, (c.0, first.1, c.2)).await;
         }
-        let left = dig.len() + place.len();
+        let left = dig.len() + place.len() + pour.len();
         if left > 0 && self.job().leaving.is_some() {
             // on its way out through the build: the hole is closed from outside
             let built = self.world.built.clone().context("no schematic")?;
@@ -2133,6 +2203,15 @@ impl WorkerState {
         for c in stuck {
             self.job_skip(c, "with nothing to build against");
         }
+        // the blocks stand: fluids into them, then settings, chest halves and rails
+        if place.iter().all(|(c, _)| self.job().skipped.contains_key(c)) {
+            if self.step_pour(tx, &plan, &pour).await? {
+                return Ok(());
+            }
+            if self.step_finish(tx, &plan, &cells).await? {
+                return Ok(());
+            }
+        }
         // out of what is needed: a trip for as much as fits
         let mut slots = self.inv.free_player_slots().saturating_sub(4).clamp(4, 24);
         let mut ask = Vec::new();
@@ -2164,6 +2243,9 @@ impl WorkerState {
         if left == 0 && self.walled_in(tx, &plan).await? {
             return Ok(());
         }
+        for (_, want) in &pour {
+            *need.entry(schem::source(*want).unwrap_or_default().to_owned()).or_default() += 1;
+        }
         let missing: Vec<String> = need.into_iter().map(|(k, n)| format!("{n} {k}")).collect();
         let mut notes = Vec::new();
         if foreign > 0 {
@@ -2178,7 +2260,16 @@ impl WorkerState {
         if cannot > 0 {
             notes.push(format!("{cannot} cell(s) no bot can place"));
         }
-        if left == 0 {
+        let mut extras: BTreeMap<&str, u32> = BTreeMap::new();
+        let boxes = &self.active_lease.as_ref().unwrap().boxes;
+        for (_, what) in plan.extras.iter().filter(|(c, _)| in_any_box(boxes, c.0, c.1, c.2)) {
+            *extras.entry(what).or_default() += 1;
+        }
+        if !extras.is_empty() {
+            notes.push(format!("not built: {}", extras.iter().map(|(w, n)| format!("{n} {w}")).collect::<Vec<_>>().join(", ")));
+        }
+        let unlike = self.job().skipped.len();
+        if left == 0 && unlike == 0 {
             notes.insert(0, "built".into());
             return self.finish_job(tx, "DONE", notes.join(", ")).await;
         }
@@ -2190,7 +2281,157 @@ impl WorkerState {
         if !why.is_empty() {
             notes.insert(0, why);
         }
-        self.finish_job(tx, "DEFERRED", format!("{short}{left} block(s) left: {}", notes.join(", "))).await
+        self.finish_job(tx, "DEFERRED", format!("{short}{} block(s) left: {}", left.max(unlike), notes.join(", "))).await
+    }
+
+    /// Pours the sources of the schematic, the lowest first, once the blocks round each stand. False: nothing to pour.
+    async fn step_pour(&mut self, tx: &mut WireWriter, plan: &schem::Plan, pour: &[(Pos, u32)]) -> Result<bool> {
+        let now = self.tick_num;
+        let me = self.pose.xyz;
+        let near = |c: &Pos| (f64::from(c.0) + 0.5 - me[0]).powi(2) + (f64::from(c.2) + 0.5 - me[2]).powi(2);
+        let mut open: Vec<(Pos, u32)> = pour.iter().filter(|(c, _)| !self.job().skipped.contains_key(c)).copied().collect();
+        if open.is_empty() {
+            self.job().dry_since = None;
+            return Ok(false);
+        }
+        open.sort_by(|(a, _), (b, _)| a.1.cmp(&b.1).then(near(a).total_cmp(&near(b))));
+        let ready = open.iter().copied().find(|(c, _)| !unbuilt_near(&self.world, plan, *c));
+        let Some((cell, want)) = ready else {
+            // the neighbours' sections: a minute, then others may have this one
+            if now > *self.job().dry_since.get_or_insert(now) + 1200 {
+                for (c, _) in open {
+                    self.job_skip(c, "fluid(s) waiting for blocks beside them");
+                }
+            }
+            return Ok(true);
+        };
+        self.job().dry_since = None;
+        let bucket = schem::source(want).unwrap_or("water_bucket");
+        let Some(full) = self.inv.find_item_named(bucket) else {
+            if !self.job_fetch(vec![(bucket.to_owned(), (open.len() as u32).min(8))]) {
+                for (c, w) in open {
+                    if schem::source(w) == Some(bucket) {
+                        self.job_skip(c, "fluid(s) with no full bucket");
+                    }
+                }
+            }
+            return Ok(true);
+        };
+        let eye = [me[0], me[1] + 1.62, me[2]];
+        if let Some(aim) = pour_aim(&self.world, eye, cell) {
+            self.stepper.clear_path();
+            if self.use_bucket(tx, full, eye, aim).await? {
+                let tries = self.job().tries.entry(cell).or_default();
+                *tries += 1;
+                if *tries > MAX_TRIES {
+                    self.job_skip(cell, "refused the fluid");
+                }
+            }
+        } else if self.job_walk(tx, cell, |w, eye, _| pour_aim(w, eye, cell).is_some()).await? {
+            self.job_skip(cell, "fluid(s) out of sight or reach");
+        }
+        Ok(true)
+    }
+
+    /// Blocks that stand, but not as the schematic has them: a repeater's delay, an open gate, a chest's other half, a rail
+    /// that turned to its neighbour. False: all of them are right, or given up.
+    async fn step_finish(&mut self, tx: &mut WireWriter, plan: &schem::Plan, cells: &[(Pos, u32)]) -> Result<bool> {
+        let now = self.tick_num;
+        let me = self.pose.xyz;
+        let mut best: Option<((bool, i64), Pos, u32, schem::Finish)> = None;
+        let mut waits = false;
+        for (c, want) in cells {
+            let Some(&full) = plan.finish.get(c) else { continue };
+            let Some(is) = self.world.get_block(c.0, c.1, c.2).filter(|s| schem::same(*s, *want)) else { continue };
+            let todo = schem::finish(is, full, |o| self.world.get_block(c.0 + o.0, c.1 + o.1, c.2 + o.2).unwrap_or(0));
+            let j = self.job();
+            if todo == schem::Finish::Done || j.skipped.contains_key(c) {
+                continue;
+            }
+            if j.later.get(c).is_some_and(|t| *t > now) {
+                waits = true;
+                continue;
+            }
+            // levers last: what they start would move the rest
+            let rank = (registry::block_info(is).name == "lever", ((f64::from(c.0) - me[0]).powi(2) + (f64::from(c.2) - me[2]).powi(2)) as i64);
+            if best.as_ref().is_none_or(|b| rank < b.0) {
+                best = Some((rank, *c, full, todo));
+            }
+        }
+        let Some((_, c, full, todo)) = best else { return Ok(waits) };
+        let is = self.world.get_block(c.0, c.1, c.2).unwrap_or(0);
+        let touched = self.job().touched.get(&c).copied().unwrap_or(0);
+        if touched >= if registry::block_info(is).name == "note_block" { 12 } else { 5 } {
+            self.job_skip(c, "that stand(s) otherwise than wanted");
+            return Ok(true);
+        }
+        let eye = [me[0], me[1] + 1.62, me[2]];
+        let in_reach = move |eye: [f64; 3]| dist_to_block(eye[0], eye[1], eye[2], c.0, c.1, c.2) <= 4.3;
+        match todo {
+            schem::Finish::Done => {}
+            schem::Finish::Again => {
+                let ours = self.job().placed.contains(&c) || matches!(self.job().schem_mode.as_str(), "fix" | "exact");
+                if !ours {
+                    self.job_skip(c, "that stand(s) otherwise than wanted");
+                    return Ok(true);
+                }
+                // both halves of a chest stand alone: one of the two bots takes its half out, not both
+                if touched == 0 && schem::other_half(full).is_some_and(|o| o.0 + o.2 > 0) {
+                    self.job().touched.insert(c, 1);
+                    self.job().later.insert(c, now + 100);
+                    return Ok(true);
+                }
+                self.job_dig(tx, c).await?;
+                if self.world.is_air(c.0, c.1, c.2) {
+                    *self.job().touched.entry(c).or_default() += 1;
+                    self.job().tries.remove(&c);
+                }
+            }
+            schem::Finish::Water => {
+                let Some(full) = self.inv.find_item_named("water_bucket") else {
+                    if !self.job_fetch(vec![("water_bucket".to_owned(), 4)]) {
+                        self.job_skip(c, "to fill with water, with no full bucket");
+                    }
+                    return Ok(true);
+                };
+                if let Some(aim) = soak_aim(&self.world, eye, c) {
+                    self.stepper.clear_path();
+                    if self.use_bucket(tx, full, eye, aim).await? {
+                        *self.job().touched.entry(c).or_default() += 1;
+                        self.job().later.insert(c, now + 10);
+                    }
+                } else if self.job_walk(tx, c, |w, eye, _| soak_aim(w, eye, c).is_some()).await? {
+                    self.job_skip(c, "out of sight or reach");
+                }
+            }
+            schem::Finish::Click(n, look) => {
+                if !in_reach(eye) {
+                    if self.job_walk(tx, c, |_, eye, _| in_reach(eye)).await? {
+                        self.job_skip(c, "out of reach");
+                    }
+                    return Ok(true);
+                }
+                self.stepper.clear_path();
+                self.set_sneak(tx, false).await?;
+                self.pose.angles = look.unwrap_or_else(|| {
+                    let (yaw, pitch) = look_at(eye[0], eye[1], eye[2], f64::from(c.0) + 0.5, f64::from(c.1) + 0.5, f64::from(c.2) + 0.5);
+                    [yaw, pitch]
+                });
+                tx.send(SB_MOVE_PLAYER_ROT, &encode_move_rot(&self.pose, self.stepper.on_ground, false)).await?;
+                self.sent_rot = Some(self.pose.angles);
+                // (a side face: a head goes on a note block's top)
+                for _ in 0..n.min(4) {
+                    self.block_seq += 1;
+                    tx.send(SB_USE_ITEM_ON, &encode_use_item_on(0, c.0, c.1, c.2, Direction::North, [0.5, 0.5, 0.0], false, false, self.block_seq)).await?;
+                }
+                tx.send(SB_PUNCH, &[]).await?;
+                *self.job().touched.entry(c).or_default() += 1;
+                self.job().clicked = Some((c, self.block_seq, now));
+                self.job().later.insert(c, now + 4);
+                self.job_progress();
+            }
+        }
+        Ok(true)
     }
 
     /// The bot digs its way out through this cell of the build: it is this section's to close again, also when it
@@ -2279,12 +2520,13 @@ impl WorkerState {
         let Some(slot) = self.inv.find_item_named(&item) else { return Ok(()) };
         self.stepper.clear_path();
         self.chase = None;
-        let sneak = self.world.block_name(sup.0, sup.1, sup.2).is_some_and(schem::opens);
+        // (a chest: see open_clicks)
+        let sneak = schem::is_chest(registry::block_info(want).name) || self.world.block_name(sup.0, sup.1, sup.2).is_some_and(schem::opens);
         self.set_sneak(tx, sneak).await?;
         self.select_slot_choice(tx, slot).await?;
         let cursor = match click.face {
-            Direction::Up => [0.5f32, 1.0, 0.5],
-            Direction::Down => [0.5, 0.0, 0.5],
+            Direction::Up => [click.spot[0], 1.0, click.spot[1]],
+            Direction::Down => [click.spot[0], 0.0, click.spot[1]],
             Direction::North => [0.5, click.y, 0.0],
             Direction::South => [0.5, click.y, 1.0],
             Direction::West => [0.0, click.y, 0.5],
@@ -2409,7 +2651,12 @@ mod tests {
         assert_eq!(cell_work(dirt, stone, "fix", false), CellWork::Dig);
         assert_eq!(cell_work(dirt, air, "fix", false), CellWork::Fine);
         assert_eq!(cell_work(dirt, air, "exact", false), CellWork::Dig);
-        assert_eq!(cell_work(air, state("water", &[]), "add", false), CellWork::CannotBuild);
+        let water = |l: &str| state("water", &[("level", l)]);
+        assert_eq!(cell_work(air, water("0"), "add", false), CellWork::Pour);
+        assert_eq!(cell_work(water("3"), water("0"), "add", false), CellWork::Pour);
+        assert_eq!(cell_work(water("0"), water("0"), "add", false), CellWork::Fine);
+        // what runs down from a source comes by itself
+        assert_eq!(cell_work(air, water("3"), "add", false), CellWork::Fine);
         let (half, full) = (state("oak_slab", &[("type", "bottom")]), schem::norm(state("oak_slab", &[("type", "double")])));
         assert_eq!(cell_work(half, full, "add", false), CellWork::Place);
         // the second slab goes on the open side of the first

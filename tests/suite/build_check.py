@@ -150,7 +150,7 @@ def cases(which=("folder", "redstone", "made"), turns=(0,)):
             columns = {(c[0] - b[0] >> 4, c[2] - b[2] >> 4) for c in solid}
             bots = next((n for n in (2, 4, 8, 16) if len(columns) <= n * 2), 32)
             CASES[name] = {"group": s, "file": rel, "data": data, "turn": turn, "bounds": b, "blocks": len(solid), "bots": bots, "f": Build.make, "args": {},
-                           "category": "build", "delay": 0, "reps": 1, "seconds": int(180 + 2 * len(solid) / min(bots, len(columns)) + 2 * (b[4] - b[1]))}
+                           "category": "build", "delay": 0, "reps": 1, "seconds": int(240 + 1.5 * len(solid) / min(bots, len(columns)) + 2 * (b[4] - b[1]))}
     return CASES
 
 
@@ -369,7 +369,7 @@ def main():
     ap.add_argument("--max-bots", type=int, default=512)
     ap.add_argument("--servers", type=int, default=16)
     ap.add_argument("--cpus", type=int, default=4)
-    ap.add_argument("--session", type=int, default=2400, help="time limits of the cases that share a server, in seconds")
+    ap.add_argument("--session", type=int, default=1500, help="time limits of the cases that share a server, in seconds")
     ap.add_argument("--trace", action="store_true", help="a line per click in engine.log")
     ap.add_argument("--engine")
     ap.add_argument("--java")

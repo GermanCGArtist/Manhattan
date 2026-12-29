@@ -133,6 +133,23 @@ struct Region {
     palette: Vec<Option<u32>>,
     bits: Vec<u64>,
     bits_per: usize,
+    /// What the file holds beside blocks and no bot builds: things in chests, sign texts, entities. Cells from the corner.
+    extras: Vec<([i32; 3], &'static str)>,
+}
+
+/// What a block entity of a schematic holds that is not in its block state.
+fn holds_more(e: &Nbt) -> Option<&'static str> {
+    if matches!(e.get("Items"), Some(Nbt::List(l)) if !l.is_empty()) {
+        return Some("filled container(s)");
+    }
+    let written = |side: &str| match e.get(side).and_then(|t| t.get("messages")) {
+        Some(Nbt::List(l)) => l.iter().any(|m| match m {
+            Nbt::Str(s) => !matches!(s.trim(), "" | "\"\"" | "{\"text\":\"\"}"),
+            _ => true,
+        }),
+        _ => false,
+    };
+    (written("front_text") || written("back_text")).then_some("sign text(s)")
 }
 
 impl Region {
@@ -211,7 +228,14 @@ fn decode(gz: &[u8]) -> Result<Litematic> {
             bits.is_empty() || bits.len() * 64 >= volume.unwrap() as usize * bits_per,
             "region '{name}' is cut short"
         );
-        out.regions.push(Region { name: name.clone(), pos: xyz("Position"), size, palette, bits, bits_per });
+        let mut extras = Vec::new();
+        if let Some(Nbt::List(l)) = r.get("TileEntities") {
+            extras.extend(l.iter().filter_map(|e| Some(([e.int("x"), e.int("y"), e.int("z")], holds_more(e)?))));
+        }
+        if let Some(Nbt::List(l)) = r.get("Entities") {
+            extras.extend(l.iter().map(|_| ([0; 3], "entity(ies)")));
+        }
+        out.regions.push(Region { name: name.clone(), pos: xyz("Position"), size, palette, bits, bits_per, extras });
     }
     Ok(out)
 }
@@ -274,6 +298,18 @@ impl Turn {
         }
     }
 
+    fn rail(self, shape: &'static str) -> String {
+        if let Some(up) = shape.strip_prefix("ascending_") {
+            return format!("ascending_{}", self.facing(up));
+        }
+        let ends: Vec<&str> = shape.split('_').map(|e| self.facing(e)).collect();
+        ["north_south", "east_west", "south_east", "south_west", "north_west", "north_east"]
+            .into_iter()
+            .find(|s| s.split('_').all(|e| ends.contains(&e)))
+            .unwrap_or(shape)
+            .to_owned()
+    }
+
     fn state(self, state: u32) -> u32 {
         if self == Self::default() {
             return state;
@@ -284,6 +320,12 @@ impl Turn {
             .iter()
             .map(|&(k, v)| match k {
                 "facing" => (k, self.facing(v).to_owned()),
+                // the sides of a vine, a wire or a fence
+                "north" | "south" | "west" | "east" => (self.facing(k), v.to_owned()),
+                "shape" if name.ends_with("rail") => (k, self.rail(v)),
+                // a mirror swaps left and right
+                "type" if self.mirror != 0 && name.ends_with("chest") => (k, match v { "left" => "right", "right" => "left", _ => v }.to_owned()),
+                "hinge" if self.mirror != 0 => (k, if v == "left" { "right" } else { "left" }.to_owned()),
                 "axis" if self.quarters % 2 == 1 => (k, match v { "x" => "z", "z" => "x", _ => v }.to_owned()),
                 "rotation" => {
                     let r: i32 = v.parse().unwrap_or(0);
@@ -307,6 +349,10 @@ impl Turn {
 #[derive(Debug, Default)]
 pub struct Plan {
     pub cells: HashMap<Pos, u32>,
+    /// The whole wanted state where a block needs more than placing: a setting, water in it, a chest's other half, a rail.
+    pub finish: HashMap<Pos, u32>,
+    /// What is in the files beside blocks, and no bot builds.
+    pub extras: Vec<(Pos, &'static str)>,
     /// Blocks this Minecraft version does not have, and regions left out.
     pub notes: Vec<String>,
 }
@@ -376,19 +422,34 @@ pub fn plan(project: &Project, placement: Option<&str>) -> Result<Plan> {
             }
             let at = sub.map_or(r.pos, |s| s.pos);
             let inner = sub.map_or(Turn::default(), |s| Turn::new(&s.rotation, &s.mirror));
-            let palette: HashMap<u32, u32> =
-                r.palette.iter().flatten().map(|&s| (s, norm(outer.state(inner.state(s))))).collect();
+            let palette: HashMap<u32, (u32, Option<u32>)> = r
+                .palette
+                .iter()
+                .flatten()
+                .map(|&s| {
+                    let full = outer.state(inner.state(s));
+                    (s, (norm(full), needs_finish(full).then_some(full)))
+                })
+                .collect();
+            let place = |lx: i32, ly: i32, lz: i32| {
+                let (x, z) = inner.xz(lx + r.min(0), lz + r.min(2));
+                let (x, z) = outer.xz(x + at[0], z + at[2]);
+                (x + pl.origin[0], pl.origin[1] + at[1] + r.min(1) + ly, z + pl.origin[2])
+            };
+            plan.extras.extend(r.extras.iter().map(|(c, what)| (place(c[0], c[1], c[2]), *what)));
             for ly in 0..r.size[1].unsigned_abs() as usize {
                 for lz in 0..r.size[2].unsigned_abs() as usize {
                     for lx in 0..r.size[0].unsigned_abs() as usize {
                         let Some(state) = r.at(lx, ly, lz) else { continue };
-                        let (x, z) = inner.xz(lx as i32 + r.min(0), lz as i32 + r.min(2));
-                        let (x, z) = outer.xz(x + at[0], z + at[2]);
-                        let p = (x + pl.origin[0], pl.origin[1] + at[1] + r.min(1) + ly as i32, z + pl.origin[2]);
-                        let state = palette[&state];
+                        let p = place(lx as i32, ly as i32, lz as i32);
+                        let (state, full) = palette[&state];
                         // later placements win where they overlap, but air never overwrites a block
                         if !registry::block_info(state).is_air() || !plan.cells.contains_key(&p) {
                             plan.cells.insert(p, state);
+                            match full {
+                                Some(f) => plan.finish.insert(p, f),
+                                None => plan.finish.remove(&p),
+                            };
                         }
                         ensure!(plan.cells.len() as i64 <= MAX_CELLS, "the schematic is too big");
                     }
@@ -404,7 +465,14 @@ pub fn plan(project: &Project, placement: Option<&str>) -> Result<Plan> {
 
 /// Set by the neighbours or by use, not by how the block was placed: never counts as a difference (`Schem.norm`).
 fn derived(block: &str, prop: &str) -> bool {
-    if matches!(prop, "waterlogged" | "distance" | "persistent" | "snowy" | "lit" | "triggered" | "enabled" | "occupied" | "power" | "powered") {
+    if matches!(
+        prop,
+        "waterlogged" | "distance" | "persistent" | "snowy" | "lit" | "triggered" | "enabled" | "occupied" | "power" | "powered"
+            | "extended" | "attached" | "disarmed" | "age" | "stage" | "inverted" | "crafting" | "sculk_sensor_phase"
+    ) {
+        return true;
+    }
+    if (block.ends_with("rail") && prop == "shape") || (block == "bamboo" && prop == "leaves") {
         return true;
     }
     let connects = block == "redstone_wire"
@@ -418,7 +486,7 @@ fn derived(block: &str, prop: &str) -> bool {
         || (block.ends_with("stairs") && prop == "shape")
         || (block.ends_with("chest") && prop == "type")
         || (block.ends_with("fence_gate") && prop == "in_wall")
-        || (config && matches!(prop, "delay" | "locked" | "mode" | "note" | "instrument" | "hinge" | "open"))
+        || (config && (matches!(prop, "delay" | "locked" | "mode" | "note" | "instrument" | "open") || (prop == "hinge" && !block.ends_with("_door"))))
 }
 
 /// The state with every derived property at its default, so equal ids mean equal blocks.
@@ -429,6 +497,93 @@ pub fn norm(state: u32) -> u32 {
         return state;
     }
     registry::state_id(name, vals.into_iter().filter(|(k, _)| !derived(name, k))).unwrap_or(state)
+}
+
+/// A block that placing alone may not make right: `finish` looks at it once the build stands.
+fn needs_finish(state: u32) -> bool {
+    let name = registry::block_info(state).name;
+    matches!(name, "repeater" | "comparator" | "note_block" | "lever" | "daylight_detector")
+        || name.ends_with("rail")
+        || is_chest(name)
+        || clicks_open(name)
+        || (value(state, "waterlogged") == Some("true") && registry::block_info(state).is_solid())
+}
+
+pub fn is_chest(name: &str) -> bool {
+    name.ends_with("chest") && name != "ender_chest"
+}
+
+/// Doors, trapdoors and gates a hand opens.
+fn clicks_open(name: &str) -> bool {
+    (name.ends_with("door") || name.ends_with("fence_gate")) && !name.starts_with("iron_")
+}
+
+/// The cell of a double chest's other half, seen from this one. None: a single chest.
+pub fn other_half(state: u32) -> Option<Pos> {
+    let (x, _, z) = step(dir(value(state, "facing")?)?);
+    match value(state, "type")? {
+        // clockwise of the front, and against it
+        "left" => Some((-z, 0, x)),
+        "right" => Some((z, 0, -x)),
+        _ => None,
+    }
+}
+
+/// What a block that stands still needs to be as the schematic has it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Finish {
+    Done,
+    /// So many clicks with the hand, looking this way (a gate turns to who opens it).
+    Click(u32, Option<[f32; 2]>),
+    Water,
+    /// Out again, and placed anew.
+    Again,
+}
+
+/// `at`: the block at an offset from the cell. The same block must stand there already.
+pub fn finish(is: u32, want: u32, at: impl Fn(Pos) -> u32) -> Finish {
+    let name = registry::block_info(want).name;
+    let differs = |k: &str| value(is, k) != value(want, k);
+    let n = |s: u32, k: &str| value(s, k).and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
+    let turns = |k: &str, count: u32| (n(want, k) + count - n(is, k)) % count;
+    match name {
+        "repeater" if differs("delay") => return Finish::Click(turns("delay", 4), None),
+        "note_block" if differs("note") => return Finish::Click(turns("note", 25), None),
+        "comparator" if differs("mode") => return Finish::Click(1, None),
+        "daylight_detector" if differs("inverted") => return Finish::Click(1, None),
+        "lever" if differs("powered") => return Finish::Click(1, None),
+        _ => {}
+    }
+    // (redstone holds a powered one as it is)
+    if clicks_open(name) && differs("open") && value(is, "powered") != Some("true") {
+        return Finish::Click(1, value(want, "facing").and_then(dir).map(look));
+    }
+    if is_chest(name) && differs("type") {
+        let single = |s: u32| value(s, "type") == Some("single");
+        // the other half is still to come, and joins this one when it does
+        let waits = single(is) && other_half(want).is_some_and(|o| {
+            let o = at(o);
+            registry::block_info(o).start_id != registry::block_info(want).start_id || value(o, "facing") != value(want, "facing") || !single(o)
+        });
+        return if waits { Finish::Done } else { Finish::Again };
+    }
+    if name.ends_with("rail") && differs("shape") {
+        return Finish::Again;
+    }
+    if value(want, "waterlogged") == Some("true") && differs("waterlogged") {
+        return Finish::Water;
+    }
+    Finish::Done
+}
+
+/// A fluid the schematic wants a source of, and the bucket for it. (A bubble column is water over soul sand or magma.)
+pub fn source(want: u32) -> Option<&'static str> {
+    match registry::block_info(want).name {
+        "bubble_column" => Some("water_bucket"),
+        "water" if value(want, "level") == Some("0") => Some("water_bucket"),
+        "lava" if value(want, "level") == Some("0") => Some("lava_bucket"),
+        _ => None,
+    }
 }
 
 pub fn same(world_state: u32, want: u32) -> bool {
@@ -467,6 +622,8 @@ pub fn comes_along(state: u32) -> bool {
         || (name.ends_with("_bed") && value(state, "part") == Some("head"))
         || (matches!(name, "tall_grass" | "large_fern" | "sunflower" | "lilac" | "rose_bush" | "peony")
             && value(state, "half") == Some("upper"))
+        // a piston's arm comes with its power
+        || matches!(name, "piston_head" | "moving_piston")
 }
 
 /// The item that places the block; None when no item does.
@@ -475,6 +632,13 @@ pub fn item_for(state: u32) -> Option<String> {
     let item = match name {
         "redstone_wire" => "redstone".to_owned(),
         "tripwire" => "string".to_owned(),
+        "wheat" => "wheat_seeds".to_owned(),
+        "beetroots" => "beetroot_seeds".to_owned(),
+        "carrots" => "carrot".to_owned(),
+        "potatoes" => "potato".to_owned(),
+        "cocoa" => "cocoa_beans".to_owned(),
+        "kelp_plant" => "kelp".to_owned(),
+        "bamboo_sapling" => "bamboo".to_owned(),
         _ => name.replace("wall_hanging_", "hanging_").replace("wall_", ""),
     };
     let item = if registry::find_item_by_name(name).is_some() { name.to_owned() } else { item };
@@ -498,6 +662,22 @@ pub struct Click {
     pub y: f32,
     /// Yaw and pitch the server should see; None: at the clicked point.
     pub look: Option<[f32; 2]>,
+    /// Where on a top or bottom face (x, z): the side of a door its hinge is on.
+    pub spot: [f32; 2],
+}
+
+const MIDDLE: [f32; 2] = [0.5, 0.5];
+
+/// Where to click under a door for its hinge.
+fn hinge_spot(want: u32) -> [f32; 2] {
+    let right = value(want, "hinge") == Some("right");
+    match (value(want, "facing"), right) {
+        (Some("north"), true) | (Some("south"), false) => [0.8, 0.5],
+        (Some("north"), false) | (Some("south"), true) => [0.2, 0.5],
+        (Some("east"), true) | (Some("west"), false) => [0.5, 0.8],
+        (Some("east"), false) | (Some("west"), true) => [0.5, 0.2],
+        _ => MIDDLE,
+    }
 }
 
 fn dir(name: &str) -> Option<Direction> {
@@ -545,6 +725,15 @@ fn look(d: Direction) -> [f32; 2] {
     }
 }
 
+/// The clicks for a rail: on the block under it, looking along it. Curves and slopes come from the rails beside it.
+pub fn rail_clicks(want: u32) -> Vec<Click> {
+    let along = match value(want, "shape") {
+        Some("east_west" | "ascending_east" | "ascending_west") => Direction::East,
+        _ => Direction::South,
+    };
+    vec![Click { face: Direction::Up, y: 0.5, look: Some(look(along)), spot: MIDDLE }]
+}
+
 /// The clicks that should give `want`, the likeliest first. What a click gives is decided by the server: the build
 /// compares the block that came and tries the next one.
 pub fn clicks(want: u32) -> Vec<Click> {
@@ -589,6 +778,7 @@ pub fn clicks(want: u32) -> Vec<Click> {
             Some(f) => vec![opposite(f)],
         };
     }
+    let spot = if name.ends_with("_door") { hinge_spot(want) } else { MIDDLE };
     let looks: Vec<Option<[f32; 2]>> = if let Some(r) = value(want, "rotation").and_then(|r| r.parse::<f32>().ok()) {
         let deg = r * 22.5;
         vec![Some([deg - 180.0, 0.0]), Some([deg, 0.0])]
@@ -609,7 +799,7 @@ pub fn clicks(want: u32) -> Vec<Click> {
             if name.ends_with("trapdoor") && sides.contains(&face) && Some(face) != facing {
                 continue;
             }
-            out.push(Click { face, y, look: l });
+            out.push(Click { face, y, look: l, spot });
         }
     }
     out
@@ -622,6 +812,7 @@ pub fn opens(name: &str) -> bool {
         "crafting_table" | "furnace" | "blast_furnace" | "smoker" | "barrel" | "dispenser" | "dropper" | "hopper" | "lever" | "repeater"
             | "comparator" | "note_block" | "enchanting_table" | "brewing_stand" | "beacon" | "loom" | "cartography_table" | "stonecutter"
             | "grindstone" | "smithing_table" | "lectern" | "jukebox" | "crafter" | "daylight_detector" | "cake" | "flower_pot" | "respawn_anchor"
+            | "beehive" | "bee_nest" | "chain_command_block" | "command_block" | "structure_block" | "dragon_egg" | "cauldron" | "candle"
             | "composter" | "chiseled_bookshelf" | "decorated_pot" | "bell" | "redstone_wire"
     ) || name.ends_with("chest") || name.ends_with("shulker_box") || name.ends_with("anvil") || name.ends_with("door") || name.ends_with("fence_gate")
         || name.ends_with("_button") || name.ends_with("_bed") || name.ends_with("_sign") || name.ends_with("_shelf")
@@ -755,5 +946,49 @@ pub mod tests {
         assert_eq!(clicks(s("wall_torch", &[("facing", "north")]))[0].face, Direction::North);
         assert_eq!(item_for(s("oak_wall_sign", &[])).as_deref(), Some("oak_sign"));
         assert_eq!(item_for(s("cobblestone_wall", &[])).as_deref(), Some("cobblestone_wall"));
+    }
+
+    #[test]
+    fn rails_and_chest_halves_turn_too() {
+        let quarter = Turn { quarters: 1, mirror: 0 };
+        let shape = |v| s("rail", &[("shape", v)]);
+        assert_eq!(quarter.state(shape("north_south")), shape("east_west"));
+        assert_eq!(quarter.state(shape("ascending_north")), shape("ascending_east"));
+        assert_eq!(quarter.state(shape("south_east")), shape("south_west"));
+        let flipped = Turn { quarters: 0, mirror: 2 };
+        let chest = |f, t| s("chest", &[("facing", f), ("type", t)]);
+        assert_eq!(flipped.state(chest("north", "left")), chest("north", "right"));
+    }
+
+    #[test]
+    fn what_a_standing_block_still_needs() {
+        let air = |_: Pos| 0;
+        let rep = |d| s("repeater", &[("delay", d)]);
+        assert_eq!(finish(rep("4"), rep("1"), air), Finish::Click(1, None));
+        assert_eq!(finish(rep("1"), rep("4"), air), Finish::Click(3, None));
+        assert_eq!(finish(s("note_block", &[("note", "24")]), s("note_block", &[("note", "2")]), air), Finish::Click(3, None));
+        assert_eq!(finish(rep("2"), rep("2"), air), Finish::Done);
+        let gate = |o| s("oak_fence_gate", &[("facing", "east"), ("open", o)]);
+        assert_eq!(finish(gate("false"), gate("true"), air), Finish::Click(1, Some(look(Direction::East))));
+        let wet = |w| s("oak_leaves", &[("waterlogged", w)]);
+        assert_eq!(finish(wet("false"), wet("true"), air), Finish::Water);
+    }
+
+    #[test]
+    fn a_double_chest_waits_for_its_half_and_then_joins_it() {
+        let chest = |t| s("chest", &[("facing", "north"), ("type", t)]);
+        // facing north, the left half has the other one in the east
+        assert_eq!(other_half(chest("left")), Some((1, 0, 0)));
+        assert_eq!(other_half(chest("right")), Some((-1, 0, 0)));
+        assert_eq!(finish(chest("single"), chest("left"), |_| 0), Finish::Done);
+        assert_eq!(finish(chest("single"), chest("left"), |_| chest("single")), Finish::Again);
+        assert_eq!(finish(chest("left"), chest("left"), |_| chest("right")), Finish::Done);
+        assert_eq!(finish(chest("left"), chest("single"), |_| chest("right")), Finish::Again);
+    }
+
+    #[test]
+    fn a_door_is_clicked_on_its_hinge_side() {
+        let door = |h| clicks(s("oak_door", &[("facing", "north"), ("half", "lower"), ("hinge", h)]))[0].spot;
+        assert!(door("right")[0] > 0.5 && door("left")[0] < 0.5);
     }
 }
