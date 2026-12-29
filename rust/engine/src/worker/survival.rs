@@ -30,7 +30,11 @@ impl WorkerState {
     /// zombie: on the 1,100 blocks to the S1 End Portal bots turned to each skeleton and creeper or stopped to eat under fire,
     /// and ten of 16 died in one night.
     fn passing(&self) -> bool {
-        if self.active_suite.is_some() || self.stepper.in_water || !self.stepper.has_path() {
+        !self.stepper.in_water && self.far_to_go()
+    }
+
+    fn far_to_go(&self) -> bool {
+        if self.active_suite.is_some() || !self.stepper.has_path() {
             return false;
         }
         if self.trip.is_some() {
@@ -280,6 +284,9 @@ impl WorkerState {
         // low on health under an archer it cannot hit: walk away from it (out of its range or sight), and from what is
         // slower than the bot. Once away it eats: 9 of 20 bots fought on among zombies to their last heart
         let passing = self.passing();
+        // (swimming too: hit by a trident, six bots one after another stopped in the water to eat, in its range, and the next
+        // one killed them. S1 End Portal)
+        let on_way = self.far_to_go();
         if self.health < 8.0 && self.active_suite.is_none() && !passing {
             let threat = self
                 .hurt_by
@@ -329,7 +336,7 @@ impl WorkerState {
             && !self.suite_bot
             && self.tick_num >= self.lease_eat_cd
             // (nor where it can be shot at, on a long way: it runs on and eats out of range)
-            && self.entities.nearest_hostile(self.pose.xyz, if passing && self.food > 6 { 20.0 } else if hurting { 4.0 } else { 8.0 }).is_none()
+            && self.entities.nearest_hostile(self.pose.xyz, if on_way && self.food > 6 { 20.0 } else if hurting { 4.0 } else { 8.0 }).is_none()
             && self.start_eating(tx_wire).await?
         {
             self.act = Some("eat");
@@ -442,7 +449,9 @@ impl WorkerState {
             // (one given up on only when it is close by: down in a cave two blocks lower it was gone for again every 5 s)
             .filter(|e| {
                 e.name == "creeper"
-                    && !(passing && !ahead(me, way, e.xyz))
+                    // (one it is keeping away from it does so to the end: its way off it led away from it too, and it turned back to
+                    // its old way every few ticks, 3 blocks from it, until it went off)
+                    && !(passing && !at_one && !ahead(me, way, e.xyz))
                     && creeper_counts(d3(e), e.xyz[1] - me[1], skip.contains_key(&e.id), || clear_shot(&self.world, [e.xyz[0], e.xyz[1] + 1.0, e.xyz[2]], eye))
             })
             .min_by(|a, b| d3(a).total_cmp(&d3(b)))
