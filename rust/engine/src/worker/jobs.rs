@@ -1202,10 +1202,12 @@ impl WorkerState {
             // (from the section beside, not filled yet, into a cave with no wall there: three bots looked at that one cell, and
             // the section failed. S1 Airport)
             let j = &self.active_lease.as_ref().unwrap().job;
-            let only_runs = |c: Pos| !self.world.is_fluid(c.0, c.1, c.2) || !j.fills(fluid_name(&self.world, c)) || j.leaves(&self.world, c) || runs_through(&self.world, c);
+            let only_runs = |c: Pos| !self.world.is_fluid(c.0, c.1, c.2) || !j.fills(fluid_name(&self.world, c)) || j.sea.as_ref().is_some_and(|s| s.covers(c)) || j.leaves(&self.world, c) || runs_through(&self.world, c);
             if !drain && j.sea.as_ref().is_none_or(|s| s.cells().iter().all(|&c| self.world.is_solid(c.0, c.1, c.2) || runs_through(&self.world, c))) && cells(boxes).all(only_runs) {
                 return self.finish_job(tx, "DONE", format!("filled, {left} cell(s) of running water dry up with their spring")).await;
             }
+            crate::ledger::emit(json!({"event":"fill_left","worker":self.name,"cells":cells(boxes).filter(|&c| !only_runs(c)).take(4).map(|c| (c, self.world.block_name(c.0, c.1, c.2), self.world.is_fluid_source(c.0, c.1, c.2))).collect::<Vec<_>>(),
+                "sea":j.sea.as_ref().map(|s| s.cells().iter().filter(|c| !self.world.is_solid(c.0, c.1, c.2)).take(4).copied().collect::<Vec<_>>())}));
             return self.finish_job(tx, "DEFERRED", format!("{left} fluid cell(s) left: {}", if why.is_empty() { "nothing to build against" } else { &why })).await;
         };
         let cell = if drain { cell } else { self.rock_target(boxes, cell) };
