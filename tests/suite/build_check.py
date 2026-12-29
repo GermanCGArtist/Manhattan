@@ -79,6 +79,23 @@ def difference(is_, want):
     return found
 
 
+def cannot_stand(plan, c, want, is_):
+    """What the schematic has there breaks at once in the game: it was cut out of a bigger build."""
+    n, b = schem_plan.split(want)
+    around = {"east": (1, 0), "west": (-1, 0), "south": (0, 1), "north": (0, -1)}
+    shape = b.get("shape", "")
+    if n.endswith("rail") and shape.startswith("ascending_"):
+        dx, dz = around[shape[10:]]
+        return mca.base(is_ or "air") == n and mca.base(plan.cells.get((c[0] + dx, c[1], c[2] + dz)) or "air") in schem_plan.AIR
+    if n == "sugar_cane":
+        x, y, z = c
+        while mca.base(plan.cells.get((x, y, z)) or "air") == "sugar_cane":
+            y -= 1
+        near = [plan.cells.get((x + dx, y, z + dz)) or "air" for dx, dz in around.values()]
+        return not any(mca.base(s) in ("water", "frosted_ice") or "waterlogged=true" in s for s in near)
+    return False
+
+
 HARD = ("missing", "wrong block", "direction", "setting", "chest half", "waterlogged", "fluid source", "left behind")
 
 
@@ -96,6 +113,8 @@ def compare_world(world, plan, bounds):
         kind = "no chunk" if is_ is None else difference(is_, want)
         if kind == "connection" and any((c[0] + dx, c[1] + dy, c[2] + dz) not in plan.cells for dx, dy, dz in ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, 0, 1), (0, 0, -1))):
             kind = "connection at the rim"
+        if kind and kind != "no chunk" and cannot_stand(plan, c, want, is_):
+            kind = "cannot stand"
         if kind:
             note(kind, c, is_, want)
     x0, y0, z0, x1, y1, z1 = bounds

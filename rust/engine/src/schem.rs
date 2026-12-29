@@ -460,7 +460,28 @@ pub fn plan(project: &Project, placement: Option<&str>) -> Result<Plan> {
         }
     }
     ensure!(!plan.cells.is_empty(), "there is nothing to build in the schematic");
+    flatten_cut_rails(&mut plan);
     Ok(plan)
+}
+
+/// A rail that climbs to a block the schematic does not have (cut off there): it would break at once, and lies flat.
+fn flatten_cut_rails(plan: &mut Plan) {
+    let mut flat = Vec::new();
+    for (c, full) in &plan.finish {
+        let info = registry::block_info(*full);
+        let up = value(*full, "shape").filter(|_| info.name.ends_with("rail")).and_then(|s| s.strip_prefix("ascending_"));
+        let Some(d) = up.and_then(dir) else { continue };
+        let n = step(d);
+        let high = (c.0 + n.0, c.1 + n.1, c.2 + n.2);
+        if plan.cells.get(&high).is_some_and(|s| registry::block_info(*s).is_solid()) {
+            continue;
+        }
+        let shape = if matches!(d, Direction::East | Direction::West) { "east_west" } else { "north_south" };
+        let props: Vec<(&str, &str)> =
+            registry::state_values(*full).iter().map(|p| if p.0 == "shape" { ("shape", shape) } else { (p.0, p.1) }).collect();
+        flat.extend(registry::state_id(info.name, props).map(|s| (*c, s)));
+    }
+    plan.finish.extend(flat);
 }
 
 // ------------------------------------------------------------------------------------ comparing states

@@ -630,6 +630,7 @@ impl WorkerState {
             if let Some(pb) = self.pending_break.take() {
                 self.maybe_abort_break(tx_wire, pb.pos).await?;
             }
+            self.hand_on_own_blocks();
             let lease = self.active_lease.take().unwrap();
             self.chase = None;
             self.report_lease(tx_wire, lease, "DEFERRED".to_owned(),
@@ -1185,6 +1186,7 @@ impl WorkerState {
             if self.step_collect() {
                 return Ok(());
             }
+            self.hand_on_own_blocks();
             let lease = self.active_lease.take().unwrap();
             {
                 let mut own = std::mem::take(&mut self.world.own_placed);
@@ -1404,6 +1406,7 @@ impl WorkerState {
                 if let Some(pb) = self.pending_break.take() {
                     self.maybe_abort_break(tx_wire, pb.pos).await?;
                 }
+                self.hand_on_own_blocks();
                 let lease = self.active_lease.take().unwrap();
                 self.chase = None;
                 self.report_lease(tx_wire, lease, "DEFERRED".to_owned(),

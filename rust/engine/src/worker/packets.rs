@@ -201,6 +201,7 @@ impl WorkerState {
                 self.moved_at = (self.pose.xyz, self.tick_num);
                 self.chase = None;
                 self.target_since = None;
+                self.hand_on_own_blocks();
                 self.active_lease = Some(ActiveLease {
                     job_id,
                     project_hash,
@@ -276,6 +277,7 @@ impl WorkerState {
             }
             "worker_command" => {
                 if body["action"].as_str() == Some("stop") {
+                    self.hand_on_own_blocks();
                     self.active_lease = None;
                     self.pending_break = None;
                     self.path_target = None;
@@ -555,6 +557,8 @@ impl WorkerState {
                     }
                     let by = self.hurt_by.and_then(|(i, _)| self.entities.by_id.get(&i)).map(|m| m.name);
                     crate::ledger::emit(json!({"event":"death","worker":self.name,"by":by,"pos":self.pose.xyz}));
+                    // (the server gives its section to another bot within a second)
+                    self.hand_on_own_blocks();
                     self.end_bout("died");
                     self.world.note_death(self.pose.xyz[0].floor() as i32, self.pose.xyz[2].floor() as i32);
                     // the respawn point is clicked again: in a 4-bot run 27 of 32 deaths ended at the world

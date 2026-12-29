@@ -87,6 +87,9 @@ pub(super) struct JobState {
     /// The bot dug itself out of the finished part of the build this often, and is at it.
     let_free: u32,
     freeing: bool,
+    /// Where a block lands when a click on a slab (to double it) comes too late or with another item in hand: over the
+    /// slab. Since when it watches the cell.
+    spills: Vec<(Pos, u64)>,
     /// Where the trail out through the build ends.
     way_out: Option<Pos>,
     /// The look held for a block that turns by the head, since this tick.
@@ -1014,6 +1017,11 @@ fn holds_others(world: &World, c: Pos) -> bool {
 /// (the lids stay open for these: the section is handed in and comes back)
 const WAITS_BESIDE: &str = "fluid(s) waiting for blocks beside them";
 
+/// Nothing to land on within 16 blocks under these feet.
+fn bottomless(world: &World, c: Pos) -> bool {
+    !(0..=16).any(|d| world.is_water(c.0, c.1 - d, c.2) || world.holds(c.0, c.1 - d - 1, c.2) || world.get_block(c.0, c.1 - d - 1, c.2).is_none())
+}
+
 /// The lid of a fluid that is closed in on all sides: once it stands nobody gets a bucket in any more, so it comes after
 /// the fluid (a glass tube of water was closed and stayed dry, with the last bots in it).
 fn lid(plan: &schem::Plan, c: Pos) -> bool {
@@ -1215,6 +1223,7 @@ impl WorkerState {
         self.chase = None;
         self.job_need.clear();
         crate::ledger::emit(json!({"event":"job_end","worker":self.name,"outcome":outcome,"reason":reason}));
+        self.hand_on_own_blocks();
         let lease = self.active_lease.take().unwrap();
         self.report_lease(tx, lease, outcome.to_owned(), reason).await
     }
@@ -2520,6 +2529,22 @@ impl WorkerState {
         if let Some(c) = unloaded {
             return self.step_travel(tx, (c.0, first.1, c.2)).await;
         }
+        if now % 40 == 0 {
+            self.take_on_own_blocks();
+        }
+        self.stop_at_edge();
+        // (see spills)
+        let spills = std::mem::take(&mut self.job().spills);
+        for (c, t) in spills {
+            if self.world.is_solid(c.0, c.1, c.2) {
+                if !self.as_planned(c) {
+                    self.world.own_placed.insert(c);
+                    self.job().placed.insert(c);
+                }
+            } else if now < t + 100 {
+                self.job().spills.push((c, t));
+            }
+        }
         let left = dig.len() + place.len() + pour.len();
         if left > 0 && self.job().leaving.is_some() {
             // on its way out through the build: the hole is closed from outside
@@ -3200,6 +3225,17 @@ impl WorkerState {
         Ok(())
     }
 
+    /// The floor of the next step on its way is gone (its own filler, dug a moment before it stepped on it: a fall of 34):
+    /// it stops there and looks for another way.
+    fn stop_at_edge(&mut self) {
+        let Some(&w) = self.stepper.waypoints.front() else { return };
+        if self.stepper.on_ground && !self.stepper.in_water && bottomless(&self.world, w) {
+            self.stepper.clear_path();
+            self.path_target = None;
+            self.job().trail = None;
+        }
+    }
+
     /// One tick of digging a block of or round the build: from beside it, if it is what the bot stands on high up.
     async fn schem_dig(&mut self, tx: &mut WireWriter, cell: Pos) -> Result<()> {
         let me = self.pose.xyz;
@@ -3210,6 +3246,12 @@ impl WorkerState {
             if self.job_walk(tx, cell, |_, eye, c| reach(eye, c)).await? {
                 self.job_skip(cell, "out of reach");
             }
+            return Ok(());
+        }
+        // (nor what it is about to step on)
+        if self.stepper.waypoints.iter().take(3).any(|w| (w.0, w.1 - 1, w.2) == cell) {
+            self.stepper.clear_path();
+            self.path_target = None;
             return Ok(());
         }
         // (water that came round the bot's own filler or into the pool it is to fill; what holds other fluids back stays)
@@ -3461,7 +3503,13 @@ impl WorkerState {
             crate::ledger::emit(json!({"event":"build_click","worker":self.name,"seq":self.block_seq,"target":cell,"support":sup,"face":format!("{:?}", click.face),
                 "y":click.y,"on":registry::block_info(on).name,"item":item,"held":self.inv.held_hotbar,"want":want,"pos":self.pose.xyz}));
         }
+        let n = schem::step(click.face);
+        let over = (sup.0 + n.0, sup.1 + n.1, sup.2 + n.2);
+        let spill = sup == cell && self.world.is_air(over.0, over.1, over.2);
         let j = self.job();
+        if spill {
+            j.spills.push((over, now));
+        }
         j.placed.insert(cell);
         *j.tries.entry(cell).or_default() += 1;
         // a plain block counts as built at once (see try_place_block_opts): the server says if it became another one,
@@ -3635,6 +3683,14 @@ mod tests {
         // open to a side: the bucket gets in there
         plan.cells.remove(&(0, 64, 1));
         assert!(!lid(&plan, (0, 65, 0)));
+    }
+
+    #[test]
+    fn sees_when_the_floor_ahead_is_gone() {
+        let mut w = flat();
+        assert!(bottomless(&w, (0, 90, 0)) && !bottomless(&w, (0, 70, 0)) && !bottomless(&w, (0, 64, 0)));
+        w.set_block(0, 89, 0, state("dirt", &[]));
+        assert!(!bottomless(&w, (0, 90, 0)));
     }
 
     #[test]
