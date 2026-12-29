@@ -103,6 +103,11 @@ pub(super) struct JobState {
     early_at: u64,
     /// The cell it is pouring into: the nearest one changed with every step, and the bot ran to and fro between two.
     pouring: Option<Pos>,
+    /// No perch for this cell (since that tick): down its own pillar to the end first (true), or up. And from when on up.
+    hole: Option<(Pos, u64, bool)>,
+    hole_up_at: u64,
+    /// Another bot's fillers stand in the section's cells since then: it waits for them to go.
+    foreign_since: Option<u64>,
     /// Buckets filled again out of poured water.
     scooped: u32,
     /// The look held for a block that turns by the head, since this tick.
@@ -252,7 +257,7 @@ enum CellWork {
     CannotBuild,
 }
 
-fn grows_over(name: &str) -> bool {
+pub(super) fn grows_over(name: &str) -> bool {
     matches!(
         name,
         "short_grass" | "tall_grass" | "short_dry_grass" | "tall_dry_grass" | "fern" | "large_fern" | "dead_bush" | "vine" | "seagrass"
@@ -1040,6 +1045,68 @@ fn holds_others(world: &World, c: Pos) -> bool {
 /// (the lids stay open for these: the section is handed in and comes back)
 const WAITS_BESIDE: &str = "fluid(s) waiting for blocks beside them";
 
+/// Dug out from under a bot, this block lets it down no farther than it falls unhurt.
+fn safe_down(world: &World, c: Pos) -> bool {
+    (1..=3).any(|d| world.is_water(c.0, c.1 - d, c.2) || world.holds(c.0, c.1 - d, c.2))
+}
+
+/// Fillers a piston of the build pushed on: from where they were placed to where they are now. (A pillar stood before a
+/// row of pistons when the build came to life, and one block of it stayed there for good.)
+pub(super) fn pushed(world: &World, plan: &schem::Plan, own: &HashSet<Pos>) -> Vec<(Pos, Pos)> {
+    let mut out = Vec::new();
+    for &c in own.iter().filter(|c| world.is_air(c.0, c.1, c.2)) {
+        for (name, d) in [("east", (1, 0, 0)), ("west", (-1, 0, 0)), ("south", (0, 0, 1)), ("north", (0, 0, -1)), ("up", (0, 1, 0)), ("down", (0, -1, 0))] {
+            let on = |p: Pos| (p.0 + d.0, p.1 + d.1, p.2 + d.2);
+            let piston = world.get_block(c.0 - d.0, c.1 - d.1, c.2 - d.2).is_some_and(|s| {
+                matches!(registry::block_info(s).name, "piston" | "sticky_piston") && registry::state_values(s).contains(&("facing", name))
+            });
+            if !piston {
+                continue;
+            }
+            let mut q = on(c);
+            for _ in 0..12 {
+                if !own.contains(&q) || !world.is_solid(q.0, q.1, q.2) {
+                    break;
+                }
+                q = on(q);
+            }
+            let free = plan.cells.get(&q).is_some_and(|w| registry::block_info(*w).is_air());
+            if free && !own.contains(&q) && world.is_solid(q.0, q.1, q.2) {
+                out.push((c, q));
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// Sugar cane with no water beside its ground, there or planned: it cannot stand (a farm cut off over its water).
+fn dry_cane(world: &World, plan: &schem::Plan, c: Pos, want: u32) -> bool {
+    let cane = |s: u32| registry::block_info(s).name == "sugar_cane";
+    if !cane(want) {
+        return false;
+    }
+    let mut y = c.1 - 1;
+    while plan.cells.get(&(c.0, y, c.2)).is_some_and(|w| cane(*w)) {
+        y -= 1;
+    }
+    let wet = |w: u32| registry::block_info(w).is_fluid() || registry::state_values(w).contains(&("waterlogged", "true"));
+    ![(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(x, z)| {
+        let p = (c.0 + x, y, c.2 + z);
+        world.is_water(p.0, p.1, p.2) || world.block_name(p.0, p.1, p.2) == Some("frosted_ice") || plan.cells.get(&p).is_some_and(|w| wet(*w))
+    })
+}
+
+/// Where a filler goes for a bucket to be clicked on: a cell beside `c` that stays free. (Between fences and slabs only a
+/// bucket has no place to go: it would fill the fence.)
+fn pour_prop(world: &World, plan: &schem::Plan, c: Pos) -> Option<Pos> {
+    [(1, 0), (-1, 0), (0, 1), (0, -1)].into_iter().map(|(x, z)| (c.0 + x, c.1, c.2 + z)).find(|s| {
+        plan.cells.get(s).is_none_or(|w| registry::block_info(*w).is_air())
+            && (world.is_air(s.0, s.1, s.2) || world.is_water(s.0, s.1, s.2) && !world.is_fluid_source(s.0, s.1, s.2))
+            && world.find_place_support(s.0, s.1, s.2).is_some()
+    })
+}
+
 /// Nothing to land on within 16 blocks under these feet.
 fn bottomless(world: &World, c: Pos) -> bool {
     !(0..=16).any(|d| world.is_water(c.0, c.1 - d, c.2) || world.holds(c.0, c.1 - d - 1, c.2) || world.get_block(c.0, c.1 - d - 1, c.2).is_none())
@@ -1318,6 +1385,8 @@ impl WorkerState {
     fn job_left(&mut self, left: usize) {
         if self.job().left.is_none_or(|l| left < l) {
             self.job().left = Some(left);
+            // (eight ways out through the build for a whole section were used up, and the bot sat in a shaft for good)
+            self.job().let_free = 0;
             self.job_progress();
         }
     }
@@ -1404,7 +1473,9 @@ impl WorkerState {
             _ => return Ok(false),
         }
         if self.tick_num % 40 == 0 {
+            self.follow_pushed_blocks();
             self.hand_on_far_blocks();
+            self.tell_own_blocks();
         }
         if now_ms() >= expires {
             self.pending_break = None;
@@ -2220,7 +2291,7 @@ impl WorkerState {
 
     /// The cell holds what the schematic wants there. (A pillar block in the neighbour's wall that was the right one:
     /// the neighbour's section counted it as built, and it must not be taken down again.)
-    fn as_planned(&self, c: Pos) -> bool {
+    pub(super) fn as_planned(&self, c: Pos) -> bool {
         let want = self.world.built.as_ref().and_then(|p| p.cells.get(&c).copied());
         want.zip(self.world.get_block(c.0, c.1, c.2)).is_some_and(|(want, state)| schem::same(state, want))
     }
@@ -2258,9 +2329,15 @@ impl WorkerState {
 
     /// A forgotten filler in a cell of a section that is done: the block that belongs there is this section's now.
     fn close_after_old_blocks(&mut self) {
+        let own = self.world.own_placed.iter().copied().collect();
+        self.close_again(own);
+    }
+
+    /// These cells of the schematic are this section's now, if anything belongs there.
+    pub(super) fn close_again(&mut self, these: Vec<Pos>) {
         let Some(plan) = self.world.built.clone() else { return };
         let mut more: Vec<(Pos, u32)> =
-            self.world.own_placed.iter().filter_map(|c| plan.cells.get(c).filter(|w| !registry::block_info(**w).is_air()).map(|w| (*c, *w))).collect();
+            these.iter().filter_map(|c| plan.cells.get(c).filter(|w| !registry::block_info(**w).is_air()).map(|w| (*c, *w))).collect();
         if let Some(cells) = &mut self.job().cells {
             more.retain(|m| !cells.contains(m));
             if !more.is_empty() {
@@ -2269,6 +2346,31 @@ impl WorkerState {
                 cells.sort_unstable_by_key(|(p, _)| (p.1, p.2, p.0));
             }
         }
+    }
+
+    /// What this bot dug open of others' sections and has not closed yet: the section went to another bot while it was at the
+    /// chests, and the glass it had come through stayed open.
+    pub(super) fn left_open(&self) -> Vec<Pos> {
+        let Some(l) = self.active_lease.as_ref() else { return Vec::new() };
+        let Some(cells) = l.job.cells.as_ref() else { return Vec::new() };
+        cells.iter().map(|c| c.0).filter(|c| !in_any_box(&l.boxes, c.0, c.1, c.2) && !self.as_planned(*c)).collect()
+    }
+
+    /// Cells of others' sections it could not close: somebody else may, this section is no worse for them.
+    fn give_back_outside(&mut self) -> bool {
+        let l = self.active_lease.as_mut().unwrap();
+        let (boxes, j) = (&l.boxes, &mut l.job);
+        let Some(cells) = &mut j.cells else { return false };
+        let out: Vec<Pos> = cells.iter().map(|c| c.0).filter(|c| !in_any_box(boxes, c.0, c.1, c.2) && j.skipped.contains_key(c)).collect();
+        if out.is_empty() {
+            return false;
+        }
+        Arc::make_mut(cells).retain(|c| !out.contains(&c.0));
+        for c in &out {
+            j.skipped.remove(c);
+        }
+        self.leave_open(out);
+        true
     }
 
     /// To the nearest cell beside this one the bot can stand in.
@@ -2589,6 +2691,16 @@ impl WorkerState {
         if now < self.job().wait_until {
             return Ok(());
         }
+        // on its own pillar, the head in a pool over it and the feet dry: it does not swim there, and three drowned
+        let feet = self.grounded_block_pos();
+        if self.air_supply < 200 && self.stepper.on_ground && !self.stepper.in_water && self.world.is_water(feet.0, feet.1 + 1, feet.2) {
+            let under = (feet.0, feet.1 - 1, feet.2);
+            self.job().doing = "out from under the water".into();
+            if self.world.own_placed.contains(&under) && !self.as_planned(under) && safe_down(&self.world, under) {
+                return self.job_dig(tx, under).await;
+            }
+            self.step_aside();
+        }
         let (px, pz) = (self.pose.xyz[0], self.pose.xyz[2]);
         let far = |c: Pos| (f64::from(c.0) + 0.5 - px).hypot(f64::from(c.2) + 0.5 - pz);
 
@@ -2600,6 +2712,8 @@ impl WorkerState {
         let mut pour: Vec<(Pos, u32)> = Vec::new();
         let (mut foreign, mut cannot, mut unloaded) = (0, 0, None);
         let mut foreign_at = None;
+        let mut others: Vec<Pos> = Vec::new();
+        let built = self.world.built.clone().context("no schematic")?;
         for &(c, want) in cells.iter() {
             let Some(state) = self.world.get_block(c.0, c.1, c.2) else {
                 if !self.world.chunks.contains_key(&(c.0 >> 4, c.2 >> 4)) {
@@ -2620,10 +2734,12 @@ impl WorkerState {
                     }
                     dig.push(c);
                 }
+                CellWork::Place if dry_cane(&self.world, &built, c, want) => cannot += 1,
                 CellWork::Place => place.push((c, want)),
                 CellWork::Pour => pour.push((c, want)),
                 CellWork::Foreign => {
                     foreign += 1;
+                    others.push(c);
                     foreign_at.get_or_insert((c, state, want));
                 }
                 CellWork::CannotBuild => cannot += 1,
@@ -2919,6 +3035,14 @@ impl WorkerState {
             }
             return self.schem_dig(tx, c).await;
         }
+        if self.give_back_outside() {
+            return Ok(());
+        }
+        // (another bot's pillar in this section: done round it, the cell stayed empty once the pillar was gone)
+        if left == 0 && !others.is_empty() && self.fillers_of_others(&others) && now < *self.job().foreign_since.get_or_insert(now) + 1200 {
+            self.job().doing = "wait for another bot's pillar to go".into();
+            return Ok(());
+        }
         if left == 0 && self.take_on_old_blocks() {
             self.close_after_old_blocks();
             return Ok(());
@@ -2996,6 +3120,17 @@ impl WorkerState {
                 let since = self.active_lease.as_ref().and_then(|l| l.job.dry_since);
                 open.iter().copied().filter(|_| since.is_some_and(|t| now > t + 200)).find(|(c, _)| can_pour(&self.world, *c) && !unbuilt_near(&self.world, plan, *c))
             });
+        if ready.is_none() {
+            let prop = open
+                .iter()
+                .filter(|(c, w)| !can_pour(&self.world, *c) && !itself(&self.world, *c, *w) && !unbuilt_near(&self.world, plan, *c))
+                .find_map(|(c, _)| pour_prop(&self.world, plan, *c).map(|s| (*c, s)));
+            if let Some((c, s)) = prop {
+                self.job().doing = format!("a filler at {s:?} to pour {c:?} against");
+                self.schem_scaffold(tx, c, s).await?;
+                return Ok(true);
+            }
+        }
         let Some((cell, want)) = ready else {
             // the neighbours' sections: a minute, then others may have this one
             if now > *self.job().dry_since.get_or_insert(now) + 1200 {
@@ -3182,7 +3317,9 @@ impl WorkerState {
         }
         self.job().trail = None;
         let under = (feet.0, feet.1 - 1, feet.2);
-        let on_pillar = self.world.own_placed.contains(&under) && !self.as_planned(under);
+        let own_under = self.world.own_placed.contains(&under) && !self.as_planned(under);
+        // (the last block of a bridge high up is no pillar to go down)
+        let on_pillar = own_under && safe_down(&self.world, under);
         let held = self.job().perch.filter(|p| p.0 == target);
         if held.is_some_and(|p| now > p.2 + 600 + 20 * (p.1 .1 - feet.1).unsigned_abs() as u64) {
             self.job().perch = None;
@@ -3222,7 +3359,7 @@ impl WorkerState {
                     let h = |c: Pos| ((c.0 - target.0).abs() + (c.1 - target.1).abs() + (c.2 - target.2).abs() - 5).max(0) * 10;
                     let j = &self.active_lease.as_ref().unwrap().job;
                     let boxes = &self.active_lease.as_ref().unwrap().boxes;
-                    let mut rules = TrailRules { own: &self.world.own_placed, no_fill: &j.no_fill, deep, put: !j.tearing || j.fillers_late < 64, boxes, through: false };
+                    let mut rules = TrailRules { own: &self.world.own_placed, no_fill: &j.no_fill, deep, put: !j.tearing || j.fillers_late < 64 || own_under && !on_pillar, boxes, through: false };
                     let goal = |c: Pos| near(c) && ok(&self.world, eye(c), c) && !self.cell_taken(c);
                     let mut way = trail(&self.world, &plan, feet, &rules, goal, h, 9000);
                     // (or shut in for three seconds: through the build, which is closed again behind it)
@@ -3431,8 +3568,19 @@ impl WorkerState {
         if own_pool {
             self.wade = Some(cell);
         }
+        let own = self.world.own_placed.contains(&cell);
         let done = self.job_dig(tx, cell).await;
         self.wade = old;
+        // (its section may be done long since)
+        if own && !self.world.own_placed.contains(&cell) && !in_any_box(&self.active_lease.as_ref().unwrap().boxes, cell.0, cell.1, cell.2) {
+            let planned = self.world.built.as_ref().and_then(|p| p.cells.get(&cell)).is_some_and(|w| {
+                let b = registry::block_info(*w);
+                !b.is_air() && !b.is_fluid()
+            });
+            if planned && !self.as_planned(cell) {
+                self.leave_open(vec![cell]);
+            }
+        }
         done
     }
 
@@ -3446,14 +3594,32 @@ impl WorkerState {
         };
         self.job().no_perch = Some((target, since));
         self.job().way = format!("no perch, from {feet:?}, over it {:?}", self.world.block_name(feet.0, feet.1 + 2, feet.2));
-        if now > since + 300 {
+        let under = (feet.0, feet.1 - 1, feet.2);
+        let pillar = self.world.own_placed.contains(&under) && !self.as_planned(under) && safe_down(&self.world, under);
+        // all the way down or up, not down over the target and up again under it (one block was dug and placed there for
+        // fifteen seconds for each block of a pillar next to it)
+        let down = match self.job().hole {
+            Some((t, s, down)) if (t, s) == (target, since) => down,
+            _ => {
+                self.job().hole = Some((target, since, pillar));
+                pillar
+            }
+        };
+        if now > since + if down { 600 } else { 300 } {
             self.job().no_perch = None;
             return Ok(true);
         }
-        let under = (feet.0, feet.1 - 1, feet.2);
-        if self.world.own_placed.contains(&under) && !self.as_planned(under) && feet.1 > target.1 {
+        if down && pillar {
             self.job_dig(tx, under).await?;
+            // (what is in reach from down there is looked for before it goes up)
+            self.job().hole_up_at = now + 45;
             return Ok(false);
+        }
+        if now < self.job().hole_up_at {
+            return Ok(false);
+        }
+        if down {
+            self.job().hole = Some((target, since, false));
         }
         if self.stepper.in_water {
             return Ok(false);
@@ -3469,7 +3635,11 @@ impl WorkerState {
             self.walled_in(tx, plan).await?;
             return Ok(false);
         }
-        if self.world.is_solid(feet.0, feet.1 + 2, feet.2) || feet.1 > target.1 + 2 {
+        // (a wire of the build at its feet takes no filler: one was clicked at 2400 times)
+        let taken = !self.world.is_air(feet.0, feet.1, feet.2)
+            && !self.world.is_fluid(feet.0, feet.1, feet.2)
+            && !grows_over(self.world.block_name(feet.0, feet.1, feet.2).unwrap_or(""));
+        if taken || self.world.is_solid(feet.0, feet.1 + 2, feet.2) || feet.1 > target.1 + 2 {
             return self.chase_out_of_reach(tx, target).await;
         }
         // (a filler beside a fluid could not be dug again)
@@ -3828,6 +3998,48 @@ impl WorkerState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_dig_under_the_feet_high_up() {
+        let mut w = flat();
+        let dirt = state("dirt", &[]);
+        for y in [0, 1, 2, 20] {
+            w.set_block(1, y, 1, dirt);
+        }
+        assert!(safe_down(&w, (1, 2, 1)) && safe_down(&w, (1, 1, 1)));
+        assert!(safe_down(&w, (1, 5, 1)), "three down is no harm");
+        assert!(!safe_down(&w, (1, 20, 1)), "the end of a bridge");
+    }
+
+    #[test]
+    fn water_between_fences_is_poured_against_a_filler() {
+        let mut w = flat();
+        let fence = state("bamboo_fence", &[("waterlogged", "false")]);
+        w.set_block(5, 64, 5, state("cobblestone_slab", &[("type", "bottom"), ("waterlogged", "false")]));
+        w.set_block(5, 65, 4, fence);
+        w.set_block(4, 65, 5, fence);
+        let mut plan = schem::Plan::default();
+        assert!(!can_pour(&w, (5, 65, 5)));
+        plan.cells.insert((6, 65, 5), fence);
+        w.set_block(5, 64, 6, state("stone", &[]));
+        assert_eq!(pour_prop(&w, &plan, (5, 65, 5)), Some((5, 65, 6)));
+        w.set_block(5, 65, 6, state("dirt", &[]));
+        assert!(can_pour(&w, (5, 65, 5)));
+    }
+
+    #[test]
+    fn a_filler_is_followed_where_a_piston_pushed_it() {
+        let mut w = flat();
+        w.set_block(5, 5, 5, state("piston", &[("extended", "false"), ("facing", "south")]));
+        let own = HashSet::from([(5, 5, 6)]);
+        let mut plan = schem::Plan::default();
+        plan.cells.insert((5, 5, 7), state("air", &[]));
+        assert!(pushed(&w, &plan, &own).is_empty(), "dug, not pushed");
+        w.set_block(5, 5, 7, state("dirt", &[]));
+        assert_eq!(pushed(&w, &plan, &own), vec![((5, 5, 6), (5, 5, 7))]);
+        w.set_block(5, 5, 5, state("piston", &[("extended", "false"), ("facing", "north")]));
+        assert!(pushed(&w, &plan, &own).is_empty());
+    }
 
     #[test]
     fn a_trail_goes_on_from_where_the_stride_ended() {

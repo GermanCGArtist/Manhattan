@@ -1909,9 +1909,76 @@ fn handed_on() -> &'static std::sync::Mutex<HandedOn> {
     LEFT.get_or_init(Default::default)
 }
 
+/// Cells of a schematic build that a bot dug open and could not close itself, by job: since when, and how many gave up on
+/// them. The next bot that is done with its section closes them.
+type LeftOpen = HashMap<String, HashMap<(i32, i32, i32), (i64, u32)>>;
+
+fn opened() -> &'static std::sync::Mutex<LeftOpen> {
+    static OPEN: std::sync::OnceLock<std::sync::Mutex<LeftOpen>> = std::sync::OnceLock::new();
+    OPEN.get_or_init(Default::default)
+}
+
+/// The fillers of each bot at work on a schematic build, by job and bot.
+type Standing = HashMap<String, HashMap<String, HashSet<(i32, i32, i32)>>>;
+
+fn standing() -> &'static std::sync::Mutex<Standing> {
+    static STAND: std::sync::OnceLock<std::sync::Mutex<Standing>> = std::sync::OnceLock::new();
+    STAND.get_or_init(Default::default)
+}
+
 impl WorkerState {
+    fn schem_key(&self) -> Option<String> {
+        self.active_lease.as_ref().filter(|l| l.kind == "SCHEM_BUILD").map(|l| format!("{} {}", l.project_hash, l.job_id))
+    }
+
+    /// See opened.
+    fn leave_open(&mut self, these: Vec<(i32, i32, i32)>) {
+        let Some(key) = self.schem_key().filter(|_| !these.is_empty()) else { return };
+        if let Ok(mut open) = opened().lock() {
+            let (now, all) = (now_ms(), open.entry(key).or_default());
+            for c in these {
+                let e = all.entry(c).or_insert((now, 0));
+                *e = (now, e.1 + 1);
+            }
+        }
+    }
+
+    /// See standing.
+    fn tell_own_blocks(&mut self) {
+        let Some(key) = self.schem_key() else { return };
+        if let Ok(mut all) = standing().lock() {
+            all.entry(key).or_default().insert(self.name.clone(), self.world.own_placed.clone());
+        }
+    }
+
+    /// One of these cells holds another bot's filler.
+    fn fillers_of_others(&self, these: &[(i32, i32, i32)]) -> bool {
+        let Some(key) = self.schem_key() else { return false };
+        let theirs = standing().lock().is_ok_and(|all| {
+            all.get(&key).is_some_and(|bots| bots.iter().any(|(n, own)| *n != self.name && these.iter().any(|c| own.contains(c))))
+        });
+        theirs || handed_on().lock().is_ok_and(|all| all.get(&key).is_some_and(|left| these.iter().any(|c| left.contains_key(c))))
+    }
+
+    /// See jobs::pushed.
+    fn follow_pushed_blocks(&mut self) {
+        let Some(plan) = self.world.built.clone().filter(|_| self.schem_key().is_some()) else { return };
+        for (from, to) in jobs::pushed(&self.world, &plan, &self.world.own_placed) {
+            crate::ledger::emit(json!({"event":"filler_pushed","worker":self.name,"from":from,"to":to}));
+            self.world.own_placed.remove(&from);
+            self.world.own_placed.insert(to);
+        }
+    }
+
     /// See handed_on: this bot leaves the section it holds.
     fn hand_on_own_blocks(&mut self) {
+        let left = self.left_open();
+        self.leave_open(left);
+        if let Some(key) = self.schem_key() {
+            if let Ok(mut all) = standing().lock() {
+                all.entry(key).or_default().remove(&self.name);
+            }
+        }
         let Some(l) = self.active_lease.as_ref().filter(|l| l.kind == "SCHEM_BUILD") else { return };
         if self.world.own_placed.is_empty() {
             return;
@@ -1945,15 +2012,33 @@ impl WorkerState {
         }
     }
 
-    /// The section is done: what nobody took down in a minute, nearest first, up to 80 blocks off. True: there is some.
+    /// The section is done: what nobody took down or closed in 20 s, nearest first, up to 80 blocks off. True: there is some.
     fn take_on_old_blocks(&mut self) -> bool {
         let Some(l) = self.active_lease.as_ref() else { return false };
         let me = self.pose.block_pos();
-        let Ok(mut left) = handed_on().lock() else { return false };
-        let Some(all) = left.get_mut(&format!("{} {}", l.project_hash, l.job_id)) else { return false };
-        let now = now_ms();
+        let (key, now) = (format!("{} {}", l.project_hash, l.job_id), now_ms());
         let d = |c: &(i32, i32, i32)| (c.0 - me.0).abs().max((c.2 - me.2).abs());
-        let mut old: Vec<_> = all.iter().filter(|(c, t)| now > **t + 60_000 && d(c) <= 80).map(|(c, _)| *c).collect();
+        // (given up by four, nobody gets there)
+        let holes: Vec<_> = opened().lock().ok().and_then(|mut open| {
+            let all = open.get_mut(&key)?;
+            let mine: Vec<_> = all.iter().filter(|(c, (t, n))| *n <= 4 && now > *t + 20_000 && d(c) <= 80).map(|(c, _)| *c).take(16).collect();
+            // (whoever takes it on has a minute; the count of those who gave up stays)
+            for c in &mine {
+                if self.as_planned(*c) {
+                    all.remove(c);
+                } else if let Some(e) = all.get_mut(c) {
+                    e.0 = now + 60_000;
+                }
+            }
+            Some(mine.into_iter().filter(|c| !self.as_planned(*c)).collect())
+        }).unwrap_or_default();
+        if !holes.is_empty() {
+            self.close_again(holes);
+            return true;
+        }
+        let Ok(mut left) = handed_on().lock() else { return false };
+        let Some(all) = left.get_mut(&key) else { return false };
+        let mut old: Vec<_> = all.iter().filter(|(c, t)| now > **t + 20_000 && d(c) <= 80).map(|(c, _)| *c).collect();
         old.sort_unstable_by_key(|c| (d(c), *c));
         old.truncate(16);
         for c in &old {

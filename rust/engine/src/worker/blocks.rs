@@ -149,6 +149,14 @@ impl WorkerState {
         if self.world.is_solid(target.0, target.1, target.2) {
             return Ok(PlaceOutcome::Placed);
         }
+        // (what stands there of a schematic, a wire or a torch, makes no room for a filler)
+        if self.world.built.is_some()
+            && !self.world.is_air(target.0, target.1, target.2)
+            && !self.world.is_fluid(target.0, target.1, target.2)
+            && !self.world.block_name(target.0, target.1, target.2).is_some_and(|n| n == "snow" || jobs::grows_over(n))
+        {
+            return Ok(PlaceOutcome::NoSupport);
+        }
         if self.pending_places.iter().any(|p| p.target == target) {
             // a second click on a cell whose first one is still on its way is refused by the server
             return Ok(PlaceOutcome::Cooldown);
