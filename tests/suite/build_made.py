@@ -23,12 +23,12 @@ BACK = {"north": "south", "south": "north", "west": "east", "east": "west", "up"
 class Sheet:
     """Places things in rows of cells three wide; y 0 is the floor."""
 
-    def __init__(self, wide=8):
-        self.wide, self.n, self.blocks = wide, 0, {}
+    def __init__(self, wide=8, each=3):
+        self.wide, self.each, self.n, self.blocks = wide, each, 0, {}
 
     def put(self, *parts):
         """parts: (dx, dy, dz, block) round the middle of the next cell, one over the floor"""
-        cx, cz = 1 + 3 * (self.n % self.wide), 1 + 3 * (self.n // self.wide)
+        cx, cz = 1 + self.each * (self.n % self.wide), 1 + self.each * (self.n // self.wide)
         self.n += 1
         for dx, dy, dz, b in parts:
             self.blocks[cx + dx, 1 + dy, cz + dz] = b
@@ -46,7 +46,7 @@ class Sheet:
         self.put((0, 1, 0, b), (0, 2, 0, "smooth_stone"), (1, 0, 0, "smooth_stone"), (1, 1, 0, "smooth_stone"), (1, 2, 0, "smooth_stone"))
 
     def write(self, name):
-        w, d = 3 * self.wide, 3 * -(-self.n // self.wide)
+        w, d = self.each * self.wide, self.each * -(-self.n // self.wide)
         for x in range(w):
             for z in range(d):
                 self.blocks[x, 0, z] = "smooth_stone"
@@ -143,14 +143,15 @@ def settings():
             s.put((0, 0, 0, "%s[facing=%s,type=left]" % (b, f)), (-z, 0, x, "%s[facing=%s,type=right]" % (b, f)))
         s.put((0, 0, 0, "chest[facing=%s,type=single]" % f), (-z, 0, x, "chest[facing=%s,type=single]" % f))
     for n in range(0, 25, 4):
-        s.on_floor("note_block[note=%d]" % n)
+        s.on_floor("note_block[instrument=basedrum,note=%d,powered=false]" % n)
     for i in ("false", "true"):
         s.on_floor("daylight_detector[inverted=%s]" % i)
     s.write("settings")
 
 
 def rails():
-    s = Sheet(6)
+    # (rails join their neighbours: room between them)
+    s = Sheet(6, 5)
     for b in ("rail", "powered_rail", "detector_rail", "activator_rail"):
         for a in ("north_south", "east_west"):
             s.on_floor("%s[shape=%s]" % (b, a))

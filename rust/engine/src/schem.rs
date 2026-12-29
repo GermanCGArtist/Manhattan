@@ -654,6 +654,21 @@ pub fn is_attached(state: u32) -> bool {
         || b.name == "ladder" || b.name.ends_with("carpet")
 }
 
+/// Stands on the block under it and nowhere else: clicked onto a wall with the floor still to come the server refuses it.
+pub fn stands(state: u32) -> bool {
+    let b = registry::block_info(state);
+    let name = b.name;
+    if name.ends_with("_door") {
+        return value(state, "half") != Some("upper");
+    }
+    if name.ends_with("carpet") || name.ends_with("rail") || name.ends_with("candle") || matches!(name, "repeater" | "comparator" | "snow" | "cake" | "sea_pickle" | "cactus" | "bamboo") {
+        return true;
+    }
+    let hangs = name.contains("wall_") || name.contains("hanging") || name.contains("vine") || name.ends_with("lichen") || name.ends_with("_vein")
+        || matches!(name, "cobweb" | "tripwire" | "tripwire_hook" | "spore_blossom" | "resin_clump" | "fire" | "lily_pad" | "light" | "structure_void" | "cocoa");
+    b.is_passable() && !b.is_air() && !b.is_fluid() && !hangs && value(state, "face").is_none()
+}
+
 // --------------------------------------------------------------------------------- how to click for a state
 
 /// One way to click: on `face` of the block on the other side of it, at height `y` of that block, looking `look`.
@@ -774,6 +789,9 @@ pub fn clicks(want: u32) -> Vec<Click> {
             faces = vec![f];
         }
     }
+    if stands(want) {
+        faces = vec![Up];
+    }
     if name == "hopper" {
         faces = match facing {
             Some(Down) | None => vec![Up, Down],
@@ -798,7 +816,16 @@ pub fn clicks(want: u32) -> Vec<Click> {
         let along = name.ends_with("stairs") || name.ends_with("door") && !name.ends_with("trapdoor") || name.ends_with("_bed")
             || name.ends_with("fence_gate") || name.ends_with("campfire") || name == "observer" || value(want, "face") == Some("floor")
             || value(want, "face") == Some("ceiling");
-        let (a, b) = if along { (f, opposite(f)) } else { (opposite(f), f) };
+        let (a, b) = if name.ends_with("anvil") {
+            // across the look
+            let (x, _, z) = step(f);
+            let left = [North, South, West, East].into_iter().find(|d| step(*d) == (z, 0, -x)).unwrap_or(f);
+            (left, opposite(left))
+        } else if along || name == "calibrated_sculk_sensor" {
+            (f, opposite(f))
+        } else {
+            (opposite(f), f)
+        };
         vec![Some(look(a)), Some(look(b))]
     } else {
         vec![None]
@@ -814,6 +841,12 @@ pub fn clicks(want: u32) -> Vec<Click> {
         }
     }
     out
+}
+
+/// Turns by the player's head, not the body: the server moves that with the player's next tick only, so the look has to be
+/// there before the click.
+pub fn turns_by_head(name: &str) -> bool {
+    matches!(name, "observer" | "piston" | "sticky_piston" | "dispenser" | "dropper" | "barrel" | "crafter") || name.ends_with("command_block")
 }
 
 /// The block opens or switches when clicked: the click needs the player to sneak.
@@ -1001,5 +1034,24 @@ pub mod tests {
     fn a_door_is_clicked_on_its_hinge_side() {
         let door = |h| clicks(s("oak_door", &[("facing", "north"), ("half", "lower"), ("hinge", h)]))[0].spot;
         assert!(door("right")[0] > 0.5 && door("left")[0] < 0.5);
+    }
+
+    #[test]
+    fn what_stands_on_the_floor_is_not_clicked_onto_a_wall() {
+        let ups = |st| clicks(st).iter().all(|c| c.face as u8 == Direction::Up as u8);
+        for n in ["redstone_wire", "repeater", "torch", "short_grass", "white_carpet", "stone_pressure_plate", "snow"] {
+            assert!(ups(s(n, &[])), "{n}");
+        }
+        for (n, p) in [("wall_torch", ("facing", "east")), ("ladder", ("facing", "east")), ("lever", ("face", "wall")), ("stone", ("", ""))] {
+            let st = if p.0.is_empty() { s(n, &[]) } else { s(n, &[p]) };
+            assert!(!ups(st), "{n}");
+        }
+    }
+
+    #[test]
+    fn an_anvil_stands_across_the_look() {
+        // looking west it faces north
+        assert_eq!(clicks(s("anvil", &[("facing", "north")]))[0].look, Some(look(Direction::West)));
+        assert_eq!(clicks(s("anvil", &[("facing", "east")]))[0].look, Some(look(Direction::North)));
     }
 }
