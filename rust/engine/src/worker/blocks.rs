@@ -444,6 +444,7 @@ impl WorkerState {
             return Ok(DigResult::Unbreakable);
         }
         self.log_ground(target);
+        self.note_reopened(target);
         let state = self.world.get_block(bx, by, bz).unwrap_or(0);
         let kelp = registry::block_info(state).is_kelp();
         if registry::block_info(state).is_air() || (registry::block_info(state).is_fluid() && !kelp) {

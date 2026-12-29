@@ -24,7 +24,7 @@ const RESERVE: usize = 24;
 
 /// What a section held when a job first came to it. A bot that takes it over sees the holes and the water left under the
 /// fill, which look like any other cave by then.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct Before {
     cells: Vec<Pos>,
     top: HashMap<(i32, i32), i32>,
@@ -44,6 +44,7 @@ pub(super) fn before(key: &(String, String)) -> Option<std::sync::Arc<Before>> {
 
 pub(super) fn remember(key: (String, String), sea: Option<&Sea>, was: &HashSet<Pos>) {
     let b = Before { cells: sea.map(|s| s.cells.clone()).unwrap_or_default(), top: sea.map(|s| s.top.clone()).unwrap_or_default(), was: was.clone() };
+    note_wanted(&key.0, b.cells.iter().chain(&b.was).copied());
     if let Ok(mut m) = sections().lock() {
         // (jobs that were called off)
         if m.len() >= 1024 {
@@ -72,6 +73,36 @@ pub(super) fn note_filled(c: Pos) {
 
 pub(super) fn is_filled(c: Pos) -> bool {
     filled().lock().is_ok_and(|f| f.contains(&c))
+}
+
+/// Every cell the sections of a job are to fill, by job.
+fn wanted() -> &'static std::sync::Mutex<HashMap<String, HashSet<Pos>>> {
+    static WANTED: std::sync::OnceLock<std::sync::Mutex<HashMap<String, HashSet<Pos>>>> = std::sync::OnceLock::new();
+    WANTED.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+fn note_wanted(job: &str, cells: impl Iterator<Item = Pos>) {
+    if let Ok(mut w) = wanted().lock() {
+        if w.len() >= 4 && !w.contains_key(job) {
+            w.clear();
+        }
+        w.entry(job.to_owned()).or_default().extend(cells);
+    }
+}
+
+pub(super) fn is_wanted(job: &str, c: Pos) -> bool {
+    wanted().lock().is_ok_and(|w| w.get(job).is_some_and(|s| s.contains(&c)))
+}
+
+/// A cell of another section this one's bot dug open: from now on it is this section's to close, whoever has it.
+pub(super) fn reopen(key: &(String, String), c: Pos, top: i32) {
+    if let Some(b) = sections().lock().ok().as_mut().and_then(|m| m.get_mut(key)) {
+        let b = std::sync::Arc::make_mut(b);
+        if !b.cells.contains(&c) {
+            b.cells.push(c);
+            b.top.entry((c.0, c.2)).or_insert(top);
+        }
+    }
 }
 
 pub(super) fn forget(key: &(String, String)) {
@@ -237,6 +268,17 @@ impl Sea {
 
     pub(super) fn is_empty(&self) -> bool {
         self.cells.is_empty()
+    }
+
+    /// One more cell to fill: dug open on the way through a neighbour's fill.
+    pub(super) fn also(&mut self, c: Pos, top: i32) {
+        if self.set.insert(c) {
+            let at = self.cells.partition_point(|o| (o.1, o.0, o.2) < (c.1, c.0, c.2));
+            self.cells.insert(at, c);
+            self.top.entry((c.0, c.2)).or_insert(top);
+            // (one more open is no step back)
+            self.best = self.best.saturating_add(1);
+        }
     }
 
     /// Cells that are still no block, once the old way finds no fluid any more.
@@ -1109,6 +1151,34 @@ mod tests {
         let sea = Sea::look(&w, &boxes, 0, None);
         assert!(sea.has((3, 60, 3)) && sea.has((3, 61, 3)) && !sea.has((3, 62, 3)));
         assert!(!sea.has((4, 60, 4)));
+    }
+
+    #[test]
+    fn a_neighbours_fill_dug_open_is_closed_by_who_dug_it() {
+        let (mut w, boxes) = pool();
+        let key = ("job-reopen".to_owned(), "a".to_owned());
+        let mut sea = Sea::look(&w, &boxes, 0, None);
+        remember(key.clone(), Some(&sea), &HashSet::new());
+        note_wanted(&key.0, [(10, 60, 10)].into_iter());
+        assert!(is_wanted(&key.0, (10, 60, 10)) && is_wanted(&key.0, (2, 60, 2)) && !is_wanted(&key.0, (10, 64, 10)));
+        for x in 0..8 {
+            for z in 0..8 {
+                for y in 60..63 {
+                    w.set_block(x, y, z, id("dirt"));
+                }
+            }
+        }
+        w.set_block(10, 60, 10, 0);
+        assert_eq!(sea.missing(&w), 0);
+        sea.also((10, 60, 10), 62);
+        sea.also((10, 60, 10), 62);
+        assert_eq!(sea.missing(&w), 1);
+        assert!(sea.cells().windows(2).all(|p| (p[0].1, p[0].0, p[0].2) < (p[1].1, p[1].0, p[1].2)));
+        // the bot that takes the section over has it too
+        reopen(&key, (10, 60, 10), 62);
+        let next = Sea::look(&w, &boxes, 0, before(&key).as_deref());
+        assert_eq!(next.missing(&w), 1);
+        forget(&key);
     }
 
     #[test]

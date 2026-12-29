@@ -87,6 +87,8 @@ pub(super) struct JobState {
     pub(super) level: Option<i32>,
     /// The open water of a fill (`fill.rs`).
     sea: Option<Box<fill::Sea>>,
+    /// Cells of neighbours this bot dug open since the last tick of the fill: they join the sea.
+    reopened: Vec<Pos>,
 }
 
 /// A way the bot digs and builds for itself (`dry_way`), to water under rock and out into the open again.
@@ -800,6 +802,20 @@ impl WorkerState {
         !l.job.area.is_empty() && !in_any_box(&l.job.area, c.0, c.1, c.2) && self.world.is_water(c.0, c.1, c.2) && under_rock(&self.world, c).is_none()
     }
 
+    /// A way through what a neighbour has filled: whoever opens it closes it again. (The neighbour was done, and the bot's own
+    /// section never looked there: 50 cells of two shafts stayed open in a pool 24 deep)
+    pub(super) fn note_reopened(&mut self, c: Pos) {
+        let Some(l) = self.active_lease.as_mut().filter(|l| l.kind == "FILL_WATER") else { return };
+        let ours = in_any_box(&l.boxes, c.0, c.1, c.2) || l.job.reopened.contains(&c) || l.job.sea.as_ref().is_some_and(|s| s.has(c));
+        if ours || !self.world.is_solid(c.0, c.1, c.2) || !fill::is_wanted(&l.job_id, c) {
+            return;
+        }
+        let top = l.job.level.unwrap_or(c.1).max(c.1);
+        fill::reopen(&(l.job_id.clone(), l.chunk_key.clone()), c, top);
+        // (the sea is out of the job while a bot works in it)
+        l.job.reopened.push(c);
+    }
+
     /// Ground dug while filling, once per cell: what let it through.
     pub(super) fn log_ground(&self, c: Pos) {
         let Some(l) = self.active_lease.as_ref().filter(|l| l.kind == "FILL_WATER") else { return };
@@ -1150,6 +1166,15 @@ impl WorkerState {
             self.job().diggable = diggable;
             self.job().caves = stay.then_some(caves);
             self.job().was = Some(was);
+        }
+        if !drain && water && !self.job().reopened.is_empty() {
+            let j = self.job();
+            let level = j.level;
+            if let Some(sea) = j.sea.as_mut() {
+                for c in j.reopened.drain(..) {
+                    sea.also(c, level.unwrap_or(c.1).max(c.1));
+                }
+            }
         }
         if !drain && water && self.step_sea(tx, boxes, block.as_deref()).await? {
             // (out of blocks with none in the chests it gave the section back: there is no job any more. That crashed the bot)
