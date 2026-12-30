@@ -47,6 +47,8 @@ pub(super) struct JobState {
     placed: HashSet<Pos>,
     /// The section's cells of the schematic, bottom up.
     cells: Option<Arc<Vec<(Pos, u32)>>>,
+    /// Those of them that take water and end up closed in on all sides (see buried).
+    buried: Option<Arc<Vec<(Pos, u32)>>>,
     /// How often each cell waited for another bot to get out of it.
     waited: HashMap<Pos, u32>,
     /// Where the bot was last tick, about to use a bucket, and since when it waits to stand still.
@@ -1248,6 +1250,28 @@ fn walls_up(plan: &schem::Plan, dry: &HashSet<Pos>, c: Pos) -> bool {
     [(1, 0), (-1, 0), (0, 1), (0, -1)]
         .iter()
         .any(|(x, z)| (2..=24).map(|d| (c.0 + x, c.1 - d, c.2 + z)).any(|q| dry.contains(&q) && in_shaft(plan, q) && plan.cells.get(&(q.0, c.1, q.2)).is_some_and(|w| schem::source(*w).is_some())))
+}
+
+/// A block with water in it, closed in by the build on all sides: it takes its water from the top, before the next block
+/// stands on it. (Leaves in two shafts, eight high, stayed dry behind their walls.)
+fn buried(plan: &schem::Plan, c: Pos) -> bool {
+    takes_water(plan, c)
+        && [(1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 1, 0), (0, -1, 0)]
+            .iter()
+            .all(|d| plan.cells.get(&(c.0 + d.0, c.1 + d.1, c.2 + d.2)).is_some_and(|w| registry::block_info(*w).is_solid()))
+}
+
+fn takes_water(plan: &schem::Plan, c: Pos) -> bool {
+    plan.finish.get(&c).is_some_and(|w| registry::state_values(*w).iter().any(|p| p.0 == "waterlogged" && p.1 == "true"))
+}
+
+/// What waits for the water in a buried block: the one on it, and its shaft's walls from two over it up.
+fn shuts_dry(plan: &schem::Plan, thirsty: &HashSet<Pos>, c: Pos) -> bool {
+    !thirsty.is_empty()
+        && (thirsty.contains(&(c.0, c.1 - 1, c.2))
+            || [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                .iter()
+                .any(|(x, z)| takes_water(plan, (c.0 + x, c.1, c.2 + z)) && (2..=24).any(|d| thirsty.contains(&(c.0 + x, c.1 - d, c.2 + z)))))
 }
 
 /// The next block of the build over a fluid's cell (up to 24 over it) is not there yet.
@@ -3092,6 +3116,35 @@ impl WorkerState {
                 }
             }
         }
+        // buried blocks that stand, with their walls: their water now, the lowest first
+        let plan = self.world.built.clone().context("no schematic")?;
+        if self.job().buried.is_none() {
+            let found = cells.iter().filter(|(c, _)| buried(&plan, *c)).copied().collect();
+            self.job().buried = Some(Arc::new(found));
+        }
+        let closed_in = self.job().buried.clone().unwrap();
+        let (world, j) = (&self.world, &self.active_lease.as_ref().unwrap().job);
+        let dry_yet = |c: Pos| world.get_block(c.0, c.1, c.2).is_some_and(|s| !registry::state_values(s).iter().any(|p| p.0 == "waterlogged" && p.1 == "true"));
+        let soak: Vec<(Pos, u32)> = closed_in.iter().filter(|(c, _)| dry_yet(*c) && !j.skipped.contains_key(c)).copied().collect();
+        if !place.is_empty() && !self.pending_places.iter().any(|p| p.ahead_of.is_some()) {
+            let shut = |c: Pos| [(1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, -1, 0)].iter().all(|d| world.is_solid(c.0 + d.0, c.1 + d.1, c.2 + d.2));
+            let mut ready: Vec<(Pos, u32)> = soak.iter().filter(|(c, want)| shut(*c) && world.get_block(c.0, c.1, c.2).is_some_and(|s| schem::same(s, *want))).copied().collect();
+            let low = ready.iter().map(|r| r.0 .1).min();
+            ready.retain(|r| Some(r.0 .1) == low);
+            if !ready.is_empty() {
+                let over = ready.iter().map(|r| (r.0 .0, r.0 .1 + 1, r.0 .2)).find(|c| {
+                    world.own_placed.contains(c) && world.is_solid(c.0, c.1, c.2) && !self.as_planned(*c) && !j.skipped.contains_key(c)
+                });
+                if let Some(c) = over {
+                    self.job().doing = format!("take down {c:?} before the water");
+                    return self.schem_dig(tx, c).await;
+                }
+                self.job().doing = format!("water into {:?} before it is shut in", ready[0].0);
+                if self.step_finish(tx, &plan, &ready).await? {
+                    return Ok(());
+                }
+            }
+        }
         let j = &self.active_lease.as_ref().unwrap().job;
         let open = |c: &Pos| !j.skipped.contains_key(c) && j.later.get(c).is_none_or(|t| *t <= now);
         // the lowest block that has something to stand on and is in the bot's pack; what hangs on others last
@@ -3105,11 +3158,11 @@ impl WorkerState {
         let mut borrowed: Option<(Pos, Pos)> = None;
         let mut climbing: Option<(Pos, u32)> = None;
         let mut on_way: Option<(Pos, Pos)> = None;
-        let plan = self.world.built.clone().context("no schematic")?;
+        let thirsty: HashSet<Pos> = soak.iter().map(|s| s.0).collect();
         let dry: HashSet<Pos> = pour.iter().map(|p| p.0).filter(|c| j.skipped.get(c).is_none_or(|why| *why == WAITS_BESIDE)).collect();
         let (mut lids, mut short) = (false, false);
         for (c, want) in place.iter().filter(|(c, _)| open(c)) {
-            if dry.contains(&(c.0, c.1 - 1, c.2)) && lid(&plan, *c) || walls_up(&plan, &dry, *c) {
+            if dry.contains(&(c.0, c.1 - 1, c.2)) && lid(&plan, *c) || walls_up(&plan, &dry, *c) || shuts_dry(&plan, &thirsty, *c) {
                 lids = true;
                 continue;
             }
@@ -3516,6 +3569,8 @@ impl WorkerState {
         let held = self.held();
         let mut best: Option<((bool, i64), Pos, u32, schem::Finish)> = None;
         let mut waits = false;
+        let from = [me[0], me[1] + 1.62, me[2]];
+        let full_bucket = self.inv.find_item_named("water_bucket").is_some();
         for (c, want) in cells {
             let Some(&full) = plan.finish.get(c) else { continue };
             let Some(is) = self.world.get_block(c.0, c.1, c.2).filter(|s| schem::same(*s, *want)) else { continue };
@@ -3530,7 +3585,9 @@ impl WorkerState {
             }
             // levers last: what they start would move the rest
             let held = held == Some(*c);
-            let rank = (registry::block_info(is).name == "lever", if held { -1 } else { 0 } + ((f64::from(c.0) - me[0]).powi(2) + (f64::from(c.2) - me[2]).powi(2)) as i64);
+            // (water: what it sees from here comes before the one it is on its way to)
+            let here = full_bucket && todo == schem::Finish::Water && soak_aim(&self.world, from, *c).is_some();
+            let rank = (registry::block_info(is).name == "lever", if here { -1_000_000 } else if held { -1 } else { 0 } + ((f64::from(c.0) - me[0]).powi(2) + (f64::from(c.2) - me[2]).powi(2)) as i64);
             if best.as_ref().is_none_or(|b| rank < b.0) {
                 best = Some((rank, *c, full, todo));
             }
@@ -3580,13 +3637,11 @@ impl WorkerState {
                 let Some(full) = self.inv.find_item_named("water_bucket") else {
                     let empty = self.inv.count_item_named("bucket") as usize;
                     let room = (self.inv.free_player_slots().saturating_sub(4) as usize + empty).clamp(4, 20) as u32;
+                    let all = self.job().cells.clone().unwrap_or_default();
                     let world = &self.world;
-                    let dry = cells.iter().filter(|(c, want)| {
-                        plan.finish.get(c).is_some_and(|full| {
-                            world.get_block(c.0, c.1, c.2).filter(|s| schem::same(*s, *want)).is_some_and(|is| {
-                                schem::finish(is, *full, |o| world.get_block(c.0 + o.0, c.1 + o.1, c.2 + o.2).unwrap_or(0)) == schem::Finish::Water
-                            })
-                        })
+                    let dry = all.iter().filter(|(c, _)| {
+                        takes_water(plan, *c)
+                            && world.get_block(c.0, c.1, c.2).is_some_and(|s| !registry::state_values(s).iter().any(|p| p.0 == "waterlogged" && p.1 == "true"))
                     });
                     let n = (dry.count() as u32).clamp(1, room);
                     if !self.job_fetch(vec![("water_bucket".to_owned(), n)]) && !self.looks_again("water_bucket") {
@@ -4740,6 +4795,31 @@ mod tests {
         let dry: HashSet<Pos> = (65..=70).map(|y| (0, y, 0)).collect();
         assert!(!walls_up(&plan, &dry, (1, 66, 0)) && walls_up(&plan, &dry, (1, 67, 0)));
         assert!(!walls_up(&plan, &dry, (5, 69, 0)), "not its wall");
+    }
+
+    #[test]
+    fn a_buried_block_gets_its_water_before_it_is_shut_in() {
+        let wall = state("cobblestone", &[]);
+        let (leaf, wet) = (state("oak_leaves", &[("waterlogged", "false")]), state("oak_leaves", &[("waterlogged", "true")]));
+        let mut plan = schem::Plan::default();
+        for y in 63..=68 {
+            let mid = if (64..68).contains(&y) { leaf } else { wall };
+            plan.cells.insert((0, y, 0), mid);
+            if mid == leaf {
+                plan.finish.insert((0, y, 0), wet);
+            }
+            for c in [(1, y, 0), (-1, y, 0), (0, y, 1), (0, y, -1)] {
+                plan.cells.insert(c, wall);
+            }
+        }
+        assert!(buried(&plan, (0, 64, 0)) && buried(&plan, (0, 67, 0)) && !buried(&plan, (0, 63, 0)));
+        let dry: HashSet<Pos> = (64..68).map(|y| (0, y, 0)).collect();
+        assert!(shuts_dry(&plan, &dry, (0, 65, 0)) && shuts_dry(&plan, &dry, (1, 66, 0)));
+        assert!(!shuts_dry(&plan, &dry, (0, 64, 0)) && !shuts_dry(&plan, &dry, (1, 65, 0)) && !shuts_dry(&plan, &dry, (3, 66, 0)));
+        assert!(!shuts_dry(&plan, &HashSet::new(), (0, 65, 0)));
+        // a side stays open: the water gets in later
+        plan.cells.remove(&(1, 65, 0));
+        assert!(!buried(&plan, (0, 65, 0)));
     }
 
     #[test]
