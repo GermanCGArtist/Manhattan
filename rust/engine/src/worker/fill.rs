@@ -131,6 +131,12 @@ fn filled_here(c: Pos) -> Option<i32> {
     m.values().filter_map(|b| b.top.get(&(c.0, c.2)).filter(|t| c.1 <= **t).filter(|_| b.cells.contains(&c)).copied()).max()
 }
 
+/// The top of what was filled over a bot's head, in a fill that is no open water. (One that waited for work was buried in a
+/// filled pool and stood there for good, and the server took no block for the two cells it was in: water case lava-03)
+fn fill_over(world: &World, feet: Pos) -> Option<i32> {
+    (feet.1 + 2..=feet.1 + 32).take_while(|&y| world.is_solid(feet.0, y, feet.2) && is_filled((feet.0, y, feet.2))).last()
+}
+
 /// The open water of a section, as it was when the bot came to it.
 pub(super) struct Sea {
     /// The cells to fill, bottom up.
@@ -886,7 +892,7 @@ impl WorkerState {
         let top = match &self.active_lease {
             Some(l) if l.job.in_job(feet) => l.boxes.iter().map(|b| b.top).max(),
             Some(_) => None,
-            None => filled_here(feet),
+            None => filled_here(feet).or_else(|| fill_over(&self.world, feet)),
         };
         let Some(top) = top else { return Ok(false) };
         let solid = |y: i32| self.world.is_solid(feet.0, y, feet.2);
@@ -1289,6 +1295,22 @@ mod tests {
         assert_eq!(sea.bottom(&w, (2, 62, 2)), (2, 60, 2));
         w.set_block(2, 60, 2, id("dirt"));
         assert_eq!(sea.bottom(&w, (2, 62, 2)), (2, 61, 2));
+    }
+
+    #[test]
+    fn a_bot_buried_in_a_filled_pool_knows_it() {
+        let mut w = crate::worker::tests::world_with_floor();
+        let dirt = crate::registry::find_block_by_name("dirt").unwrap().start_id as u32;
+        for y in 73..=75 {
+            w.set_block(7, y, 7, dirt);
+        }
+        // (the ground over a cave is not)
+        assert_eq!(fill_over(&w, (7, 71, 7)), None);
+        note_filled((7, 73, 7));
+        note_filled((7, 74, 7));
+        assert_eq!(fill_over(&w, (7, 71, 7)), Some(74));
+        // (nor is an open hole)
+        assert_eq!(fill_over(&w, (7, 74, 7)), None);
     }
 
     #[test]
