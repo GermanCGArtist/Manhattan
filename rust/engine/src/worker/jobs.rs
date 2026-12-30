@@ -103,8 +103,10 @@ pub(super) struct JobState {
     early_at: u64,
     /// The cell it is pouring into: the nearest one changed with every step, and the bot ran to and fro between two.
     pouring: Option<Pos>,
-    /// No perch for this cell (since that tick): down its own pillar to the end first (true), or up. And from when on up.
-    hole: Option<(Pos, u64, bool)>,
+    /// No perch (last looked for at that tick): down its own pillar to the end first (true), or up. And from when on up.
+    hole: Option<(u64, bool)>,
+    /// How often it began to dig this block without another between.
+    begun: Option<(Pos, u32)>,
     hole_up_at: u64,
     /// Another bot's fillers stand in the section's cells since then: it waits for them to go.
     foreign_since: Option<u64>,
@@ -1044,6 +1046,21 @@ fn holds_others(world: &World, c: Pos) -> bool {
 
 /// (the lids stay open for these: the section is handed in and comes back)
 const WAITS_BESIDE: &str = "fluid(s) waiting for blocks beside them";
+
+/// Down its pillar or up (true: down): as it began, until it has not looked for a way out for five seconds.
+fn up_or_down(before: Option<(u64, bool)>, now: u64, pillar: bool) -> bool {
+    before.filter(|(at, _)| now <= at + 100).map_or(pillar, |(_, down)| down)
+}
+
+/// The block a bot in this column stands on or comes down on next, with more under it than it falls unhurt. (Its feet a block
+/// high in a jump, two bots dug the filler they had just jumped from and then the one below, and fell 30.)
+fn holds_up(world: &World, feet: Pos, c: Pos) -> bool {
+    (c.0, c.2) == (feet.0, feet.2)
+        && c.1 < feet.1
+        && c.1 >= feet.1 - 3
+        && !(c.1 + 1..feet.1).any(|y| world.holds(c.0, y, c.2))
+        && !(1..=3).any(|d| world.is_water(c.0, c.1 - d, c.2) || world.holds(c.0, c.1 - d, c.2))
+}
 
 /// Dug out from under a bot, this block lets it down no farther than it falls unhurt.
 fn safe_down(world: &World, c: Pos) -> bool {
@@ -3107,6 +3124,14 @@ impl WorkerState {
             self.job().doing = "wait for another bot's pillar to go".into();
             return Ok(());
         }
+        // (the section handed over ten seconds ago, with 124 blocks of the last bot's pillars: done in the same tick)
+        if left == 0 && self.take_on_own_blocks() {
+            return Ok(());
+        }
+        if left == 0 && self.handed_on_lately() && now < *self.job().foreign_since.get_or_insert(now) + 1200 {
+            self.job().doing = "wait for what another bot left".into();
+            return Ok(());
+        }
         if left == 0 && self.take_on_old_blocks() {
             self.close_after_old_blocks();
             return Ok(());
@@ -3658,12 +3683,33 @@ impl WorkerState {
     async fn schem_dig(&mut self, tx: &mut WireWriter, cell: Pos) -> Result<()> {
         let me = self.pose.xyz;
         let feet = self.grounded_block_pos();
-        let reach = |eye: [f64; 3], c: Pos| dist_to_block(eye[0], eye[1], eye[2], cell.0, cell.1, cell.2) <= 4.3 && (c.0, c.1 - 1, c.2) != cell;
-        let high = (feet.0, feet.1 - 1, feet.2) == cell && !(2..=4).any(|d| self.world.is_solid(feet.0, feet.1 - d, feet.2));
+        // (carried off by a water column, it began the same dig 303 times: from solid ground then)
+        let begun = match self.job().begun {
+            Some((c, n)) if c == cell => n,
+            _ => 0,
+        };
+        let adrift = begun >= 4;
+        if adrift && self.stepper.in_water && !self.stepper.on_ground && self.pending_break.as_ref().is_some_and(|p| p.pos == cell) {
+            self.pending_break = None;
+            self.maybe_abort_break(tx, cell).await?;
+        }
+        let afloat = self.stepper.in_water && !self.stepper.on_ground;
+        let reach = move |world: &World, eye: [f64; 3], c: Pos| {
+            let floats = if c.1 == i32::MAX { afloat } else { world.is_water(c.0, c.1, c.2) && !world.is_solid(c.0, c.1 - 1, c.2) };
+            dist_to_block(eye[0], eye[1], eye[2], cell.0, cell.1, cell.2) <= 4.3 && (c.0, c.1 - 1, c.2) != cell && !(adrift && floats)
+        };
+        let high = holds_up(&self.world, self.pose.block_pos(), cell) || holds_up(&self.world, feet, cell);
+        if high && self.pending_break.as_ref().is_some_and(|p| p.pos == cell) {
+            self.pending_break = None;
+            self.maybe_abort_break(tx, cell).await?;
+        }
+        if high && !self.stepper.on_ground && !self.stepper.in_water {
+            return Ok(());
+        }
         // (a dig of another block is one on the way there. Taken for this one's, it was aborted for a block out of reach, and
         // the bot stood on the roof over its own pillar until the section ran out of time)
-        if self.pending_break.as_ref().is_none_or(|p| p.pos != cell) && (high || !reach([me[0], me[1] + 1.62, me[2]], (feet.0, i32::MAX, feet.2))) {
-            if self.job_walk(tx, cell, |_, eye, c| reach(eye, c)).await? {
+        if self.pending_break.as_ref().is_none_or(|p| p.pos != cell) && (high || !reach(&self.world, [me[0], me[1] + 1.62, me[2]], (feet.0, i32::MAX, feet.2))) {
+            if self.job_walk(tx, cell, reach).await? {
                 self.job_skip(cell, "out of reach");
             }
             return Ok(());
@@ -3685,7 +3731,11 @@ impl WorkerState {
             self.wade = Some(cell);
         }
         let own = self.world.own_placed.contains(&cell);
+        let under_way = self.pending_break.as_ref().is_some_and(|p| p.pos == cell);
         let done = self.job_dig(tx, cell).await;
+        if !under_way && self.pending_break.as_ref().is_some_and(|p| p.pos == cell) {
+            self.job().begun = Some((cell, begun + 1));
+        }
         self.wade = old;
         // (its section may be done long since)
         if own && !self.world.own_placed.contains(&cell) && !in_any_box(&self.active_lease.as_ref().unwrap().boxes, cell.0, cell.1, cell.2) {
@@ -3714,15 +3764,12 @@ impl WorkerState {
         let pillar = self.world.own_placed.contains(&under) && !self.as_planned(under) && safe_down(&self.world, under);
         // all the way down or up, not down over the target and up again under it (one block was dug and placed there for
         // fifteen seconds for each block of a pillar next to it)
-        let down = match self.job().hole {
-            Some((t, s, down)) if (t, s) == (target, since) => down,
-            _ => {
-                self.job().hole = Some((target, since, pillar));
-                pillar
-            }
-        };
+        // (also when another block is the nearest one a block higher up: it was dug and placed there for six minutes)
+        let down = up_or_down(self.job().hole, now, pillar);
+        self.job().hole = Some((now, down));
         if now > since + if down { 600 } else { 300 } {
             self.job().no_perch = None;
+            self.job().hole = None;
             return Ok(true);
         }
         if down && pillar {
@@ -3735,7 +3782,7 @@ impl WorkerState {
             return Ok(false);
         }
         if down {
-            self.job().hole = Some((target, since, false));
+            self.job().hole = Some((now, false));
         }
         // (a bot or a block in the way may be gone in a second)
         if now < since + 20 {
@@ -4128,6 +4175,31 @@ impl WorkerState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn up_a_pillar_whatever_block_is_the_nearest() {
+        // up from the ground, then on its own pillar with another target: still up
+        assert!(!up_or_down(None, 100, false));
+        assert!(!up_or_down(Some((100, false)), 157, true));
+        assert!(up_or_down(Some((100, true)), 157, false));
+        assert!(up_or_down(Some((100, false)), 300, true));
+    }
+
+    #[test]
+    fn what_a_jumping_bot_comes_down_on_is_not_dug() {
+        let mut w = flat();
+        let dirt = state("dirt", &[]);
+        for y in 90..=92 {
+            w.set_block(8, y, 8, dirt);
+        }
+        // standing on it, and a block high in a jump over it
+        assert!(!holds_up(&w, (8, 93, 8), (8, 92, 8)), "the next one holds it");
+        w.set_block(8, 91, 8, 0);
+        w.set_block(8, 90, 8, 0);
+        assert!(holds_up(&w, (8, 93, 8), (8, 92, 8)));
+        assert!(holds_up(&w, (8, 94, 8), (8, 92, 8)));
+        assert!(!holds_up(&w, (9, 93, 8), (8, 92, 8)), "beside it");
+    }
 
     #[test]
     fn no_dig_under_the_feet_high_up() {

@@ -2058,17 +2058,29 @@ impl WorkerState {
     }
 
     /// See handed_on: what stands within 8 blocks of the section it holds.
-    fn take_on_own_blocks(&mut self) {
-        let Some(l) = self.active_lease.as_ref() else { return };
-        let Ok(mut left) = handed_on().lock() else { return };
-        let Some(all) = left.get_mut(&format!("{} {}", l.project_hash, l.job_id)) else { return };
+    fn take_on_own_blocks(&mut self) -> bool {
+        let Some(l) = self.active_lease.as_ref() else { return false };
+        let Ok(mut left) = handed_on().lock() else { return false };
+        let Some(all) = left.get_mut(&format!("{} {}", l.project_hash, l.job_id)) else { return false };
         let boxes = &l.boxes;
         let near = |c: &(i32, i32, i32)| boxes.iter().any(|b| c.0 >= b.x - 8 && c.0 <= b.east + 8 && c.2 >= b.z - 8 && c.2 <= b.south + 8);
         let mine: Vec<_> = all.keys().filter(|c| near(c)).copied().collect();
-        for c in mine {
-            all.remove(&c);
-            self.world.own_placed.insert(c);
+        for c in &mine {
+            all.remove(c);
+            self.world.own_placed.insert(*c);
         }
+        !mine.is_empty()
+    }
+
+    /// Something within 80 blocks was handed on less than 20 s ago: it may be this bot's to take down in a moment.
+    fn handed_on_lately(&self) -> bool {
+        let Some(key) = self.schem_key() else { return false };
+        let (me, now) = (self.pose.block_pos(), now_ms());
+        handed_on().lock().is_ok_and(|all| {
+            all.get(&key).is_some_and(|left| {
+                left.iter().any(|(c, t)| now <= *t + 20_000 && (c.0 - me.0).abs().max((c.2 - me.2).abs()) <= 80)
+            })
+        })
     }
 
     fn take_back_own_blocks(&mut self) {
