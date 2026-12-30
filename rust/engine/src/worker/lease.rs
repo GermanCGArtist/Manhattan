@@ -697,7 +697,8 @@ impl WorkerState {
         }
         let stalled = self.stall_ticks((mid.0, mid.1 + 8192, mid.2), d);
         self.expire_fallback_path();
-        let own_way = digs_to_section(clear, down, d);
+        // (from under rock only: one on the shore built itself a way through the water, 22 blocks outside the area. flow-06)
+        let own_way = digs_to_section(clear, down, d) && (!fill || stalled > 60 && self.under_cover());
         if (clear || down) && stalled > 60 && d < 130.0 && (own_way && self.step_work_way(tx_wire, mid).await? || self.step_way_out(tx_wire).await?) {
             if fill && self.dry.leaving() {
                 self.from_above = Some(mid);

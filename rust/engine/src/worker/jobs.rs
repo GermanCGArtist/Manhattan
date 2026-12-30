@@ -1869,6 +1869,11 @@ impl WorkerState {
         Ok(true)
     }
 
+    /// Not on open ground from which it walks off.
+    pub(super) fn under_cover(&self) -> bool {
+        !in_the_open(&self.world, &self.dry.area, self.grounded_block_pos())
+    }
+
     /// `step_work_way` has given up on where it was to go.
     pub(super) fn no_work_way(&self) -> bool {
         self.dry.tries > 4
@@ -2818,6 +2823,20 @@ mod tests {
             let clicks = open_clicks(&w, (1, 66, 1), full);
             assert!(clicks.len() == 1 && clicks[0].0.face as u8 == face as u8 && clicks[0].1 == (1, 66, 1), "{t}");
         }
+    }
+
+    #[test]
+    fn beside_the_water_is_open_ground_and_under_rock_is_not() {
+        let mut w = flat();
+        let area = [Box3::new(0, 50, 0, 7, 63, 7).unwrap()];
+        assert!(in_the_open(&w, &area, (-3, 64, 3)));
+        let stone = state("stone", &[]);
+        for x in -16..0 {
+            for z in -8..12 {
+                w.set_block(x, 70, z, stone);
+            }
+        }
+        assert!(!in_the_open(&w, &area, (-3, 64, 3)));
     }
 
     #[test]
