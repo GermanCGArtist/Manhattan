@@ -80,6 +80,14 @@ impl Default for Inventory {
     }
 }
 
+/// Blocks that move, throw, power or are pushed: none of them goes into a pillar or a bridge. (Out of dirt, a bot bridged with
+/// the pistons it was to build with.)
+fn does_something(name: &str) -> bool {
+    ["piston", "observer", "dispenser", "dropper", "hopper", "tnt", "redstone", "note_block", "target", "slime", "honey", "sculk", "crafter", "shulker", "command", "respawn_anchor"]
+        .iter()
+        .any(|k| name.contains(k))
+}
+
 impl Inventory {
     fn server_wrote(&mut self, slot: usize, stack: Option<SlotItem>) {
         self.slots[slot] = stack;
@@ -420,7 +428,18 @@ impl Inventory {
                 return Some(choice);
             }
         }
-        self.find_matching_slot(|_| true)
+        self.find_matching_slot(|name| !does_something(name))
+    }
+
+    /// An empty bucket to change for a full one with a swap click: in the hotbar (its number), or the window slot of one that
+    /// has to go there first. (28 kinds of blocks and six empty buckets in six slots: no full one went in any more.)
+    pub fn empty_bucket_to_swap(&self) -> Option<Result<i8, i16>> {
+        let empty = |i: usize| self.slots[i].as_ref().and_then(|s| item_info(s.item_id)).is_some_and(|i| i.name == "bucket");
+        if let Some(hb) = (0..9).find(|hb| empty(36 + hb)) {
+            return Some(Ok(hb as i8));
+        }
+        let size = self.open_container.as_ref()?.slot_count;
+        (9..36).find(|i| empty(*i)).map(|i| Err((size + i - 9) as i16))
     }
 
     pub fn find_item_named(&self, name: &str) -> Option<SlotChoice> {
@@ -769,7 +788,7 @@ impl Inventory {
     pub fn count_placeable(&self) -> u32 {
         (9..=44)
             .filter_map(|i| self.slots.get(i).and_then(|s| s.as_ref()))
-            .filter(|st| item_info(st.item_id).is_some_and(|i| i.is_solid_placeable))
+            .filter(|st| item_info(st.item_id).is_some_and(|i| i.is_solid_placeable && !does_something(i.name)))
             .map(|st| st.count)
             .sum()
     }
@@ -1269,5 +1288,20 @@ mod tests {
         inv.apply_set_slot(&slot(3, 62)).unwrap();
         assert!(inv.slots[9].is_some() && inv.slots[44].is_some());
         assert_eq!(inv.count_item_named("torch"), 128);
+    }
+}
+
+#[cfg(test)]
+mod filler_tests {
+    use super::*;
+
+    #[test]
+    fn no_piston_goes_into_a_bridge() {
+        for name in ["piston", "sticky_piston", "observer", "hopper", "tnt", "redstone_block", "slime_block"] {
+            assert!(does_something(name), "{name}");
+        }
+        for name in ["dirt", "cobblestone", "smooth_stone", "white_wool", "oak_planks", "glass"] {
+            assert!(!does_something(name), "{name}");
+        }
     }
 }

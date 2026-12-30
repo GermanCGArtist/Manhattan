@@ -712,9 +712,19 @@ impl WorkerState {
             t.took.push(name.to_owned());
         }
         // full, and the dump chests took nothing: junk goes into the chest in the tool's place
-        let swap = (stage > 0)
+        let mut swap = (stage > 0)
             .then(|| self.inv.trip_swap_slot(&keep))
             .flatten();
+        if stage > 0 && name.ends_with("_bucket") {
+            match self.inv.empty_bucket_to_swap() {
+                Some(Ok(hb)) => swap = Some(hb),
+                Some(Err(from)) if self.inv.free_player_slots() == 0 => {
+                    // into the hotbar first
+                    return tx_wire.send(SB_CONTAINER_CLICK, &encode_container_swap(cid as i32, sid, from, 8)).await;
+                }
+                _ => {}
+            }
+        }
         let click = match swap {
             Some(hb) => encode_container_swap(cid as i32, sid, slot, hb),
             None => encode_container_quick_move(cid as i32, sid, slot),

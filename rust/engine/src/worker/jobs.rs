@@ -116,6 +116,11 @@ pub(super) struct JobState {
     scoop_misses: u32,
     /// Fillers put beside a dry source's cell to pour against, with that cell: they stay until it is poured.
     props: HashMap<Pos, Pos>,
+    /// Its section stands: what is left to do is in others' sections (blocks and holes handed on), and its own is not looked
+    /// at again.
+    section_done: bool,
+    /// How often a block was built in this cell: one that is broken again each time is given up.
+    built_times: HashMap<Pos, u32>,
     /// The cell in a chunk not loaded that it travels to: it gets there before it looks for the next.
     toward: Option<Pos>,
     /// The look held for a block that turns by the head, since this tick.
@@ -2767,6 +2772,12 @@ impl WorkerState {
             let is = self.world.get_block(cell.0, cell.1, cell.2).unwrap_or(0);
             if self.world.built.as_ref().and_then(|p| p.cells.get(&cell)).is_some_and(|w| schem::same(is, *w)) {
                 self.job().tries.remove(&cell);
+                let n = self.job().built_times.entry(cell).or_default();
+                *n += 1;
+                if *n > 6 {
+                    // (the grass under its own pillar, broken for the pillar and fetched again for four minutes)
+                    self.job_skip(cell, "built and broken again and again");
+                }
                 self.job_progress();
             }
         }
@@ -2805,11 +2816,19 @@ impl WorkerState {
         let mut foreign_at = None;
         let mut others: Vec<Pos> = Vec::new();
         let built = self.world.built.clone().context("no schematic")?;
+        let boxes = self.active_lease.as_ref().unwrap().boxes.clone();
+        let outside = |c: &Pos| !in_any_box(&boxes, c.0, c.1, c.2);
+        let done = self.job().section_done;
         for &(c, want) in cells.iter() {
+            if done && !outside(&c) {
+                continue;
+            }
             let Some(state) = self.world.get_block(c.0, c.1, c.2) else {
                 if !self.world.chunks.contains_key(&(c.0 >> 4, c.2 >> 4)) {
-                    unloaded = Some(c);
-                    break;
+                    if unloaded.is_none_or(|u| outside(&c) && !outside(&u)) {
+                        unloaded = Some(c);
+                    }
+                    continue;
                 }
                 // over or under the world
                 cannot += usize::from(!registry::block_info(want).is_air());
@@ -2845,6 +2864,19 @@ impl WorkerState {
                 crate::ledger::emit(json!({"event":"build_other","worker":self.name,"cell":c,"is":describe(is),"want":describe(want)}));
             }
         }
+        // (holes it opened by the chests and its section at the far end are never loaded both: it walked from one toward the
+        // other and back until the time ran out. The holes first, all the way)
+        let part = unloaded.is_some_and(|u| !outside(&u)) && {
+            let j = &self.active_lease.as_ref().unwrap().job;
+            let first = |c: &Pos| outside(c) && !j.skipped.contains_key(c);
+            dig.iter().any(first) || place.iter().any(|(c, _)| first(c)) || pour.iter().any(|(c, _)| first(c))
+        };
+        if part {
+            dig.retain(outside);
+            place.retain(|(c, _)| outside(c));
+            pour.retain(|(c, _)| outside(c));
+            unloaded = None;
+        }
         if let Some(c) = unloaded {
             let c = (c.0, first.1, c.2);
             self.job().toward = Some(c);
@@ -2877,7 +2909,7 @@ impl WorkerState {
                 (self.job().freeing, self.job().leaving) = (false, None);
             }
         }
-        if left > 0 {
+        if left > 0 && !part {
             self.job_left(left);
         }
         // (a dig under way goes on)
@@ -3145,6 +3177,7 @@ impl WorkerState {
         }
         // (the section handed over ten seconds ago, with 124 blocks of the last bot's pillars: done in the same tick)
         if left == 0 && self.take_on_own_blocks() {
+            self.job().section_done = true;
             return Ok(());
         }
         if left == 0 && self.handed_on_lately() && now < *self.job().foreign_since.get_or_insert(now) + 1200 {
@@ -3152,6 +3185,7 @@ impl WorkerState {
             return Ok(());
         }
         if left == 0 && self.take_on_old_blocks() {
+            self.job().section_done = true;
             self.close_after_old_blocks();
             return Ok(());
         }
@@ -3281,7 +3315,9 @@ impl WorkerState {
                 }
                 return Ok(true);
             }
-            let room = self.inv.free_player_slots().saturating_sub(4).clamp(4, 20);
+            // (each empty one is changed for a full one)
+            let empty = self.inv.count_item_named("bucket") as usize;
+            let room = (self.inv.free_player_slots().saturating_sub(4) as usize + empty).clamp(4, 20) as u32;
             if !self.job_fetch(vec![(bucket.to_owned(), (open.len() as u32).min(room))]) {
                 if self.looks_again(bucket) {
                     return Ok(true);
@@ -3405,6 +3441,13 @@ impl WorkerState {
                 if touched == 0 && schem::other_half(full).is_some_and(|o| o.0 + o.2 > 0) {
                     self.job().touched.insert(c, 1);
                     self.job().later.insert(c, now + 100);
+                    return Ok(true);
+                }
+                // (from a perch like any other: straight at it, it broke the grass it had just planted to pillar up there)
+                if !in_reach(eye) {
+                    if self.job_walk(tx, c, |_, eye, _| in_reach(eye)).await? {
+                        self.job_skip(c, "out of reach");
+                    }
                     return Ok(true);
                 }
                 // (it is the block the plan has there, and such a one is kept: none was ever turned)
