@@ -139,6 +139,12 @@ pub(super) struct JobState {
     torn: HashSet<Pos>,
     /// The fluid cell it opened the build for, since when: that is filled before the hole is closed.
     opens_for: Option<(Pos, u64)>,
+    /// Blocks of the build it took out to get by, still to be put back: from the next step of the trail on, see close_behind.
+    behind: Vec<Pos>,
+    /// How often a fluid with the build about to close over it was put off, see put_off.
+    put_off: HashMap<Pos, u32>,
+    /// What it was at lately, for the log.
+    did: std::collections::VecDeque<String>,
     /// Holes it has taken on before their time, as the last bot.
     pub(super) retook: HashSet<Pos>,
     /// Cells it has put right in its last look over the build, each once.
@@ -1098,6 +1104,20 @@ fn trail(world: &World, plan: &schem::Plan, start: Pos, rules: &TrailRules, ok: 
     None
 }
 
+/// Whether the bot still needs this cell free on its way: where it stands, over its head, and all its trail goes through.
+fn on_the_way(steps: &[Step], feet: Pos, c: Pos) -> bool {
+    let mut from = feet;
+    for s in steps {
+        // (up or over an edge: the higher of the two and its head room, down to the lower)
+        let (top, low) = (from.1.max(s.to.1) + 1, from.1.min(s.to.1));
+        if [from, s.to].iter().any(|b| (b.0, b.2) == (c.0, c.2)) && (low..=top).contains(&c.1) || [s.put, s.dig, s.dig2].contains(&Some(c)) {
+            return true;
+        }
+        from = s.to;
+    }
+    (feet.0, feet.2) == (c.0, c.2) && (feet.1..=feet.1 + 1).contains(&c.1)
+}
+
 /// How many steps of a trail lie behind a bot at these feet. It goes over several cells in one tick: with only the next
 /// step looked at, one that had gone past it waited there until the trail ran out, went back and set out again, for minutes.
 fn steps_gone(steps: &std::collections::VecDeque<Step>, feet: Pos) -> usize {
@@ -1761,6 +1781,38 @@ impl WorkerState {
             self.job().let_free = 0;
             self.job_progress();
         }
+    }
+
+    /// Of these cells what was given up just now is only put off, see put_off.
+    fn not_yet(&mut self, before: &HashSet<Pos>, these: Vec<Pos>) {
+        for c in these {
+            let why = self.job().skipped.get(&c).copied();
+            if !before.contains(&c) && why.is_some_and(|w| w.contains("reach")) && self.put_off(c) {
+                self.job().skipped.remove(&c);
+            }
+        }
+    }
+
+    /// A block that takes water and has none yet.
+    fn is_dry(&self, c: Pos) -> bool {
+        self.world.built.as_ref().is_some_and(|p| takes_water(p, c))
+            && self.world.get_block(c.0, c.1, c.2).is_some_and(|s| !registry::state_values(s).iter().any(|p| p.0 == "waterlogged" && p.1 == "true"))
+    }
+
+    /// A fluid it does not get to now, with the build about to close over it: three times put off by half a minute, and what
+    /// would shut it in waits. (Given up at once, the next leaf went on top, and nobody ever got to it again.) False: enough.
+    fn put_off(&mut self, cell: Pos) -> bool {
+        let until = self.tick_num + 600;
+        let j = self.job();
+        let n = j.put_off.entry(cell).or_default();
+        *n += 1;
+        let on = *n <= 3;
+        if on {
+            j.later.insert(cell, until);
+            (j.trail, j.perch, j.no_perch, j.pouring) = (None, None, None, None);
+            crate::ledger::emit(json!({"event":"put_off","worker":self.name,"cell":cell}));
+        }
+        on
     }
 
     fn job_skip(&mut self, cell: Pos, why: &'static str) {
@@ -3194,6 +3246,13 @@ impl WorkerState {
 
     async fn step_schem(&mut self, tx: &mut WireWriter) -> Result<()> {
         let now = self.tick_num;
+        let j = self.job();
+        if j.did.back() != Some(&j.doing) {
+            j.did.push_back(j.doing.clone());
+            if j.did.len() > 4 {
+                j.did.pop_front();
+            }
+        }
         let cells = match self.job().cells.clone() {
             Some(c) => c,
             None => {
@@ -3271,10 +3330,14 @@ impl WorkerState {
         // and back to the stair straight over an edge, four times for each of a farm's last blocks)
         let mid_stair = |c: &Pos| {
             self.active_lease.as_ref().and_then(|l| l.job.trail.as_ref()).is_some_and(|t| {
-                now <= t.2 + 120 && on_trail(&t.1, feet) && (t.1.iter().any(|s| s.put.is_some()) || self.world.own_placed.contains(&(feet.0, feet.1 - 1, feet.2)))
-            }) && !self.as_planned(*c)
+                now <= t.2 + 120 && on_trail(&t.1, feet) && (t.1.iter().any(|s| s.put.is_some() || s.dig.is_some()) || self.world.own_placed.contains(&(feet.0, feet.1 - 1, feet.2)))
+            }) && (!self.as_planned(*c) || self.is_dry(*c))
         };
-        if let Some(c) = climbing.filter(|c| far(*c) > 20.0 || self.pending_break.is_none() && mid_stair(c)) {
+        // (the block its trail digs is a step of it: another was placed in between, and it began anew)
+        let digs_on = self.pending_break.as_ref().is_none_or(|p| {
+            self.active_lease.as_ref().and_then(|l| l.job.trail.as_ref()).and_then(|t| t.1.front()).is_some_and(|s| s.dig == Some(p.pos) || s.dig2 == Some(p.pos))
+        });
+        if let Some(c) = climbing.filter(|c| far(*c) > 20.0 || digs_on && mid_stair(c)) {
             if self.climb_perch(tx, c, |_, _, _| false).await? {
                 self.job_skip(c, "out of reach");
             }
@@ -3517,7 +3580,10 @@ impl WorkerState {
                     return self.schem_dig(tx, c).await;
                 }
                 self.job().doing = format!("pour {:?} before its roof", early[0].0);
-                if self.step_pour(tx, &built, &early).await? {
+                let was: HashSet<Pos> = self.job().skipped.keys().copied().collect();
+                let on = self.step_pour(tx, &built, &early).await?;
+                self.not_yet(&was, early.iter().map(|e| e.0).collect());
+                if on {
                     return Ok(());
                 }
             }
@@ -3532,9 +3598,10 @@ impl WorkerState {
         let (world, j) = (&self.world, &self.active_lease.as_ref().unwrap().job);
         let dry_yet = |c: Pos| world.get_block(c.0, c.1, c.2).is_some_and(|s| !registry::state_values(s).iter().any(|p| p.0 == "waterlogged" && p.1 == "true"));
         let soak: Vec<(Pos, u32)> = closed_in.iter().filter(|(c, _)| dry_yet(*c) && !j.skipped.contains_key(c)).copied().collect();
+        let waits = |c: &Pos| j.later.get(c).is_some_and(|t| *t > now) && j.put_off.contains_key(c);
         if !place.is_empty() && !self.pending_places.iter().any(|p| p.ahead_of.is_some()) {
             let shut = |c: Pos| [(1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, -1, 0)].iter().all(|d| world.is_solid(c.0 + d.0, c.1 + d.1, c.2 + d.2));
-            let mut ready: Vec<(Pos, u32)> = soak.iter().filter(|(c, want)| shut(*c) && world.get_block(c.0, c.1, c.2).is_some_and(|s| schem::same(s, *want))).copied().collect();
+            let mut ready: Vec<(Pos, u32)> = soak.iter().filter(|(c, want)| !waits(c) && shut(*c) && world.get_block(c.0, c.1, c.2).is_some_and(|s| schem::same(s, *want))).copied().collect();
             let low = ready.iter().map(|r| r.0 .1).min();
             ready.retain(|r| Some(r.0 .1) == low);
             if !ready.is_empty() {
@@ -3546,7 +3613,10 @@ impl WorkerState {
                     return self.schem_dig(tx, c).await;
                 }
                 self.job().doing = format!("water into {:?} before it is shut in", ready[0].0);
-                if self.step_finish(tx, &plan, &ready).await? {
+                let was: HashSet<Pos> = self.job().skipped.keys().copied().collect();
+                let on = self.step_finish(tx, &plan, &ready).await?;
+                self.not_yet(&was, ready.iter().map(|r| r.0).collect());
+                if on {
                     return Ok(());
                 }
             }
@@ -4229,8 +4299,11 @@ impl WorkerState {
                     // (or shut in for three seconds: through the build, which is closed again behind it)
                     let waited = j.no_perch.is_some_and(|p| p.0 == target && now > p.1 + 60);
                     let again = waited && now > j.through_at + 600;
-                    let shut_in = !j.tearing && waited && (j.let_free < 8 || again);
-                    if way.is_none() && (j.tearing && (j.opened < 3 || again) || shut_in) {
+                    // (nor for the hole it stands in itself: it opened the roof beside it to close that one, and stood in the
+                    // next, to and fro for a minute, until both were given up. Out of there then, see walled_in)
+                    let in_it = body_in(self.pose.xyz, target) || target == feet || target == (feet.0, feet.1 + 1, feet.2);
+                    let shut_in = !j.tearing && waited && !in_it && (j.let_free < 8 || again);
+                    if way.is_none() && !in_it && (j.tearing && (j.opened < 3 || again) || shut_in) {
                         rules.through = true;
                         way = trail(&self.world, &plan, feet, &rules, goal, h, nodes).filter(|w| bruises(&self.world, feet, w) <= bears);
                     }
@@ -4342,8 +4415,11 @@ impl WorkerState {
         };
         let walks: Vec<Pos> = steps.iter().take_while(|s| s.put.is_none() && s.dig.is_none()).map(|s| s.to).collect();
         if off && self.stepper.on_ground {
-            crate::ledger::emit(json!({"event":"off_trail","worker":self.name,"feet":feet,"to":step.to,"target":target}));
+            crate::ledger::emit(json!({"event":"off_trail","worker":self.name,"feet":feet,"to":step.to,"target":target,"did":self.job().did.clone()}));
             self.job().trail = None;
+            return Ok(false);
+        }
+        if self.close_behind(tx).await? {
             return Ok(false);
         }
         // (the time to get out of the build runs while it gets no further)
@@ -4396,10 +4472,60 @@ impl WorkerState {
         Ok(false)
     }
 
+    /// Puts back what it took out of the build to get by, as soon as it is past it: from outside, or from two floors on, nobody
+    /// reaches it any more. (A redstone tunnel one block high: each way through it left holes in its roof.) True: at it.
+    async fn close_behind(&mut self, tx: &mut WireWriter) -> Result<bool> {
+        let now = self.tick_num;
+        let Some(plan) = self.world.built.clone() else { return Ok(false) };
+        if self.job().behind.is_empty() || self.job().opens_for.is_some() || !self.stepper.on_ground || self.pending_break.is_some() || self.stepper.has_path() {
+            return Ok(false);
+        }
+        if let Some((_, seq, at)) = self.job().clicked {
+            if self.acked_seq < seq && now < at + 100 {
+                return Ok(true);
+            }
+            self.job().clicked = None;
+        }
+        let behind = std::mem::take(&mut self.job().behind);
+        let feet = self.grounded_block_pos();
+        // (farther off it is the usual way's; a wire on what was dug may fall a tick later)
+        let behind: Vec<Pos> = behind.into_iter().filter(|c| (c.0 - feet.0).abs().max((c.1 - feet.1).abs()).max((c.2 - feet.2).abs()) <= 8).collect();
+        self.job().behind = behind.clone();
+        let steps: Vec<Step> = self.job().trail.iter().flat_map(|t| t.1.iter().copied()).collect();
+        let me = self.pose.xyz;
+        let eye = [me[0], me[1] + 1.62, me[2]];
+        let next = behind.into_iter().find_map(|c| {
+            let want = *plan.cells.get(&c)?;
+            let j = &self.active_lease.as_ref()?.job;
+            if registry::block_info(want).is_air() || self.as_planned(c) || on_the_way(&steps, feet, c) || body_in(me, c) || self.cell_taken(c)
+                || !self.world.is_passable(c.0, c.1, c.2) || j.skipped.contains_key(&c) || j.later.get(&c).is_some_and(|t| *t > now)
+            {
+                return None;
+            }
+            self.inv.find_item_named(&schem::item_for(want)?)?;
+            let clicks = open_clicks(&self.world, c, want);
+            let tries = j.tries.get(&c).copied().unwrap_or(0) as usize;
+            // (a try or two: what does not go in from here waits for the usual way)
+            let sup = clicks.get(tries).filter(|_| tries < 3)?.1;
+            (dist_to_block(eye[0], eye[1], eye[2], sup.0, sup.1, sup.2) <= 4.3).then_some((c, want))
+        });
+        let Some((c, want)) = next else { return Ok(false) };
+        Box::pin(self.schem_place(tx, c, want)).await?;
+        if let Some(t) = self.job().trail.as_mut() {
+            t.2 = now;
+        }
+        Ok(true)
+    }
+
     /// One tick of digging a block on a trail, also one of the build: with what is on it, it is this section's to put back.
     async fn dig_through(&mut self, tx: &mut WireWriter, c: Pos) -> Result<()> {
         for d in [(0, 0, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 1, 0)] {
-            self.opens_build((c.0 + d.0, c.1 + d.1, c.2 + d.2));
+            let b = (c.0 + d.0, c.1 + d.1, c.2 + d.2);
+            // (what stands on it or hangs on it comes off with it)
+            if self.as_planned(b) && !self.job().behind.contains(&b) && (b == c || !self.world.is_solid(b.0, b.1, b.2)) {
+                self.job().behind.push(b);
+            }
+            self.opens_build(b);
         }
         let old = std::mem::replace(&mut self.world.let_out, true);
         let done = self.job_dig(tx, c).await;
@@ -4785,6 +4911,10 @@ impl WorkerState {
             let j = &self.active_lease.as_ref().unwrap().job;
             let mut roofed: Vec<Pos> = pour.iter().map(|p| p.0).filter(|c| !j.skipped.contains_key(c) && (in_shaft(plan, *c) || roof_to_come(&self.world, plan, *c))).collect();
             roofed.sort_unstable_by_key(|c| (c.1, c.0, c.2));
+            let waits = |c: &Pos| j.later.get(c).is_some_and(|t| *t > now);
+            // (nor what lies over one that was put off)
+            let over = |c: &Pos| (1..=24).map(|d| (c.0, c.1 - d, c.2)).take_while(|b| pour.iter().any(|p| p.0 == *b)).any(|b| waits(&b));
+            roofed.retain(|c| !waits(c) && !over(c));
             for c in roofed {
                 if found.first().is_some_and(|f| f.1 < c.1) {
                     break;
@@ -4795,7 +4925,8 @@ impl WorkerState {
             }
             (self.job().early, self.job().early_at) = (found, now + 20);
         }
-        let early = &self.job().early;
+        let j = self.job();
+        let early: Vec<Pos> = j.early.iter().copied().filter(|c| j.later.get(c).is_none_or(|t| *t <= now)).collect();
         pour.iter().filter(|(c, _)| early.contains(c)).copied().collect()
     }
 
@@ -5516,6 +5647,18 @@ mod tests {
         assert_eq!(amend(stone, stone, "add"), None);
         assert_eq!(amend(air, air, "add"), None);
         assert_eq!(amend(torch, air, "add"), None, "somebody's light");
+    }
+
+    #[test]
+    fn what_lies_behind_is_closed_and_the_way_on_is_not() {
+        let step = |to| Step { to, put: None, dig: None, dig2: None };
+        // along a tunnel whose roof it opens, then down through its floor
+        let steps = [Step { dig: Some((2, 65, 0)), ..step((2, 64, 0)) }, Step { dig: Some((2, 63, 0)), ..step((2, 62, 0)) }];
+        let on = |c| on_the_way(&steps, (1, 64, 0), c);
+        assert!(!on((0, 65, 0)) && !on((0, 64, 0)) && !on((1, 66, 0)));
+        assert!(on((1, 64, 0)) && on((1, 65, 0)) && on((2, 65, 0)) && on((2, 63, 0)) && on((2, 62, 0)));
+        // one floor down the roof over it may close
+        assert!(!on_the_way(&[], (2, 62, 0), (2, 65, 0)) && on_the_way(&[], (2, 62, 0), (2, 63, 0)));
     }
 
     #[test]

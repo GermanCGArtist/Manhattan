@@ -261,6 +261,8 @@ class Build(experiments.Ground):
                  sections=columns, **project)
         self.case.update(build=c["file"], stock=stock)
         del self.case["watch"]
+        # (lightning set a cell beside a register on fire, an hour into it)
+        self.case["setup"].insert(0, "gamerule advance_weather false")
         # (kept loaded: the server saves what the compare reads)
         self.case["setup"] = [s for s in self.case["setup"] if not s.startswith("?forceload remove")]
 

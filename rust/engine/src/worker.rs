@@ -1905,6 +1905,11 @@ fn left_standing() -> &'static std::sync::Mutex<HashMap<String, HashSet<(i32, i3
 /// its jump for flying, and the pillar's foot stayed beside the job.
 impl Drop for WorkerState {
     fn drop(&mut self) {
+        // (in a schematic build whoever holds the section next takes them down, this bot too if it gets it back: back without
+        // a section, it kept eight of them to itself until the end)
+        if !self.done && self.schem_key().is_some() {
+            self.hand_on_own_blocks();
+        }
         if !self.done && !self.world.own_placed.is_empty() {
             if let Ok(mut left) = left_standing().lock() {
                 left.insert(self.name.clone(), std::mem::take(&mut self.world.own_placed));
