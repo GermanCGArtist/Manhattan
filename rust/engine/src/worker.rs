@@ -806,6 +806,8 @@ struct WorkerState {
     moves: VecDeque<(u64, [f64; 3], bool)>,
     /// The last 60 of them, and where it last stood: what led to a fall.
     fall_log: VecDeque<(u64, [f64; 3], bool)>,
+    /// See forget_dug_blocks.
+    dug_own: HashSet<(i32, i32, i32)>,
     stood: [f64; 3],
     /// Since when it tries to jump onto a finished edge, and when it last did.
     edge_jump: (u64, u64),
@@ -1012,6 +1014,7 @@ impl WorkerState {
             uncrowd_from: ((0, 0, 0), 0),
             put_back: VecDeque::new(),
             moves: VecDeque::new(),
+            dug_own: HashSet::new(),
             fall_log: VecDeque::new(),
             stood: [0.0, -1.0e9, 0.0],
             edge_jump: (0, 0),
@@ -1954,6 +1957,20 @@ impl WorkerState {
         }
     }
 
+    /// Fillers it has dug that were still on its list: another bot put its own in the same cells, this one took them for the
+    /// old ones, and the other fell 22. (Two looks, two seconds apart: the server may put a block back.)
+    fn forget_dug_blocks(&mut self) {
+        let world = &self.world;
+        let gone: HashSet<_> = world.own_placed.iter().copied()
+            .filter(|c| world.chunks.contains_key(&(c.0 >> 4, c.2 >> 4)) && !world.is_solid(c.0, c.1, c.2))
+            .filter(|c| !self.pending_places.iter().any(|p| p.target == *c))
+            .collect();
+        for c in gone.intersection(&self.dug_own) {
+            self.world.own_placed.remove(c);
+        }
+        self.dug_own = gone;
+    }
+
     /// See standing.
     fn tell_own_blocks(&mut self) {
         let Some(key) = self.schem_key() else { return };
@@ -2108,7 +2125,10 @@ impl WorkerState {
         // (given up by four, nobody gets there)
         let holes: Vec<_> = opened().lock().ok().and_then(|mut open| {
             let all = open.get_mut(&key)?;
-            let mine: Vec<_> = all.iter().filter(|(c, (t, n))| *n <= 4 && now > *t + 20_000 && d(c) <= 80).map(|(c, _)| *c).take(16).collect();
+            // (as far as fillers: those a bot left at the far end of a 160 long farm stayed)
+            let mut mine: Vec<_> = all.iter().filter(|(c, (t, n))| *n <= 4 && now > *t + 20_000 && d(c) <= 400).map(|(c, _)| *c).collect();
+            mine.sort_unstable_by_key(|c| (d(c), *c));
+            mine.truncate(16);
             // (whoever takes it on has a minute; the count of those who gave up stays)
             for c in &mine {
                 if self.as_planned(*c) {
@@ -2168,7 +2188,7 @@ impl WorkerState {
         let hole = opened().lock().is_ok_and(|all| {
             all.get(&key).is_some_and(|open| {
                 open.iter().any(|(c, (t, n))| {
-                    *n <= 4 && now <= *t + 20_000 && (c.0 - me.0).abs().max((c.2 - me.2).abs()) <= 80 && !self.as_planned(*c)
+                    *n <= 4 && now <= *t + 20_000 && (c.0 - me.0).abs().max((c.2 - me.2).abs()) <= 400 && !self.as_planned(*c)
                 })
             })
         });

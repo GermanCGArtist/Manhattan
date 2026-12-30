@@ -346,6 +346,13 @@ impl WorkerState {
         })
     }
 
+    /// The cells other bots of this Engine have their feet in.
+    pub(super) fn feet_of_others(&self) -> Vec<(i32, i32, i32)> {
+        bot_positions().lock().map_or(Vec::new(), |m| {
+            m.iter().filter(|(n, _)| **n != self.name).map(|(_, p)| (p[0].floor() as i32, (p[1] + 0.01).floor() as i32, p[2].floor() as i32)).collect()
+        })
+    }
+
     /// Another bot of this Engine stands in the cell: asks it to move off.
     pub(super) fn cell_taken(&self, cell: (i32, i32, i32)) -> bool {
         let taken = bot_positions().lock().is_ok_and(|m| m.iter().any(|(n, p)| *n != self.name && stands_in(*p, cell)));

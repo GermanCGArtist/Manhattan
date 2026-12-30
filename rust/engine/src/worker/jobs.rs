@@ -146,6 +146,9 @@ pub(super) struct JobState {
     seen_wrong: HashMap<Pos, u32>,
     /// Fillers in cells of the build the bot rose on: dug once nothing else is left to place.
     steps: HashSet<Pos>,
+    /// The one filler it stands on, high over nothing: when it was at it last, and since when.
+    stranded: Option<(Pos, u64, u64)>,
+    stranded_at: u64,
     /// The copper bulbs of the whole plan, as they should be.
     bulbs: Option<Vec<(Pos, u32)>>,
     /// Old fillers far from here that it goes and takes down.
@@ -1155,6 +1158,19 @@ fn holds_up(world: &World, feet: Pos, c: Pos) -> bool {
         && !(1..=3).any(|d| world.is_water(c.0, c.1 - d, c.2) || world.holds(c.0, c.1 - d, c.2))
 }
 
+/// Another bot, its feet here, is up on this block, or on the pillar that stands on it: that is not taken away under it. (It
+/// may be a block or two over it, in its jump.)
+fn carries(world: &World, feet: Pos, c: Pos) -> bool {
+    if (c.0, c.2) != (feet.0, feet.2) || c.1 >= feet.1 || feet.1 - c.1 > 40 {
+        return false;
+    }
+    let solid = |y: i32| world.holds(c.0, y, c.2);
+    let whole = (c.1 + 1..feet.1 - 2).all(solid);
+    // (close to the ground it does no harm)
+    let high = !(1..=3).any(|d| world.is_water(c.0, c.1 - d, c.2) || (solid(c.1 - d) && !world.own_placed.contains(&(c.0, c.1 - d, c.2)))) || feet.1 - c.1 > 3;
+    whole && high
+}
+
 /// Dug out from under a bot, this block lets it down no farther than it falls unhurt.
 fn safe_down(world: &World, c: Pos) -> bool {
     (1..=3).any(|d| world.is_water(c.0, c.1 - d, c.2) || world.holds(c.0, c.1 - d, c.2))
@@ -1760,6 +1776,7 @@ impl WorkerState {
         }
         if self.tick_num % 40 == 0 {
             self.follow_pushed_blocks();
+            self.forget_dug_blocks();
             self.hand_on_moved_blocks();
             self.hand_on_far_blocks();
             self.tell_own_blocks();
@@ -2596,6 +2613,7 @@ impl WorkerState {
         // (and the one it is digging: afloat, its feet a block higher and lower in turn, another was the nearest every other
         // tick, and it began the same two 2300 times)
         let held = self.held().or(self.pending_break.as_ref().map(|p| p.pos));
+        let others = self.feet_of_others();
         let j = &self.active_lease.as_ref()?.job;
         let left: Vec<Pos> = self
             .world
@@ -2610,6 +2628,7 @@ impl WorkerState {
                     && !self.as_planned(**c)
                     // (its piston draws it back: the bots of the section next door took it away each time)
                     && !on_sticky_arm(&self.world, **c)
+                    && !others.iter().any(|f| carries(&self.world, *f, **c))
                     // (the way there may lead farther off)
                     && (held == Some(**c) || (c.0 - feet.0).abs() <= 400 && (c.2 - feet.2).abs() <= 400)
             })
@@ -2651,6 +2670,9 @@ impl WorkerState {
         let Some(plan) = self.world.built.clone() else { return };
         let mut more: Vec<(Pos, u32)> =
             these.iter().filter_map(|c| plan.cells.get(c).filter(|w| !registry::block_info(**w).is_air()).map(|w| (*c, *w))).collect();
+        for c in &these {
+            self.job().seen_fine.remove(c);
+        }
         if let Some(cells) = &mut self.job().cells {
             more.retain(|m| !cells.contains(m));
             if !more.is_empty() {
@@ -3134,7 +3156,8 @@ impl WorkerState {
         }
         // (holes it opened by the chests and its section at the far end are never loaded both: it walked from one toward the
         // other and back until the time ran out. The holes first, all the way)
-        let part = unloaded.is_some_and(|u| !outside(&u)) && {
+        // (nor the holes at both ends: what is in sight is closed first)
+        let part = unloaded.is_some() && {
             let j = &self.active_lease.as_ref().unwrap().job;
             let first = |c: &Pos| outside(c) && !j.skipped.contains_key(c);
             dig.iter().any(first) || place.iter().any(|(c, _)| first(c)) || pour.iter().any(|(c, _)| first(c))
@@ -3770,6 +3793,30 @@ impl WorkerState {
         let in_reach = move |eye: [f64; 3]| dist_to_block(eye[0], eye[1], eye[2], c.0, c.1, c.2) <= 4.3;
         match todo {
             schem::Finish::Done => {}
+            schem::Finish::Pulse => {
+                let Some(q) = schem::feeder(c, |q| self.world.get_block(q.0, q.1, q.2).unwrap_or(0)).filter(|q| self.as_planned(*q)) else {
+                    self.job_skip(c, "that stand(s) otherwise than wanted");
+                    return Ok(true);
+                };
+                let in_reach = move |eye: [f64; 3]| dist_to_block(eye[0], eye[1], eye[2], q.0, q.1, q.2) <= 4.3;
+                if !in_reach(eye) {
+                    if self.job_walk(tx, q, |_, eye, _| in_reach(eye)).await? {
+                        self.job_skip(c, "out of reach");
+                    }
+                    return Ok(true);
+                }
+                crate::ledger::emit(json!({"event":"pulse","worker":self.name,"bulb":c,"feeder":q}));
+                // (put back like any other block of the build that is missing)
+                let out = std::mem::replace(&mut self.world.let_out, true);
+                let dug = self.job_dig(tx, q).await;
+                self.world.let_out = out;
+                dug?;
+                if self.world.is_air(q.0, q.1, q.2) {
+                    *self.job().touched.entry(c).or_default() += 1;
+                    self.job().later.insert(c, now + 40);
+                    self.job().tries.remove(&q);
+                }
+            }
             schem::Finish::Again => {
                 // (a rail turned by the one placed beside it later is right but for that, whoever placed it)
                 let ours = self.job().placed.contains(&c) || registry::block_info(is).name.ends_with("rail") || schem::remembers(is, full) || matches!(self.job().schem_mode.as_str(), "fix" | "exact");
@@ -4139,11 +4186,28 @@ impl WorkerState {
             self.maybe_abort_break(tx, cell).await?;
         }
         let afloat = self.stepper.in_water && !self.stepper.on_ground;
+        let high = holds_up(&self.world, self.pose.block_pos(), cell) || holds_up(&self.world, feet, cell);
+        // (no other place to dig it from: down to the ground on the fillers it has, by way of the chests)
+        if high && self.stepper.on_ground && self.world.own_placed.contains(&cell) {
+            let now = self.tick_num;
+            let since = self.job().stranded.filter(|(c, at, _)| *c == cell && now <= at + 40).map_or(now, |(_, _, since)| since);
+            self.job().stranded = Some((cell, now, since));
+            if now > since + 100 && now > self.job().stranded_at + 1200 {
+                self.job().stranded_at = now;
+                crate::ledger::emit(json!({"event":"stranded","worker":self.name,"cell":cell,"feet":feet}));
+                let need = self.filler_need();
+                if self.job_fetch(need) {
+                    return Ok(());
+                }
+            }
+        }
         let reach = move |world: &World, eye: [f64; 3], c: Pos| {
             let floats = if c.1 == i32::MAX { afloat } else { world.is_water(c.0, c.1, c.2) && !world.is_solid(c.0, c.1 - 1, c.2) };
             dist_to_block(eye[0], eye[1], eye[2], cell.0, cell.1, cell.2) <= 4.3 && (c.0, c.1 - 1, c.2) != cell && !(adrift && floats)
+                // (not from a block put there for it: on one filler over nothing a bot put the next one up and dug the last, 56
+                // times, until it had none left at 66 over the ground)
+                && (!high || c.1 == i32::MAX || world.holds(c.0, c.1 - 1, c.2))
         };
-        let high = holds_up(&self.world, self.pose.block_pos(), cell) || holds_up(&self.world, feet, cell);
         if high && self.pending_break.as_ref().is_some_and(|p| p.pos == cell) {
             self.pending_break = None;
             self.maybe_abort_break(tx, cell).await?;
@@ -4233,6 +4297,10 @@ impl WorkerState {
         if now < since + 20 {
             return Ok(false);
         }
+        // (higher up it stands on another filler over nothing: see schem_dig)
+        if self.world.own_placed.contains(&target) && holds_up(&self.world, feet, target) {
+            return Ok(false);
+        }
         // no pillar goes up in water, nor in a cell of the build that takes some: out of there on foot
         let wet = |s: &u32| registry::block_info(*s).is_fluid();
         let pool = self.stepper.in_water
@@ -4313,6 +4381,9 @@ impl WorkerState {
             return;
         }
         let Some(want) = self.world.built.as_ref().and_then(|p| p.cells.get(&c).copied()) else { return };
+        // (seen in order before, and then it dug through it: done with a pane out)
+        self.job().seen_fine.remove(&c);
+        self.job().skipped.remove(&c);
         if let Some(cells) = &mut self.job().cells {
             if !cells.iter().any(|(p, _)| *p == c) {
                 let cells = Arc::make_mut(cells);
@@ -5113,12 +5184,34 @@ mod tests {
     }
 
     #[test]
+    fn a_pillar_with_a_bot_on_it_stays() {
+        let mut w = flat();
+        let stone = state("stone", &[]);
+        for y in 80..=81 {
+            w.set_block(5, y, 5, stone);
+            w.own_placed.insert((5, y, 5));
+        }
+        for feet in [82, 83, 84] {
+            assert!(carries(&w, (5, feet, 5), (5, 81, 5)), "it stands there, or jumps");
+        }
+        assert!(carries(&w, (5, 82, 5), (5, 80, 5)), "nor the foot of it");
+        assert!(!carries(&w, (6, 82, 5), (5, 81, 5)) && !carries(&w, (5, 80, 5), (5, 81, 5)));
+    }
+
+    #[test]
     fn a_lit_bulb_is_replaced() {
         let bulb = |lit, powered| state("waxed_copper_bulb", &[("lit", lit), ("powered", powered)]);
         let dark = bulb("false", "false");
         assert!(schem::needs_finish(dark), "it is looked at");
         assert_eq!(schem::finish(bulb("true", "false"), dark, |_| 0), schem::Finish::Again);
-        assert_eq!(schem::finish(bulb("true", "true"), dark, |_| 0), schem::Finish::Done, "a new one lights at once");
+        assert_eq!(schem::finish(bulb("true", "true"), dark, |_| 0), schem::Finish::Done, "the power is still to go");
+        let off = bulb("false", "true");
+        assert_eq!(schem::finish(bulb("true", "true"), off, |_| 0), schem::Finish::Pulse, "a new one lights at once");
+        assert_eq!(schem::finish(bulb("true", "false"), off, |_| 0), schem::Finish::Done, "it goes out when the power comes");
+        // the repeater west of it gives it its power, one that faces the other way does not
+        let rep = |facing| state("repeater", &[("facing", facing), ("powered", "true")]);
+        assert_eq!(schem::feeder((5, 70, 5), |q| if q == (4, 70, 5) { rep("west") } else { 0 }), Some((4, 70, 5)));
+        assert_eq!(schem::feeder((5, 70, 5), |q| if q == (4, 70, 5) { rep("east") } else { 0 }), None);
         assert_eq!(schem::finish(dark, dark, |_| 0), schem::Finish::Done);
     }
 

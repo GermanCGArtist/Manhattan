@@ -567,6 +567,8 @@ pub enum Finish {
     Water,
     /// Out again, and placed anew.
     Again,
+    /// The power off it and on again (see feeder).
+    Pulse,
 }
 
 /// `at`: the block at an offset from the cell. The same block must stand there already.
@@ -603,19 +605,47 @@ pub fn finish(is: u32, want: u32, at: impl Fn(Pos) -> u32) -> Finish {
         return Finish::Water;
     }
     if remembers(is, want) {
-        return Finish::Again;
+        return if value(is, "powered") == Some("true") { Finish::Pulse } else { Finish::Again };
     }
     Finish::Done
 }
 
-/// A copper bulb that a signal lit while its circuit was being built: it stays lit without one. A new one is dark. (Six of
-/// them hold what a calculator does, and it came up with another operation each time it was built.)
+/// A copper bulb that signals lit or put out while its circuit was being built, and that stays so. (Six of them hold what a
+/// calculator does, and it came up with another operation each time it was built.) A new one is dark without power and lit
+/// with it, and each time the power comes on it changes.
 pub fn remembers(is: u32, want: u32) -> bool {
     registry::block_info(is).start_id == registry::block_info(want).start_id
         && registry::block_info(want).name.ends_with("copper_bulb")
-        && value(is, "lit") == Some("true")
-        && value(is, "powered") == Some("false")
-        && value(want, "lit") == Some("false")
+        && value(is, "powered") == value(want, "powered")
+        && value(is, "lit") != value(want, "lit")
+        && (value(is, "powered") == Some("true") || value(want, "lit") == Some("false"))
+}
+
+/// The repeater, comparator, torch or wire that powers this block: taken out and put back, the power goes off it and on.
+pub fn feeder(c: Pos, at: impl Fn(Pos) -> u32) -> Option<Pos> {
+    [(1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 1, 0), (0, -1, 0)].into_iter().find_map(|d| {
+        let q = (c.0 + d.0, c.1 + d.1, c.2 + d.2);
+        let s = at(q);
+        // (a repeater's front is where its power comes from)
+        let faces = |k: &str| value(s, k).and_then(dir).map(step) == Some(d);
+        let on = match registry::block_info(s).name {
+            "repeater" | "comparator" => value(s, "powered") == Some("true") && faces("facing"),
+            "redstone_torch" => d.1 <= 0 && value(s, "lit") == Some("true"),
+            "redstone_wall_torch" => value(s, "lit") == Some("true"),
+            "redstone_wire" => {
+                let to = match d {
+                    (1, 0, 0) => "west",
+                    (-1, 0, 0) => "east",
+                    (0, 0, 1) => "north",
+                    (0, 0, -1) => "south",
+                    _ => "",
+                };
+                d.1 >= 0 && value(s, "power") != Some("0") && (d.1 == 1 || value(s, to) != Some("none"))
+            }
+            _ => false,
+        };
+        on.then_some(q)
+    })
 }
 
 /// A fluid the schematic wants a source of, and the bucket for it. (A bubble column is water over soul sand or magma.)
