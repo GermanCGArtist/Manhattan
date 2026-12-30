@@ -512,6 +512,14 @@ fn may_dig_wet(world: &World, area: &[Box3], c: Pos) -> bool {
         && ![(0, 0, 0), (1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, 0, 1), (0, 0, -1)].iter().any(|d| world.is_lava(c.0 + d.0, c.1 + d.1, c.2 + d.2))
 }
 
+const REFUSED: &str = "refused by the server";
+
+/// A block was put there and did not stay: work for the next bot, not water that dries up by itself. (Two cells stayed open in a
+/// section that was called filled: water case lava-03)
+fn turned_down(skipped: &HashMap<Pos, &'static str>) -> bool {
+    skipped.values().any(|w| *w == REFUSED)
+}
+
 /// Water that only runs through, with nothing beside it to hold a block: it dries up with its spring.
 fn runs_through(world: &World, c: Pos) -> bool {
     world.is_water(c.0, c.1, c.2) && !world.is_fluid_source(c.0, c.1, c.2) && world.find_place_support(c.0, c.1, c.2).is_none()
@@ -1363,7 +1371,7 @@ impl WorkerState {
             // the section failed. S1 Airport)
             let j = &self.active_lease.as_ref().unwrap().job;
             let only_runs = |c: Pos| !self.world.is_fluid(c.0, c.1, c.2) || !j.fills(fluid_name(&self.world, c)) || j.sea.as_ref().is_some_and(|s| s.covers(c)) || j.leaves(&self.world, c) || runs_through(&self.world, c);
-            if !drain && j.sea.as_ref().is_none_or(|s| s.cells().iter().all(|&c| self.world.is_solid(c.0, c.1, c.2) || runs_through(&self.world, c))) && cells(boxes).all(only_runs) {
+            if !drain && !turned_down(&j.skipped) && j.sea.as_ref().is_none_or(|s| s.cells().iter().all(|&c| self.world.is_solid(c.0, c.1, c.2) || runs_through(&self.world, c))) && cells(boxes).all(only_runs) {
                 return self.finish_job(tx, "DONE", format!("filled, {left} cell(s) of running water dry up with their spring")).await;
             }
             crate::ledger::emit(json!({"event":"fill_left","worker":self.name,"cells":cells(boxes).filter(|&c| !only_runs(c)).take(4).map(|c| (c, self.world.block_name(c.0, c.1, c.2), self.world.is_fluid_source(c.0, c.1, c.2))).collect::<Vec<_>>(),
@@ -1397,7 +1405,7 @@ impl WorkerState {
                     self.job().later.insert(cell, now + 20);
                 }
                 if tries > MAX_TRIES {
-                    self.job_skip(cell, "refused by the server");
+                    self.job_skip(cell, REFUSED);
                 }
             }
             PlaceOutcome::TooFar => {
@@ -2856,6 +2864,12 @@ mod tests {
             let clicks = open_clicks(&w, (1, 66, 1), full);
             assert!(clicks.len() == 1 && clicks[0].0.face as u8 == face as u8 && clicks[0].1 == (1, 66, 1), "{t}");
         }
+    }
+
+    #[test]
+    fn a_refused_cell_is_no_water_that_dries_up() {
+        assert!(!turned_down(&HashMap::new()) && !turned_down(&HashMap::from([((1, 2, 3), "out of reach")])));
+        assert!(turned_down(&HashMap::from([((1, 2, 3), "out of reach"), ((1, 2, 4), REFUSED)])));
     }
 
     #[test]
