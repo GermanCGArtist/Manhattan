@@ -686,3 +686,14 @@ fn drops_out_of_reach_are_not_chased_for_ever() {
     // a trip later it may again
     assert!(!chased_long(&mut chase, 3000));
 }
+
+#[test]
+fn a_fill_knows_how_high_its_section_is() {
+    use super::lease::{below_here, fill_middle};
+    let b = Box3::from_bounds([2352, 32, 944, 2367, 47, 959]);
+    // (the aim goes up and down with the bot)
+    assert_eq!(fill_middle(&[b], (2359, 49, 951)), fill_middle(&[b], (2359, 50, 951)));
+    assert!(below_here(fill_middle(&[b], (2359, 49, 951)).1, 48, 50.0));
+    let high = Box3::from_bounds([2352, 112, 944, 2367, 119, 959]);
+    assert!(!below_here(fill_middle(&[high], (2359, 33, 951)).1, 32, 50.0));
+}

@@ -7,6 +7,12 @@ fn still_far(dist: f64, near: bool) -> bool {
     dist > if near { 96.0 } else { 64.0 }
 }
 
+/// The middle of a section to fill, whatever height the way there aims at: that is never under the bot itself. (One bobbed in
+/// a flooded shaft: with each wave the aim was one higher or lower, and the count of time with no way began anew.)
+pub(super) fn fill_middle(boxes: &[Box3], center: (i32, i32, i32)) -> (i32, i32, i32) {
+    boxes.first().map_or(center, |b| ((b.x + b.east).div_euclid(2), (b.y + b.top).div_euclid(2), (b.z + b.south).div_euclid(2)))
+}
+
 /// Whether a section with its middle at `y` is no climb from height `me`, and close.
 pub(super) fn below_here(y: i32, me: i32, d: f64) -> bool {
     // (about as high counts: 2 lower and 40 off under rock, a bot dug itself out three times instead of on. S1 End Portal)
@@ -638,14 +644,17 @@ impl WorkerState {
         }
         // (it had not worked under rock yet, and knew of no way it may dig: fallen into a flooded mineshaft under the fill it
         // went round in there for minutes, on its way to a section 80 higher. S1 Airport)
-        if self.active_lease.as_ref().is_some_and(|l| l.kind == "FILL_WATER") {
+        let fill = self.active_lease.as_ref().is_some_and(|l| l.kind == "FILL_WATER");
+        let mid = if fill { fill_middle(&self.active_lease.as_ref().unwrap().boxes, center) } else { center };
+        if fill {
             self.may_dig_out();
         }
         let d = (f64::from(center.0) + 0.5 - self.pose.xyz[0]).hypot(f64::from(center.2) + 0.5 - self.pose.xyz[2]);
         // (to a section under it out is the wrong way: it dug itself up to the grass, climbed down into the pit again and
         // dug itself up again, for 7 minutes. S1 End Portal)
-        let down = below_here(center.1, self.pose.block_pos().1, d);
-        if self.from_above.is_some_and(|c| c != center || !down) {
+        let me = self.pose.block_pos().1;
+        let down = if fill { below_here(mid.1, me, d) } else { center.1 + 4 < me && d < 130.0 };
+        if self.from_above.is_some_and(|c| c != mid || !down) {
             self.from_above = None;
         }
         if (!(clear || down) || self.dry.leaving()) && self.step_way_out(tx_wire).await? {
@@ -681,17 +690,17 @@ impl WorkerState {
         }
         // (it climbed out of the caves: not into them again, but down from over the section)
         if self.from_above.is_some() && d <= 6.0 {
-            if self.step_work_way(tx_wire, center).await? || !self.no_work_way() {
+            if self.step_work_way(tx_wire, mid).await? || !self.no_work_way() {
                 return Ok(());
             }
             self.from_above = None;
         }
-        let stalled = self.stall_ticks((center.0, center.1 + 8192, center.2), d);
+        let stalled = self.stall_ticks((mid.0, mid.1 + 8192, mid.2), d);
         self.expire_fallback_path();
         let own_way = digs_to_section(clear, down, d);
-        if (clear || down) && stalled > 60 && d < 130.0 && (own_way && self.step_work_way(tx_wire, center).await? || self.step_way_out(tx_wire).await?) {
-            if !clear && self.dry.leaving() {
-                self.from_above = Some(center);
+        if (clear || down) && stalled > 60 && d < 130.0 && (own_way && self.step_work_way(tx_wire, mid).await? || self.step_way_out(tx_wire).await?) {
+            if fill && self.dry.leaving() {
+                self.from_above = Some(mid);
             }
             return Ok(());
         }
