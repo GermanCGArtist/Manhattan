@@ -80,6 +80,8 @@ pub(super) struct JobState {
     poured: bool,
     /// The block it is on its way to set, turn or fill.
     finishing: Option<Pos>,
+    /// Cells left for something else after a minute without progress.
+    left_once: HashSet<Pos>,
     /// Ticks spent on getting a step of its own out before the block over it goes in (15 s each at most).
     unburied: HashMap<Pos, u32>,
     /// All but the TNT stands, is filled and set: that goes in now.
@@ -1997,12 +1999,13 @@ impl WorkerState {
         }
         // (a minute without progress: something else first, whatever keeps it from this one)
         if kind == "SCHEM_BUILD" && self.tick_num % 600 == 0 && self.tick_num > quiet + 1200 && self.trip.is_none() {
-            if let Some(c) = self.held().or(self.job().finishing) {
-                let until = self.tick_num + 600;
+            // (each cell once: put off again every 30 s for 30 s, the last one left was never worked on again)
+            if let Some(c) = self.held().or(self.job().finishing).filter(|c| self.job().left_once.insert(*c)) {
+                let until = self.tick_num + 300;
                 crate::ledger::emit(json!({"event":"other_first","worker":self.name,"cell":c,"doing":self.job().doing.clone()}));
                 let j = self.job();
                 j.later.insert(c, until);
-                (j.trail, j.finishing) = (None, None);
+                (j.trail, j.perch, j.finishing) = (None, None, None);
                 self.stepper.clear_path();
                 self.path_target = None;
             }

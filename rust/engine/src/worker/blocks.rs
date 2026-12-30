@@ -172,9 +172,10 @@ impl WorkerState {
         {
             return Ok(PlaceOutcome::NoSupport);
         }
-        // (nor water or lava of it that is poured already: a filler beside a farm's shaft took the place of its lava. The cell the
-        // bot is in itself: that is its way out of the lava)
-        if target != self.pose.block_pos() && self.world.built.as_ref().is_some_and(|p| jobs::poured_as_planned(&self.world, p, target)) {
+        // (nor water or lava of it that is poured already: a filler beside a farm's shaft took the place of its lava. A bot that
+        // is in lava itself puts a block wherever that gets it out)
+        let in_lava = [self.pose.block_pos(), self.grounded_block_pos()].iter().any(|f| self.world.is_lava(f.0, f.1, f.2));
+        if !in_lava && self.world.built.as_ref().is_some_and(|p| jobs::poured_as_planned(&self.world, p, target)) {
             return Ok(PlaceOutcome::NoSupport);
         }
         if self.pending_places.iter().any(|p| p.target == target) {
