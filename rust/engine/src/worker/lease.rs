@@ -645,7 +645,10 @@ impl WorkerState {
         // (it had not worked under rock yet, and knew of no way it may dig: fallen into a flooded mineshaft under the fill it
         // went round in there for minutes, on its way to a section 80 higher. S1 Airport)
         let fill = self.active_lease.as_ref().is_some_and(|l| l.kind == "FILL_WATER");
-        let mid = if fill { fill_middle(&self.active_lease.as_ref().unwrap().boxes, center) } else { center };
+        // (at its water the bot goes from cell to cell this way too: those are no far section, and each new one is a new try. One on
+        // the shore was taken for stuck and stood there. flow-06)
+        let far = fill && self.active_lease.as_ref().is_some_and(|l| l.travelling);
+        let mid = if far { fill_middle(&self.active_lease.as_ref().unwrap().boxes, center) } else { center };
         if fill {
             self.may_dig_out();
         }
@@ -653,7 +656,7 @@ impl WorkerState {
         // (to a section under it out is the wrong way: it dug itself up to the grass, climbed down into the pit again and
         // dug itself up again, for 7 minutes. S1 End Portal)
         let me = self.pose.block_pos().1;
-        let down = if fill { below_here(mid.1, me, d) } else { center.1 + 4 < me && d < 130.0 };
+        let down = if far { below_here(mid.1, me, d) } else { center.1 + 4 < me && d < 130.0 };
         if self.from_above.is_some_and(|c| c != mid || !down) {
             self.from_above = None;
         }
@@ -698,9 +701,9 @@ impl WorkerState {
         let stalled = self.stall_ticks((mid.0, mid.1 + 8192, mid.2), d);
         self.expire_fallback_path();
         // (from under rock only: one on the shore built itself a way through the water, 22 blocks outside the area. flow-06)
-        let own_way = digs_to_section(clear, down, d) && (!fill || stalled > 60 && self.under_cover());
+        let own_way = clear || far && digs_to_section(clear, down, d) && stalled > 60 && self.under_cover();
         if (clear || down) && stalled > 60 && d < 130.0 && (own_way && self.step_work_way(tx_wire, mid).await? || self.step_way_out(tx_wire).await?) {
-            if fill && self.dry.leaving() {
+            if far && self.dry.leaving() {
                 self.from_above = Some(mid);
             }
             return Ok(());
