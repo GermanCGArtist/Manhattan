@@ -1111,7 +1111,9 @@ impl WorkerState {
                 .as_ref()
                 .is_some_and(|l| l.tunnel.is_some() && !in_any_box(&l.boxes, ax, here.1 - 1, az));
             let bridge = over_cave || self.active_lease.is_none() && !short_drop;
-            self.unstick_toward(tx_wire, [target.0, target.1 - 1, target.2], climb, bridge).await?;
+            // (a block of a schematic to go where its feet are: it dug the ground away under itself, seven times)
+            let level = if self.world.built.is_some() && target.1 >= here.1 { (target.1 - 1).max(here.1) } else { target.1 - 1 };
+            self.unstick_toward(tx_wire, [target.0, level, target.2], climb, bridge).await?;
             return Ok(false);
         }
         let reached = self.walk_toward(target);

@@ -112,6 +112,12 @@ pub(super) struct JobState {
     foreign_since: Option<u64>,
     /// Buckets filled again out of poured water.
     scooped: u32,
+    /// Clicks with an empty bucket since it last had a full one.
+    scoop_misses: u32,
+    /// Fillers put beside a dry source's cell to pour against, with that cell: they stay until it is poured.
+    props: HashMap<Pos, Pos>,
+    /// The cell in a chunk not loaded that it travels to: it gets there before it looks for the next.
+    toward: Option<Pos>,
     /// The look held for a block that turns by the head, since this tick.
     aimed: Option<([f32; 2], u64)>,
     /// What came of a click where another state was wanted.
@@ -2387,6 +2393,7 @@ impl WorkerState {
             .iter()
             .filter(|c| {
                 !j.skipped.contains_key(c)
+                    && !j.props.contains_key(c)
                     && self.world.is_solid(c.0, c.1, c.2)
                     && !self.world.is_kept(c.0, c.1, c.2)
                     && !self.as_planned(**c)
@@ -2779,8 +2786,17 @@ impl WorkerState {
         let (px, pz) = (self.pose.xyz[0], self.pose.xyz[2]);
         let far = |c: Pos| (f64::from(c.0) + 0.5 - px).hypot(f64::from(c.2) + 0.5 - pz);
 
+        // (at the edge of what is loaded the cell to go to changed with every few steps, and the bot walked to and fro)
+        if let Some(c) = self.job().toward {
+            if far(c) > 24.0 {
+                return self.step_travel(tx, c).await;
+            }
+            self.job().toward = None;
+        }
+
         // what is left, over the whole section
         let mode = self.job().schem_mode.clone();
+        self.drop_props();
         let mut dig: Vec<Pos> = Vec::new();
         let mut place: Vec<(Pos, u32)> = Vec::new();
         let mut wrong: Vec<(Pos, u32, u32)> = Vec::new();
@@ -2803,6 +2819,7 @@ impl WorkerState {
             let ours = j.placed.contains(&c) || self.world.own_placed.contains(&c);
             match cell_work(state, want, &mode, ours) {
                 CellWork::Fine => {}
+                CellWork::Dig if j.props.contains_key(&c) => {}
                 CellWork::Dig => {
                     if ours && j.tries.contains_key(&c) && j.clicked.is_none() {
                         wrong.push((c, state, want));
@@ -2829,7 +2846,9 @@ impl WorkerState {
             }
         }
         if let Some(c) = unloaded {
-            return self.step_travel(tx, (c.0, first.1, c.2)).await;
+            let c = (c.0, first.1, c.2);
+            self.job().toward = Some(c);
+            return self.step_travel(tx, c).await;
         }
         if now % 40 == 0 {
             self.take_on_own_blocks();
@@ -2921,7 +2940,7 @@ impl WorkerState {
                     by(c) && self.world.is_solid(c.0, c.1, c.2) && !self.world.is_kept(c.0, c.1, c.2) && !self.as_planned(*c)
                 });
                 let j = &self.active_lease.as_ref().unwrap().job;
-                if let Some(c) = filler.filter(|c| !j.skipped.contains_key(c)).max_by_key(|c| (Some(*c) == held, c.1, *c)) {
+                if let Some(c) = filler.filter(|c| !j.skipped.contains_key(c) && !j.props.contains_key(c)).max_by_key(|c| (Some(*c) == held, c.1, *c)) {
                     self.job().doing = format!("take down {c:?} before the fluid");
                     return self.schem_dig(tx, c).await;
                 }
@@ -3180,6 +3199,17 @@ impl WorkerState {
         self.finish_job(tx, "DEFERRED", format!("{short}{} block(s) left: {}", left.max(unlike), notes.join(", "))).await
     }
 
+    /// Fillers to pour against whose cell is poured or given up go like any other.
+    fn drop_props(&mut self) {
+        if self.job().props.is_empty() {
+            return;
+        }
+        let mut props = std::mem::take(&mut self.job().props);
+        let l = self.active_lease.as_ref().unwrap();
+        props.retain(|s, c| self.world.is_solid(s.0, s.1, s.2) && !self.as_planned(*c) && !l.job.skipped.contains_key(c));
+        self.job().props = props;
+    }
+
     /// Pours the sources of the schematic, the lowest first, once the blocks round each stand. False: nothing to pour.
     async fn step_pour(&mut self, tx: &mut WireWriter, plan: &schem::Plan, pour: &[(Pos, u32)]) -> Result<bool> {
         let now = self.tick_num;
@@ -3216,6 +3246,7 @@ impl WorkerState {
                 .find_map(|(c, _)| pour_prop(&self.world, plan, *c).map(|s| (*c, s)));
             if let Some((c, s)) = prop {
                 self.job().doing = format!("a filler at {s:?} to pour {c:?} against");
+                self.job().props.insert(s, c);
                 self.schem_scaffold(tx, c, s).await?;
                 return Ok(true);
             }
@@ -3241,10 +3272,12 @@ impl WorkerState {
                 let near = (-5..=3).flat_map(|y| (-4..=4).flat_map(move |z| (-4..=4).map(move |x| (f.0 + x, f.1 + y, f.2 + z))));
                 near.filter(|c| refills(&self.world, *c) && !self.world.is_protected(c.0, c.1, c.2)).find_map(|c| scoop_aim(&self.world, eye, c)).map(|aim| (slot, aim))
             });
-            if let Some((slot, aim)) = well.filter(|_| self.job().scooped < 2000) {
+            // (one clicked at the same water 630 times and its bucket stayed empty: to the chests then)
+            if let Some((slot, aim)) = well.filter(|_| self.job().scooped < 2000 && self.job().scoop_misses < 4) {
                 self.stepper.clear_path();
                 if self.use_bucket(tx, slot, eye, aim).await? {
                     self.job().scooped += 1;
+                    self.job().scoop_misses += 1;
                 }
                 return Ok(true);
             }
@@ -3261,6 +3294,7 @@ impl WorkerState {
             }
             return Ok(true);
         };
+        self.job().scoop_misses = 0;
         let eye = [me[0], me[1] + 1.62, me[2]];
         if let Some(aim) = pour_aim(&self.world, eye, cell) {
             self.stepper.clear_path();
@@ -3498,14 +3532,16 @@ impl WorkerState {
                     let h = |c: Pos| ((c.0 - target.0).abs() + (c.1 - target.1).abs() + (c.2 - target.2).abs() - 5).max(0) * 10;
                     let j = &self.active_lease.as_ref().unwrap().job;
                     let boxes = &self.active_lease.as_ref().unwrap().boxes;
+                    // (three seconds without one: a longer look)
+                    let nodes = if j.no_perch.is_some_and(|p| p.0 == target && now > p.1 + 60) { 40_000 } else { 9000 };
                     let mut rules = TrailRules { own: &self.world.own_placed, no_fill: &j.no_fill, deep, put: !j.tearing || j.fillers_late < 64 || own_under && !on_pillar, boxes, through: false };
                     let goal = |c: Pos| near(c) && ok(&self.world, eye(c), c) && !self.cell_taken(c);
-                    let mut way = trail(&self.world, &plan, feet, &rules, goal, h, 9000);
+                    let mut way = trail(&self.world, &plan, feet, &rules, goal, h, nodes);
                     // (or shut in for three seconds: through the build, which is closed again behind it)
                     let shut_in = !j.tearing && j.let_free < 8 && j.no_perch.is_some_and(|p| p.0 == target && now > p.1 + 60);
                     if way.is_none() && (j.tearing && j.opened < 3 || shut_in) {
                         rules.through = true;
-                        way = trail(&self.world, &plan, feet, &rules, goal, h, 9000);
+                        way = trail(&self.world, &plan, feet, &rules, goal, h, nodes);
                     }
                     if let Some(way) = way {
                         if rules.through && shut_in {
@@ -3802,17 +3838,19 @@ impl WorkerState {
                 return Ok(false);
             }
         }
-        if (pool || self.world.is_solid(feet.0, feet.1 + 2, feet.2)) && now > since + 120 && self.job().let_free < 8 {
+        // (a wire of the build at its feet takes no filler: one was clicked at 2400 times)
+        let taken = !self.world.is_air(feet.0, feet.1, feet.2)
+            && !self.world.is_fluid(feet.0, feet.1, feet.2)
+            && !grows_over(self.world.block_name(feet.0, feet.1, feet.2).unwrap_or(""));
+        // (nor can it rise from there: it stood on a wire deep in a register for minutes)
+        let under_build = (1..=24).any(|d| plan.cells.get(&(feet.0, feet.1 + d, feet.2)).is_some_and(|w| !registry::block_info(*w).is_air()));
+        if (pool || taken && under_build || self.world.is_solid(feet.0, feet.1 + 2, feet.2)) && now > since + 120 && self.job().let_free < 8 {
             // the build closed over it: out through a hole, which is closed from outside
             let j = self.job();
             (j.let_free, j.freeing, j.leaving, j.no_perch) = (j.let_free + 1, true, None, None);
             self.walled_in(tx, plan).await?;
             return Ok(false);
         }
-        // (a wire of the build at its feet takes no filler: one was clicked at 2400 times)
-        let taken = !self.world.is_air(feet.0, feet.1, feet.2)
-            && !self.world.is_fluid(feet.0, feet.1, feet.2)
-            && !grows_over(self.world.block_name(feet.0, feet.1, feet.2).unwrap_or(""));
         if taken || self.world.is_solid(feet.0, feet.1 + 2, feet.2) || feet.1 > target.1 + 2 {
             return self.chase_out_of_reach(tx, target).await;
         }
@@ -4175,6 +4213,14 @@ impl WorkerState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_filler_to_pour_against_stays_until_the_water_is_in() {
+        // its cell is planned as flowing water: any other filler there goes at once
+        let running = state("water", &[("level", "1")]);
+        assert!(matches!(cell_work(state("dirt", &[]), running, "exact", true), CellWork::Dig));
+        assert!(matches!(cell_work(running, running, "exact", true), CellWork::Fine));
+    }
 
     #[test]
     fn up_a_pillar_whatever_block_is_the_nearest() {

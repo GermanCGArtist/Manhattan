@@ -2076,7 +2076,14 @@ impl WorkerState {
     fn handed_on_lately(&self) -> bool {
         let Some(key) = self.schem_key() else { return false };
         let (me, now) = (self.pose.block_pos(), now_ms());
-        handed_on().lock().is_ok_and(|all| {
+        let hole = opened().lock().is_ok_and(|all| {
+            all.get(&key).is_some_and(|open| {
+                open.iter().any(|(c, (t, n))| {
+                    *n <= 4 && now <= *t + 20_000 && (c.0 - me.0).abs().max((c.2 - me.2).abs()) <= 80 && !self.as_planned(*c)
+                })
+            })
+        });
+        hole || handed_on().lock().is_ok_and(|all| {
             all.get(&key).is_some_and(|left| {
                 left.iter().any(|(c, t)| now <= *t + 20_000 && (c.0 - me.0).abs().max((c.2 - me.2).abs()) <= 80)
             })
