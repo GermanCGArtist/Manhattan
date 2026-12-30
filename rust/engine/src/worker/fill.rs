@@ -133,8 +133,13 @@ fn filled_here(c: Pos) -> Option<i32> {
 
 /// The top of what was filled over a bot's head, in a fill that is no open water. (One that waited for work was buried in a
 /// filled pool and stood there for good, and the server took no block for the two cells it was in: water case lava-03)
+/// Also with the fill over its head dug open: it goes up through there. The walls are fill too, else it is the pit dug later.
 fn fill_over(world: &World, feet: Pos) -> Option<i32> {
-    (feet.1 + 2..=feet.1 + 32).take_while(|&y| world.is_solid(feet.0, y, feet.2) && is_filled((feet.0, y, feet.2))).last()
+    let wall = |d: &(i32, i32)| (0..2).any(|y| is_filled((feet.0 + d.0, feet.1 + y, feet.2 + d.1)) && world.is_solid(feet.0 + d.0, feet.1 + y, feet.2 + d.1));
+    if ![(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(wall) {
+        return None;
+    }
+    (feet.1 + 2..=feet.1 + 32).take_while(|&y| is_filled((feet.0, y, feet.2))).last()
 }
 
 /// The open water of a section, as it was when the bot came to it.
@@ -1308,9 +1313,13 @@ mod tests {
         assert_eq!(fill_over(&w, (7, 71, 7)), None);
         note_filled((7, 73, 7));
         note_filled((7, 74, 7));
+        assert_eq!(fill_over(&w, (7, 71, 7)), None);
+        w.set_block(8, 71, 7, dirt);
+        note_filled((8, 71, 7));
         assert_eq!(fill_over(&w, (7, 71, 7)), Some(74));
-        // (nor is an open hole)
-        assert_eq!(fill_over(&w, (7, 74, 7)), None);
+        // (it has dug the first one open, and stopped there: three cells were left in place of two)
+        w.set_block(7, 73, 7, 0);
+        assert_eq!(fill_over(&w, (7, 71, 7)), Some(74));
     }
 
     #[test]
