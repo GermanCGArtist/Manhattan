@@ -1146,6 +1146,11 @@ fn next_down(world: &World, left: &[Pos], feet: Pos, held: Option<Pos>) -> Optio
         .copied()
 }
 
+/// The filler it is on its way to, else the one it is digging.
+fn on_with(left: &[Pos], way: Option<Pos>, digs: Option<Pos>) -> Option<Pos> {
+    [way, digs].into_iter().flatten().find(|c| left.contains(c))
+}
+
 /// Down its pillar or up (true: down): as it began, until it has not looked for a way out for five seconds.
 fn up_or_down(before: Option<(u64, bool)>, now: u64, pillar: bool) -> bool {
     before.filter(|(at, _)| now <= at + 100).map_or(pillar, |(_, down)| down)
@@ -2619,7 +2624,8 @@ impl WorkerState {
         let feet = self.pose.block_pos();
         // (and the one it is digging: afloat, its feet a block higher and lower in turn, another was the nearest every other
         // tick, and it began the same two 2300 times)
-        let held = self.held().or(self.pending_break.as_ref().map(|p| p.pos));
+        // (its way may lead to something that is no filler, or gone: that is no reason to leave the one it digs)
+        let (way, digs) = (self.held(), self.pending_break.as_ref().map(|p| p.pos));
         let others = self.feet_of_others();
         let j = &self.active_lease.as_ref()?.job;
         let left: Vec<Pos> = self
@@ -2637,11 +2643,11 @@ impl WorkerState {
                     && !on_sticky_arm(&self.world, **c)
                     && !others.iter().any(|f| carries(&self.world, *f, **c))
                     // (the way there may lead farther off)
-                    && (held == Some(**c) || (c.0 - feet.0).abs() <= 400 && (c.2 - feet.2).abs() <= 400)
+                    && (way == Some(**c) || (c.0 - feet.0).abs() <= 400 && (c.2 - feet.2).abs() <= 400)
             })
             .copied()
             .collect();
-        next_down(&self.world, &left, feet, held)
+        next_down(&self.world, &left, feet, on_with(&left, way, digs))
     }
 
     /// A forgotten filler in a cell of a section that is done: the block that belongs there is this section's now.
@@ -4832,6 +4838,9 @@ mod tests {
         let begun = next_down(&w, &two, (2, 72, 0), None);
         assert_ne!(begun, next_down(&w, &two, (2, 68, 0), None));
         assert_eq!(next_down(&w, &two, (2, 68, 0), begun), begun);
+        assert_eq!(on_with(&two, Some((9, 9, 9)), begun), begun, "an old way to something else");
+        assert_eq!(on_with(&two, Some(two[1]), Some(two[0])), Some(two[1]));
+        assert_eq!(on_with(&two, None, Some((9, 9, 9))), None);
     }
 
     #[test]
