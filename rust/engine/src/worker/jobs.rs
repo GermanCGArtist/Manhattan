@@ -338,7 +338,8 @@ fn cell_work(world_state: u32, want: u32, mode: &str, ours: bool) -> CellWork {
             CellWork::Fine
         } else if is.is_air() || is.is_fluid() {
             CellWork::Pour
-        } else if ours || grows_over(is.name) || matches!(mode, "fix" | "exact") {
+        // (obsidian: the water beside it got at the lava)
+        } else if ours || is.name == "obsidian" && schem::source(want) == Some("lava_bucket") || grows_over(is.name) || matches!(mode, "fix" | "exact") {
             CellWork::Dig
         } else {
             CellWork::Foreign
@@ -1487,6 +1488,43 @@ type PlaceRank = (i32, bool, i64);
 /// When to look into the chests again for what they had none of: after 10, 20 and 40 s, then not any more.
 fn next_look(now: u64, times: u32) -> u64 {
     if times > 3 { u64::MAX } else { now + (100 << times) }
+}
+
+/// The block that belongs here is out on the arm of a sticky piston, which draws it back when its signal goes off. (Its bot
+/// took the block down and the piston apart five times, and gave up on both.)
+fn held_out(world: &World, plan: &schem::Plan, c: Pos, want: u32, is: u32) -> bool {
+    registry::block_info(is).name == "piston_head"
+        && registry::block_info(want).name != "piston_head"
+        && registry::state_values(is).contains(&("type", "sticky"))
+        && pushed_on(world, plan, c, want).is_some()
+}
+
+/// A sticky piston holds this block out.
+pub(super) fn on_sticky_arm(world: &World, c: Pos) -> bool {
+    [("east", (1, 0, 0)), ("west", (-1, 0, 0)), ("south", (0, 0, 1)), ("north", (0, 0, -1)), ("up", (0, 1, 0)), ("down", (0, -1, 0))].into_iter().any(|(facing, d)| {
+        world.get_block(c.0 - d.0, c.1 - d.1, c.2 - d.2).is_some_and(|s| {
+            let v = registry::state_values(s);
+            registry::block_info(s).name == "piston_head" && v.contains(&("type", "sticky")) && v.contains(&("facing", facing))
+        })
+    })
+}
+
+/// A piston at rest with a redstone block before it: two layers later than its own, when the wires that hold it there are
+/// down. (Its signal came on in between, and it pushed the block out of its place.)
+fn moves_power(plan: &schem::Plan, c: Pos, want: u32) -> bool {
+    if !matches!(registry::block_info(want).name, "piston" | "sticky_piston") {
+        return false;
+    }
+    let values = registry::state_values(want);
+    let d = match values.iter().find(|v| v.0 == "facing").map(|v| v.1) {
+        Some("north") => (0, 0, -1),
+        Some("south") => (0, 0, 1),
+        Some("west") => (-1, 0, 0),
+        Some("east") => (1, 0, 0),
+        Some("up") => (0, 1, 0),
+        _ => (0, -1, 0),
+    };
+    values.contains(&("extended", "false")) && plan.cells.get(&(c.0 + d.0, c.1 + d.1, c.2 + d.2)).is_some_and(|w| registry::block_info(*w).name == "redstone_block")
 }
 
 /// The cell the bot stands in is the last of its layer: it is the nearest one, and with a second open cell beside it the
@@ -3006,6 +3044,10 @@ impl WorkerState {
             };
             let j = &self.active_lease.as_ref().unwrap().job;
             let ours = j.placed.contains(&c) || self.world.own_placed.contains(&c);
+            if held_out(&self.world, &built, c, want, state) {
+                cannot += 1;
+                continue;
+            }
             match cell_work(state, want, &mode, ours) {
                 CellWork::Fine if outside(&c) => fine.push(c),
                 CellWork::Fine => {}
@@ -3056,6 +3098,18 @@ impl WorkerState {
         }
         if now % 40 == 0 {
             self.take_on_own_blocks();
+        }
+        // (an old filler it came for and that is gone already: out of sight again it was one to fetch again, and a bot went to
+        // and fro between two of them until the section ran out of time)
+        if !self.job().fetched.is_empty() {
+            let world = &self.world;
+            let gone: Vec<Pos> = self.active_lease.as_ref().unwrap().job.fetched.iter().copied()
+                .filter(|c| world.chunks.contains_key(&(c.0 >> 4, c.2 >> 4)) && !world.is_solid(c.0, c.1, c.2))
+                .collect();
+            for c in gone {
+                self.job().fetched.remove(&c);
+                self.world.own_placed.remove(&c);
+            }
         }
         self.stop_at_edge();
         // (see spills)
@@ -3219,7 +3273,10 @@ impl WorkerState {
                 short = true;
                 continue;
             }
-            let rank = place_rank(me, *c, *want);
+            let mut rank = place_rank(me, *c, *want);
+            if moves_power(&plan, *c, *want) {
+                rank.0 += 4;
+            }
             if best.as_ref().is_some_and(|b| b.0 <= rank) && held != Some(*c) {
                 continue;
             }
@@ -4944,6 +5001,25 @@ mod tests {
         assert!(!on_trail(&trail, (7, 64, -5)));
         assert!(!on_trail(&trail, (0, 58, 1)));
         assert!(!on_trail(&std::collections::VecDeque::new(), (0, 64, 0)));
+    }
+
+    #[test]
+    fn a_block_out_on_a_sticky_piston_is_left_there() {
+        let mut w = flat();
+        let block = state("redstone_block", &[]);
+        let piston = state("sticky_piston", &[("extended", "false"), ("facing", "north")]);
+        let head = state("piston_head", &[("facing", "north"), ("short", "false"), ("type", "sticky")]);
+        let mut plan = schem::Plan::default();
+        plan.cells.insert((5, 70, 5), block);
+        plan.cells.insert((5, 70, 6), piston);
+        plan.cells.insert((5, 70, 4), 0);
+        assert!(moves_power(&plan, (5, 70, 6), piston) && !moves_power(&plan, (5, 70, 5), block));
+        w.set_block(5, 70, 6, state("sticky_piston", &[("extended", "true"), ("facing", "north")]));
+        w.set_block(5, 70, 5, head);
+        assert!(!held_out(&w, &plan, (5, 70, 5), block, head), "the block is gone");
+        w.set_block(5, 70, 4, block);
+        assert!(held_out(&w, &plan, (5, 70, 5), block, head));
+        assert!(on_sticky_arm(&w, (5, 70, 4)) && !on_sticky_arm(&w, (5, 70, 3)));
     }
 
     #[test]

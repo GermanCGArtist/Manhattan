@@ -1997,7 +1997,7 @@ impl WorkerState {
             // (nor what this bot opened itself, or put there)
             let own = self.world.own_placed.contains(&c)
                 || self.active_lease.as_ref().is_some_and(|l| l.job.has_cell(c));
-            if ours || own || self.fillers_of_others(&[c]) || self.as_planned(c) || self.world.block_name(c.0, c.1, c.2).is_some_and(|n| matches!(n, "moving_piston" | "piston_head")) {
+            if ours || own || jobs::on_sticky_arm(&self.world, c) || self.fillers_of_others(&[c]) || self.as_planned(c) || self.world.block_name(c.0, c.1, c.2).is_some_and(|n| matches!(n, "moving_piston" | "piston_head")) {
                 continue;
             }
             if self.world.is_solid(c.0, c.1, c.2) {
