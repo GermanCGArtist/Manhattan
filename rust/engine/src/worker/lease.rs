@@ -648,6 +648,9 @@ impl WorkerState {
                 format!("could not reach the chunk: stuck {d:.0} blocks away")).await?;
             return Ok(());
         }
+        if self.way_in(tx_wire, center, d).await? {
+            return Ok(());
+        }
         let stalled = self.stall_ticks((center.0, center.1 + 8192, center.2), d);
         self.expire_fallback_path();
         if clear && stalled > 60 && d < 130.0 && (self.step_work_way(tx_wire, center).await? || self.step_way_out(tx_wire).await?) {

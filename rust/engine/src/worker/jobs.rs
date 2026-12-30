@@ -146,6 +146,9 @@ pub(super) struct JobState {
     seen_wrong: HashMap<Pos, u32>,
     /// Fillers in cells of the build the bot rose on: dug once nothing else is left to place.
     steps: HashSet<Pos>,
+    /// See way_in: where that ends, and when it looks again.
+    inward: Option<Pos>,
+    inward_at: u64,
     /// The one filler it stands on, high over nothing: when it was at it last, and since when.
     stranded: Option<(Pos, u64, u64)>,
     stranded_at: u64,
@@ -1162,6 +1165,10 @@ fn holds_up(world: &World, feet: Pos, c: Pos) -> bool {
 /// may be a block or two over it, in its jump.)
 fn carries(world: &World, feet: Pos, c: Pos) -> bool {
     if (c.0, c.2) != (feet.0, feet.2) || c.1 >= feet.1 || feet.1 - c.1 > 40 {
+        return false;
+    }
+    // (from the top it comes down block by block: one that had nothing left to do stood on its pillar for good)
+    if c.1 == feet.1 - 1 && safe_down(world, c) {
         return false;
     }
     let solid = |y: i32| world.holds(c.0, y, c.2);
@@ -3491,6 +3498,11 @@ impl WorkerState {
             return self.schem_scaffold(tx, c, s).await;
         }
         if !stuck.is_empty() {
+            // (what it goes against may be out of sight: 64 hoppers were given up from the chests, six times in a row)
+            if let Some(c) = stuck.iter().copied().min_by(|a, b| far(*a).total_cmp(&far(*b))).filter(|c| far(*c) > 20.0) {
+                self.job().toward = Some(c).filter(|_| far(c) > 24.0);
+                return self.step_travel(tx, c).await;
+            }
             for c in stuck {
                 self.job_skip(c, "with nothing to build against");
             }
@@ -4181,7 +4193,9 @@ impl WorkerState {
             _ => 0,
         };
         let adrift = begun >= 4;
-        if adrift && self.stepper.in_water && !self.stepper.on_ground && self.pending_break.as_ref().is_some_and(|p| p.pos == cell) {
+        // (its trail digs the same block to get by: aborted here and begun again there, 2279 times)
+        let on_way = self.job().trail.is_some();
+        if adrift && !on_way && self.stepper.in_water && !self.stepper.on_ground && self.pending_break.as_ref().is_some_and(|p| p.pos == cell) {
             self.pending_break = None;
             self.maybe_abort_break(tx, cell).await?;
         }
@@ -4384,6 +4398,10 @@ impl WorkerState {
         // (seen in order before, and then it dug through it: done with a pane out)
         self.job().seen_fine.remove(&c);
         self.job().skipped.remove(&c);
+        if self.job().cells.is_none() {
+            // (on the way to a section it has not seen yet)
+            self.leave_open(vec![c]);
+        }
         if let Some(cells) = &mut self.job().cells {
             if !cells.iter().any(|(p, _)| *p == c) {
                 let cells = Arc::make_mut(cells);
@@ -4391,6 +4409,55 @@ impl WorkerState {
                 cells.sort_unstable_by_key(|(p, _)| (p.1, p.2, p.0));
             }
         }
+    }
+
+    /// Fifteen seconds no nearer to its section, or to a hole it is to close, though it is not far: the build stands between,
+    /// and it goes through and closes it behind it. (Outside the glass of a finished hall bots climbed to its eaves and stood
+    /// there for the three minutes, one for eleven.) False: not so, or no such way.
+    pub(super) async fn way_in(&mut self, tx: &mut WireWriter, c: Pos, d: f64) -> Result<bool> {
+        let now = self.tick_num;
+        let Some(best) = self.active_lease.as_ref().filter(|l| l.kind == "SCHEM_BUILD").map(|l| l.travel_best.1) else { return Ok(false) };
+        let feet = self.grounded_block_pos();
+        if let Some(end) = self.job().inward {
+            if self.stepper.has_path() {
+                return Ok(true);
+            }
+            if self.job().trail.as_ref().is_some_and(|t| t.0 == end) && !self.step_trail(tx, end, feet).await? && self.job().trail.is_some() {
+                return Ok(true);
+            }
+            self.job().trail = None;
+            self.job().inward = None;
+            return Ok(true);
+        }
+        if d > 60.0 || now < best + 300 || now < self.job().inward_at || !(self.stepper.on_ground || self.stepper.in_water) {
+            return Ok(false);
+        }
+        let Some(plan) = self.world.built.clone() else { return Ok(false) };
+        self.job().inward_at = now + 400;
+        let off = |a: Pos| (a.0 - c.0).abs().max((a.2 - c.2).abs());
+        let near = |a: Pos| off(a) <= 8 && (a.1 - c.1).abs() <= 16;
+        let h = |a: Pos| (off(a) - 8).max(0) * 10;
+        let fillers = self.inv.count_placeable() as usize;
+        let l = self.active_lease.as_ref().unwrap();
+        let bears = (self.health as i32 - 4).max(0);
+        let mut way = None;
+        for (put, through) in [(false, false), (true, false), (true, true)] {
+            let rules = TrailRules { own: &self.world.own_placed, no_fill: &l.job.no_fill, deep: 5, put: put && fillers > 0, boxes: &l.boxes, through };
+            way = trail(&self.world, &plan, feet, &rules, near, h, 40_000)
+                .filter(|w| w.iter().filter(|s| s.put.is_some()).count() <= fillers && bruises(&self.world, feet, w) <= bears);
+            if way.is_some() {
+                break;
+            }
+        }
+        crate::ledger::emit(json!({"event":"way_in","worker":self.name,"feet":feet,"to":c,"steps":way.as_ref().map(Vec::len)}));
+        let Some(way) = way.filter(|w| !w.is_empty()) else { return Ok(false) };
+        self.stepper.clear_path();
+        self.path_target = None;
+        let end = way.last().map_or(feet, |s| s.to);
+        let j = self.job();
+        (j.inward, j.trail) = (Some(end), Some((end, way.into(), now)));
+        j.way = format!("in by {end:?}");
+        Ok(true)
     }
 
     /// To the chests when no path leads there, from inside the build as from on top of it: by a trail to the ground they
@@ -5191,9 +5258,11 @@ mod tests {
             w.set_block(5, y, 5, stone);
             w.own_placed.insert((5, y, 5));
         }
-        for feet in [82, 83, 84] {
-            assert!(carries(&w, (5, feet, 5), (5, 81, 5)), "it stands there, or jumps");
+        for feet in [83, 84] {
+            assert!(carries(&w, (5, feet, 5), (5, 81, 5)), "in its jump");
         }
+        assert!(!carries(&w, (5, 82, 5), (5, 81, 5)), "from the top");
+        assert!(carries(&w, (5, 81, 5), (5, 80, 5)), "nothing under that one");
         assert!(carries(&w, (5, 82, 5), (5, 80, 5)), "nor the foot of it");
         assert!(!carries(&w, (6, 82, 5), (5, 81, 5)) && !carries(&w, (5, 80, 5), (5, 81, 5)));
     }
