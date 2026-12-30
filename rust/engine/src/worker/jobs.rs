@@ -77,6 +77,8 @@ pub(super) struct JobState {
     fewer: std::collections::HashMap<&'static str, (usize, u64)>,
     /// The fluid cells a `FILL_WATER` found: one that is air later on is a hole, not done.
     was: Option<HashSet<Pos>>,
+    /// Those water only ran through.
+    ran: HashSet<Pos>,
     /// The cell worked at last and what came of it, for the log.
     said: String,
     /// All that is dug while only open water is filled: its cells (`no_ground`). None: there is other fluid too.
@@ -297,8 +299,27 @@ pub(super) fn walled(world: &World, c: Pos) -> bool {
     [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().filter(|d| world.is_solid(c.0 + d.0, c.1, c.2 + d.1)).count() >= 3
 }
 
+/// What no way is dug through.
+trait Shut {
+    fn is_shut(&self, c: Pos) -> bool;
+}
+
+impl Shut for HashSet<Pos> {
+    fn is_shut(&self, c: Pos) -> bool {
+        self.contains(&c)
+    }
+}
+
+/// (The ground too where open water is filled. The search did not know of that, and took one way after the other through it, 68
+/// in three minutes, each given up at its first block. S1 End Portal)
+impl Shut for WorkerState {
+    fn is_shut(&self, c: Pos) -> bool {
+        self.dry.shut.contains(&c) || self.no_ground(c)
+    }
+}
+
 /// What it costs to have `c` open for the body: nothing when it is, a dig when it may be dug without letting fluid in.
-fn open_cost(world: &World, area: &[Box3], shut: &HashSet<Pos>, c: Pos) -> Option<i32> {
+fn open_cost(world: &World, area: &[Box3], shut: &impl Shut, c: Pos) -> Option<i32> {
     let b = world.info(c.0, c.1, c.2)?;
     if b.is_fluid() {
         return None;
@@ -306,7 +327,7 @@ fn open_cost(world: &World, area: &[Box3], shut: &HashSet<Pos>, c: Pos) -> Optio
     if !b.is_solid() {
         return Some(0);
     }
-    if shut.contains(&c) || !in_any_box(area, c.0, c.1, c.2) || b.is_unbreakable() || world.is_kept(c.0, c.1, c.2) {
+    if !in_any_box(area, c.0, c.1, c.2) || b.is_unbreakable() || world.is_kept(c.0, c.1, c.2) || shut.is_shut(c) {
         return None;
     }
     if world.loosens_fluid(c, true) {
@@ -327,7 +348,7 @@ fn open_cost(world: &World, area: &[Box3], shut: &HashSet<Pos>, c: Pos) -> Optio
 
 /// The cheapest way from `start` to a cell that is a `goal`, the head never under water: walking, digging inside the area
 /// where no fluid is behind the block, and (`pillar`) building up, (`bridge`) or out over a gap on the level.
-fn dry_way(world: &World, area: &[Box3], shut: &HashSet<Pos>, start: Pos, pillar: bool, bridge: bool, goal: impl Fn(Pos) -> bool, guess: impl Fn(Pos) -> i32) -> Option<Vec<Pos>> {
+fn dry_way(world: &World, area: &[Box3], shut: &impl Shut, start: Pos, pillar: bool, bridge: bool, goal: impl Fn(Pos) -> bool, guess: impl Fn(Pos) -> i32) -> Option<Vec<Pos>> {
     let wet = |c: Pos| world.is_water(c.0, c.1, c.2);
     let up = |c: Pos, n: i32| (c.0, c.1 + n, c.2);
     // feet in water are fine: the bot swims at the top of it
@@ -431,7 +452,7 @@ fn dry_way(world: &World, area: &[Box3], shut: &HashSet<Pos>, start: Pos, pillar
 
 /// `dry_way` to where `sup` is in reach: a block is placed through rock, so water in a closed cave is filled from the
 /// dry side.
-fn way_to_water(world: &World, area: &[Box3], shut: &HashSet<Pos>, start: Pos, target: Pos, sup: Pos, reach: f64, pillar: bool, bridge: bool) -> Option<Vec<Pos>> {
+fn way_to_water(world: &World, area: &[Box3], shut: &impl Shut, start: Pos, target: Pos, sup: Pos, reach: f64, pillar: bool, bridge: bool) -> Option<Vec<Pos>> {
     let dist = |c: Pos| dist_to_block(f64::from(c.0) + 0.5, f64::from(c.1) + 1.62, f64::from(c.2) + 0.5, sup.0, sup.1, sup.2);
     let goal = |c: Pos| dist(c) <= reach && c != target && (c.0, c.1 + 1, c.2) != target;
     // (three times what walking costs, about what digging does: with less, 35 blocks down was beyond the search)
@@ -439,7 +460,7 @@ fn way_to_water(world: &World, area: &[Box3], shut: &HashSet<Pos>, start: Pos, t
 }
 
 /// `dry_way` to firm, dry ground that has `sup` in reach.
-fn way_to_work(world: &World, area: &[Box3], shut: &HashSet<Pos>, start: Pos, sup: Pos, pillar: bool) -> Option<Vec<Pos>> {
+fn way_to_work(world: &World, area: &[Box3], shut: &impl Shut, start: Pos, sup: Pos, pillar: bool) -> Option<Vec<Pos>> {
     let dist = |c: Pos| dist_to_block(f64::from(c.0) + 0.5, f64::from(c.1) + 1.62, f64::from(c.2) + 0.5, sup.0, sup.1, sup.2);
     // (not from on top of it either: a bot that was to take down its pillar built it one higher each time, and fell 18)
     let goal = |c: Pos| {
@@ -490,7 +511,7 @@ fn runs_through(world: &World, c: Pos) -> bool {
 }
 
 /// `dry_way` into the open.
-fn way_out(world: &World, area: &[Box3], shut: &HashSet<Pos>, start: Pos, pillar: bool) -> Option<Vec<Pos>> {
+fn way_out(world: &World, area: &[Box3], shut: &impl Shut, start: Pos, pillar: bool) -> Option<Vec<Pos>> {
     let ground = |x: i32, z: i32| (start.1..start.1 + 160).filter(|&y| world.is_solid(x, y, z)).last().unwrap_or(start.1) + 1;
     // (in an open pit nothing is overhead: it is as high as its lowest rim. Taken as no climb at all, the search spread
     // over the whole pit and ran out: S1 Airport, bots at its bottom never got to their chests. A rim that is not loaded is
@@ -1167,7 +1188,7 @@ impl WorkerState {
             // (a job for a flooded cave has no open water: there it is what is to be filled)
             let stay = water && !j.with_caves && (j.sea.as_ref().is_some_and(|s| !s.is_empty()) || fill::open_water(&self.world, &j.area));
             let mut caves = HashSet::new();
-            let mut was = before.map(|b| b.was.clone()).unwrap_or_default();
+            let mut was = before.as_ref().map(|b| b.was.clone()).unwrap_or_default();
             for b in boxes {
                 for y in b.y..=b.top {
                     for z in b.z..=b.south {
@@ -1184,11 +1205,16 @@ impl WorkerState {
                     }
                 }
             }
-            fill::remember(key, j.sea.as_deref(), &was);
+            let ran = before.map_or_else(
+                || j.sea.iter().flat_map(|s| s.cells()).chain(&was).copied().filter(|c| fill::runs(&self.world, *c)).collect(),
+                |b| b.ran.clone(),
+            );
+            fill::remember(key, j.sea.as_deref(), &was, &ran);
             let diggable = j.sea.as_ref().filter(|s| !s.is_empty() && was.iter().all(|w| s.has(*w))).map(|s| s.cells().iter().copied().collect());
             self.job().diggable = diggable;
             self.job().caves = stay.then_some(caves);
             self.job().was = Some(was);
+            self.job().ran = ran;
         }
         if !drain && water && !self.job().reopened.is_empty() {
             let j = self.job();
@@ -1254,7 +1280,11 @@ impl WorkerState {
         }
         // (a pocket of air it cannot get at is no water: two bots stood shut in beside one for 5 minutes each. S1 End Portal)
         if only_air && self.no_fewer("holes", left, now, AIR_TICKS) {
-            return self.holes_left(tx, left).await;
+            let j = &self.active_lease.as_ref().unwrap().job;
+            let dry = fill::dried(&self.world, &j.ran).filter(|c| {
+                !j.sea.as_ref().is_some_and(|s| s.has(*c)) && !j.skipped.contains_key(c) && j.later.get(c).is_none_or(|t| *t <= now)
+            }).count();
+            return self.holes_left(tx, left.saturating_sub(dry)).await;
         }
         if left > 0 && !only_air {
             // (fluid to fill again: the time for its own blocks starts anew after it)
@@ -1300,6 +1330,8 @@ impl WorkerState {
                     }
                     // (what is left stays known to the next bot: it had been told of nothing, found its section full and was done
                     // in two seconds, with 50 cells of the shafts beside it open)
+                    let dry = l.job.sea.as_ref().map_or(0, |s| fill::dried(&self.world, &l.job.ran).filter(|c| s.has(*c)).count());
+                    let missing = missing.saturating_sub(dry);
                     if missing <= FEW_HOLES {
                         let key = (l.job_id.clone(), l.chunk_key.clone());
                         fill::forget(&key);
@@ -1524,7 +1556,7 @@ impl WorkerState {
         let (start, pillar) = self.way_start(here);
         let reach = if self.mob_in_cell(cell).is_some() { HIT_REACH } else { dig_reach() - 0.4 };
         let bridge = self.job().hung.contains(&cell);
-        let plan = |from: Pos| way_to_water(&self.world, &self.dry.area, &self.dry.shut, from, cell, sup, reach, pillar, bridge);
+        let plan = |from: Pos| way_to_water(&self.world, &self.dry.area, self, from, cell, sup, reach, pillar, bridge);
         // (afloat or in a jump there was no way from where it was, but one from the floor two below: the bot gave up every
         // cell of a flooded cave, one a second. S1 Airport)
         let way = plan(start).or_else(|| if self.stepper.on_ground && !self.stepper.in_water { None } else { column_ends(&self.world, start).into_iter().find_map(|(from, mut rise)| {
@@ -1624,7 +1656,7 @@ impl WorkerState {
             return Ok(true);
         }
         let (start, pillar) = self.way_start(here);
-        let plan = |from: Pos| way_out(&self.world, &self.dry.area, &self.dry.shut, from, pillar);
+        let plan = |from: Pos| way_out(&self.world, &self.dry.area, self, from, pillar);
         let way = plan(start).or_else(|| if self.stepper.on_ground && !self.stepper.in_water { None } else { column_ends(&self.world, start).into_iter().find_map(|(from, mut rise)| {
             rise.extend(plan(from)?);
             Some(rise)
@@ -1783,7 +1815,7 @@ impl WorkerState {
         if !self.stepper.on_ground || self.stepper.has_path() || self.tick_num < self.dry.look {
             return Ok(false);
         }
-        if open_cost(&self.world, &self.dry.area, &self.dry.shut, under).is_none_or(|c| c == 0) {
+        if open_cost(&self.world, &self.dry.area, self, under).is_none_or(|c| c == 0) {
             return Ok(false);
         }
         if super::would_fall(&self.world, self.pose.xyz, under, super::NO_HARM) {
@@ -1829,7 +1861,7 @@ impl WorkerState {
         }
         let here = self.grounded_block_pos();
         let (start, pillar) = self.way_start(here);
-        let way = way_to_work(&self.world, &self.dry.area, &self.dry.shut, start, sup, pillar);
+        let way = way_to_work(&self.world, &self.dry.area, self, start, sup, pillar);
         if !self.take_way(way, [sup.0, sup.1, sup.2], here) {
             self.dry.look = self.tick_num + 100;
             return Ok(false);

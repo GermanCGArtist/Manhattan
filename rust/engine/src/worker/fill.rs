@@ -29,6 +29,19 @@ pub(super) struct Before {
     cells: Vec<Pos>,
     top: HashMap<(i32, i32), i32>,
     pub(super) was: HashSet<Pos>,
+    /// Those of them water only ran through (`runs`).
+    pub(super) ran: HashSet<Pos>,
+}
+
+/// Water on its way down or out from a spring, no spring itself.
+pub(super) fn runs(world: &World, c: Pos) -> bool {
+    world.block_name(c.0, c.1, c.2) == Some("water") && !world.is_fluid_source(c.0, c.1, c.2)
+}
+
+/// Where water ran through and is gone with its spring: no hole anybody left. (Nine cells of a waterfall in a ravine, in reach
+/// of nobody, failed their section after three tries. S1 End Portal)
+pub(super) fn dried<'a>(world: &'a World, ran: &'a HashSet<Pos>) -> impl Iterator<Item = Pos> + 'a {
+    ran.iter().copied().filter(|c| world.info(c.0, c.1, c.2).is_some_and(|b| b.is_air()))
 }
 
 type Sections = HashMap<(String, String), std::sync::Arc<Before>>;
@@ -42,8 +55,8 @@ pub(super) fn before(key: &(String, String)) -> Option<std::sync::Arc<Before>> {
     sections().lock().ok()?.get(key).cloned()
 }
 
-pub(super) fn remember(key: (String, String), sea: Option<&Sea>, was: &HashSet<Pos>) {
-    let b = Before { cells: sea.map(|s| s.cells.clone()).unwrap_or_default(), top: sea.map(|s| s.top.clone()).unwrap_or_default(), was: was.clone() };
+pub(super) fn remember(key: (String, String), sea: Option<&Sea>, was: &HashSet<Pos>, ran: &HashSet<Pos>) {
+    let b = Before { cells: sea.map(|s| s.cells.clone()).unwrap_or_default(), top: sea.map(|s| s.top.clone()).unwrap_or_default(), was: was.clone(), ran: ran.clone() };
     note_wanted(&key.0, b.cells.iter().chain(&b.was).copied());
     if let Ok(mut m) = sections().lock() {
         // (jobs that were called off)
@@ -1129,7 +1142,7 @@ mod tests {
         let (mut w, boxes) = pool();
         let first = Sea::look(&w, &boxes, 0, None);
         let key = ("job of this test".to_owned(), "t/0,0".to_owned());
-        remember(key.clone(), Some(&first), &HashSet::new());
+        remember(key.clone(), Some(&first), &HashSet::new(), &HashSet::new());
         for (x, y, z) in first.cells().to_vec() {
             w.set_block(x, y, z, id("dirt"));
         }
@@ -1205,7 +1218,7 @@ mod tests {
         let (mut w, boxes) = pool();
         let key = ("job-reopen".to_owned(), "a".to_owned());
         let mut sea = Sea::look(&w, &boxes, 0, None);
-        remember(key.clone(), Some(&sea), &HashSet::new());
+        remember(key.clone(), Some(&sea), &HashSet::new(), &HashSet::new());
         note_wanted(&key.0, [(10, 60, 10)].into_iter());
         assert!(is_wanted(&key.0, (10, 60, 10)) && is_wanted(&key.0, (2, 60, 2)) && !is_wanted(&key.0, (10, 64, 10)));
         for x in 0..8 {
@@ -1276,5 +1289,19 @@ mod tests {
         assert_eq!(sea.bottom(&w, (2, 62, 2)), (2, 60, 2));
         w.set_block(2, 60, 2, id("dirt"));
         assert_eq!(sea.bottom(&w, (2, 62, 2)), (2, 61, 2));
+    }
+
+    #[test]
+    fn a_waterfall_that_dried_up_is_no_hole() {
+        let mut w = crate::worker::tests::world_with_floor();
+        let water = crate::registry::find_block_by_name("water").unwrap().start_id as u32;
+        // (the first state is a spring, the eighth after it falls)
+        w.set_block(3, 70, 3, water);
+        w.set_block(3, 69, 3, water + 8);
+        assert!(!runs(&w, (3, 70, 3)) && runs(&w, (3, 69, 3)) && !runs(&w, (3, 71, 3)));
+        let ran = HashSet::from([(3, 69, 3)]);
+        assert_eq!(dried(&w, &ran).count(), 0);
+        w.set_block(3, 69, 3, 0);
+        assert_eq!(dried(&w, &ran).count(), 1);
     }
 }
