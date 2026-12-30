@@ -123,13 +123,17 @@ def by_bots(log):
     """Cells a bot put something in, or a piston pushed a bot's filler to, by the clicks in the log. None without --trace."""
     cells, traced = set(), False
     for line in log.splitlines():
-        if not line.startswith('{"event":"') or not re.match(r'\{"event":"(place_click|build_click|filler_pushed)"', line):
+        if not line.startswith('{"event":"') or not re.match(r'\{"event":"(place_click|build_click|filler_pushed|own_dug)"', line):
             continue
         try:
             d = json.loads(line)
         except ValueError:
             continue
         traced = traced or d["event"] == "place_click"
+        if d["event"] == "own_dug":
+            # (dug out again: stone there later is not the bot's)
+            cells.discard(tuple(d["target"]))
+            continue
         cells.update(tuple(d[k]) for k in ("target", "to") if isinstance(d.get(k), list))
     return cells if traced else None
 

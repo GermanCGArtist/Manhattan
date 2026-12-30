@@ -1061,6 +1061,14 @@ fn trail(world: &World, plan: &schem::Plan, start: Pos, rules: &TrailRules, ok: 
                     next.push((18 + out_cost((x, y + 2, z)), Step { dig: Some((x, y + 2, z)), ..walk((nx, y + 1, nz)) }));
                 }
             }
+            // (up on a wall with the build over it: that is opened)
+            if world.holds(nx, y, nz) && body(x, y + 2, z) {
+                let over: Vec<Pos> = [(nx, y + 1, nz), (nx, y + 2, nz)].into_iter().filter(|c| !body(c.0, c.1, c.2)).collect();
+                if !over.is_empty() && over.iter().all(|c| gate(*c)) {
+                    let cost = 18 + over.iter().map(|c| out_cost(*c)).sum::<i32>();
+                    next.push((cost, Step { to: (nx, y + 1, nz), put: None, dig: Some(over[0]), dig2: over.get(1).copied() }));
+                }
+            }
             let shut: Vec<Pos> = [(nx, y, nz), (nx, y + 1, nz)].into_iter().filter(|c| !body(c.0, c.1, c.2)).collect();
             if !shut.is_empty() {
                 if shut.iter().all(|c| gate(*c)) && world.holds(nx, y - 1, nz) {
@@ -3288,7 +3296,9 @@ impl WorkerState {
             DigResult::Breaking => self.last_dig_tick = self.tick_num,
             DigResult::Done => {
                 self.last_dig_tick = self.tick_num;
-                self.world.own_placed.remove(&cell);
+                if self.world.own_placed.remove(&cell) && self.trace_clicks {
+                    crate::ledger::emit(json!({"event":"own_dug","worker":self.name,"target":cell}));
+                }
                 self.job_progress();
             }
             DigResult::Wet => self.job_skip(cell, "beside a fluid"),
@@ -4869,6 +4879,24 @@ impl WorkerState {
             || self.world.touches_fluid_side_or_top(feet.0, feet.1, feet.2);
         // (nor in a cell for a block with water in it: that one is filled from over it, and stayed dry)
         let soaks = takes_water(plan, feet);
+        // the planned block goes under its feet, if it is no lid over something dry and does not bury a step of its own
+        let on_step = self.job().steps.contains(&under) && self.world.own_placed.contains(&under) && !self.as_planned(under);
+        let rises = !on_step
+            && !self.stepper.in_water
+            && (self.world.is_air(feet.0, feet.1, feet.2) || grows_over(self.world.block_name(feet.0, feet.1, feet.2).unwrap_or("")))
+            && !self.world.is_solid(feet.0, feet.1 + 2, feet.2)
+            && feet.1 <= target.1 + 2
+            && plan.cells.get(&feet).is_some_and(|w| {
+                let b = registry::block_info(*w);
+                !b.is_air() && !b.is_fluid() && !b.is_passable() && schem::item_for(*w).is_some_and(|i| self.inv.find_item_named(&i).is_some()) && !open_clicks(&self.world, feet, *w).is_empty()
+            })
+            && !self.seals_dry(plan, feet);
+        // (also where a filler may not: in a shaft of leaves with water in them, pistons over all its walls, a bot stood for
+        // five minutes with the next leaf in its bag)
+        if soaks && rises {
+            self.job().rise = Some(feet);
+            return Ok(false);
+        }
         if (pool || soaks) && now % 20 == 0 {
             if let Some(way) = way_to_open(&self.world, plan, feet, 6000) {
                 crate::ledger::emit(json!({"event":"walks_out","worker":self.name,"from":feet,"to":way.last(),"steps":way.len(),"target":target}));
@@ -4899,9 +4927,8 @@ impl WorkerState {
             return Ok(false);
         }
         match plan.cells.get(&feet).filter(|s| !registry::block_info(**s).is_air()) {
-            Some(want) => {
-                let has = schem::item_for(*want).is_some_and(|i| self.inv.find_item_named(&i).is_some());
-                if has && !registry::block_info(*want).is_passable() && !open_clicks(&self.world, feet, *want).is_empty() && !self.seals_dry(plan, feet) {
+            Some(_) => {
+                if rises {
                     self.job().rise = Some(feet);
                     return Ok(false);
                 }
@@ -5770,6 +5797,29 @@ mod tests {
         plan.cells.insert((1, 64, 0), state("glass", &[]));
         plan.cells.insert((-1, 64, 0), state("air", &[]));
         assert_eq!(hung_on(&plan, (0, 64, 0)), vec![(0, 64, -1)]);
+    }
+
+    #[test]
+    fn a_trail_leads_up_and_out_under_a_roof_over_the_walls() {
+        // a hole one deep, a block of the build over each of its walls: one of those comes out
+        let stone = state("stone", &[]);
+        let mut w = flat();
+        let mut plan = schem::Plan::default();
+        for (x, z) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            for y in [64, 66] {
+                w.set_block(x, y, z, stone);
+                plan.cells.insert((x, y, z), stone);
+            }
+        }
+        // (its walls can't be opened: they hold a pool)
+        plan.cells.insert((0, 64, 0), state("water", &[("level", "0")]));
+        let none = HashSet::new();
+        let mut rules = TrailRules { own: &none, no_fill: &none, deep: 3, put: false, boxes: &[], through: true };
+        let goal = |c: Pos| c.0.abs() > 3 || c.2.abs() > 3;
+        let way = trail(&w, &plan, (0, 64, 0), &rules, goal, |_| 0, 9000).expect("a way");
+        assert_eq!((way[0].to.1, way[0].dig.map(|c| c.1), way[0].dig2), (65, Some(66), None));
+        rules.through = false;
+        assert!(trail(&w, &plan, (0, 64, 0), &rules, goal, |_| 0, 9000).is_none());
     }
 
     #[test]

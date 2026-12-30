@@ -429,8 +429,10 @@ impl WorkerState {
                 continue;
             }
             if matches!(self.try_place_block(tx_wire, c, None).await?, PlaceOutcome::Placed) {
-                // (not in own_placed: taking it down would let the water back)
-                self.world.own_placed.remove(&c);
+                // (not in own_placed: taking it down would let the water back. Round a schematic's water that is as it should be)
+                if self.world.built.is_none() {
+                    self.world.own_placed.remove(&c);
+                }
                 return Ok(Some(c));
             }
         }
