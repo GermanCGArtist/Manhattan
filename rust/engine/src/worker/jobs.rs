@@ -1217,6 +1217,19 @@ fn bottomless(world: &World, c: Pos) -> bool {
     !(0..=16).any(|d| world.is_water(c.0, c.1 - d, c.2) || world.holds(c.0, c.1 - d - 1, c.2) || world.get_block(c.0, c.1 - d - 1, c.2).is_none())
 }
 
+/// What the falls on a way cost in health, all of them. (Two of 15 blocks one after the other: each was fine with full
+/// health, and two bots died of the second.)
+fn bruises(world: &World, feet: Pos, way: &[Step]) -> i32 {
+    let mut at = feet;
+    way.iter()
+        .map(|s| {
+            let deep = at.1 - s.to.1;
+            at = s.to;
+            if world.is_water(at.0, at.1, at.2) { 0 } else { (deep - 3).max(0) }
+        })
+        .sum()
+}
+
 /// Who steps off here falls into lava.
 fn over_lava(world: &World, c: Pos) -> bool {
     (0..=16).map(|d| (c.0, c.1 - d, c.2)).find(|p| world.is_lava(p.0, p.1, p.2) || world.holds(p.0, p.1, p.2)).is_some_and(|p| world.is_lava(p.0, p.1, p.2))
@@ -2523,7 +2536,7 @@ impl WorkerState {
                     && !self.world.is_kept(c.0, c.1, c.2)
                     && !self.as_planned(**c)
                     // (the way there may lead farther off)
-                    && (held == Some(**c) || (c.0 - feet.0).abs() <= 80 && (c.2 - feet.2).abs() <= 80)
+                    && (held == Some(**c) || (c.0 - feet.0).abs() <= 400 && (c.2 - feet.2).abs() <= 400)
             })
             .copied()
             .collect();
@@ -2829,6 +2842,11 @@ impl WorkerState {
                 self.job_progress();
             }
             DigResult::Wet => self.job_skip(cell, "beside a fluid"),
+            // (a piston is just moving something there: a comparator's place was given up for good)
+            DigResult::Unbreakable if self.world.block_name(cell.0, cell.1, cell.2) == Some("moving_piston") => {
+                let now = self.tick_num;
+                self.job().later.insert(cell, now + 10);
+            }
             DigResult::Unbreakable => self.job_skip(cell, "kept or unbreakable"),
             DigResult::OutOfReach => {
                 if self.chase_out_of_reach(tx, cell).await? {
@@ -3761,14 +3779,19 @@ impl WorkerState {
                     let nodes = if j.no_perch.is_some_and(|p| p.0 == target && now > p.1 + 60) { 40_000 } else { 9000 };
                     let mut rules = TrailRules { own: &self.world.own_placed, no_fill: &j.no_fill, deep, put: !j.tearing || j.fillers_late < 64 || own_under && !on_pillar || self.world.is_kept(target.0, target.1, target.2), boxes, through: false };
                     let goal = |c: Pos| near(c) && ok(&self.world, eye(c), c) && !self.cell_taken(c);
+                    let bears = (self.health as i32 - 4).max(0);
                     let mut way = trail(&self.world, &plan, feet, &rules, goal, h, nodes);
+                    if way.as_ref().is_some_and(|w| bruises(&self.world, feet, w) > bears) {
+                        rules.deep = 3;
+                        way = trail(&self.world, &plan, feet, &rules, goal, h, nodes);
+                    }
                     // (or shut in for three seconds: through the build, which is closed again behind it)
                     let waited = j.no_perch.is_some_and(|p| p.0 == target && now > p.1 + 60);
                     let again = waited && now > j.through_at + 600;
                     let shut_in = !j.tearing && waited && (j.let_free < 8 || again);
                     if way.is_none() && (j.tearing && (j.opened < 3 || again) || shut_in) {
                         rules.through = true;
-                        way = trail(&self.world, &plan, feet, &rules, goal, h, nodes);
+                        way = trail(&self.world, &plan, feet, &rules, goal, h, nodes).filter(|w| bruises(&self.world, feet, w) <= bears);
                     }
                     let through = rules.through;
                     if through {
@@ -4180,17 +4203,19 @@ impl WorkerState {
         let l = self.active_lease.as_ref().unwrap();
         let far_down = ((self.health - 8.0) as i32 + 3).clamp(3, 15);
         let h = |c: Pos| (c.1 - chest.1).abs() * 10;
-        // on fillers as far as it has any; else down as deep as it can fall, and after ten seconds however deep: it comes
+        // on fillers as far as it has any; else down as deep as it can fall, and after thirty seconds however deep: it comes
         // back at its spawn, and up there it would stay for good
-        let last = if now > since + 200 { 80 } else { far_down };
+        let last = if now > since + 600 { 80 } else { far_down };
         let mut way = None;
-        for (put, deep) in [(true, 3), (true, far_down), (false, far_down), (false, last)] {
+        let bears = self.health as i32 - 4;
+        for (put, deep) in [(true, 3), (true, far_down.min(8)), (true, far_down), (false, 3), (false, far_down.min(8)), (false, far_down), (false, last)] {
             if put && fillers == 0 {
                 continue;
             }
             let rules = TrailRules { own: &self.world.own_placed, no_fill: &l.job.no_fill, deep, put, boxes: &l.boxes, through: true };
             way = trail(&self.world, &plan, feet, &rules, there, h, 12_000)
-                .filter(|w| w.iter().filter(|s| s.put.is_some()).count() <= fillers);
+                .filter(|w| w.iter().filter(|s| s.put.is_some()).count() <= fillers)
+                .filter(|w| deep > 15 || bruises(&self.world, feet, w) <= bears.max(0));
             if way.is_some() {
                 break;
             }
@@ -4880,6 +4905,16 @@ mod tests {
         assert!(bottomless(&w, (0, 90, 0)) && !bottomless(&w, (0, 70, 0)) && !bottomless(&w, (0, 64, 0)));
         w.set_block(0, 89, 0, state("dirt", &[]));
         assert!(!bottomless(&w, (0, 90, 0)));
+    }
+
+    #[test]
+    fn two_falls_add_up() {
+        let mut w = flat();
+        let step = |y: i32| Step { to: (0, y, 0), put: None, dig: None, dig2: None };
+        assert_eq!(bruises(&w, (0, 94, 0), &[step(79), step(64)]), 24);
+        assert_eq!(bruises(&w, (0, 70, 0), &[step(67), step(64)]), 0);
+        w.set_block(0, 64, 0, state("water", &[("level", "0")]));
+        assert_eq!(bruises(&w, (0, 94, 0), &[step(79), step(64)]), 12);
     }
 
     #[test]

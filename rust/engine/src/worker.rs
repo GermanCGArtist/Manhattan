@@ -2064,7 +2064,9 @@ impl WorkerState {
         }
     }
 
-    /// The section is done: what nobody took down or closed in 20 s, nearest first, up to 80 blocks off. True: there is some.
+    /// The section is done: what nobody took down or closed in 20 s, nearest first, up to 80 blocks off, and after 40 s up
+    /// to 400. (Steps put up at the start stayed there: every section near them was done long before the last.) True: there
+    /// is some.
     fn take_on_old_blocks(&mut self) -> bool {
         let Some(l) = self.active_lease.as_ref() else { return false };
         let me = self.pose.block_pos();
@@ -2097,7 +2099,7 @@ impl WorkerState {
         }
         let Ok(mut left) = handed_on().lock() else { return false };
         let Some(all) = left.get_mut(&key) else { return false };
-        let mut old: Vec<_> = all.iter().filter(|(c, t)| now > **t + 20_000 && d(c) <= 80).map(|(c, _)| *c).collect();
+        let mut old: Vec<_> = all.iter().filter(|(c, t)| now > **t + 20_000 && d(c) <= if now > **t + 40_000 { 400 } else { 80 }).map(|(c, _)| *c).collect();
         old.sort_unstable_by_key(|c| (d(c), *c));
         old.truncate(16);
         for c in &old {

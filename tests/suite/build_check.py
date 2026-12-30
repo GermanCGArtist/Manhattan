@@ -82,10 +82,19 @@ def difference(is_, want):
     return found
 
 
+def pane(n):
+    return n.endswith("glass_pane") or n in ("iron_bars", "copper_bars")
+
+
 def cannot_stand(plan, c, want, is_):
     """What the schematic has there breaks at once in the game or cannot be placed: it was cut out of a bigger build."""
     n, b = schem_plan.split(want)
     around = {"east": (1, 0), "west": (-1, 0), "south": (0, 1), "north": (0, -1)}
+    if pane(n) and mca.base(is_ or "air") == n:
+        # (panes side by side always join: a file with loose ones was not made in the game)
+        a = schem_plan.split(is_)[1]
+        off = [k for k in around if a.get(k) != b.get(k)]
+        return bool(off) and all(b.get(k) == "false" and pane(mca.base(plan.cells.get((c[0] + around[k][0], c[1], c[2] + around[k][1])) or "air")) for k in off)
     shape = b.get("shape", "")
     if n.endswith("rail") and shape.startswith("ascending_"):
         dx, dz = around[shape[10:]]
@@ -181,9 +190,11 @@ def cases(which=("folder", "redstone", "made"), turns=(0,)):
             stem = re.sub(r"[^A-Za-z0-9]+", "-", os.path.basename(rel)[:-10]).strip("-")[:40]
             name = "%s-%s-%s%s" % (s[0], stem, hashlib.md5(rel.encode()).hexdigest()[:4], "-r%d" % turn if turn else "")
             columns = {(c[0] - b[0] >> 4, c[2] - b[2] >> 4) for c in solid}
+            # (each a bucket to fetch and a way to where it goes)
+            wet = sum(1 for s in solid.values() if "waterlogged=true" in s or material(s) in ("water_bucket", "lava_bucket"))
             bots = next((n for n in (2, 4, 8, 16) if len(columns) <= n * 2), 32)
             CASES[name] = {"group": s, "tricky": any(tricky(x) for x in set(solid.values())), "file": rel, "data": data, "turn": turn, "bounds": b, "blocks": len(solid), "bots": bots, "f": Build.make, "args": {},
-                           "category": "build", "delay": 0, "reps": 1, "seconds": int(240 + 1.5 * len(solid) / min(bots, len(columns)) + 2 * (b[4] - b[1]))}
+                           "category": "build", "delay": 0, "reps": 1, "seconds": int(240 + (1.5 * len(solid) + min(6 * wet, 1000)) / min(bots, len(columns)) + 2 * (b[4] - b[1]))}
     return CASES
 
 
@@ -209,9 +220,11 @@ class Build(experiments.Ground):
         plan = schem_plan.plan(project)
         w, h, d = b[3] - b[0] + 1, b[4] - b[1] + 1, b[5] - b[2] + 1
         need = collections.Counter(filter(None, (material(s) for s in plan.cells.values())))
-        items = [i for i, _ in need.most_common()]
+        # (buckets do not stack: many of them have a chest of their own, or three a trip is all there is)
+        many = [i for i in ("water_bucket", "lava_bucket") if need[i] > 9]
+        items = [i for i, _ in need.most_common() if i not in many]
         stock, setup, spots = [], [], []
-        groups = [items[i:i + 9] for i in range(0, len(items), 9)]
+        groups = [items[i:i + 9] for i in range(0, len(items), 9)] + [[i] for i in many]
         for k in range(max(1, -(-self.bots // 4))):
             for group in groups:
                 spots.append(group)

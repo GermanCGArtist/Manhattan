@@ -481,7 +481,8 @@ died, none stood still for two minutes, and the job was finished in time. Not co
 - flowing water and lava, inside the build or run out of it (the report lists it): only the sources count;
 - how a block at the rim joins neighbours that are not part of the schematic;
 - an iron trapdoor whose `open` follows its signal, as no hand opens it;
-- a block that cannot stand as the schematic has it, such as half a double chest whose other half was cut off.
+- a block that cannot stand as the schematic has it, such as half a double chest whose other half was cut off, or glass
+  panes stored as loose beside other panes (the game always joins them).
 
 What is in chests, text on signs and entities is not built. The job lists it.
 
