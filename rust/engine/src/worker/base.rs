@@ -247,6 +247,25 @@ impl WorkerState {
         !self.stepper.has_path() && self.chase.is_some_and(|c| c.1 <= 16.0 && self.tick_num > c.2 + 200)
     }
 
+    /// To where the server lets a bot use the bed. True once it is there, or as near as it gets and in reach.
+    async fn go_to_bed(&mut self, tx_wire: &mut WireWriter, bed: [i32; 3]) -> Result<bool> {
+        let (me, cell) = (self.pose.xyz, (bed[0], bed[1], bed[2]));
+        if at_bed(me, bed) {
+            return Ok(true);
+        }
+        let d = eye_to_bed(me, bed);
+        if d <= 8.0 {
+            if self.walk_beside(cell) {
+                return Ok(false);
+            }
+            if d <= 3.9 {
+                return Ok(true);
+            }
+        }
+        self.walk_or_climb(tx_wire, cell, true).await?;
+        Ok(false)
+    }
+
     /// Right-click a base bed once, by day or night, to make it the respawn point (the server sets it before
     /// it checks the time). True while the bot is on its way or clicking. Gives up after 40 s.
     pub(super) async fn step_spawn_bed(&mut self, tx_wire: &mut WireWriter) -> Result<bool> {
@@ -279,11 +298,12 @@ impl WorkerState {
         }
         if beds.is_empty() {
             // not loaded yet (walk to the first spot) or none there
-            let b = base.beds[0];
-            if self.world.chunks.contains_key(&(b[0] >> 4, b[2] >> 4)) {
+            // (the first spot is empty and the beds stand one chunk further: from its start point a bot saw the one and not the
+            // other, gave up beds and walked into the night, six times in one. S1 End Portal)
+            let Some(b) = base.beds.iter().copied().find(|b| !self.world.chunks.contains_key(&(b[0] >> 4, b[2] >> 4))) else {
                 finish(self, "no bed block at the project's bed spots");
                 return Ok(false);
-            }
+            };
             self.walk_or_climb(tx_wire, (b[0], b[1], b[2]), true).await?;
             return Ok(true);
         }
@@ -291,8 +311,7 @@ impl WorkerState {
         let d = |c: &[i32; 3]| (f64::from(c[0]) + 0.5 - me[0]).powi(2) + (f64::from(c[1]) + 0.3 - (me[1] + 1.62)).powi(2) + (f64::from(c[2]) + 0.5 - me[2]).powi(2);
         beds.sort_by(|a, b| d(a).partial_cmp(&d(b)).unwrap_or(std::cmp::Ordering::Equal));
         let bed = beds[0];
-        if d(&bed) > 3.9 * 3.9 {
-            self.walk_or_climb(tx_wire, (bed[0], bed[1], bed[2]), true).await?;
+        if !self.go_to_bed(tx_wire, bed).await? {
             if self.no_way_to_bed() {
                 finish(self, "no way there");
             }
@@ -385,11 +404,12 @@ impl WorkerState {
         }
         let bed = next_bed(&beds, &self.sleep_beds.0, self.sleep_beds.1);
         self.sleep_beds.1 = Some(bed);
-        if d(&bed) > 3.9 * 3.9 {
+        if !at_bed(me, bed) {
             if let Some(pb) = self.pending_break.take() {
                 self.maybe_abort_break(tx_wire, pb.pos).await?;
             }
-            self.walk_or_climb(tx_wire, (bed[0], bed[1], bed[2]), true).await?;
+        }
+        if !self.go_to_bed(tx_wire, bed).await? {
             if self.no_way_to_bed() {
                 self.sleep_tries.0 = 8;
                 crate::ledger::emit(json!({"event":"sleep","worker":self.name,"bed":bed,"why":"no way there","pos":self.pose.xyz}));
@@ -897,9 +917,29 @@ fn full_load(far: f64, left: usize, slots: usize) -> u32 {
     u32::try_from(want).unwrap_or(u32::MAX).max(1)
 }
 
+fn eye_to_bed(me: [f64; 3], bed: [i32; 3]) -> f64 {
+    (f64::from(bed[0]) + 0.5 - me[0]).hypot(f64::from(bed[1]) + 0.3 - (me[1] + 1.62)).hypot(f64::from(bed[2]) + 0.5 - me[2])
+}
+
+/// Near enough for the server: 3 blocks to each side and 2 up or down, less than the arm reaches. (Clicked from 3.9 away a bed
+/// was "too far away" and set nothing: 12 of 16 bots had no respawn point, came back at the start point after a death and met the
+/// same skeletons again. S1 End Portal)
+fn at_bed(me: [f64; 3], bed: [i32; 3]) -> bool {
+    (f64::from(bed[0]) + 0.5 - me[0]).abs() <= 2.9 && (f64::from(bed[2]) + 0.5 - me[2]).abs() <= 2.9 && (f64::from(bed[1]) - me[1]).abs() <= 1.9 && eye_to_bed(me, bed) <= 3.9
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bed_is_used_from_where_the_server_takes_it() {
+        let bed = [3462, 69, 1060];
+        assert!(at_bed([3464.5, 69.0, 1062.5], bed) && at_bed([3463.5, 68.0, 1060.5], bed));
+        // in reach of the arm, but the server says too far away: no respawn point, no sleep
+        assert!(eye_to_bed([3466.0, 69.0, 1060.5], bed) < 3.9 && !at_bed([3466.0, 69.0, 1060.5], bed));
+        assert!(!at_bed([3462.5, 72.0, 1061.5], bed));
+    }
 
     #[test]
     fn a_dump_known_as_full_is_noted_again_by_any_bot() {

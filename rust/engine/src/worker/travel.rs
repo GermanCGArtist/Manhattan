@@ -1180,6 +1180,24 @@ impl WorkerState {
         self.walk_to(goal, false)
     }
 
+    /// On the way to a cell at most 2 beside `at` and one above or below it. False with no way there.
+    pub(super) fn walk_beside(&mut self, at: (i32, i32, i32)) -> bool {
+        if self.path_target == Some(at) && self.stepper.has_path() {
+            return true;
+        }
+        let start = nearest_standable(&self.world, self.pose.block_pos());
+        let beside = |x: i32, y: i32, z: i32| (x - at.0).abs() <= 2 && (z - at.2).abs() <= 2 && (y - at.1).abs() <= 1 && (x, z) != (at.0, at.2);
+        let path = movement::find_path(&self.world, start, beside, |x, y, z| ((x - at.0).abs() + (y - at.1).abs() + (z - at.2).abs()) * 10, path_budget(start, at, TRAVEL_NODES));
+        match path {
+            Some(p) if p.last().is_some_and(|&(x, y, z)| beside(x, y, z)) => {
+                self.path_target = Some(at);
+                self.stepper.set_path(p);
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Path to the goal cell, or with `any_y` to its column at any height.
     pub(super) fn walk_to(&mut self, goal: (i32, i32, i32), any_y: bool) -> bool {
         let _t = crate::prof::EXACT.time();
