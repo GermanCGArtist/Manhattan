@@ -51,6 +51,8 @@ Fleet server and Engine both changed: update them together.
 - Fixed: a bot ran to and fro between two blocks to finish until its section was given back.
 - Fixed: a bot stood for minutes in a shaft it had just filled, with the build over the shaft's walls. It rises on the next planned block, or opens the build over a wall.
 - Fixed: blocks put into running water to dry a spot were left standing round a schematic.
+- Fixed: after something else in between, a bot went on along its old way in a straight line, over lava it had just poured.
+- Faster: a bot no longer waits a minute for blocks beside a fluid that it has given up itself.
 - Faster: water over a layer that cannot be filled yet is poured without a wait of ten seconds per bucket.
 - Fixed: between 20 and 24 blocks from its next block a bot put up a pillar and dug it out again for minutes.
 - Fixed (all jobs): bots swam down deep shafts from side to side and turned back for air on the way. They go straight down now.

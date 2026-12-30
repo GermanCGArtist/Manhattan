@@ -1152,6 +1152,16 @@ fn on_trail(steps: &std::collections::VecDeque<Step>, feet: Pos) -> bool {
     steps.front().is_some_and(|s| (s.to.0 - feet.0).abs() <= 2 && (s.to.2 - feet.2).abs() <= 2 && s.to.1 <= feet.1 + 2)
 }
 
+/// Nothing to fall or burn in between these feet and the next cell of a trail to walk to. Its own steps go to the cell beside;
+/// after something else in between it is farther off, and a bot walked to it straight over the lava it had just poured.
+fn sound_between(world: &World, feet: Pos, to: Pos) -> bool {
+    let top = feet.1.max(to.1);
+    (feet.0.min(to.0)..=feet.0.max(to.0))
+        .flat_map(|x| (feet.2.min(to.2)..=feet.2.max(to.2)).map(move |z| (x, z)))
+        .filter(|c| *c != (feet.0, feet.2) && *c != (to.0, to.2))
+        .all(|(x, z)| (0..=4).map(|d| top - d).find(|y| world.is_lava(x, *y, z) || world.is_water(x, *y, z) || world.holds(x, *y, z)).is_some_and(|y| !world.is_lava(x, y, z)))
+}
+
 /// The columns free of the build beside a place to stand up on it, within 16 blocks of `target`, with that place: up a
 /// pillar there, and on over the build (into a basin over its wall).
 fn climbs(world: &World, plan: &schem::Plan, feet: Pos, target: Pos) -> Vec<(Perch, Pos)> {
@@ -4082,7 +4092,11 @@ impl WorkerState {
         }
         let Some((cell, want)) = ready else {
             // the neighbours' sections: a minute, then others may have this one
-            if now > *self.job().dry_since.get_or_insert(now) + 1200 {
+            // (not for a cell it has given up itself: nobody fills that meanwhile, and it swam there for the minute)
+            let given_up = open.iter().all(|(c, _)| {
+                [(1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, -1, 0)].iter().any(|d| self.active_lease.as_ref().is_some_and(|l| l.job.skipped.contains_key(&(c.0 + d.0, c.1 + d.1, c.2 + d.2))))
+            });
+            if now > *self.job().dry_since.get_or_insert(now) + if given_up { 200 } else { 1200 } {
                 for (c, _) in open {
                     self.job_skip(c, WAITS_BESIDE);
                 }
@@ -4548,6 +4562,7 @@ impl WorkerState {
             return Ok(false);
         };
         let walks: Vec<Pos> = steps.iter().take_while(|s| s.put.is_none() && s.dig.is_none()).map(|s| s.to).collect();
+        let off = off || !sound_between(&self.world, feet, step.to);
         if off && self.stepper.on_ground {
             crate::ledger::emit(json!({"event":"off_trail","worker":self.name,"feet":feet,"to":step.to,"target":target,"did":self.job().did.clone()}));
             self.job().trail = None;
@@ -5902,6 +5917,19 @@ mod tests {
         assert!(bottomless(&w, (0, 90, 0)) && !bottomless(&w, (0, 70, 0)) && !bottomless(&w, (0, 64, 0)));
         w.set_block(0, 89, 0, state("dirt", &[]));
         assert!(!bottomless(&w, (0, 90, 0)));
+    }
+
+    #[test]
+    fn no_trail_goes_on_over_lava() {
+        let mut w = flat();
+        let lava = state("lava", &[("level", "0")]);
+        assert!(sound_between(&w, (0, 64, 0), (2, 65, 1)) && sound_between(&w, (0, 64, 0), (1, 64, 0)));
+        w.set_block(1, 63, 0, lava);
+        assert!(!sound_between(&w, (0, 64, 0), (2, 65, 1)) && !sound_between(&w, (0, 64, 0), (1, 64, 1)));
+        // (the cell beside is the trail's own affair)
+        assert!(sound_between(&w, (0, 64, 0), (1, 64, 0)));
+        // nor over a deep drop
+        assert!(!sound_between(&w, (0, 80, 0), (2, 80, 0)));
     }
 
     #[test]

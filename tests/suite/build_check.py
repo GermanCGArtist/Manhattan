@@ -116,6 +116,19 @@ def cannot_stand(plan, c, want, is_):
     return False
 
 
+def joined_to_stone(w, plan, c, want, is_, placed):
+    """A pane that differs only towards stone the farm made in a cell for air or a fluid, where no bot put any."""
+    a, b = schem_plan.split(is_)[1], schem_plan.split(want)[1]
+    for k, (dx, dz) in {"east": (1, 0), "west": (-1, 0), "south": (0, 1), "north": (0, -1)}.items():
+        if a.get(k) == b.get(k):
+            continue
+        o = (c[0] + dx, c[1], c[2] + dz)
+        free = mca.base(plan.cells.get(o) or "air")
+        if a.get(k) != "true" or o in placed or (free not in schem_plan.AIR and free not in FLOWS) or mca.base(w.block(*o) or "air") not in ("cobblestone", "stone", "obsidian"):
+            return False
+    return True
+
+
 HARD = ("missing", "wrong block", "direction", "setting", "chest half", "waterlogged", "fluid source", "left behind")
 
 
@@ -158,6 +171,8 @@ def compare_world(world, plan, bounds, placed=None):
         if kind and kind != "no chunk" and cannot_stand(plan, c, want, is_):
             kind = "cannot stand"
         if kind == "left behind" and farm and c not in placed and mca.base(is_) in ("cobblestone", "stone", "obsidian"):
+            kind = "made by water and lava"
+        if kind == "connection" and farm and pane(mca.base(is_)) and joined_to_stone(w, plan, c, want, is_, placed):
             kind = "made by water and lava"
         if kind:
             note(kind, c, is_, want)

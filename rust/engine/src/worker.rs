@@ -1994,6 +1994,9 @@ impl WorkerState {
             .collect();
         for c in gone.intersection(&self.dug_own) {
             self.world.own_placed.remove(c);
+            if self.trace_clicks {
+                crate::ledger::emit(json!({"event":"own_dug","worker":self.name,"target":c}));
+            }
         }
         self.dug_own = gone;
     }
