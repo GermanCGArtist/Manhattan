@@ -1366,7 +1366,8 @@ impl WorkerState {
                     self.job().shaft = Some(cell);
                     let area = self.job().area.clone();
                     self.dry = DryWay { area, shut: std::mem::take(&mut self.dry.shut), tick: now, ..DryWay::default() };
-                } else if given_up && !drain && !on_foot && self.job().stuck_at.is_none_or(moved) {
+                } else if given_up && !drain && !on_foot && !self.world.is_lava(cell.0, cell.1, cell.2) && self.job().stuck_at.is_none_or(moved) {
+                    // (nobody swims through lava: the bot dug the floor beside the pool instead, water checks lava-02 and 03)
                     // no dry way at all: through the water. (From a ledge in a flooded cave it gave up 55 cells in two
                     // seconds and never took a step: S1 Airport)
                     self.job().on_foot = Some(cell);
