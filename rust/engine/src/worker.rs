@@ -1607,6 +1607,8 @@ struct Trip {
     chests: Option<Vec<[i32; 3]>>,
     idx: usize,
     chest_since: u64,
+    /// The nearest it has been to that chest.
+    chest_near: f64,
     started: u64,
     click_cd: u64,
     same_slot: (i16, u32),

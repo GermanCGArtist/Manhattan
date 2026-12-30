@@ -508,6 +508,13 @@ impl WorkerState {
                 self.path_target = None;
                 return Ok(());
             }
+            // one high: a jump does it (at the edge of a finished floor each put a block under itself, and five stayed there)
+            let low = (sx, sz) != (0, 0) && kept(0) && open(1) && open(2) && !self.world.is_solid(here.0, here.1 + 2, here.2);
+            if low && self.stepper.on_ground && self.tick_num % 200 < 150 {
+                self.stepper.set_path(vec![(ahead.0, here.1 + 1, ahead.2)]);
+                self.path_target = None;
+                return Ok(());
+            }
             if (sx, sz) != (0, 0) && (kept(0) || kept(1)) && !self.world.is_solid(here.0, here.1 + 2, here.2) && self.inv.has_placeable_block(None) {
                 let cell = self.pillar_target_cell(here.0, here.2);
                 if matches!(self.try_place_block(tx_wire, cell, None).await?, PlaceOutcome::Placed) {

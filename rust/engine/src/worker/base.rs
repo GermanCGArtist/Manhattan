@@ -596,6 +596,7 @@ impl WorkerState {
             }
             if t.chest_since == 0 {
                 t.chest_since = now;
+                t.chest_near = f64::MAX;
                 if stage == 0 {
                     nearest_with_room(t.chests.as_mut().unwrap(), t.idx, self.pose.xyz, &self.name);
                 }
@@ -607,6 +608,19 @@ impl WorkerState {
             t.idx += 1;
             t.chest_since = 0;
             t.same_slot = (-1, 0);
+        };
+        // (as long as it gets nearer the time does not run: 90 blocks down a tower, one bot turned back halfway each time)
+        let d: f64 = [0, 1, 2].iter().map(|i| (f64::from(chest[*i]) + 0.5 - self.pose.xyz[*i]).abs()).sum();
+        let t = self.trip.as_mut().unwrap();
+        let since = if d < t.chest_near - 1.0 {
+            let first = t.chest_near == f64::MAX;
+            t.chest_near = d;
+            if !first && now > since + 40 && d > 6.0 {
+                t.chest_since = now - 40;
+            }
+            t.chest_since
+        } else {
+            since
         };
         // a chest it cannot get to or open in 20 s is passed over
         if now >= since + 400 {
