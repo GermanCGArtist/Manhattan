@@ -618,7 +618,7 @@ impl WorkerState {
         // (the time for a chest starts when the bot is down where the chests are)
         let schem = self.world.built.is_some() && self.active_lease.is_some();
         let off = (chest[0] as f64 + 0.5 - self.pose.xyz[0]).hypot(chest[2] as f64 + 0.5 - self.pose.xyz[2]) > 3.0;
-        if schem && off && now > since + 40 && self.way_home(tx_wire, (chest[0], chest[1], chest[2])).await? {
+        if schem && off && now > since + 40 && self.way_home(tx_wire, (chest[0], chest[1], chest[2]), now > since + 100).await? {
             self.trip.as_mut().unwrap().chest_since += 1;
             return Ok(());
         }
@@ -720,6 +720,19 @@ impl WorkerState {
                 Some(Ok(hb)) => swap = Some(hb),
                 Some(Err(from)) if self.inv.free_player_slots() == 0 => {
                     // into the hotbar first
+                    return tx_wire.send(SB_CONTAINER_CLICK, &encode_container_swap(cid as i32, sid, from, 8)).await;
+                }
+                _ => {}
+            }
+        }
+        // (full of what its section takes no more of: four trips on end brought no bucket)
+        if schem && stage > 0 && swap.is_none() && self.inv.free_player_slots() <= 1 {
+            let none = HashSet::new();
+            let wants = self.active_lease.as_ref().map_or(&none, |l| l.job.wants());
+            let kept = |n: &str| wants.contains(n) || keep.iter().any(|(k, _)| k.strip_prefix("minecraft:").unwrap_or(k) == n);
+            match self.inv.spare_to_swap(kept) {
+                Some(Ok(hb)) => swap = Some(hb),
+                Some(Err(from)) if self.inv.free_player_slots() == 0 => {
                     return tx_wire.send(SB_CONTAINER_CLICK, &encode_container_swap(cid as i32, sid, from, 8)).await;
                 }
                 _ => {}

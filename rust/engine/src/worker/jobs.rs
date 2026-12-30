@@ -121,6 +121,8 @@ pub(super) struct JobState {
     section_done: bool,
     /// Blocks and holes in others' sections that it has seen in order: no reason to go back there when they are out of sight.
     seen_fine: HashSet<Pos>,
+    /// The kinds of blocks its section still takes, when it last set out for the chests.
+    wants: HashSet<String>,
     /// Lava and water sources still to pour in its section, and waterlogged blocks to fill.
     pours: (u32, u32),
     /// The fewest fillers it had since it began to take them down.
@@ -206,6 +208,11 @@ impl DryWay {
 }
 
 impl JobState {
+    /// See wants.
+    pub(super) fn wants(&self) -> &HashSet<String> {
+        &self.wants
+    }
+
     /// Whether the job is to see to this cell.
     pub(super) fn has_cell(&self, c: Pos) -> bool {
         self.cells.as_ref().is_some_and(|cells| cells.iter().any(|(p, _)| *p == c))
@@ -1576,6 +1583,10 @@ impl WorkerState {
         }
         let names: Vec<&str> = need.iter().map(|n| n.0.as_str()).collect();
         let reason = format!("material {}", names.join(","));
+        let cells = self.active_lease.as_ref().and_then(|l| l.job.cells.clone());
+        let mut wants: HashSet<String> = need.iter().chain(&self.filler_need()).map(|n| n.0.clone()).collect();
+        wants.extend(cells.iter().flat_map(|c| c.iter()).filter(|(c, _)| !self.as_planned(*c)).filter_map(|(_, w)| schem::item_for(*w)));
+        self.job().wants = wants;
         self.job_need = need;
         self.job().fetching = true;
         self.job().leaving = None;
@@ -4063,7 +4074,8 @@ impl WorkerState {
     /// To the chests when no path leads there, from inside the build as from on top of it: by a trail to the ground they
     /// stand on. (Out from under the build was not enough: bots stood on a filler beside its top, 30 up, for minutes.)
     /// False: there is a path, or no such way.
-    pub(super) async fn way_home(&mut self, tx: &mut WireWriter, chest: Pos) -> Result<bool> {
+    /// `long`: it has been on its way to this chest for a while, and has got no nearer on foot.
+    pub(super) async fn way_home(&mut self, tx: &mut WireWriter, chest: Pos, long: bool) -> Result<bool> {
         let now = self.tick_num;
         let feet = self.grounded_block_pos();
         if let Some(end) = self.job().home {
@@ -4083,7 +4095,10 @@ impl WorkerState {
         }
         self.job().home_at = now + 60;
         let ground = ground_round(&self.world, chest, 30_000);
-        if ground.is_empty() || ground.contains(&feet) {
+        // (what looks like a walk may be none: over a fence, 20 blocks up, one bot had a way on foot for five minutes)
+        let low = |c: Pos| (c.1 - chest.1).abs() <= 2;
+        let on_foot = !long || low(feet);
+        if ground.is_empty() || ground.contains(&feet) && on_foot {
             self.job().home_since = None;
             return Ok(false);
         }
@@ -4102,7 +4117,7 @@ impl WorkerState {
                 continue;
             }
             let rules = TrailRules { own: &self.world.own_placed, no_fill: &l.job.no_fill, deep, put, boxes: &l.boxes, through: true };
-            way = trail(&self.world, &plan, feet, &rules, |c| ground.contains(&c), h, 12_000)
+            way = trail(&self.world, &plan, feet, &rules, |c| ground.contains(&c) && (on_foot || low(c)), h, 12_000)
                 .filter(|w| w.iter().filter(|s| s.put.is_some()).count() <= fillers);
             if way.is_some() {
                 break;

@@ -434,12 +434,21 @@ impl Inventory {
     /// An empty bucket to change for a full one with a swap click: in the hotbar (its number), or the window slot of one that
     /// has to go there first. (28 kinds of blocks and six empty buckets in six slots: no full one went in any more.)
     pub fn empty_bucket_to_swap(&self) -> Option<Result<i8, i16>> {
-        let empty = |i: usize| self.slots[i].as_ref().and_then(|s| item_info(s.item_id)).is_some_and(|i| i.name == "bucket");
-        if let Some(hb) = (0..9).find(|hb| empty(36 + hb)) {
+        self.to_swap(|st| item_info(st.item_id).is_some_and(|i| i.name == "bucket"))
+    }
+
+    /// The same for a stack of blocks that `kept` does not name.
+    pub fn spare_to_swap(&self, kept: impl Fn(&str) -> bool) -> Option<Result<i8, i16>> {
+        self.to_swap(|st| is_dumpable_item(st) && item_info(st.item_id).is_some_and(|i| !i.name.ends_with("bucket") && !kept(i.name)))
+    }
+
+    fn to_swap(&self, which: impl Fn(&SlotItem) -> bool) -> Option<Result<i8, i16>> {
+        let ok = |i: usize| self.slots[i].as_ref().is_some_and(&which);
+        if let Some(hb) = (0..9).find(|hb| ok(36 + hb)) {
             return Some(Ok(hb as i8));
         }
         let size = self.open_container.as_ref()?.slot_count;
-        (9..36).find(|i| empty(*i)).map(|i| Err((size + i - 9) as i16))
+        (9..36).find(|i| ok(*i)).map(|i| Err((size + i - 9) as i16))
     }
 
     pub fn find_item_named(&self, name: &str) -> Option<SlotChoice> {
