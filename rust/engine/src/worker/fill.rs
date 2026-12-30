@@ -139,7 +139,8 @@ fn fill_over(world: &World, feet: Pos) -> Option<i32> {
     if ![(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(wall) {
         return None;
     }
-    (feet.1 + 2..=feet.1 + 32).take_while(|&y| is_filled((feet.0, y, feet.2))).last()
+    // (what it stands in counts when it was fill: two under the surface nothing is left over its head, and it stopped there)
+    (feet.1..=feet.1 + 32).take_while(|&y| y < feet.1 + 2 || is_filled((feet.0, y, feet.2))).filter(|&y| is_filled((feet.0, y, feet.2))).last()
 }
 
 /// The open water of a section, as it was when the bot came to it.
@@ -1320,6 +1321,12 @@ mod tests {
         // (it has dug the first one open, and stopped there: three cells were left in place of two)
         w.set_block(7, 73, 7, 0);
         assert_eq!(fill_over(&w, (7, 71, 7)), Some(74));
+        // all the way up, to the last cell and not over it
+        for y in 72..=76 {
+            w.set_block(8, y, 7, dirt);
+            note_filled((8, y, 7));
+            assert_eq!(fill_over(&w, (7, y, 7)), (y <= 74).then_some(74), "at {y}");
+        }
     }
 
     #[test]
