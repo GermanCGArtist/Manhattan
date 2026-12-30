@@ -669,3 +669,20 @@ fn a_fill_digs_its_way_only_to_a_section_below_and_close_by() {
     assert!(digs_to_section(false, true, 14.0) && !digs_to_section(false, false, 14.0) && !digs_to_section(false, true, 90.0));
     assert!(digs_to_section(true, false, 90.0));
 }
+
+#[test]
+fn a_section_about_as_high_is_no_climb() {
+    use super::lease::below_here;
+    assert!(below_here(21, 23, 40.5) && below_here(21, 63, 90.0));
+    assert!(!below_here(100, 20, 40.0) && !below_here(21, 63, 200.0));
+}
+
+#[test]
+fn drops_out_of_reach_are_not_chased_for_ever() {
+    use super::travel::chased_long;
+    let mut chase = (0, 0);
+    assert!((1000..1600).all(|t| !chased_long(&mut chase, t)));
+    assert!(chased_long(&mut chase, 1601));
+    // a trip later it may again
+    assert!(!chased_long(&mut chase, 3000));
+}

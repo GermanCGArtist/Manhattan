@@ -7,6 +7,12 @@ fn still_far(dist: f64, near: bool) -> bool {
     dist > if near { 96.0 } else { 64.0 }
 }
 
+/// Whether a section with its middle at `y` is no climb from height `me`, and close.
+pub(super) fn below_here(y: i32, me: i32, d: f64) -> bool {
+    // (about as high counts: 2 lower and 40 off under rock, a bot dug itself out three times instead of on. S1 End Portal)
+    y < me + 8 && d < 130.0
+}
+
 /// Stuck on the way, a bot digs one to its section: in a clear job from anywhere in the pit, in a fill down to one close by.
 /// (The bot of a lowest section was killed on the way, and all round it was filled up meanwhile. What was left of the caves
 /// ended 14 off: one bot after the other climbed in, dug its way out again and gave the section back. S1 End Portal)
@@ -638,7 +644,10 @@ impl WorkerState {
         let d = (f64::from(center.0) + 0.5 - self.pose.xyz[0]).hypot(f64::from(center.2) + 0.5 - self.pose.xyz[2]);
         // (to a section under it out is the wrong way: it dug itself up to the grass, climbed down into the pit again and
         // dug itself up again, for 7 minutes. S1 End Portal)
-        let down = center.1 + 4 < self.pose.block_pos().1 && d < 130.0;
+        let down = below_here(center.1, self.pose.block_pos().1, d);
+        if self.from_above.is_some_and(|c| c != center || !down) {
+            self.from_above = None;
+        }
         if (!(clear || down) || self.dry.leaving()) && self.step_way_out(tx_wire).await? {
             return Ok(());
         }
@@ -670,10 +679,20 @@ impl WorkerState {
                 format!("could not reach the chunk: stuck {d:.0} blocks away")).await?;
             return Ok(());
         }
+        // (it climbed out of the caves: not into them again, but down from over the section)
+        if self.from_above.is_some() && d <= 6.0 {
+            if self.step_work_way(tx_wire, center).await? || !self.no_work_way() {
+                return Ok(());
+            }
+            self.from_above = None;
+        }
         let stalled = self.stall_ticks((center.0, center.1 + 8192, center.2), d);
         self.expire_fallback_path();
         let own_way = digs_to_section(clear, down, d);
         if (clear || down) && stalled > 60 && d < 130.0 && (own_way && self.step_work_way(tx_wire, center).await? || self.step_way_out(tx_wire).await?) {
+            if !clear && self.dry.leaving() {
+                self.from_above = Some(center);
+            }
             return Ok(());
         }
         let reached = if stalled > self.climb_wait() && !self.keeps_its_way(center, stalled) {
@@ -694,7 +713,8 @@ impl WorkerState {
             }
             false
         } else {
-            self.walk_toward(center)
+            let over = self.from_above.and_then(|c| (c.1..c.1 + 200).rev().find(|&y| self.world.is_solid(c.0, y, c.2)).map(|y| (c.0, y + 1, c.2)));
+            self.walk_toward(over.unwrap_or(center))
         };
         if self.tick_num % 40 == 0 {
             let (bx, by, bz) = self.pose.block_pos();

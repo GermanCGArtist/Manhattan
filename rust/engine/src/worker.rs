@@ -742,6 +742,10 @@ struct WorkerState {
     refused_at: HashMap<(i32, i32, i32), (u32, u64)>,
     /// Where the bot has been standing on its section, and for how many ticks with nothing done.
     still: ([f64; 3], u32),
+    /// The section it goes to from straight above: the caves toward it led nowhere, and it has climbed out of them.
+    from_above: Option<(i32, i32, i32)>,
+    /// Out of blocks and after drops: since when, and when last.
+    drop_chase: (u64, u64),
     /// Short of air on a dive: up until it is back.
     surfacing: bool,
     /// The block over a bot that others closed in while they filled: it may dig it (`break_out`).
@@ -971,6 +975,8 @@ impl WorkerState {
             pillar_next_until: 0,
             refused_at: HashMap::new(),
             still: ([0.0; 3], 0),
+            from_above: None,
+            drop_chase: (0, 0),
             surfacing: false,
             way_up: None,
             bridge_step: None,

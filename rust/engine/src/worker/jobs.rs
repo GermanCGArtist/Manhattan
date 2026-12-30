@@ -1837,6 +1837,11 @@ impl WorkerState {
         Ok(true)
     }
 
+    /// `step_work_way` has given up on where it was to go.
+    pub(super) fn no_work_way(&self) -> bool {
+        self.dry.tries > 4
+    }
+
     /// The way under way for clear work, a tick further. False when there is none.
     pub(super) async fn step_on_work_way(&mut self, tx: &mut WireWriter) -> Result<bool> {
         let Some(sup) = self.dry.work.filter(|_| !self.dry.cells.is_empty() && !self.dry.out) else { return Ok(false) };

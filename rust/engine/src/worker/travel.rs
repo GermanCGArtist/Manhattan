@@ -32,6 +32,17 @@ pub(super) fn over_the_wall(world: &World, boxes: &[Box3], here: (i32, i32, i32)
     (here.1 + 1..=top + 1).all(|y| !world.is_solid(here.0, y, here.2)).then_some(top)
 }
 
+/// Half a minute out of blocks and after drops, without a break: `chase` is since when, and when last. (With several out of
+/// reach the nearest changed all the time, and the limit for each began anew: 4 minutes in a flooded hole without a block,
+/// and no trip for more. Water check sea-06)
+pub(super) fn chased_long(chase: &mut (u64, u64), now: u64) -> bool {
+    if now > chase.1 + 40 {
+        chase.0 = now;
+    }
+    chase.1 = now;
+    now > chase.0 + 600
+}
+
 impl WorkerState {
     /// Afloat outside the section with nothing to plug: to the nearest dry cell by the job. True while on the way there;
     /// a new try every 5 s at most.
@@ -317,6 +328,9 @@ impl WorkerState {
     /// Out of blocks to seal with: walk to the nearest dropped item within 20 (the area's mined blocks lie
     /// where they fell). False when there is none, or after 15 s without getting closer to it.
     pub(super) fn fetch_drop_for_blocks(&mut self) -> bool {
+        if chased_long(&mut self.drop_chase, self.tick_num) {
+            return false;
+        }
         let p = self.pose.xyz;
         let ignored = self.active_suite.as_ref().map(|s| s.ignored_items.clone()).unwrap_or_default();
         let Some((d, id, xyz)) = self
