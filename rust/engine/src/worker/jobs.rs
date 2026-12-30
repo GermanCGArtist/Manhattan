@@ -17,6 +17,8 @@ const MAX_TRIES: u32 = 6;
 /// Without a hole of air less in a fill, or a block of its own less to take down, the rest stays.
 const AIR_TICKS: u64 = 600;
 const TEAR_TICKS: u64 = 400;
+/// On its way to a hole, along a way it had to dig, a bot has longer: it finds that way only after the short ones failed.
+const WAY_TICKS: u64 = 3000;
 const FEW_HOLES: usize = 8;
 /// From the eye to the cell with a mob to hit (the server allows 3 to the mob).
 pub(super) const HIT_REACH: f64 = 2.4;
@@ -1294,7 +1296,8 @@ impl WorkerState {
             }
         }
         // (a pocket of air it cannot get at is no water: two bots stood shut in beside one for 5 minutes each. S1 End Portal)
-        if only_air && self.no_fewer("holes", left, now, AIR_TICKS) {
+        let on_way = !self.dry.cells.is_empty() && now < self.dry.tick + 200;
+        if only_air && holes_stay(&mut self.job().fewer, left, now, on_way) {
             let j = &self.active_lease.as_ref().unwrap().job;
             let dry = fill::dried(&self.world, &j.ran).filter(|c| {
                 !j.sea.as_ref().is_some_and(|s| s.has(*c)) && !j.skipped.contains_key(c) && j.later.get(c).is_none_or(|t| *t <= now)
@@ -2743,9 +2746,28 @@ fn no_fewer(fewer: &mut std::collections::HashMap<&'static str, (usize, u64)>, o
     }
 }
 
+/// The `n` holes of air left in a fill are given up. `on_way`: the bot gets on along a way to one. (Three bots in turn had just
+/// found a way of 15 and 28 steps to the last 11 when their time was up, and the section failed. S1 End Portal)
+fn holes_stay(fewer: &mut std::collections::HashMap<&'static str, (usize, u64)>, n: usize, now: u64, on_way: bool) -> bool {
+    no_fewer(fewer, "holes", n, now, if on_way { WAY_TICKS } else { AIR_TICKS })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bot_on_its_way_to_the_last_holes_gets_there() {
+        let mut fewer = std::collections::HashMap::new();
+        assert!(!holes_stay(&mut fewer, 11, 0, false));
+        assert!(!holes_stay(&mut fewer, 11, 600, false));
+        // the way is found in the last moment; the first hole filled starts the clock anew
+        assert!(!holes_stay(&mut fewer, 11, 610, true) && !holes_stay(&mut fewer, 11, 1400, true));
+        assert!(!holes_stay(&mut fewer, 10, 1500, false) && !holes_stay(&mut fewer, 10, 2100, false));
+        assert!(holes_stay(&mut fewer, 10, 2101, false));
+        // no way takes for ever
+        assert!(holes_stay(&mut fewer, 10, 4501, true));
+    }
 
     #[test]
     fn a_hole_opened_and_closed_again_does_not_stop_the_clock_of_its_own_blocks() {
