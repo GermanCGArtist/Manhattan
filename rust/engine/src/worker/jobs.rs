@@ -134,6 +134,11 @@ pub(super) struct JobState {
     pours: (u32, u32),
     /// The fewest fillers it had since it began to take them down.
     fillers_min: Option<usize>,
+    /// The filler it takes down now, and those that are gone.
+    tears: Option<Pos>,
+    torn: HashSet<Pos>,
+    /// Its time is up, it only gets out of the build.
+    time_up: bool,
     /// The far destinations it has set out for: each has its own three minutes.
     went_to: HashSet<Pos>,
     /// How often a block was built in this cell: one that is broken again each time is given up.
@@ -1682,9 +1687,16 @@ impl WorkerState {
 
     /// So are fewer fillers. (A register's 1,100 were taken down at 80 a minute when the five minutes without a block built
     /// were over.)
-    fn tears_down(&mut self) {
+    /// (Nor the fewest ever alone: with those of others taken on the number went up, and a bot that had taken 450 down in five
+    /// minutes was sent home for doing nothing. Each cell counts once, or up and down again would go on for ever.)
+    fn tears_down(&mut self, c: Pos) {
         let n = self.world.own_placed.len();
         self.job().tearing = true;
+        if let Some(last) = self.job().tears.replace(c).filter(|l| *l != c) {
+            if !self.world.own_placed.contains(&last) && self.job().torn.insert(last) {
+                self.job_progress();
+            }
+        }
         if self.job().fillers_min.is_none_or(|m| n < m) {
             self.job().fillers_min = Some(n);
             self.job_progress();
@@ -1704,6 +1716,10 @@ impl WorkerState {
     fn job_skip(&mut self, cell: Pos, why: &'static str) {
         self.log_skip(cell, why);
         self.job().skipped.insert(cell, why);
+        // (still to rise on it, a bot gave the same block up 5939 times)
+        if self.job().rise == Some(cell) {
+            self.job().rise = None;
+        }
         self.chase = None;
     }
 
@@ -1813,7 +1829,21 @@ impl WorkerState {
             self.job().fetching = false;
             self.job().leaving = None;
         }
-        if self.tick_num > quiet + QUIET_TICKS {
+        if self.tick_num > quiet + QUIET_TICKS || self.job().time_up {
+            // (out of the build first: two bots stayed in it, each in a hole its own size, and the server took no block there
+            // from anyone for the rest of the job)
+            if let Some(plan) = self.world.built.clone().filter(|_| kind == "SCHEM_BUILD") {
+                if !std::mem::replace(&mut self.job().time_up, true) {
+                    let j = self.job();
+                    (j.leaving, j.left_off, j.way_out, j.trail, j.toward) = (None, false, None, None, None);
+                    self.end_trip(tx, "time up").await?;
+                    self.stepper.clear_path();
+                    self.path_target = None;
+                }
+                if self.walled_in(tx, &plan).await? {
+                    return Ok(true);
+                }
+            }
             self.finish_job(tx, "DEFERRED", "no progress in 5 minutes".into()).await?;
             return Ok(true);
         }
@@ -3458,7 +3488,7 @@ impl WorkerState {
             // (fillers beside a fluid cannot be dug any more)
             if let Some(c) = self.next_teardown().filter(|_| !pour.is_empty() && !self.job().poured) {
                 self.job().doing = format!("take down {c:?}");
-                self.tears_down();
+                self.tears_down(c);
                 return self.schem_dig(tx, c).await;
             }
             if !pour.is_empty() {
@@ -3525,7 +3555,7 @@ impl WorkerState {
         // the build stands: down with this bot's own pillars and steps, top first
         if let Some(c) = self.next_teardown() {
             self.job().doing = format!("take down {c:?}");
-            self.tears_down();
+            self.tears_down(c);
             if far(c) > 20.0 {
                 self.job().toward = Some(c).filter(|_| far(c) > 24.0);
                 return self.step_travel(tx, c).await;
@@ -3558,7 +3588,8 @@ impl WorkerState {
             self.close_after_old_blocks();
             return Ok(());
         }
-        if left == 0 && self.walled_in(tx, &plan).await? {
+        // (with blocks given up too, or it stays where the next one is to build them)
+        if self.walled_in(tx, &plan).await? {
             return Ok(());
         }
         for (_, want) in &pour {
