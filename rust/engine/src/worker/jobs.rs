@@ -74,7 +74,7 @@ pub(super) struct JobState {
     mob_at: Option<(Pos, u64)>,
     stuck_at: Option<Pos>,
     /// How many of its own blocks stood, or how many holes of air were open, when that last got fewer, and the tick.
-    fewer: Option<(&'static str, usize, u64)>,
+    fewer: std::collections::HashMap<&'static str, (usize, u64)>,
     /// The fluid cells a `FILL_WATER` found: one that is air later on is a hole, not done.
     was: Option<HashSet<Pos>>,
     /// The cell worked at last and what came of it, for the log.
@@ -1256,7 +1256,12 @@ impl WorkerState {
         if only_air && self.no_fewer("holes", left, now, AIR_TICKS) {
             return self.holes_left(tx, left).await;
         }
+        if left > 0 && !only_air {
+            // (fluid to fill again: the time for its own blocks starts anew after it)
+            self.job().fewer.remove("own");
+        }
         if left == 0 {
+            self.job().fewer.remove("holes");
             // the last clicks are answered and the fluid around has settled
             let since = calm.unwrap_or(now);
             self.job().calm_since = Some(since);
@@ -1692,7 +1697,8 @@ impl WorkerState {
                 return Ok(true);
             }
             // (24 blocks under one bot were refused in half a minute, and it went on until its section was over: sea-01)
-            let tries = self.job().tries.get(&here).copied().unwrap_or(0);
+            // (on a trip it holds no section, and nothing is counted)
+            let tries = self.active_lease.as_ref().and_then(|l| l.job.tries.get(&here)).copied().unwrap_or(0);
             if let Some((id, name)) = self.mob_in_cell(here).filter(|_| tries > 1) {
                 self.strike(tx, id, name, here).await?;
                 return Ok(true);
@@ -1702,7 +1708,11 @@ impl WorkerState {
                 return Ok(true);
             }
             match self.try_place_block_opts(tx, here, None, false).await? {
-                PlaceOutcome::Placed => *self.job().tries.entry(here).or_default() += 1,
+                PlaceOutcome::Placed => {
+                    if let Some(l) = self.active_lease.as_mut() {
+                        *l.job.tries.entry(here).or_default() += 1;
+                    }
+                }
                 PlaceOutcome::NoBlocks | PlaceOutcome::NoSupport => self.dry.cells.clear(),
                 _ => {}
             }
@@ -1957,13 +1967,7 @@ impl WorkerState {
 
     /// `n` has not gone down for that long.
     fn no_fewer(&mut self, of: &'static str, n: usize, now: u64, ticks: u64) -> bool {
-        match self.job().fewer {
-            Some((what, best, since)) if what == of && n >= best => now > since + ticks,
-            _ => {
-                self.job().fewer = Some((of, n, now));
-                false
-            }
-        }
+        no_fewer(&mut self.job().fewer, of, n, now, ticks)
     }
 
     /// The highest pillar or step this bot built nearby: taken down when the work is done.
@@ -2642,9 +2646,49 @@ impl WorkerState {
     }
 }
 
+/// `n` of these has not gone down for that long. Each kind has its own clock: with one for both, a bot under its own fill opened
+/// the block over its head to get at a step it had left, closed it again, and so on until its section was over (S1 End Portal).
+fn no_fewer(fewer: &mut std::collections::HashMap<&'static str, (usize, u64)>, of: &'static str, n: usize, now: u64, ticks: u64) -> bool {
+    match fewer.get(of) {
+        Some(&(best, since)) if n >= best => now > since + ticks,
+        _ => {
+            fewer.insert(of, (n, now));
+            false
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hole_opened_and_closed_again_does_not_stop_the_clock_of_its_own_blocks() {
+        let mut fewer = std::collections::HashMap::new();
+        let mut gave_up = None;
+        for round in 0..20 {
+            let now = round * 60;
+            assert!(!no_fewer(&mut fewer, "holes", 1, now, 600));
+            fewer.remove("holes");
+            if no_fewer(&mut fewer, "own", 3, now + 30, 400) {
+                gave_up = Some(now + 30);
+                break;
+            }
+        }
+        assert_eq!(gave_up, Some(450));
+        // one less: more time
+        assert!(!no_fewer(&mut fewer, "own", 2, 460, 400) && !no_fewer(&mut fewer, "own", 2, 860, 400));
+    }
+
+    /// The way out of a shaft is also taken on a trip, without a section: `job()` there ends the bot.
+    #[test]
+    fn the_way_out_needs_no_section() {
+        let src = include_str!("jobs.rs");
+        for f in ["async fn follow_way(", "async fn step_way_out(", "async fn straight_up(", "async fn dig_way(", "fn take_way("] {
+            let body = src.split(f).nth(1).unwrap().split("\n    }").next().unwrap();
+            assert!(!body.contains("self.job()"), "{f}");
+        }
+    }
 
     #[test]
     fn a_fill_takes_the_fluids_it_is_told() {
