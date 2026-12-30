@@ -1316,6 +1316,10 @@ public final class FleetManager {
                 continue;
             }
             ChunkEntry chosen = pickChunkForBot(bot, job, now, false);
+            if (chosen != null && leftToNearer(bot, chosen, now)) {
+                skipped.add(job.jobId + ": an idle bot closer by takes it");
+                continue;
+            }
             if (chosen != null) {
                 return grantChunk(bot, job, chosen, knownProjectHash, now, false, true);
             }
@@ -1324,6 +1328,36 @@ public final class FleetManager {
         return idle(bot, skipped.isEmpty() ? "no active job in " + shortDim(bot.dimension)
                 : String.join("; ", skipped.subList(0, Math.min(4, skipped.size())))
                 + (skipped.size() > 4 ? "; +" + (skipped.size() - 4) + " more" : ""));
+    }
+
+    /** A chunk farther off than this is left to an idle bot at half the way or less, for so long. */
+    static final double FAR_CHUNK = 200.0;
+    static final long FAR_WAIT_MS = 15_000L;
+
+    /**
+     * Two bots at the chests, 1,100 blocks off, took the last two sections of a band and walked there for 4 minutes,
+     * with fourteen idle bots beside those sections (S1 End Portal, day 723).
+     */
+    private boolean leftToNearer(BotRecord bot, ChunkEntry ce, long now) {
+        double d = distSq2D(bot.x, bot.z, ce.centerX, ce.centerZ);
+        boolean nearer = false;
+        if (d > FAR_CHUNK * FAR_CHUNK) {
+            for (BotRecord b : bots.values()) {
+                if (b != bot && b.online && !b.held && b.activeChunkKey == null && b.pinnedJobId == null
+                        && (b.mode == ClientMode.WORKER || b.mode == ClientMode.BOTH)
+                        && b.dimension.equals(bot.dimension) && now - b.lastHeartbeatMs < 10_000L
+                        && distSq2D(b.x, b.z, ce.centerX, ce.centerZ) * 4 < d) {
+                    nearer = true;
+                    break;
+                }
+            }
+        }
+        if (!nearer) {
+            bot.farSinceMs = 0;
+            return false;
+        }
+        if (bot.farSinceMs == 0) bot.farSinceMs = now;
+        return now - bot.farSinceMs < FAR_WAIT_MS;
     }
 
     private WorkGrant idle(BotRecord bot, String why) {
@@ -1480,7 +1514,7 @@ public final class FleetManager {
         // Neither does a bot whose base ran out of materials (B2 Los2, 2026-12-08: empty dirt chests failed eight fill
         // chunks): the chunk waits for the chests to be refilled, up to SUPPLY_LIMIT x the retries.
         boolean supplyShort = !unreached && outcome == ChunkState.DEFERRED && isSupplyShort(reason)
-                && ce.supplyShort < config.maxChunkRetries * SUPPLY_LIMIT;
+                && ce.supplyShort < config.maxChunkRetries * SUPPLY_LIMIT * (isHandOver(reason) ? 5 : 1);
         // A chunk whose only leftovers touch water outside anything the fleet fills never changes by itself (B2 Los2,
         // 2026-12-09: bots handed 16 such chunks back in 0 s each from 200 blocks away and failed them in minutes).
         // The same wet count again uses no retry and waits wetCooldownSeconds; after WET_LIMIT such looks the chunk
@@ -1560,7 +1594,7 @@ public final class FleetManager {
         } else {
             clearChunkOwner(job, ce, ChunkState.DEFERRED);
             ce.nextRetryAtMs = clockMs.getAsLong()
-                    + (supplyShort ? config.supplyCooldownSeconds
+                    + (supplyShort && isHandOver(reason) ? 1 : supplyShort ? config.supplyCooldownSeconds
                         : wetRepeat ? config.wetCooldownSeconds : config.deferCooldownSeconds) * 1000L;
         }
 
@@ -1836,6 +1870,12 @@ public final class FleetManager {
     static boolean isSupplyShort(String reason) {
         return reason != null && reason.startsWith("supplies short");
     }
+
+    /** The chests are far off and may well have blocks: the bot goes for more, and one that has some goes on at once. */
+    static boolean isHandOver(String reason) {
+        return isSupplyShort(reason) && reason.contains(" far from the chests");
+    }
+
     /** A bot this far from a chunk's centre did not get there (its chunk-load range is far smaller). */
     static final double UNREACHED_DISTANCE = 96.0;
 
@@ -2540,19 +2580,22 @@ public final class FleetManager {
         }
 
         // Collect all distinct Y-bands of this task (including DONE/FAILED) so band ranks stay geometrically stable.
-        TreeSet<Integer> allBandsDesc = new TreeSet<>(Comparator.reverseOrder());
+        // Digging goes from the top down. A fill goes from the bottom up: with the upper band filled first, the water
+        // under it was shut in, and the bots stood on the fill 35 blocks over their section (S1 Airport, day 723).
+        boolean bottomUp = isFillTask(projectMetaFor(job), task.taskId());
+        TreeSet<Integer> bandsInOrder = bottomUp ? new TreeSet<>() : new TreeSet<>(Comparator.reverseOrder());
         for (ChunkEntry ce : own) {
             Integer y = parseBandY(ce.chunkKey);
-            if (y != null) allBandsDesc.add(y);
+            if (y != null) bandsInOrder.add(y);
         }
         Map<Integer, Integer> bandRank = new HashMap<>();
         int rankIdx = 0;
-        for (Integer y : allBandsDesc) {
+        for (Integer y : bandsInOrder) {
             bandRank.put(y, rankIdx++);
         }
 
         // Hybrid terraced Y-band gating:
-        //   - Rank 0 is the highest Y-band; topBandRank is the smallest rank with any unfinished chunk.
+        //   - Rank 0 is the highest Y-band (of a fill the lowest, and "above" is "below" here); topBandRank is the smallest rank with any unfinished chunk.
         //   - On topBandRank, all free chunks are eligible first (strict top-down preference).
         //   - Below topBandRank, a chunk at (col, rank) is eligible when:
         //       1. All bands above it in the same column are DONE/FAILED (rank == topUnfinishedRankByCol[col]),

@@ -649,3 +649,51 @@ async fn a_refused_report_leaves_the_bot_free_to_ask_for_work() {
         assert_eq!(bot.pending_claim.is_some(), waits, "accepted {accepted}, duplicate {duplicate}");
     }
 }
+
+#[test]
+fn a_bot_that_only_jumps_on_the_spot_gives_its_section_back() {
+    use super::lease::stands_still;
+    let mut still = ([0.0; 3], 0);
+    let jump = |t: u32| [4.5, 32.0 + f64::from(t % 12) / 10.0, 4.5];
+    let first = (0..20_000).find(|&t| stands_still(&mut still, jump(t), false));
+    assert_eq!(first, Some(6001));
+    // one that digs, or goes somewhere, does not
+    let mut still = ([0.0; 3], 0);
+    assert!((0..20_000).all(|t| !stands_still(&mut still, jump(t), t % 1000 == 0)));
+    assert!((0..20_000).all(|t| !stands_still(&mut still, [f64::from(t) * 0.01, 64.0, 0.0], false)));
+}
+
+#[test]
+fn a_fill_digs_its_way_only_to_a_section_below_and_close_by() {
+    use super::lease::digs_to_section;
+    assert!(digs_to_section(false, true, 14.0) && !digs_to_section(false, false, 14.0) && !digs_to_section(false, true, 90.0));
+    assert!(digs_to_section(true, false, 90.0));
+}
+
+#[test]
+fn a_section_about_as_high_is_no_climb() {
+    use super::lease::below_here;
+    assert!(below_here(21, 23, 40.5) && below_here(21, 63, 90.0));
+    assert!(!below_here(100, 20, 40.0) && !below_here(21, 63, 200.0));
+}
+
+#[test]
+fn drops_out_of_reach_are_not_chased_for_ever() {
+    use super::travel::chased_long;
+    let mut chase = (0, 0);
+    assert!((1000..1600).all(|t| !chased_long(&mut chase, t)));
+    assert!(chased_long(&mut chase, 1601));
+    // a trip later it may again
+    assert!(!chased_long(&mut chase, 3000));
+}
+
+#[test]
+fn a_fill_knows_how_high_its_section_is() {
+    use super::lease::{below_here, fill_middle};
+    let b = Box3::from_bounds([2352, 32, 944, 2367, 47, 959]);
+    // (the aim goes up and down with the bot)
+    assert_eq!(fill_middle(&[b], (2359, 49, 951)), fill_middle(&[b], (2359, 50, 951)));
+    assert!(below_here(fill_middle(&[b], (2359, 49, 951)).1, 48, 50.0));
+    let high = Box3::from_bounds([2352, 112, 944, 2367, 119, 959]);
+    assert!(!below_here(fill_middle(&[high], (2359, 33, 951)).1, 32, 50.0));
+}
