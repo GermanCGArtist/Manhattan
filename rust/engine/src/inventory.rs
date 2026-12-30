@@ -82,7 +82,7 @@ impl Default for Inventory {
 
 /// Blocks that move, throw, power or are pushed: none of them goes into a pillar or a bridge. (Out of dirt, a bot bridged with
 /// the pistons it was to build with.)
-fn does_something(name: &str) -> bool {
+pub fn does_something(name: &str) -> bool {
     ["piston", "observer", "dispenser", "dropper", "hopper", "tnt", "redstone", "note_block", "target", "slime", "honey", "sculk", "crafter", "shulker", "command", "respawn_anchor"]
         .iter()
         .any(|k| name.contains(k))

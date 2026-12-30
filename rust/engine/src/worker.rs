@@ -1970,6 +1970,49 @@ impl WorkerState {
         }
     }
 
+    /// Blocks that pistons moved two seconds ago and that did not come back, in sections that may be done: whoever is next
+    /// done with its own puts them right. (A filler between two rows of pistons: they pushed four finished blocks on by one.)
+    fn hand_on_moved_blocks(&mut self) {
+        // (called every two seconds: at the second look)
+        let over: Vec<_> = self.world.moved.iter().filter(|(_, looks)| **looks > 0).map(|(c, _)| *c).collect();
+        self.world.moved.values_mut().for_each(|looks| *looks += 1);
+        let Some(key) = self.schem_key().filter(|_| !over.is_empty()) else { return };
+        let Some(plan) = self.world.built.clone() else { return };
+        let (mut wrong, mut holes) = (Vec::new(), Vec::new());
+        for c in over {
+            self.world.moved.remove(&c);
+            let Some(want) = plan.cells.get(&c) else { continue };
+            let ours = self.active_lease.as_ref().is_some_and(|l| l.boxes.iter().any(|b| b.covers(c.0, c.1, c.2)));
+            // (nor what this bot opened itself, or put there)
+            let own = self.world.own_placed.contains(&c)
+                || self.active_lease.as_ref().is_some_and(|l| l.job.has_cell(c));
+            if ours || own || self.fillers_of_others(&[c]) || self.as_planned(c) || self.world.block_name(c.0, c.1, c.2).is_some_and(|n| matches!(n, "moving_piston" | "piston_head")) {
+                continue;
+            }
+            if self.world.is_solid(c.0, c.1, c.2) {
+                wrong.push(c);
+            }
+            if !crate::registry::block_info(*want).is_air() {
+                holes.push(c);
+            }
+        }
+        if wrong.is_empty() && holes.is_empty() {
+            return;
+        }
+        crate::ledger::emit(json!({"event":"moved_blocks","worker":self.name,"wrong":wrong,"holes":holes}));
+        if let Ok(mut left) = handed_on().lock() {
+            let now = now_ms();
+            left.entry(key.clone()).or_default().extend(wrong.into_iter().map(|c| (c, now)));
+        }
+        if let Ok(mut open) = opened().lock() {
+            let (now, all) = (now_ms(), open.entry(key).or_default());
+            for c in holes {
+                // (every bot in sight tells: that is no failed try)
+                all.entry(c).or_insert((now, 0));
+            }
+        }
+    }
+
     /// A block of the build a piston pushed out of `from`: whoever is near takes it down.
     fn hand_on_block(&mut self, from: (i32, i32, i32), to: (i32, i32, i32)) {
         let Some(key) = self.schem_key() else { return };
@@ -2042,6 +2085,13 @@ impl WorkerState {
             Some(mine.into_iter().filter(|c| !self.as_planned(*c)).collect())
         }).unwrap_or_default();
         if !holes.is_empty() {
+            if let Some(all) = handed_on().lock().ok().as_mut().and_then(|left| left.get_mut(&key)) {
+                for c in &holes {
+                    if all.remove(c).is_some() {
+                        self.world.own_placed.insert(*c);
+                    }
+                }
+            }
             self.close_again(holes);
             return true;
         }

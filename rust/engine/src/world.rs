@@ -104,6 +104,9 @@ pub struct World {
     pub roof: Option<crate::fasthash::FxHashMap<(i32, i32), (i32, i32)>>,
     /// Blocks this bot placed to get about: pillars, steps, bridges.
     pub own_placed: std::collections::HashSet<(i32, i32, i32)>,
+    /// Cells of the schematic that were as planned and changed, and machine blocks that came to stand where none belongs:
+    /// how often it was looked whether they came back.
+    pub moved: std::collections::HashMap<(i32, i32, i32), u32>,
 }
 
 /// A block that holds items, which would be lost or strewn about.
@@ -164,9 +167,18 @@ impl World {
         let cz = z >> 4;
         let lx = (x & 15) as usize;
         let lz = (z & 15) as usize;
+        let want = self.built.as_ref().and_then(|p| p.cells.get(&(x, y, z)).copied());
         let Some(col) = self.chunks.get_mut(&(cx, cz)) else {
             return false;
         };
+        if let Some((want, before)) = want.zip(col.get(lx, y, lz)) {
+            let (w, is) = (registry::block_info(want), registry::block_info(state));
+            let gone = !w.is_air() && !w.is_fluid() && crate::schem::same(before, want) && !crate::schem::same(state, want);
+            let came = w.is_air() && registry::block_info(before).is_air() && is.is_solid() && crate::inventory::does_something(is.name);
+            if gone || came {
+                self.moved.insert((x, y, z), 0);
+            }
+        }
         col.set(lx, y, lz, state)
     }
 

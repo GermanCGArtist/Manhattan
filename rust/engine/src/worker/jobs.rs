@@ -121,6 +121,8 @@ pub(super) struct JobState {
     section_done: bool,
     /// Blocks and holes in others' sections that it has seen in order: no reason to go back there when they are out of sight.
     seen_fine: HashSet<Pos>,
+    /// The fewest fillers it had since it began to take them down.
+    fillers_min: Option<usize>,
     /// The far destinations it has set out for: each has its own three minutes.
     went_to: HashSet<Pos>,
     /// How often a block was built in this cell: one that is broken again each time is given up.
@@ -202,6 +204,11 @@ impl DryWay {
 }
 
 impl JobState {
+    /// Whether the job is to see to this cell.
+    pub(super) fn has_cell(&self, c: Pos) -> bool {
+        self.cells.as_ref().is_some_and(|cells| cells.iter().any(|(p, _)| *p == c))
+    }
+
     /// Whether the job sets out for this place for the first time.
     pub(super) fn sets_out(&mut self, c: Pos) -> bool {
         self.went_to.insert(c)
@@ -1501,6 +1508,17 @@ impl WorkerState {
         }
     }
 
+    /// So are fewer fillers. (A register's 1,100 were taken down at 80 a minute when the five minutes without a block built
+    /// were over.)
+    fn tears_down(&mut self) {
+        let n = self.world.own_placed.len();
+        self.job().tearing = true;
+        if self.job().fillers_min.is_none_or(|m| n < m) {
+            self.job().fillers_min = Some(n);
+            self.job_progress();
+        }
+    }
+
     /// Fewer cells left than ever before is progress.
     fn job_left(&mut self, left: usize) {
         if self.job().left.is_none_or(|l| left < l) {
@@ -1594,6 +1612,7 @@ impl WorkerState {
         }
         if self.tick_num % 40 == 0 {
             self.follow_pushed_blocks();
+            self.hand_on_moved_blocks();
             self.hand_on_far_blocks();
             self.tell_own_blocks();
         }
@@ -2862,13 +2881,11 @@ impl WorkerState {
         let done = self.job().section_done;
         let mut fine: Vec<Pos> = Vec::new();
         for &(c, want) in cells.iter() {
-            if done && !outside(&c) {
-                continue;
-            }
             let Some(state) = self.world.get_block(c.0, c.1, c.2) else {
                 if !self.world.chunks.contains_key(&(c.0 >> 4, c.2 >> 4)) {
                     let j = &self.active_lease.as_ref().unwrap().job;
-                    if outside(&c) && (j.seen_fine.contains(&c) || j.skipped.contains_key(&c)) {
+                    // (what is in sight of its own section is still looked at: one dug its way out through a pane of it and was done)
+                    if done && !outside(&c) || outside(&c) && (j.seen_fine.contains(&c) || j.skipped.contains_key(&c)) {
                         continue;
                     }
                     if unloaded.is_none_or(|u| outside(&c) && !outside(&u)) {
@@ -3152,7 +3169,7 @@ impl WorkerState {
             // (fillers beside a fluid cannot be dug any more)
             if let Some(c) = self.next_teardown().filter(|_| !pour.is_empty() && !self.job().poured) {
                 self.job().doing = format!("take down {c:?}");
-                self.job().tearing = true;
+                self.tears_down();
                 return self.schem_dig(tx, c).await;
             }
             if !pour.is_empty() {
@@ -3214,7 +3231,7 @@ impl WorkerState {
         // the build stands: down with this bot's own pillars and steps, top first
         if let Some(c) = self.next_teardown() {
             self.job().doing = format!("take down {c:?}");
-            self.job().tearing = true;
+            self.tears_down();
             if far(c) > 20.0 {
                 self.job().toward = Some(c).filter(|_| far(c) > 24.0);
                 return self.step_travel(tx, c).await;
@@ -4097,6 +4114,10 @@ impl WorkerState {
         let since = *self.job().leaving.get_or_insert(now);
         let feet = self.pose.block_pos();
         let covered = (1..=24).any(|d| plan.cells.contains_key(&(feet.0, feet.1 + d, feet.2)));
+        if !covered && self.job().way_out.take().is_some() {
+            // (out: the next time it is shut in counts anew)
+            self.job().let_free = 0;
+        }
         if !covered || now > since + 600 {
             // (once: what the bot digs after that is another's, and aborted each tick it was begun 9960 times)
             if !std::mem::replace(&mut self.job().left_off, true) {
@@ -4340,6 +4361,24 @@ mod tests {
         let running = state("water", &[("level", "1")]);
         assert!(matches!(cell_work(state("dirt", &[]), running, "exact", true), CellWork::Dig));
         assert!(matches!(cell_work(running, running, "exact", true), CellWork::Fine));
+    }
+
+    #[test]
+    fn a_finished_block_that_changes_is_noted() {
+        let state = |n: &str| (0..40_000).find(|s| registry::block_info(*s).name == n).unwrap();
+        let (note, air) = (schem::norm(state("note_block")), 0);
+        let mut w = flat();
+        let mut plan = schem::Plan::default();
+        plan.cells.extend([((1, 80, 1), note), ((1, 80, 2), air)]);
+        w.built = Some(Arc::new(plan));
+        w.set_block(1, 80, 1, note);
+        assert!(w.moved.is_empty(), "built, not moved");
+        w.set_block(1, 80, 2, state("dirt"));
+        assert!(w.moved.is_empty(), "a filler");
+        w.set_block(1, 80, 2, air);
+        w.set_block(1, 80, 1, air);
+        w.set_block(1, 80, 2, note);
+        assert!(w.moved.contains_key(&(1, 80, 1)) && w.moved.contains_key(&(1, 80, 2)), "pushed on by one");
     }
 
     #[test]
