@@ -88,6 +88,23 @@ pub(super) fn is_filled(c: Pos) -> bool {
     filled().lock().is_ok_and(|f| f.contains(&c))
 }
 
+/// The corners of the sections this Engine's bots took on to dig.
+fn dug_boxes() -> &'static std::sync::Mutex<HashSet<[i32; 6]>> {
+    static DUG: std::sync::OnceLock<std::sync::Mutex<HashSet<[i32; 6]>>> = std::sync::OnceLock::new();
+    DUG.get_or_init(|| std::sync::Mutex::new(HashSet::new()))
+}
+
+/// A section is dug from now on: a bot that waits in a hole there puts nothing back.
+pub(super) fn note_digging(boxes: &[Box3]) {
+    if let Ok(mut d) = dug_boxes().lock() {
+        d.extend(boxes.iter().map(|b| [b.x, b.east, b.y, b.top, b.z, b.south]));
+    }
+}
+
+fn is_dug_area(c: Pos) -> bool {
+    dug_boxes().lock().is_ok_and(|d| d.iter().any(|b| (b[0]..=b[1]).contains(&c.0) && (b[2]..=b[3]).contains(&c.1) && (b[4]..=b[5]).contains(&c.2)))
+}
+
 /// Every cell the sections of a job are to fill, by job.
 fn wanted() -> &'static std::sync::Mutex<HashMap<String, HashSet<Pos>>> {
     static WANTED: std::sync::OnceLock<std::sync::Mutex<HashMap<String, HashSet<Pos>>>> = std::sync::OnceLock::new();
@@ -136,7 +153,7 @@ fn filled_here(c: Pos) -> Option<i32> {
 /// Also with the fill over its head dug open: it goes up through there. The walls are fill too, else it is the pit dug later.
 fn fill_over(world: &World, feet: Pos) -> Option<i32> {
     let wall = |d: &(i32, i32)| (0..2).any(|y| is_filled((feet.0 + d.0, feet.1 + y, feet.2 + d.1)) && world.is_solid(feet.0 + d.0, feet.1 + y, feet.2 + d.1));
-    if ![(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(wall) {
+    if ![(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(wall) || is_dug_area(feet) {
         return None;
     }
     // (what it stands in counts when it was fill: two under the surface nothing is left over its head, and it stopped there)
@@ -215,6 +232,11 @@ pub(super) fn level(world: &World, boxes: &[Box3]) -> Option<i32> {
 /// Blocks on all four sides of the body.
 fn walled_in(world: &World, feet: Pos) -> bool {
     [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().all(|d| (0..2).all(|y| world.is_solid(feet.0 + d.0, feet.1 + y, feet.2 + d.1)))
+}
+
+/// In the last cell of its way up out of the fill, one deep: it stood there, and that one cell stayed open.
+fn in_hole(world: &World, feet: Pos) -> bool {
+    is_filled(feet) && [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().all(|d| world.is_solid(feet.0 + d.0, feet.1, feet.2 + d.1))
 }
 
 fn full(world: &World, c: Pos) -> bool {
@@ -892,7 +914,7 @@ impl WorkerState {
     /// where there was water, on blocks that close the hole again. False: it is not shut in.
     pub(super) async fn break_out(&mut self, tx: &mut WireWriter) -> Result<bool> {
         let feet = self.grounded_block_pos();
-        if !walled_in(&self.world, feet) {
+        if !walled_in(&self.world, feet) && (self.active_lease.is_some() || !in_hole(&self.world, feet)) {
             return Ok(false);
         }
         let top = match &self.active_lease {
@@ -1327,6 +1349,15 @@ mod tests {
             note_filled((8, y, 7));
             assert_eq!(fill_over(&w, (7, y, 7)), (y <= 74).then_some(74), "at {y}");
         }
+        // one deep, with room to every side over it
+        for d in [(7, 6), (7, 8), (6, 7)] {
+            w.set_block(d.0, 74, d.1, dirt);
+        }
+        w.set_block(7, 74, 7, 0);
+        assert!(in_hole(&w, (7, 74, 7)) && !walled_in(&w, (7, 74, 7)) && !in_hole(&w, (7, 75, 7)));
+        // the pit dug there later is no fill
+        note_digging(&[Box3 { x: 0, y: 64, z: 0, east: 15, top: 79, south: 15 }]);
+        assert_eq!(fill_over(&w, (7, 74, 7)), None);
     }
 
     #[test]

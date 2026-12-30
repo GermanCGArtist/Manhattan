@@ -220,6 +220,9 @@ impl WorkerState {
                 self.moved_at = (self.pose.xyz, self.tick_num);
                 self.chase = None;
                 self.target_since = None;
+                if kind_upper == "CLEAR_AREA" {
+                    fill::note_digging(&work.boxes);
+                }
                 self.active_lease = Some(ActiveLease {
                     job_id,
                     project_hash,
