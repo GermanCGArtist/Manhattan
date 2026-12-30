@@ -42,6 +42,22 @@ pub fn aabb_clear(world: &World, x: f64, y: f64, z: f64) -> bool {
     !aabb_any(x, y, z, |bx, by, bz| !is_open_for_body(world, bx, by, bz))
 }
 
+/// Over a fence, a closed gate or a wall: those are 1.5 high, half a block of this cell is theirs.
+fn over_tall(world: &World, x: i32, y: i32, z: i32) -> bool {
+    world.info(x, y - 1, z).is_some_and(|b| b.tall)
+}
+
+/// Whether the server stops a walk from `from` to `to` (at the same height) at the top of a fence beside the way. Off it is
+/// fine. (A bot on the fill cut the corner of a fence one block down, and was set back every tick for 3 minutes.)
+fn fence_stops(world: &World, from: [f64; 3], to: [f64; 3]) -> bool {
+    let y = from[1].floor() as i32;
+    if from[1] - f64::from(y) >= 0.5 || world.is_water(from[0].floor() as i32, y, from[2].floor() as i32) {
+        return false;
+    }
+    let off = |p: [f64; 3], bx: i32, bz: i32| (p[0] - f64::from(bx) - 0.5).abs().max((p[2] - f64::from(bz) - 0.5).abs());
+    aabb_any(to[0], f64::from(y), to[2], |bx, by, bz| by == y && over_tall(world, bx, y, bz) && off(to, bx, bz) < off(from, bx, bz) - 1e-9)
+}
+
 /// Whether lava reaches into the player's box.
 pub fn in_lava(world: &World, x: f64, y: f64, z: f64) -> bool {
     aabb_any(x, y, z, |bx, by, bz| world.is_lava(bx, by, bz))
@@ -285,6 +301,8 @@ where
                 && is_open_for_body(world, x + dx, y + 1, z)
                 && is_open_for_body(world, x, y, z + dz)
                 && is_open_for_body(world, x, y + 1, z + dz)
+                && !over_tall(world, x + dx, y, z)
+                && !over_tall(world, x, y, z + dz)
             {
                 let d_water = if world.is_water(nx, y + 1, nz) {
                     SUBMERGED_COST
@@ -402,8 +420,9 @@ fn move_is_clear(world: &World, from: [f64; 3], to: [f64; 3]) -> bool {
         // boxes at most a block apart along the way, and the one at its end
         let n = (d[axis].abs() / 0.6).ceil() as i32;
         for i in 1..=n {
+            let was = at;
             at[axis] = if i == n { to[axis] } else { from[axis] + d[axis] * f64::from(i) / f64::from(n) };
-            if !aabb_clear(world, at[0], at[1], at[2]) {
+            if !aabb_clear(world, at[0], at[1], at[2]) || axis != 1 && fence_stops(world, was, at) {
                 return false;
             }
         }
@@ -645,12 +664,12 @@ impl Stepper {
                 let (mut cx, mut cz) = (pose.xyz[0], pose.xyz[2]);
                 for axis_x in if x_first { [true, false] } else { [false, true] } {
                     if axis_x {
-                        if clear(nx, y, cz) {
+                        if clear(nx, y, cz) && !fence_stops(world, [cx, y, cz], [nx, y, cz]) {
                             cx = nx;
                         } else {
                             h_coll = true;
                         }
-                    } else if clear(cx, y, nz) {
+                    } else if clear(cx, y, nz) && !fence_stops(world, [cx, y, cz], [cx, y, nz]) {
                         cz = nz;
                     } else {
                         h_coll = true;
@@ -901,6 +920,28 @@ mod tests {
         world.set_block(1, -60, 0, 9);
         assert!(!aabb_clear(&world, 0.85, -60.0, 0.5));
         assert!(aabb_clear(&world, 0.5, -60.0, 0.5));
+    }
+
+    #[test]
+    fn keeps_off_the_top_of_a_fence_one_block_down() {
+        for stride in [0.0, 4.0] {
+            let mut world = flat_test_world();
+            // (the way of water check things-12: from the fill beside the fence to the other side of it)
+            world.set_block(0, -61, 0, crate::registry::find_block_by_name("oak_fence").unwrap().start_id);
+            let mut pose = Pose { xyz: [1.1, -60.0, 1.0], angles: [0.0, 0.0] };
+            let goal = (-2, -60, -1);
+            let h = |x: i32, _: i32, z: i32| ((x - goal.0).abs() + (z - goal.2).abs()) * 10;
+            let path = find_path(&world, pose.block_pos(), |x, y, z| (x, y, z) == goal, h, 4000).unwrap();
+            assert!(!path.contains(&(0, -60, 0)), "{path:?}");
+            let mut s = Stepper { on_ground: true, stride, ..Stepper::default() };
+            s.set_path(path);
+            for _ in 0..100 {
+                let was = pose.xyz;
+                s.tick(&mut pose, &world);
+                assert!(!fence_stops(&world, was, pose.xyz), "stride {stride}: {was:?} -> {:?}", pose.xyz);
+            }
+            assert_eq!(pose.block_pos(), goal, "stride {stride}");
+        }
     }
 
     #[test]
