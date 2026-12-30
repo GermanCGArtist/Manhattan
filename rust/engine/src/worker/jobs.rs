@@ -137,6 +137,8 @@ pub(super) struct JobState {
     /// The filler it takes down now, and those that are gone.
     tears: Option<Pos>,
     torn: HashSet<Pos>,
+    /// Cells of others it took a filler out of, told to all.
+    uncovers: HashSet<Pos>,
     /// Its time is up, it only gets out of the build.
     time_up: bool,
     /// The far destinations it has set out for: each has its own three minutes.
@@ -1178,7 +1180,8 @@ fn carries(world: &World, feet: Pos, c: Pos) -> bool {
         return false;
     }
     // (from the top it comes down block by block: one that had nothing left to do stood on its pillar for good)
-    if c.1 == feet.1 - 1 && safe_down(world, c) {
+    // (five blocks at most, that costs it one heart)
+    if c.1 == feet.1 - 1 && (1..=5).any(|d| world.holds(c.0, c.1 - d, c.2)) {
         return false;
     }
     let solid = |y: i32| world.holds(c.0, y, c.2);
@@ -4295,18 +4298,19 @@ impl WorkerState {
         let done = self.job_dig(tx, cell).await;
         if !under_way && self.pending_break.as_ref().is_some_and(|p| p.pos == cell) {
             self.job().begun = Some((cell, begun + 1));
-        }
-        self.wade = old;
-        // (its section may be done long since)
-        if own && !self.world.own_placed.contains(&cell) && !in_any_box(&self.active_lease.as_ref().unwrap().boxes, cell.0, cell.1, cell.2) {
-            let planned = self.world.built.as_ref().and_then(|p| p.cells.get(&cell)).is_some_and(|w| {
-                let b = registry::block_info(*w);
-                !b.is_air() && !b.is_fluid()
-            });
-            if planned && !self.as_planned(cell) {
-                self.leave_open(vec![cell]);
+            // (its section may be done long since. Told at the start: most digs end between two looks, and a note block and a
+            // beam's end stayed out)
+            if own && !in_any_box(&self.active_lease.as_ref().unwrap().boxes, cell.0, cell.1, cell.2) {
+                let planned = self.world.built.as_ref().and_then(|p| p.cells.get(&cell)).is_some_and(|w| {
+                    let b = registry::block_info(*w);
+                    !b.is_air() && !b.is_fluid()
+                });
+                if planned && !self.as_planned(cell) && self.job().uncovers.insert(cell) {
+                    self.leave_open(vec![cell]);
+                }
             }
         }
+        self.wade = old;
         done
     }
 
@@ -4466,14 +4470,16 @@ impl WorkerState {
             self.job().inward = None;
             return Ok(true);
         }
-        if d > 60.0 || now < best + 300 || now < self.job().inward_at || !(self.stepper.on_ground || self.stepper.in_water) {
+        if now < best + 300 || now < self.job().inward_at || !(self.stepper.on_ground || self.stepper.in_water) {
             return Ok(false);
         }
         let Some(plan) = self.world.built.clone() else { return Ok(false) };
         self.job().inward_at = now + 400;
         let off = |a: Pos| (a.0 - c.0).abs().max((a.2 - c.2).abs());
-        let near = |a: Pos| off(a) <= 8 && (a.1 - c.1).abs() <= 16;
-        let h = |a: Pos| (off(a) - 8).max(0) * 10;
+        // (from farther off a part of the way: 104 blocks from its section a bot went up and down outside a glass wall)
+        let to = (off(feet) - 24).max(8);
+        let near = |a: Pos| off(a) <= to && (to > 8 || (a.1 - c.1).abs() <= 16);
+        let h = |a: Pos| (off(a) - to).max(0) * 10;
         let fillers = self.inv.count_placeable() as usize;
         let l = self.active_lease.as_ref().unwrap();
         let bears = (self.health as i32 - 4).max(0);
