@@ -66,6 +66,9 @@ def difference(is_, want):
     for k, v in b.items():
         if a.get(k) == v or k in LIVE or (k == "lit" and "campfire" not in n and "candle" not in n):
             continue
+        if k == "open" and n == "iron_trapdoor" and a.get("open") == a.get("powered") and b.get("open") == b.get("powered"):
+            # (no hand opens it: it follows the signal, like a lamp)
+            continue
         if connects(n, k):
             found = found or "connection"
         elif k == "waterlogged":
@@ -88,6 +91,13 @@ def cannot_stand(plan, c, want, is_):
         dx, dz = around[shape[10:]]
         up = mca.base(plan.cells.get((c[0] + dx, c[1] + 1, c[2] + dz)) or "air")
         return mca.base(is_ or "air") == n and (mca.base(plan.cells.get((c[0] + dx, c[1], c[2] + dz)) or "air") in schem_plan.AIR or not up.endswith("rail"))
+    if n.endswith("chest") and b.get("type") in ("left", "right"):
+        # (half a double chest whose other half was cut off: it stands alone)
+        turn = {"north": "east", "east": "south", "south": "west", "west": "north"}
+        side = turn[b["facing"]] if b["type"] == "left" else {v: k for k, v in turn.items()}[b["facing"]]
+        dx, dz = around[side]
+        m, o = schem_plan.split(plan.cells.get((c[0] + dx, c[1], c[2] + dz)) or "air")
+        return mca.base(is_ or "air") == n and (m != n or o.get("facing") != b["facing"] or o.get("type") in (None, "single", b["type"]))
     if n == "sugar_cane":
         x, y, z = c
         while mca.base(plan.cells.get((x, y, z)) or "air") == "sugar_cane":

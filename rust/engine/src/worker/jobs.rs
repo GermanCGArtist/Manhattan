@@ -1080,6 +1080,25 @@ pub(super) fn pushed(world: &World, plan: &schem::Plan, own: &HashSet<Pos>) -> V
     out
 }
 
+/// Where a piston pushed the block of the build that belongs in `c`, if it stands in a cell that stays empty. (Two pistons
+/// of a row pushed each other's note blocks over the fillers between them; the row was built again behind the first one.)
+fn pushed_on(world: &World, plan: &schem::Plan, c: Pos, want: u32) -> Option<Pos> {
+    let name = registry::block_info(want).name;
+    [("east", (1, 0, 0)), ("west", (-1, 0, 0)), ("south", (0, 0, 1)), ("north", (0, 0, -1)), ("up", (0, 1, 0)), ("down", (0, -1, 0))]
+        .into_iter()
+        .find_map(|(facing, d)| {
+            let q = (c.0 + d.0, c.1 + d.1, c.2 + d.2);
+            let empty = plan.cells.get(&q).is_some_and(|w| registry::block_info(*w).is_air());
+            let there = world.get_block(q.0, q.1, q.2).is_some_and(|s| registry::block_info(s).name == name);
+            let piston = |k: i32| {
+                world.get_block(c.0 - d.0 * k, c.1 - d.1 * k, c.2 - d.2 * k).is_some_and(|s| {
+                    matches!(registry::block_info(s).name, "piston" | "sticky_piston") && registry::state_values(s).contains(&("facing", facing))
+                })
+            };
+            (empty && there && (1..=13).any(piston)).then_some(q)
+        })
+}
+
 /// Sugar cane with no water beside its ground, there or planned: it cannot stand (a farm cut off over its water).
 fn dry_cane(world: &World, plan: &schem::Plan, c: Pos, want: u32) -> bool {
     let cane = |s: u32| registry::block_info(s).name == "sugar_cane";
@@ -1097,11 +1116,11 @@ fn dry_cane(world: &World, plan: &schem::Plan, c: Pos, want: u32) -> bool {
     })
 }
 
-/// Where a filler goes for a bucket to be clicked on: a cell beside `c` that stays free. (Between fences and slabs only a
-/// bucket has no place to go: it would fill the fence.)
+/// Where a filler goes for a bucket to be clicked on: a cell beside `c` that stays free or that water runs into later.
+/// (Between fences and slabs only a bucket has no place to go: it would fill the fence.)
 fn pour_prop(world: &World, plan: &schem::Plan, c: Pos) -> Option<Pos> {
     [(1, 0), (-1, 0), (0, 1), (0, -1)].into_iter().map(|(x, z)| (c.0 + x, c.1, c.2 + z)).find(|s| {
-        plan.cells.get(s).is_none_or(|w| registry::block_info(*w).is_air())
+        plan.cells.get(s).is_none_or(|w| registry::block_info(*w).is_air() || registry::block_info(*w).is_water() && schem::source(*w).is_none())
             && (world.is_air(s.0, s.1, s.2) || world.is_water(s.0, s.1, s.2) && !world.is_fluid_source(s.0, s.1, s.2))
             && world.find_place_support(s.0, s.1, s.2).is_some()
     })
@@ -1162,6 +1181,45 @@ fn ground_round(world: &World, chest: Pos, budget: usize) -> HashSet<Pos> {
         }
     }
     seen
+}
+
+/// The way on foot from `feet` to the nearest cell where a pillar can go up: dry, now and in the build, with nothing over it.
+/// (Back from the chests through a door of signs, a bot stood at the bottom of a dry water shaft for 45 minutes.)
+fn way_to_open(world: &World, plan: &schem::Plan, feet: Pos, budget: usize) -> Option<Vec<Pos>> {
+    let empty = |c: Pos| plan.cells.get(&c).is_none_or(|w| registry::block_info(*w).is_air());
+    let good = |c: Pos| {
+        world.is_air(c.0, c.1, c.2)
+            && world.holds(c.0, c.1 - 1, c.2)
+            && !world.touches_fluid_side_or_top(c.0, c.1, c.2)
+            && (0..=48).all(|d| empty((c.0, c.1 + d, c.2)) && !world.is_solid(c.0, c.1 + d, c.2))
+    };
+    let mut from: HashMap<Pos, Pos> = HashMap::from([(feet, feet)]);
+    let mut next = std::collections::VecDeque::from([feet]);
+    while let Some(c) = next.pop_front() {
+        if c != feet && good(c) {
+            let mut way = vec![c];
+            while from[way.last().unwrap()] != *way.last().unwrap() {
+                way.push(from[way.last().unwrap()]);
+            }
+            way.pop();
+            way.reverse();
+            return Some(way);
+        }
+        if from.len() >= budget {
+            break;
+        }
+        for (x, z) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            for y in -1..=1 {
+                let q = (c.0 + x, c.1 + y, c.2 + z);
+                let head = if y > 0 { (c.0, c.1 + 2, c.2) } else { (q.0, c.1 + 1, q.2) };
+                if !from.contains_key(&q) && is_standable(world, q.0, q.1, q.2) && movement::is_open_for_body(world, head.0, head.1, head.2) {
+                    from.insert(q, c);
+                    next.push_back(q);
+                }
+            }
+        }
+    }
+    None
 }
 
 /// Cells of the build near a fluid's that are not built yet: poured now it would run out, or wash them away.
@@ -2747,6 +2805,9 @@ impl WorkerState {
         }
         for (c, is, want) in wrong {
             if self.job().seen_wrong.insert(c, is) != Some(is) {
+                if let Some(q) = pushed_on(&self.world, &built, c, want) {
+                    self.hand_on_block(c, q);
+                }
                 crate::ledger::emit(json!({"event":"build_other","worker":self.name,"cell":c,"is":describe(is),"want":describe(want)}));
             }
         }
@@ -2829,6 +2890,9 @@ impl WorkerState {
             }
             let j = self.job();
             (j.open, j.opened) = (false, j.opened + 1);
+        }
+        if !place.is_empty() && self.set_in_reach(tx).await? {
+            return Ok(());
         }
         if !pour.is_empty() && !place.is_empty() && !self.pending_places.iter().any(|p| p.ahead_of.is_some()) {
             let built = self.world.built.clone().context("no schematic")?;
@@ -3188,6 +3252,51 @@ impl WorkerState {
         Ok(true)
     }
 
+    /// A repeater, comparator or note block in reach that is not set as wanted, clicked in passing. (Set at the end, a
+    /// hundred comparators of a register were behind blocks by then, and each took the bot a quarter of a minute.)
+    async fn set_in_reach(&mut self, tx: &mut WireWriter) -> Result<bool> {
+        if !self.stepper.on_ground || self.job().trail.is_some() || self.job().clicked.is_some() {
+            return Ok(false);
+        }
+        let (now, me) = (self.tick_num, self.pose.xyz);
+        let Some(plan) = self.world.built.clone().filter(|p| !p.finish.is_empty()) else { return Ok(false) };
+        let f = self.pose.block_pos();
+        let boxes = self.active_lease.as_ref().unwrap().boxes.clone();
+        let mut near: Vec<(Pos, u32)> = Vec::new();
+        for y in f.1 - 3..=f.1 + 6 {
+            for z in f.2 - 5..=f.2 + 5 {
+                for x in f.0 - 5..=f.0 + 5 {
+                    let c = (x, y, z);
+                    if dist_to_block(me[0], me[1] + 1.62, me[2], x, y, z) > 4.3 || !in_any_box(&boxes, x, y, z) {
+                        continue;
+                    }
+                    let Some(&want) = plan.finish.get(&c) else { continue };
+                    let Some(is) = self.world.get_block(x, y, z) else { continue };
+                    let name = registry::block_info(is).name;
+                    if matches!(name, "repeater" | "comparator" | "note_block")
+                        && name == registry::block_info(want).name
+                        && matches!(schem::finish(is, want, |_| 0), schem::Finish::Click(..))
+                    {
+                        near.push((c, plan.cells.get(&c).copied().unwrap_or(want)));
+                    }
+                }
+            }
+        }
+        // (what the server has not confirmed is no block to click on)
+        near.retain(|(c, _)| {
+            let j = &self.active_lease.as_ref().unwrap().job;
+            let limit = if self.world.block_name(c.0, c.1, c.2) == Some("note_block") { 12 } else { 5 };
+            j.touched.get(c).is_none_or(|n| *n < limit)
+                && j.later.get(c).is_none_or(|t| *t <= now)
+                && !j.skipped.contains_key(c)
+                && !self.pending_places.iter().any(|p| p.target == *c)
+        });
+        if near.is_empty() {
+            return Ok(false);
+        }
+        self.step_finish(tx, &plan, &near).await
+    }
+
     /// Blocks that stand, but not as the schematic has them: a repeater's delay, an open gate, a chest's other half, a rail
     /// that turned to its neighbour. False: all of them are right, or given up.
     async fn step_finish(&mut self, tx: &mut WireWriter, plan: &schem::Plan, cells: &[(Pos, u32)]) -> Result<bool> {
@@ -3227,7 +3336,8 @@ impl WorkerState {
         match todo {
             schem::Finish::Done => {}
             schem::Finish::Again => {
-                let ours = self.job().placed.contains(&c) || matches!(self.job().schem_mode.as_str(), "fix" | "exact");
+                // (a rail turned by the one placed beside it later is right but for that, whoever placed it)
+                let ours = self.job().placed.contains(&c) || registry::block_info(is).name.ends_with("rail") || matches!(self.job().schem_mode.as_str(), "fix" | "exact");
                 if !ours {
                     self.job_skip(c, "that stand(s) otherwise than wanted");
                     return Ok(true);
@@ -3238,7 +3348,11 @@ impl WorkerState {
                     self.job().later.insert(c, now + 100);
                     return Ok(true);
                 }
-                self.job_dig(tx, c).await?;
+                // (it is the block the plan has there, and such a one is kept: none was ever turned)
+                let out = std::mem::replace(&mut self.world.let_out, true);
+                let dug = self.job_dig(tx, c).await;
+                self.world.let_out = out;
+                dug?;
                 if self.world.is_air(c.0, c.1, c.2) {
                     *self.job().touched.entry(c).or_default() += 1;
                     self.job().tries.remove(&c);
@@ -3562,7 +3676,9 @@ impl WorkerState {
         }
         // (water that came round the bot's own filler or into the pool it is to fill; what holds other fluids back stays)
         let fluid = |c: &Pos| self.world.built.as_ref().and_then(|p| p.cells.get(c)).is_some_and(|w| registry::block_info(*w).is_fluid());
-        let own_pool = (fluid(&cell) || self.world.own_placed.contains(&cell) && !self.as_planned(cell))
+        // (a wrong block beside planned water too: the right one takes its place at once)
+        let wrong = self.world.built.as_ref().and_then(|p| p.cells.get(&cell)).is_some_and(|w| !registry::block_info(*w).is_passable());
+        let own_pool = (fluid(&cell) || (wrong || self.world.own_placed.contains(&cell)) && !self.as_planned(cell))
             && ![(1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 1, 0)].iter().any(|d| self.world.is_lava(cell.0 + d.0, cell.1 + d.1, cell.2 + d.2));
         let old = self.wade;
         if own_pool {
@@ -3621,14 +3737,25 @@ impl WorkerState {
         if down {
             self.job().hole = Some((target, since, false));
         }
-        if self.stepper.in_water {
-            return Ok(false);
-        }
         // (a bot or a block in the way may be gone in a second)
         if now < since + 20 {
             return Ok(false);
         }
-        if self.world.is_solid(feet.0, feet.1 + 2, feet.2) && now > since + 120 && self.job().let_free < 8 {
+        // no pillar goes up in water, nor in a cell of the build that takes some: out of there on foot
+        let wet = |s: &u32| registry::block_info(*s).is_fluid();
+        let pool = self.stepper.in_water
+            || plan.cells.get(&feet).is_some_and(wet)
+            || self.world.touches_fluid_side_or_top(feet.0, feet.1, feet.2);
+        if pool && now % 20 == 0 {
+            if let Some(way) = way_to_open(&self.world, plan, feet, 6000) {
+                crate::ledger::emit(json!({"event":"walks_out","worker":self.name,"from":feet,"to":way.last(),"steps":way.len(),"target":target}));
+                self.stepper.set_path(way);
+                self.path_target = None;
+                self.job().hole_up_at = now + 45;
+                return Ok(false);
+            }
+        }
+        if (pool || self.world.is_solid(feet.0, feet.1 + 2, feet.2)) && now > since + 120 && self.job().let_free < 8 {
             // the build closed over it: out through a hole, which is closed from outside
             let j = self.job();
             (j.let_free, j.freeing, j.leaving, j.no_perch) = (j.let_free + 1, true, None, None);
@@ -3643,8 +3770,7 @@ impl WorkerState {
             return self.chase_out_of_reach(tx, target).await;
         }
         // (a filler beside a fluid could not be dug again)
-        let wet = |s: &u32| registry::block_info(*s).is_fluid();
-        if self.world.touches_fluid_side_or_top(feet.0, feet.1, feet.2) || plan.cells.get(&feet).is_some_and(wet) {
+        if pool {
             return Ok(false);
         }
         match plan.cells.get(&feet).filter(|s| !registry::block_info(**s).is_air()) {
@@ -3900,6 +4026,9 @@ impl WorkerState {
                 return Ok(());
             }
         }
+        if self.swap_under_way(slot) {
+            return Ok(());
+        }
         self.stepper.clear_path();
         self.chase = None;
         // (a chest: see open_clicks)
@@ -3951,6 +4080,7 @@ impl WorkerState {
         if let (true, Some(before)) = (fast() && plain, before) {
             let hotbar = self.inv.held_hotbar;
             if let Some(item) = self.inv.consume_one_hotbar(hotbar) {
+                self.slot_ops.push((seq, now, SlotOp::Use { hotbar }));
                 self.last_place_tick = now;
                 self.world.set_block(cell.0, cell.1, cell.2, want);
                 self.pending_places.push(PendingPlace { seq, target: cell, hotbar, item, sent_tick: now, ahead_of: Some(before) });
@@ -4039,6 +4169,75 @@ mod tests {
         assert_eq!(pushed(&w, &plan, &own), vec![((5, 5, 6), (5, 5, 7))]);
         w.set_block(5, 5, 5, state("piston", &[("extended", "false"), ("facing", "north")]));
         assert!(pushed(&w, &plan, &own).is_empty());
+    }
+
+    #[test]
+    fn a_block_of_the_build_is_found_where_a_piston_pushed_it() {
+        let mut w = flat();
+        let north = state("piston", &[("extended", "false"), ("facing", "north")]);
+        let note = state("note_block", &[]);
+        let mut plan = schem::Plan::default();
+        plan.cells.insert((5, 5, 4), state("air", &[]));
+        plan.cells.insert((5, 5, 5), north);
+        w.set_block(5, 5, 4, north);
+        w.set_block(5, 5, 5, note);
+        assert_eq!(pushed_on(&w, &plan, (5, 5, 5), north), None, "no piston behind it");
+        w.set_block(5, 5, 11, north);
+        assert_eq!(pushed_on(&w, &plan, (5, 5, 5), north), Some((5, 5, 4)));
+        plan.cells.insert((5, 5, 4), north);
+        assert_eq!(pushed_on(&w, &plan, (5, 5, 5), north), None, "it belongs there");
+    }
+
+    #[test]
+    fn out_of_a_dry_shaft_on_foot() {
+        let mut w = flat();
+        let (stone, water) = (state("stone", &[]), state("water", &[("level", "0")]));
+        let mut plan = schem::Plan::default();
+        // a shaft of one cell with a door to the east
+        let (mut feet, mut floor) = ((5, 0, 5), 0);
+        while !(w.holds(5, floor - 1, 5) && w.is_air(5, floor, 5)) {
+            floor += 1;
+        }
+        feet.1 = floor;
+        for y in floor..floor + 6 {
+            for (x, z) in [(4, 5), (6, 5), (5, 4), (5, 6)] {
+                if (x, z) != (6, 5) || y > floor + 1 {
+                    w.set_block(x, y, z, stone);
+                }
+                plan.cells.insert((x, y, z), stone);
+            }
+            plan.cells.insert((5, y, 5), water);
+        }
+        let way = way_to_open(&w, &plan, feet, 6000).unwrap();
+        assert_eq!(way.first(), Some(&(6, floor, 5)), "through the door");
+        assert_eq!(way.last(), Some(&(7, floor, 5)), "past the door's own cells of the build");
+        w.set_block(6, floor, 5, stone);
+        w.set_block(6, floor + 1, 5, stone);
+        assert_eq!(way_to_open(&w, &plan, feet, 6000), None);
+    }
+
+    #[test]
+    fn water_is_poured_against_a_filler_where_water_will_run() {
+        let mut w = flat();
+        w.set_block(5, 64, 6, state("stone", &[]));
+        let mut plan = schem::Plan::default();
+        for c in [(4, 65, 5), (6, 65, 5), (5, 65, 4)] {
+            plan.cells.insert(c, state("stone", &[]));
+        }
+        plan.cells.insert((5, 65, 6), state("water", &[("level", "0")]));
+        assert_eq!(pour_prop(&w, &plan, (5, 65, 5)), None, "not in another source's cell");
+        plan.cells.insert((5, 65, 6), state("water", &[("level", "1")]));
+        assert_eq!(pour_prop(&w, &plan, (5, 65, 5)), Some((5, 65, 6)));
+    }
+
+    #[test]
+    fn the_same_slots_are_not_swapped_twice_unanswered() {
+        let ops = [(8, 100, SlotOp::Swap { inv: 20, hotbar: 8, had: None })];
+        let since = super::super::blocks::swapped_since;
+        assert!(since(&ops, 20, 8, 7, 101));
+        assert!(!since(&ops, 21, 8, 7, 101), "other slots");
+        assert!(!since(&ops, 20, 8, 8, 101), "answered");
+        assert!(!since(&ops, 20, 8, 7, 120), "no click came after it");
     }
 
     #[test]

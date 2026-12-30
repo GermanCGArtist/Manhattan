@@ -10,6 +10,13 @@ pub(super) fn own_from_roof(world: &World, feet: (i32, i32, i32), on_ground: boo
         || on_ground && target == (feet.0, feet.1 - 1, feet.2)
 }
 
+/// These two slots were swapped with a click the server has not come to. (A second at most: no click may follow the swap.)
+pub(super) fn swapped_since(ops: &[(i32, u64, SlotOp)], inv_slot: u8, hotbar_slot: u8, done: i32, now: u64) -> bool {
+    ops.iter().any(|o| {
+        o.0 > done && now < o.1 + 20 && matches!(o.2, SlotOp::Swap { inv, hotbar, .. } if inv == inv_slot && hotbar == hotbar_slot)
+    })
+}
+
 impl WorkerState {
     pub(super) async fn select_slot_choice(&mut self, tx_wire: &mut WireWriter, choice: SlotChoice) -> Result<u8> {
         match choice {
@@ -50,6 +57,14 @@ impl WorkerState {
                 Ok(hotbar_slot)
             }
         }
+    }
+
+    /// The same two slots were swapped and the server has not answered: swapped once more, its next word on them fits both
+    /// before the first swap and after the second. (The bot took basalt for soul soil and built three blocks of it.)
+    pub(super) fn swap_under_way(&self, choice: SlotChoice) -> bool {
+        let SlotChoice::SwapFromInv { inv_slot, hotbar_slot } = choice else { return false };
+        let (done, now) = (self.told_seq.max(self.acked_seq), self.tick_num);
+        swapped_since(&self.slot_ops, inv_slot, hotbar_slot, done, now)
     }
 
     pub(super) async fn close_container_if_open(&mut self, tx_wire: &mut WireWriter) -> Result<()> {
@@ -248,6 +263,9 @@ impl WorkerState {
             return Ok(PlaceOutcome::Cooldown);
         }
 
+        if self.swap_under_way(choice) {
+            return Ok(PlaceOutcome::Cooldown);
+        }
         let hb = self.select_slot_choice(tx_wire, choice).await?;
         let cursor = match face {
             Direction::Up => [0.5f32, 1.0, 0.5],

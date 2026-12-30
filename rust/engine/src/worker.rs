@@ -1970,6 +1970,15 @@ impl WorkerState {
         }
     }
 
+    /// A block of the build a piston pushed out of `from`: whoever is near takes it down.
+    fn hand_on_block(&mut self, from: (i32, i32, i32), to: (i32, i32, i32)) {
+        let Some(key) = self.schem_key() else { return };
+        crate::ledger::emit(json!({"event":"block_pushed","worker":self.name,"from":from,"to":to}));
+        if let Ok(mut left) = handed_on().lock() {
+            left.entry(key).or_default().insert(to, now_ms());
+        }
+    }
+
     /// See handed_on: this bot leaves the section it holds.
     fn hand_on_own_blocks(&mut self) {
         let left = self.left_open();
