@@ -824,6 +824,11 @@ impl WorkerState {
     /// section never looked there: 50 cells of two shafts stayed open in a pool 24 deep)
     pub(super) fn note_reopened(&mut self, c: Pos) {
         let Some(l) = self.active_lease.as_mut().filter(|l| l.kind == "FILL_WATER") else { return };
+        // (the server took the block there: no try of those it refused. A shaft shut and dug open for each hole beside it was
+        // given up after six of them: sea-01)
+        if self.world.is_solid(c.0, c.1, c.2) {
+            l.job.tries.remove(&c);
+        }
         let ours = in_any_box(&l.boxes, c.0, c.1, c.2) || l.job.reopened.contains(&c) || l.job.sea.as_ref().is_some_and(|s| s.has(c));
         if ours || !self.world.is_solid(c.0, c.1, c.2) || !fill::is_wanted(&l.job_id, c) {
             return;
@@ -1684,8 +1689,22 @@ impl WorkerState {
             let over = (here.0, here.1 + 2, here.2);
             if self.world.is_solid(over.0, over.1, over.2) {
                 self.dig_way(tx, over).await?;
-            } else if matches!(self.try_place_block_opts(tx, here, None, false).await?, PlaceOutcome::NoBlocks | PlaceOutcome::NoSupport) {
+                return Ok(true);
+            }
+            // (24 blocks under one bot were refused in half a minute, and it went on until its section was over: sea-01)
+            let tries = self.job().tries.get(&here).copied().unwrap_or(0);
+            if let Some((id, name)) = self.mob_in_cell(here).filter(|_| tries > 1) {
+                self.strike(tx, id, name, here).await?;
+                return Ok(true);
+            }
+            if tries > MAX_TRIES {
                 self.dry.cells.clear();
+                return Ok(true);
+            }
+            match self.try_place_block_opts(tx, here, None, false).await? {
+                PlaceOutcome::Placed => *self.job().tries.entry(here).or_default() += 1,
+                PlaceOutcome::NoBlocks | PlaceOutcome::NoSupport => self.dry.cells.clear(),
+                _ => {}
             }
             return Ok(true);
         }
@@ -1887,16 +1906,25 @@ impl WorkerState {
             if self.step_shaft(tx, c).await? == Some(true) {
                 self.job_skip(c, "a mob in it");
             }
-        } else if self.tick_num >= self.lease_attack_tick + 13 {
-            if let Some(weapon) = self.inv.best_weapon() {
-                self.select_slot_choice(tx, weapon).await?;
-            }
-            crate::ledger::emit(json!({"event":"hit_in_cell","worker":self.name,"mob":name,"cell":[c.0,c.1,c.2]}));
-            tx.send(SB_ATTACK, &encode_attack(id)).await?;
-            tx.send(SB_PUNCH, &[]).await?;
-            self.lease_attack_tick = self.tick_num;
+        } else {
+            self.strike(tx, id, name, c).await?;
         }
         Ok(true)
+    }
+
+    /// A blow at the mob in `c`, when the last one is long enough ago.
+    async fn strike(&mut self, tx: &mut WireWriter, id: i32, name: &str, c: Pos) -> Result<()> {
+        if self.tick_num < self.lease_attack_tick + 13 {
+            return Ok(());
+        }
+        if let Some(weapon) = self.inv.best_weapon() {
+            self.select_slot_choice(tx, weapon).await?;
+        }
+        crate::ledger::emit(json!({"event":"hit_in_cell","worker":self.name,"mob":name,"cell":[c.0,c.1,c.2]}));
+        tx.send(SB_ATTACK, &encode_attack(id)).await?;
+        tx.send(SB_PUNCH, &[]).await?;
+        self.lease_attack_tick = self.tick_num;
+        Ok(())
     }
 
     /// Out of the water to the nearest dry ground, for a bot with nothing to do: floating in a hole it kept the last cell

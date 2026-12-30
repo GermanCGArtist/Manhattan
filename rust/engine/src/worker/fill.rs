@@ -370,6 +370,18 @@ fn patience(depth: i32) -> (u64, u64) {
     (160 + dive, 80 + dive)
 }
 
+/// How long the sea goes on without a cell less, and how long when only holes of air are left: a minute and half of one, over
+/// deep water three dives and two. (Two dives into water 30 deep took the minute, and 1,862 cells were left to the slow way: sea-01)
+fn time_for(depth: i32) -> (u64, u64) {
+    let (first, every) = patience(depth);
+    ((3 * (first + every)).max(1200), (2 * (first + every)).max(600))
+}
+
+/// How deep a cell is under the top of its water.
+fn under_top(top: &HashMap<(i32, i32), i32>, c: &Pos) -> i32 {
+    top.get(&(c.0, c.2)).map_or(0, |t| t - c.1)
+}
+
 impl WorkerState {
     /// One tick of filling open water. False: there is none left here, or it is not to be filled this way.
     pub(super) async fn step_sea(&mut self, tx: &mut WireWriter, boxes: &[Box3], block: Option<&str>) -> Result<bool> {
@@ -422,13 +434,14 @@ impl WorkerState {
             sea.still = (me, now);
         }
         // (it stood for the whole minute where there was no way to the last cells: 22 % of the S1 Airport's fill)
+        let deepest = open.iter().map(|c| under_top(&sea.top, c)).max().unwrap_or(0);
+        let (long, short) = time_for(deepest);
         let idle = now > sea.still.1.max(sea.since) + 300 && !open.iter().any(|c| hard(&self.world, *c));
-        let air = now > sea.since + 600 && !open.iter().any(|c| wet(&self.world, *c));
+        let air = now > sea.since + short && !open.iter().any(|c| wet(&self.world, *c));
         // (too deep for one breath: seven bots went half the way down a waterfall 40 high and up again, for a minute or two
         // each. The old way builds a dry one: S1 Airport)
-        let under = |c: &Pos| sea.top.get(&(c.0, c.2)).map_or(0, |t| t - c.1);
-        let deep = sea.dives >= 3 && sea.down.is_none() && self.stepper.in_water && open.iter().all(|c| under(c) > ONE_BREATH);
-        if idle || air || deep || now > sea.since + 1200 {
+        let deep = sea.dives >= 3 && sea.down.is_none() && self.stepper.in_water && open.iter().all(|c| under_top(&sea.top, c) > ONE_BREATH);
+        if idle || air || deep || now > sea.since + long {
             crate::ledger::emit(json!({"event":"sea_over","worker":self.name,"why":if deep { "deep" } else if idle { "idle" } else { "time" },"left":open.len(),"cells":open.iter().take(5).collect::<Vec<_>>(),"pos":self.pose.xyz}));
             sea.over = true;
             return Ok(false);
@@ -526,7 +539,7 @@ impl WorkerState {
         // no headway for 8 s: somewhere else first
         // (over deep water after the time a dive takes: on its way down through 30 of water a bot was sent to the other half of
         // its section every 4 s, turned round at the same depth each time, and got nothing done in 5 minutes)
-        let depth = ready.iter().filter(|c| Sea::tile_of(**c) == tile).map(&under).max().unwrap_or(0);
+        let depth = ready.iter().filter(|c| Sea::tile_of(**c) == tile).map(|c| under_top(&sea.top, c)).max().unwrap_or(0);
         let (first, every) = patience(depth);
         if now > sea.since + first && (now - sea.since) % every == 0 {
             // (only when there is one: with the last piece put off, nothing at all was done any more)
@@ -1204,6 +1217,13 @@ mod tests {
         w.set_block(3, 60, 3, registry::state_id("oak_fence", [("waterlogged", "true")]).unwrap());
         assert!(!hard(&w, (2, 60, 2)) && !full(&w, (2, 60, 2)) && in_the_way(&w, (2, 60, 2)));
         assert!(hard(&w, (3, 60, 3)));
+    }
+
+    #[test]
+    fn over_deep_water_the_sea_goes_on_for_longer() {
+        assert_eq!(time_for(5), (1200, 600));
+        assert_eq!(time_for(12), (1200, 672));
+        assert_eq!(time_for(30), (2304, 1536));
     }
 
     #[test]

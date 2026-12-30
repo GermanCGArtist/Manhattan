@@ -133,7 +133,9 @@ impl WorkerState {
             self.refused_run = 0;
             self.held_slot = -1;
             tx_wire.send(SB_CONTAINER_CLICK, &encode_resync(self.inv.state_id)).await?;
-            crate::ledger::emit(json!({"event":"resync","worker":self.name,"target":[target.0,target.1,target.2],"held":self.inv.held_hotbar,
+            let c = [f64::from(target.0) + 0.5, f64::from(target.1) + 0.5, f64::from(target.2) + 0.5];
+            let near: Vec<_> = self.entities.by_id.values().filter(|e| (0..3).all(|i| (e.xyz[i] - c[i]).abs() < 2.0)).map(|e| (e.name, e.xyz)).take(6).collect();
+            crate::ledger::emit(json!({"event":"resync","worker":self.name,"target":[target.0,target.1,target.2],"near":near,"pos":self.pose.xyz,"held":self.inv.held_hotbar,
                 "count":self.inv.slots[36 + usize::from(self.inv.held_hotbar.min(8))].as_ref().map(|i| i.count)}));
             self.place_cooldown_until = now + 10;
             return Ok(PlaceOutcome::Cooldown);
