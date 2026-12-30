@@ -7,6 +7,13 @@ fn still_far(dist: f64, near: bool) -> bool {
     dist > if near { 96.0 } else { 64.0 }
 }
 
+/// Stuck on the way, a bot digs one to its section: in a clear job from anywhere in the pit, in a fill down to one close by.
+/// (The bot of a lowest section was killed on the way, and all round it was filled up meanwhile. What was left of the caves
+/// ended 14 off: one bot after the other climbed in, dug its way out again and gave the section back. S1 End Portal)
+pub(super) fn digs_to_section(clear: bool, down: bool, d: f64) -> bool {
+    clear || down && d < 40.0
+}
+
 /// Five minutes of work within 4 blocks with nothing dug or placed. (A jump on the spot is no way.)
 pub(super) fn stands_still(still: &mut ([f64; 3], u32), me: [f64; 3], acts: bool) -> bool {
     let moved = (0..3).any(|i| (still.0[i] - me[i]).abs() > 4.0);
@@ -665,7 +672,8 @@ impl WorkerState {
         }
         let stalled = self.stall_ticks((center.0, center.1 + 8192, center.2), d);
         self.expire_fallback_path();
-        if (clear || down) && stalled > 60 && d < 130.0 && (clear && self.step_work_way(tx_wire, center).await? || self.step_way_out(tx_wire).await?) {
+        let own_way = digs_to_section(clear, down, d);
+        if (clear || down) && stalled > 60 && d < 130.0 && (own_way && self.step_work_way(tx_wire, center).await? || self.step_way_out(tx_wire).await?) {
             return Ok(());
         }
         let reached = if stalled > self.climb_wait() && !self.keeps_its_way(center, stalled) {

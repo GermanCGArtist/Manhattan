@@ -662,3 +662,10 @@ fn a_bot_that_only_jumps_on_the_spot_gives_its_section_back() {
     assert!((0..20_000).all(|t| !stands_still(&mut still, jump(t), t % 1000 == 0)));
     assert!((0..20_000).all(|t| !stands_still(&mut still, [f64::from(t) * 0.01, 64.0, 0.0], false)));
 }
+
+#[test]
+fn a_fill_digs_its_way_only_to_a_section_below_and_close_by() {
+    use super::lease::digs_to_section;
+    assert!(digs_to_section(false, true, 14.0) && !digs_to_section(false, false, 14.0) && !digs_to_section(false, true, 90.0));
+    assert!(digs_to_section(true, false, 90.0));
+}
