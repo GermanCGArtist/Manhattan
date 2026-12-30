@@ -1058,6 +1058,30 @@ fn holds_others(world: &World, c: Pos) -> bool {
 /// (the lids stay open for these: the section is handed in and comes back)
 const WAITS_BESIDE: &str = "fluid(s) waiting for blocks beside them";
 
+/// Which of its fillers a bot takes down next: one of the top five layers within 24 blocks with none on top, the nearest.
+/// (Always the highest: in a register it went from one side to the other for each, and put up 200 for 250 it took down.)
+fn next_down(world: &World, left: &[Pos], feet: Pos, held: Option<Pos>) -> Option<Pos> {
+    // one it is on its way to stays the next
+    if let Some(h) = held.filter(|h| left.contains(h)) {
+        return Some(h);
+    }
+    let near = |c: &Pos| (c.0 - feet.0).abs() <= 24 && (c.2 - feet.2).abs() <= 24;
+    let any_near = left.iter().any(near);
+    let of = |c: &&Pos| !any_near || near(c);
+    let top = left.iter().filter(of).map(|c| c.1).max()?;
+    let all: HashSet<Pos> = left.iter().copied().collect();
+    left.iter()
+        .filter(of)
+        .filter(|c| c.1 > top - 5 && !all.contains(&(c.0, c.1 + 1, c.2)))
+        .min_by_key(|c| {
+            let off = (c.0 - feet.0).pow(2) + (c.2 - feet.2).pow(2) + (c.1 - feet.1 - 1).pow(2);
+            // the end of a bridge before its middle, and what it stands on last
+            let beside = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().filter(|d| world.is_solid(c.0 + d.0, c.1, c.2 + d.1)).count();
+            (**c == (feet.0, feet.1 - 1, feet.2), off / 4, beside, std::cmp::Reverse(c.1), **c)
+        })
+        .copied()
+}
+
 /// Down its pillar or up (true: down): as it began, until it has not looked for a way out for five seconds.
 fn up_or_down(before: Option<(u64, bool)>, now: u64, pillar: bool) -> bool {
     before.filter(|(at, _)| now <= at + 100).map_or(pillar, |(_, down)| down)
@@ -2394,7 +2418,9 @@ impl WorkerState {
         let feet = self.pose.block_pos();
         let held = self.held();
         let j = &self.active_lease.as_ref()?.job;
-        self.world.own_placed
+        let left: Vec<Pos> = self
+            .world
+            .own_placed
             .iter()
             .filter(|c| {
                 !j.skipped.contains_key(c)
@@ -2405,13 +2431,9 @@ impl WorkerState {
                     // (the way there may lead farther off)
                     && (held == Some(**c) || (c.0 - feet.0).abs() <= 80 && (c.2 - feet.2).abs() <= 80)
             })
-            // the end of a bridge before its middle; one it is on its way to stays the next
-            .max_by_key(|c| {
-                let beside = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().filter(|d| self.world.is_solid(c.0 + d.0, c.1, c.2 + d.1)).count();
-                let near = (c.0 - feet.0).abs() <= 24 && (c.2 - feet.2).abs() <= 24;
-                (held == Some(**c), near, c.1, std::cmp::Reverse(beside), **c)
-            })
             .copied()
+            .collect();
+        next_down(&self.world, &left, feet, held)
     }
 
     /// A forgotten filler in a cell of a section that is done: the block that belongs there is this section's now.
@@ -4263,6 +4285,16 @@ mod tests {
         let running = state("water", &[("level", "1")]);
         assert!(matches!(cell_work(state("dirt", &[]), running, "exact", true), CellWork::Dig));
         assert!(matches!(cell_work(running, running, "exact", true), CellWork::Fine));
+    }
+
+    #[test]
+    fn the_nearest_of_the_top_fillers_goes_first() {
+        let w = flat();
+        let left = vec![(0, 80, 0), (12, 82, 12), (0, 79, 0), (1, 70, 0)];
+        assert_eq!(next_down(&w, &left, (1, 80, 1), None), Some((0, 80, 0)), "near, not the highest, and not the one under it");
+        assert_eq!(next_down(&w, &left, (1, 80, 1), Some((1, 70, 0))), Some((1, 70, 0)), "on its way to that one");
+        assert_eq!(next_down(&w, &[(0, 80, 0), (3, 80, 3)], (0, 81, 0), None), Some((3, 80, 3)), "what it stands on last");
+        assert_eq!(next_down(&w, &[], (0, 80, 0), None), None);
     }
 
     #[test]
