@@ -2595,6 +2595,8 @@ impl WorkerState {
                     && (self.world.is_solid(c.0, c.1, c.2) || j.fetched.contains(c) && !self.world.chunks.contains_key(&(c.0 >> 4, c.2 >> 4)))
                     && !self.world.is_kept(c.0, c.1, c.2)
                     && !self.as_planned(**c)
+                    // (its piston draws it back: the bots of the section next door took it away each time)
+                    && !on_sticky_arm(&self.world, **c)
                     // (the way there may lead farther off)
                     && (held == Some(**c) || (c.0 - feet.0).abs() <= 400 && (c.2 - feet.2).abs() <= 400)
             })
@@ -3051,6 +3053,9 @@ impl WorkerState {
             let ours = j.placed.contains(&c) || self.world.own_placed.contains(&c);
             if held_out(&self.world, &built, c, want, state) {
                 cannot += 1;
+                if outside(&c) {
+                    fine.push(c);
+                }
                 continue;
             }
             match cell_work(state, want, &mode, ours) {
@@ -3070,8 +3075,17 @@ impl WorkerState {
                     foreign += 1;
                     others.push(c);
                     foreign_at.get_or_insert((c, state, want));
+                    // (looked at: nothing to come back for)
+                    if outside(&c) {
+                        fine.push(c);
+                    }
                 }
-                CellWork::CannotBuild => cannot += 1,
+                CellWork::CannotBuild => {
+                    cannot += 1;
+                    if outside(&c) {
+                        fine.push(c);
+                    }
+                }
             }
         }
         self.job().seen_fine.extend(fine);
@@ -3104,12 +3118,12 @@ impl WorkerState {
         if now % 40 == 0 {
             self.take_on_own_blocks();
         }
-        // (an old filler it came for and that is gone already: out of sight again it was one to fetch again, and a bot went to
+        // (an old filler it came for and that is gone already, or the block of the build stands there: out of sight again it was one to fetch again, and a bot went to
         // and fro between two of them until the section ran out of time)
         if !self.job().fetched.is_empty() {
             let world = &self.world;
             let gone: Vec<Pos> = self.active_lease.as_ref().unwrap().job.fetched.iter().copied()
-                .filter(|c| world.chunks.contains_key(&(c.0 >> 4, c.2 >> 4)) && !world.is_solid(c.0, c.1, c.2))
+                .filter(|c| world.chunks.contains_key(&(c.0 >> 4, c.2 >> 4)) && (!world.is_solid(c.0, c.1, c.2) || self.as_planned(*c)))
                 .collect();
             for c in gone {
                 self.job().fetched.remove(&c);
