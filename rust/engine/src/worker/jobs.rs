@@ -137,6 +137,8 @@ pub(super) struct JobState {
     /// The filler it takes down now, and those that are gone.
     tears: Option<Pos>,
     torn: HashSet<Pos>,
+    /// The fluid cell it opened the build for, since when: that is filled before the hole is closed.
+    opens_for: Option<(Pos, u64)>,
     /// Holes it has taken on before their time, as the last bot.
     pub(super) retook: HashSet<Pos>,
     /// Cells it has put right in its last look over the build, each once.
@@ -996,6 +998,8 @@ fn trail(world: &World, plan: &schem::Plan, start: Pos, rules: &TrailRules, ok: 
             && plan.cells.get(&c).is_some_and(|w| world.get_block(c.0, c.1, c.2).is_some_and(|s| schem::same(s, *w)))
             && !world.is_kept_beside_build(c.0, c.1, c.2)
             && !world.touches_fluid_side_or_top(c.0, c.1, c.2)
+            // (nor the floor or a wall of a pool still to be filled)
+            && !holds_pool(plan, c)
     };
     // (what stands or hangs on it falls off with it and has to be built again)
     let out_cost = |c: Pos| if holds_others(world, c) { 390 } else { 90 };
@@ -1443,6 +1447,19 @@ fn way_to_open(world: &World, plan: &schem::Plan, feet: Pos, budget: usize) -> O
         }
     }
     None
+}
+
+/// Floor or wall of a cell with a source.
+fn holds_pool(plan: &schem::Plan, c: Pos) -> bool {
+    [(0, 1, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1)]
+        .iter()
+        .any(|d| plan.cells.get(&(c.0 + d.0, c.1 + d.1, c.2 + d.2)).is_some_and(|w| schem::source(*w).is_some()))
+}
+
+/// What water and lava make of each other, in a build with both: a cobblestone farm is at work while the last blocks go in.
+fn farmed(plan: &schem::Plan, name: &str) -> bool {
+    let has = |bucket: &str| plan.cells.values().any(|w| schem::source(*w) == Some(bucket));
+    matches!(name, "cobblestone" | "stone" | "obsidian") && has("lava_bucket") && has("water_bucket")
 }
 
 /// Cells of the build near a fluid's that are not built yet: poured now it would run out, or wash them away.
@@ -2755,7 +2772,7 @@ impl WorkerState {
             .filter(|c| {
                 let Some(is) = self.world.get_block(c.0, c.1, c.2) else { return false };
                 let name = registry::block_info(is).name;
-                fillers.contains(name) || plan.cells.values().any(|w| registry::block_info(*w).name == name)
+                (fillers.contains(name) || plan.cells.values().any(|w| registry::block_info(*w).name == name)) && !farmed(plan, name)
             })
             .collect()
     }
@@ -3461,6 +3478,21 @@ impl WorkerState {
             }
             let j = self.job();
             (j.open, j.opened) = (false, j.opened + 1);
+        }
+        if let Some((t, since)) = self.job().opens_for {
+            let built = self.world.built.clone().context("no schematic")?;
+            if now < since + 600 && !self.job().skipped.contains_key(&t) {
+                let one: Vec<(Pos, u32)> = pour.iter().filter(|p| p.0 == t).copied().collect();
+                self.job().doing = format!("fill {t:?} through the hole");
+                if !one.is_empty() && self.step_pour(tx, &built, &one).await? {
+                    return Ok(());
+                }
+                let one: Vec<(Pos, u32)> = cells.iter().filter(|p| p.0 == t).copied().collect();
+                if takes_water(&built, t) && self.step_finish(tx, &built, &one).await? {
+                    return Ok(());
+                }
+            }
+            self.job().opens_for = None;
         }
         if !place.is_empty() && self.set_in_reach(tx).await? {
             return Ok(());
@@ -4202,10 +4234,19 @@ impl WorkerState {
                         self.job().through_at = now;
                     }
                     if let Some(way) = way {
+                        let filler = self.world.own_placed.contains(&target);
                         if through && shut_in {
                             self.job().let_free += 1;
-                        } else if through {
+                        } else if through && filler {
                             self.job().open = true;
+                        } else if through {
+                            self.job().opened += 1;
+                        }
+                        // (closed again before the bucket was out, or its scaffold went first: a pool's floor was dug and put back
+                        // for eight minutes)
+                        let fluid = plan.cells.get(&target).is_some_and(|w| schem::source(*w).is_some());
+                        if through && !filler && (fluid || takes_water(&plan, target)) {
+                            self.job().opens_for = Some((target, now));
                         }
                         let end = way.last().map_or(feet, |s| s.to);
                         *self.job().trails.entry(target).or_default() += 1;
@@ -4481,7 +4522,7 @@ impl WorkerState {
         self.job().no_perch = Some((target, since));
         self.job().way = format!("no perch, from {feet:?}, over it {:?}", self.world.block_name(feet.0, feet.1 + 2, feet.2));
         let under = (feet.0, feet.1 - 1, feet.2);
-        let pillar = self.world.own_placed.contains(&under) && !self.as_planned(under) && safe_down(&self.world, under);
+        let pillar = self.world.own_placed.contains(&under) && !self.as_planned(under) && safe_down(&self.world, under) && !self.job().skipped.contains_key(&under);
         // all the way down or up, not down over the target and up again under it (one block was dug and placed there for
         // fifteen seconds for each block of a pillar next to it)
         // (also when another block is the nearest one a block higher up: it was dug and placed there for six minutes)
@@ -4493,7 +4534,16 @@ impl WorkerState {
             return Ok(true);
         }
         if down && pillar {
-            self.job_dig(tx, under).await?;
+            // (its own filler beside the build's water: given up and tried again 2237 times, for seven minutes)
+            let lava = [(0, -1, 0), (0, 1, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1)];
+            let lava = lava.iter().any(|d| self.world.is_lava(under.0 + d.0, under.1 + d.1, under.2 + d.2));
+            let old = self.wade;
+            if !lava {
+                self.wade = Some(under);
+            }
+            let dug = self.job_dig(tx, under).await;
+            self.wade = old;
+            dug?;
             // (what is in reach from down there is looked for before it goes up)
             self.job().hole_up_at = now + 45;
             return Ok(false);
@@ -5461,6 +5511,19 @@ mod tests {
         assert_eq!(amend(stone, stone, "add"), None);
         assert_eq!(amend(air, air, "add"), None);
         assert_eq!(amend(torch, air, "add"), None, "somebody's light");
+    }
+
+    #[test]
+    fn a_pool_is_not_opened_from_below_and_a_farm_keeps_its_stone() {
+        let mut plan = schem::Plan::default();
+        plan.cells.insert((0, 64, 0), state("water", &[("level", "0")]));
+        plan.cells.insert((0, 60, 0), state("water", &[("level", "3")]));
+        assert!(holds_pool(&plan, (0, 63, 0)) && holds_pool(&plan, (1, 64, 0)), "floor and wall");
+        assert!(!holds_pool(&plan, (0, 65, 0)), "its roof may go");
+        assert!(!holds_pool(&plan, (0, 59, 0)), "water that only runs there");
+        assert!(!farmed(&plan, "cobblestone"));
+        plan.cells.insert((3, 64, 0), state("lava", &[("level", "0")]));
+        assert!(farmed(&plan, "cobblestone") && !farmed(&plan, "dirt"));
     }
 
     #[test]
