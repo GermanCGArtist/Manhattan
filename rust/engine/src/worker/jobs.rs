@@ -2593,7 +2593,9 @@ impl WorkerState {
     /// The highest pillar or step this bot built nearby: taken down when the work is done.
     fn next_teardown(&self) -> Option<Pos> {
         let feet = self.pose.block_pos();
-        let held = self.held();
+        // (and the one it is digging: afloat, its feet a block higher and lower in turn, another was the nearest every other
+        // tick, and it began the same two 2300 times)
+        let held = self.held().or(self.pending_break.as_ref().map(|p| p.pos));
         let j = &self.active_lease.as_ref()?.job;
         let left: Vec<Pos> = self
             .world
@@ -4687,6 +4689,11 @@ mod tests {
         assert_eq!(next_down(&w, &left, (1, 80, 1), Some((1, 70, 0))), Some((1, 70, 0)), "on its way to that one");
         assert_eq!(next_down(&w, &[(0, 80, 0), (3, 80, 3)], (0, 81, 0), None), Some((3, 80, 3)), "what it stands on last");
         assert_eq!(next_down(&w, &[], (0, 80, 0), None), None);
+        // (as it floats up and down: the one begun stays)
+        let two = [(0, 72, 4), (1, 70, 4)];
+        let begun = next_down(&w, &two, (2, 72, 0), None);
+        assert_ne!(begun, next_down(&w, &two, (2, 68, 0), None));
+        assert_eq!(next_down(&w, &two, (2, 68, 0), begun), begun);
     }
 
     #[test]
