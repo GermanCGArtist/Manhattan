@@ -454,6 +454,39 @@ Results of 2026-12-29 (d9c43e4, 16 servers, 512 bots, 11 min a round):
 
 Other jobs against 3.5.0: job checks 40 of 40 on both. Tunnels with mobs, three times 60 cases: 180 passed (3.5.0: 179), 31 deaths (36).
 
+## Build checks (`tests/suite/build_check.py`)
+
+    python tests/suite/build_check.py list [--set folder,redstone,made] [--only REGEX]
+    python tests/suite/build_check.py run --run NAME [--smoke | --tricky | --only REGEX | --failed RUN] [--turn 0,1,2,3] [--max-bots 512] [--engine EXE]
+    python tests/suite/build_check.py report NAME
+    python tests/suite/build_check.py compare OLD NEW
+    python tests/suite/build_made.py
+    python tests/suite/build_logic.py RUN [--only REGEX]
+
+Builds whole Litematica schematics with Fleet bots, up to 512 on 16 servers at once, with all materials out of chests that are
+kept full. Then every block of the saved world is compared with the schematic.
+
+| Set | What |
+|---|---|
+| folder | the schematics of a real instance: buildings, roads, farms |
+| redstone | circuits: adders, latches, an ALU, a register file |
+| made | written by `build_made.py`: blocks the others do not have, in every direction and setting |
+
+The schematics are not in git. They lie in `tmp/schem/<set>/`; files with the same blocks count once.
+
+A case passes when every block, direction, setting and fluid source is right, no pillar is left in or round the build, no bot
+died, none stood still for two minutes, and the job was finished in time. Not counted as wrong:
+
+- what redstone, light or growth change by themselves (power, an extended piston, the age of a plant);
+- how a block at the rim joins neighbours that are not part of the schematic;
+- an iron trapdoor whose `open` follows its signal, as no hand opens it;
+- a block that cannot stand as the schematic has it, such as half a double chest whose other half was cut off.
+
+What is in chests, text on signs and entities is not built. The job lists it.
+
+`build_logic.py` gives a circuit that bots built and a pasted copy the same inputs and compares both. Whether the pasted copy is a
+fair measure for large circuits is not settled: a difference there does not yet show a fault of the build.
+
 ## Merged Engine: full runs (2026-12-22)
 
 `suite/rust-merged` joins `suite/rust-server`, `sim/dryrun` and `feat/port-old-jar-to-rust`.

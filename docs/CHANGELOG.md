@@ -20,6 +20,22 @@ Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 - Filling water, bots no longer swim after drowned and guardians that are out of reach.
 - See "Filling water" in [FLEET.md](FLEET.md#filling-water); tests: "Water checks" in [TEST_SUITE.md](TEST_SUITE.md).
 
+### Schematic builds (`SCHEM_BUILD`, Rust Engine)
+Fleet server and Engine both changed: update them together.
+- New: water and lava sources, waterlogged blocks, settings (repeater delay, notes, open gates and trapdoors), double chests,
+  rail shapes and door hinges are built as the schematic has them.
+- New: bots reach any block of a build over pillars, bridges and drops, and get out of a finished one through a hole that is
+  closed again behind them.
+- New: pillars and holes that a bot leaves behind are handed on. The next bot that is done with its section sees to them.
+- New: finished blocks that a piston moves during the build are put right.
+- **Changed:** a section waits for the ones beside it, without using up a retry, while blocks of theirs are still missing.
+- **Changed:** pistons, hoppers, observers and other blocks that do something are no longer used for pillars and bridges.
+- Fixed: bots fell off their own pillars, or dug away what they were standing on.
+- Fixed: bots walked to and fro between two places, or built and broke the same block, until the section was given back.
+- Fixed: a chest found empty was never looked into again. With a full pack a bot came back without water.
+- Not built, but listed at the end of the job: what is in chests, text on signs, and entities.
+- Tests: "Build checks" in [TEST_SUITE.md](TEST_SUITE.md).
+
 ## 3.5.0 – strip mines, and many bots on one server (2026-12-28)
 Update the Fleet server mod and the Engine together.
 
