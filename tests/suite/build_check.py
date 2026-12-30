@@ -422,6 +422,7 @@ def main():
     ap.add_argument("--max-bots", type=int, default=512)
     ap.add_argument("--servers", type=int, default=16)
     ap.add_argument("--cpus", type=int, default=4)
+    ap.add_argument("--patience", type=float, default=1.0, help="times the usual time limits: does a build that ran out of time get there at all?")
     ap.add_argument("--session", type=int, default=1500, help="time limits of the cases that share a server, in seconds")
     ap.add_argument("--trace", action="store_true", help="a line per click in engine.log")
     ap.add_argument("--engine")
@@ -431,6 +432,8 @@ def main():
         m = load(a.name[-1])["meta"]
         a.set, a.turn = m["sets"], m["turns"]
     cases([s for s in a.set.split(",") if os.path.isdir(SETS[s])], [int(t) for t in a.turn.split(",")])
+    for c in CASES.values():
+        c["seconds"] = int(c["seconds"] * a.patience)
     if a.cmd == "report":
         return print(report(a.name[0]))
     if a.cmd == "compare":
