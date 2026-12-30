@@ -172,6 +172,11 @@ impl WorkerState {
         {
             return Ok(PlaceOutcome::NoSupport);
         }
+        // (nor water or lava of it that is poured already: a filler beside a farm's shaft took the place of its lava. The cell the
+        // bot is in itself: that is its way out of the lava)
+        if target != self.pose.block_pos() && self.world.built.as_ref().is_some_and(|p| jobs::poured_as_planned(&self.world, p, target)) {
+            return Ok(PlaceOutcome::NoSupport);
+        }
         if self.pending_places.iter().any(|p| p.target == target) {
             // a second click on a cell whose first one is still on its way is refused by the server
             return Ok(PlaceOutcome::Cooldown);

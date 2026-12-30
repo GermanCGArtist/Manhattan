@@ -521,6 +521,10 @@ impl WorkerState {
             CB_SET_ENTITY_DATA => {
                 let _ = self.entities.apply_set_entity_data(self.entity_id, b, &mut self.air_supply, &mut self.living_flags);
             }
+            CB_EXPLODE if self.trace_clicks => {
+                let at = [crate::wire::read_f64(&mut b)?, crate::wire::read_f64(&mut b)?, crate::wire::read_f64(&mut b)?];
+                crate::ledger::emit(json!({"event":"explosion","worker":self.name,"at":at}));
+            }
             CB_DAMAGE_EVENT => {
                 let id = crate::wire::read_varint_i32(&mut b)?;
                 let _kind = num(&mut b)?;

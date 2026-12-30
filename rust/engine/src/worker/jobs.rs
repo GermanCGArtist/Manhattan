@@ -78,6 +78,12 @@ pub(super) struct JobState {
     borrowed: HashMap<Pos, Pos>,
     /// They came down once before the fluids.
     poured: bool,
+    /// The block it is on its way to set, turn or fill.
+    finishing: Option<Pos>,
+    /// Ticks spent on getting a step of its own out before the block over it goes in (15 s each at most).
+    unburied: HashMap<Pos, u32>,
+    /// All but the TNT stands, is filled and set: that goes in now.
+    armed: bool,
     fillers_late: u32,
     /// Through the build to fillers it closed in: those come down before it is closed again. How often that was done.
     open: bool,
@@ -1175,6 +1181,18 @@ fn holds_others(world: &World, c: Pos) -> bool {
         .any(|d| world.info(c.0 + d.0, c.1 + d.1, c.2 + d.2).is_some_and(|b| b.is_passable() && !b.is_air() && !b.is_fluid()))
 }
 
+/// The same in the plan: wires, torches and the like that go when this block goes.
+fn hung_on(plan: &schem::Plan, c: Pos) -> Vec<Pos> {
+    [(1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 1, 0)]
+        .iter()
+        .map(|d| (c.0 + d.0, c.1 + d.1, c.2 + d.2))
+        .filter(|p| plan.cells.get(p).is_some_and(|w| {
+            let b = registry::block_info(*w);
+            b.is_passable() && !b.is_air() && !b.is_fluid()
+        }))
+        .collect()
+}
+
 /// (the lids stay open for these: the section is handed in and comes back)
 const WAITS_BESIDE: &str = "fluid(s) waiting for blocks beside them";
 
@@ -1381,6 +1399,12 @@ fn buried(plan: &schem::Plan, c: Pos) -> bool {
         && [(1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 1, 0), (0, -1, 0)]
             .iter()
             .all(|d| plan.cells.get(&(c.0 + d.0, c.1 + d.1, c.2 + d.2)).is_some_and(|w| registry::block_info(*w).is_solid()))
+}
+
+/// A source of the plan stands here.
+pub(super) fn poured_as_planned(world: &World, plan: &schem::Plan, c: Pos) -> bool {
+    let source = |s: u32| schem::source(s);
+    plan.cells.get(&c).is_some_and(|w| source(*w).is_some() && world.get_block(c.0, c.1, c.2).is_some_and(|s| source(s) == source(*w)))
 }
 
 fn takes_water(plan: &schem::Plan, c: Pos) -> bool {
@@ -1602,6 +1626,15 @@ fn pour_side(world: &World, cell: Pos, face: Direction) -> bool {
 /// Which block of a schematic comes first: the lowest layer, in it what hangs or stands on others last (but before the next
 /// layer, which may shut it in: grass under a floor), then the nearest.
 type PlaceRank = (i32, bool, i64);
+
+fn is_tnt(want: u32) -> bool {
+    registry::block_info(want).name == "tnt"
+}
+
+/// Blocks other than TNT are still to be placed and not given up. (A stone farm went off with its lava shafts half filled.)
+fn more_than_tnt(place: &[(Pos, u32)], given_up: impl Fn(&Pos) -> bool) -> bool {
+    place.iter().any(|(c, w)| !is_tnt(*w) && !given_up(c))
+}
 
 /// When to look into the chests again for what they had none of: after 10, 20 and 40 s, then not any more.
 fn next_look(now: u64, times: u32) -> u64 {
@@ -1961,6 +1994,18 @@ impl WorkerState {
             }
             self.finish_job(tx, "DEFERRED", "no progress in 5 minutes".into()).await?;
             return Ok(true);
+        }
+        // (a minute without progress: something else first, whatever keeps it from this one)
+        if kind == "SCHEM_BUILD" && self.tick_num % 600 == 0 && self.tick_num > quiet + 1200 && self.trip.is_none() {
+            if let Some(c) = self.held().or(self.job().finishing) {
+                let until = self.tick_num + 600;
+                crate::ledger::emit(json!({"event":"other_first","worker":self.name,"cell":c,"doing":self.job().doing.clone()}));
+                let j = self.job();
+                j.later.insert(c, until);
+                (j.trail, j.finishing) = (None, None);
+                self.stepper.clear_path();
+                self.path_target = None;
+            }
         }
         if self.tick_num % 200 == 0 && self.tick_num > quiet + 400 {
             // 20 s without progress: what it is at
@@ -2842,6 +2887,10 @@ impl WorkerState {
             .filter(|c| {
                 let Some(is) = self.world.get_block(c.0, c.1, c.2) else { return false };
                 let name = registry::block_info(is).name;
+                // (where a source belongs no stone of a farm grows: that is a filler)
+                if plan.cells.get(c).is_some_and(|w| schem::source(*w).is_some()) && name != "obsidian" {
+                    return true;
+                }
                 (fillers.contains(name) || plan.cells.values().any(|w| registry::block_info(*w).name == name)) && !farmed(plan, name)
             })
             .collect()
@@ -3657,13 +3706,33 @@ impl WorkerState {
         let thirsty: HashSet<Pos> = soak.iter().map(|s| s.0).collect();
         let dry: HashSet<Pos> = pour.iter().map(|p| p.0).filter(|c| j.skipped.get(c).is_none_or(|why| *why == WAITS_BESIDE)).collect();
         let (mut lids, mut short) = (false, false);
+        // TNT goes in when all else stands and is filled: what a clock or an observer sets off in a half-built machine blows it up
+        let others_open = more_than_tnt(&place, |c| j.skipped.contains_key(c));
+        let mut fuse = false;
+        let mut on_steps: Vec<Pos> = Vec::new();
         for (c, want) in place.iter().filter(|(c, _)| open(c)) {
+            if is_tnt(*want) && (others_open || !j.armed) {
+                fuse = true;
+                continue;
+            }
             if dry.contains(&(c.0, c.1 - 1, c.2)) && lid(&plan, *c) || walls_up(&plan, &dry, *c) || shuts_dry(&plan, &thirsty, *c) {
                 lids = true;
                 continue;
             }
             // (put in first, it pushed into the place of the block, which never got there)
             if front_to_come(&self.world, &plan, *c, *want).is_some_and(|q| place.iter().any(|(p, _)| *p == q && !j.skipped.contains_key(p))) {
+                continue;
+            }
+            // (on a step of its own nothing goes for good: closed in, a register's shaft had to be opened again for each of 140)
+            let under = (c.0, c.1 - 1, c.2);
+            if j.steps.contains(&under)
+                && self.world.own_placed.contains(&under)
+                && self.world.is_solid(under.0, under.1, under.2)
+                && !self.as_planned(under)
+                && !j.skipped.contains_key(&under)
+                && j.unburied.get(&under).is_none_or(|n| *n < 300)
+            {
+                on_steps.push(under);
                 continue;
             }
             let item = schem::item_for(*want).unwrap_or_default();
@@ -3741,6 +3810,15 @@ impl WorkerState {
             }
             return self.schem_place(tx, c, want).await;
         }
+        if let Some(c) = on_steps.into_iter().min_by(|a, b| far(*a).total_cmp(&far(*b)).then(a.cmp(b))) {
+            *self.job().unburied.entry(c).or_default() += 1;
+            self.job().doing = format!("dig its step {c:?} before it is built over");
+            if far(c) > 20.0 {
+                self.job().toward = Some(c);
+                return self.step_travel(tx, c).await;
+            }
+            return self.schem_dig(tx, c).await;
+        }
         // all but the lids stands (and what is on them): the fluids under them first
         if lids && !short && !self.pending_places.iter().any(|p| p.ahead_of.is_some()) {
             if let Some(c) = self.next_teardown().filter(|_| !self.job().poured) {
@@ -3752,6 +3830,19 @@ impl WorkerState {
             if self.step_pour(tx, &plan, &pour).await? {
                 return Ok(());
             }
+        }
+        if fuse && !others_open && !self.pending_places.iter().any(|p| p.ahead_of.is_some()) {
+            if let Some(c) = self.next_teardown().filter(|_| !pour.is_empty() && !self.job().poured) {
+                self.job().doing = format!("take down {c:?} before the TNT");
+                return self.schem_dig(tx, c).await;
+            }
+            self.job().poured = true;
+            self.job().doing = "pour and set before the TNT".into();
+            if self.step_pour(tx, &plan, &pour).await? || self.step_finish(tx, &plan, &cells).await? {
+                return Ok(());
+            }
+            self.job().armed = true;
+            return Ok(());
         }
         if let Some((_, c, under)) = hanging {
             self.job().doing = format!("scaffold {under:?} for {c:?}");
@@ -4099,7 +4190,8 @@ impl WorkerState {
     async fn step_finish(&mut self, tx: &mut WireWriter, plan: &schem::Plan, cells: &[(Pos, u32)]) -> Result<bool> {
         let now = self.tick_num;
         let me = self.pose.xyz;
-        let held = self.held();
+        // (in the air it is on its way to none, and from there another was the nearest: to and fro between two for five minutes)
+        let held = self.job().finishing.or(self.held());
         let mut best: Option<((bool, i64), Pos, u32, schem::Finish)> = None;
         let mut waits = false;
         let from = [me[0], me[1] + 1.62, me[2]];
@@ -4126,6 +4218,7 @@ impl WorkerState {
             }
         }
         let Some((_, c, full, todo)) = best else { return Ok(waits) };
+        self.job().finishing = Some(c);
         let is = self.world.get_block(c.0, c.1, c.2).unwrap_or(0);
         let touched = self.job().touched.get(&c).copied().unwrap_or(0);
         if touched >= if registry::block_info(is).name == "note_block" { 12 } else { 5 } {
@@ -4771,7 +4864,9 @@ impl WorkerState {
         let pool = self.stepper.in_water
             || plan.cells.get(&feet).is_some_and(wet)
             || self.world.touches_fluid_side_or_top(feet.0, feet.1, feet.2);
-        if pool && now % 20 == 0 {
+        // (nor in a cell for a block with water in it: that one is filled from over it, and stayed dry)
+        let soaks = takes_water(plan, feet);
+        if (pool || soaks) && now % 20 == 0 {
             if let Some(way) = way_to_open(&self.world, plan, feet, 6000) {
                 crate::ledger::emit(json!({"event":"walks_out","worker":self.name,"from":feet,"to":way.last(),"steps":way.len(),"target":target}));
                 self.stepper.set_path(way);
@@ -4786,7 +4881,7 @@ impl WorkerState {
             && !grows_over(self.world.block_name(feet.0, feet.1, feet.2).unwrap_or(""));
         // (nor can it rise from there: it stood on a wire deep in a register for minutes)
         let under_build = (1..=24).any(|d| plan.cells.get(&(feet.0, feet.1 + d, feet.2)).is_some_and(|w| !registry::block_info(*w).is_air()));
-        if (pool || taken && under_build || self.world.is_solid(feet.0, feet.1 + 2, feet.2)) && now > since + 120 && self.job().let_free < 8 {
+        if (pool || soaks || taken && under_build || self.world.is_solid(feet.0, feet.1 + 2, feet.2)) && now > since + 120 && self.job().let_free < 8 {
             // the build closed over it: out through a hole, which is closed from outside
             let j = self.job();
             (j.let_free, j.freeing, j.leaving, j.no_perch) = (j.let_free + 1, true, None, None);
@@ -4797,7 +4892,7 @@ impl WorkerState {
             return self.chase_out_of_reach(tx, target).await;
         }
         // (a filler beside a fluid could not be dug again)
-        if pool {
+        if pool || soaks {
             return Ok(false);
         }
         match plan.cells.get(&feet).filter(|s| !registry::block_info(**s).is_air()) {
@@ -4845,18 +4940,24 @@ impl WorkerState {
         if self.active_lease.is_none() || !self.as_planned(c) {
             return;
         }
-        let Some(want) = self.world.built.as_ref().and_then(|p| p.cells.get(&c).copied()) else { return };
-        // (seen in order before, and then it dug through it: done with a pane out)
-        self.job().seen_fine.remove(&c);
-        self.job().skipped.remove(&c);
+        let Some(plan) = self.world.built.clone() else { return };
+        // (what hangs on it falls off with it: a torch on a neighbour section's block was missing at the end)
+        let mut out = vec![c];
+        out.extend(hung_on(&plan, c).into_iter().filter(|h| self.as_planned(*h)));
+        for c in &out {
+            // (seen in order before, and then it dug through it: done with a pane out)
+            self.job().seen_fine.remove(c);
+            self.job().skipped.remove(c);
+        }
         if self.job().cells.is_none() {
             // (on the way to a section it has not seen yet)
-            self.leave_open(vec![c]);
+            self.leave_open(out.clone());
         }
         if let Some(cells) = &mut self.job().cells {
-            if !cells.iter().any(|(p, _)| *p == c) {
+            let new: Vec<(Pos, u32)> = out.iter().filter(|c| !cells.iter().any(|(p, _)| p == *c)).filter_map(|c| Some((*c, *plan.cells.get(c)?))).collect();
+            if !new.is_empty() {
                 let cells = Arc::make_mut(cells);
-                cells.push((c, want));
+                cells.extend(new);
                 cells.sort_unstable_by_key(|(p, _)| (p.1, p.2, p.0));
             }
         }
@@ -5656,6 +5757,38 @@ mod tests {
             let rules = TrailRules { own: &none, no_fill: &none, deep: 3, put: true, boxes: &boxes, through: false };
             assert_eq!(trail(&w, &plan, (0, 64, 0), &rules, |c| c == (1, 67, 0), |_| 0, 9000).is_some(), !holds_water);
         }
+    }
+
+    #[test]
+    fn a_torch_goes_with_the_block_it_hangs_on() {
+        let mut plan = schem::Plan::default();
+        plan.cells.insert((0, 64, 0), state("light_blue_wool", &[]));
+        plan.cells.insert((0, 64, -1), state("redstone_wall_torch", &[("facing", "north"), ("lit", "false")]));
+        plan.cells.insert((1, 64, 0), state("glass", &[]));
+        plan.cells.insert((-1, 64, 0), state("air", &[]));
+        assert_eq!(hung_on(&plan, (0, 64, 0)), vec![(0, 64, -1)]);
+    }
+
+    #[test]
+    fn a_poured_source_keeps_its_place() {
+        let (lava, runs) = (state("lava", &[("level", "0")]), state("lava", &[("level", "2")]));
+        let mut plan = schem::Plan::default();
+        plan.cells.insert((0, 64, 0), lava);
+        let mut w = flat();
+        assert!(!poured_as_planned(&w, &plan, (0, 64, 0)));
+        w.set_block(0, 64, 0, runs);
+        assert!(!poured_as_planned(&w, &plan, (0, 64, 0)), "it only runs there");
+        w.set_block(0, 64, 0, lava);
+        w.set_block(1, 64, 0, lava);
+        assert!(poured_as_planned(&w, &plan, (0, 64, 0)) && !poured_as_planned(&w, &plan, (1, 64, 0)));
+    }
+
+    #[test]
+    fn tnt_waits_for_every_other_block() {
+        let place = [((0, 64, 0), state("tnt", &[("unstable", "false")])), ((1, 64, 0), state("glass", &[]))];
+        assert!(more_than_tnt(&place, |_| false));
+        assert!(!more_than_tnt(&place, |c| *c == (1, 64, 0)));
+        assert!(!more_than_tnt(&place[..1], |_| false));
     }
 
     #[test]
