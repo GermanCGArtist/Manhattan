@@ -33,8 +33,20 @@ Found with two real jobs, 16 bots each, played like a normal client (`MANHATTAN_
 - Fixed: bots turned back halfway down water 30 deep, gave up a pool 24 deep, and waited for good for a fish out of reach.
 - Fixed: bots stayed in a water hole that the fill had closed over, or swam against a roof for minutes.
 - Fixed: a shaft dug through a neighbour's finished fill stayed open.
+- Fixed: most bots got no respawn point. They clicked the bed from further away than the server allows, came back at the start point
+  after a death, and there gave up beds for good when the project's first bed spot was empty.
+- Fixed: a bot jumped on the spot for up to 70 minutes, hung over a cell it may not fill for ten, or went into the same cave again and
+  again, and all others waited for its section. A bot that stands still for 5 minutes hands its section back.
+- Fixed: the lowest section of a fill was out of reach once everything round it was filled. The bot digs its way down there.
+- Fixed: a bot waiting for work was buried in a fill, stayed there, and the cells it stood in stayed open. It comes up now.
+- Fixed: a bot was left standing on one block high over a pit it had dug.
+- Fixed: a waterfall that dried up with its spring failed its section.
+- Fixed: a bot that lost its section on the way for more dirt never came back to work.
 - **Changed:** up to 8 holes of air deep in a fill no longer keep its section open. Water still does.
 - Known: a fence under water, far down in a finished fill, can stay: by hand it takes longer to cut than a breath lasts.
+- Known: played like a normal client, water more than about 26 deep is slow to fill, and sections of a deep ocean can fail (one breath
+  does not last to the bed). The numbers under "Filling water" are with fast mode on.
+- Known: a few bots still fall into the pit from its edge.
 - Known: some blocks right beside the box are dug too (22 to 109 in the last runs).
 
 ## 3.5.0 – strip mines, and many bots on one server (2026-12-28)
