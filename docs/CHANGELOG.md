@@ -40,6 +40,8 @@ Found with two real jobs, 16 bots each, played like a normal client (`MANHATTAN_
 - Fixed: the lowest section of a fill was out of reach once everything round it was filled. The bot digs its way down there.
 - Fixed: a bot waiting for work was buried in a fill, stayed there, and the cells it stood in stayed open. It comes up now.
 - Fixed: a bot was left standing on one block high over a pit it had dug.
+- Fixed: a fill section failed with a few holes of air although the bot had just found its way to them.
+- Fixed: with no pickaxe left in far chests a bot walked there and back for ever and dug nothing. It digs by hand between two looks now.
 - Fixed: a waterfall that dried up with its spring failed its section.
 - Fixed: in a chest, and in a bot's own pockets, everything behind an item with special data (a potion, a banner, a filled shulker
   box, a renamed item) was invisible to the bots. One ominous bottle hid four pickaxes, and bots walked to the chests in vain (all jobs).

@@ -529,7 +529,7 @@ impl WorkerState {
             for k in short {
                 let wait = self.trip_unmet_wait.get(&k).map_or(1200, |w| (w * 2).min(12_000));
                 self.trip_unmet_wait.insert(k.clone(), wait);
-                self.trip_unmet_until.insert(k.clone(), self.tick_num + wait);
+                self.trip_unmet_until.insert(k.clone(), self.tick_num + next_look(&k, wait, self.tick_num - trip.started));
                 unmet.push(k);
             }
         }
@@ -876,6 +876,13 @@ const LOAD_FAR: f64 = 50.0;
 /// Blocks taken along to water that far off: more than a bot's share of the S1 jobs' seas, and room for drops.
 const FIRST_LOAD: u32 = 640;
 
+/// Ticks until a bot looks again for what a trip of `took` ticks did not find. (The chests of the S1 End Portal are 5 minutes
+/// off: a bot without a pickaxe was hardly back at its section when it set off again, dug nothing, and held it for 44 minutes.)
+/// Without a tool it can dig by hand meanwhile; without blocks to place it can do nothing, and looks again soon.
+fn next_look(kind: &str, wait: u64, took: u64) -> u64 {
+    if crate::inventory::tool_category(kind).is_some() { wait.max(took * 4) } else { wait }
+}
+
 /// Ticks a trip may take: 5 minutes, and for the way there half as long again as at a normal walk. (The chests of the S1
 /// End Portal are 1,100 blocks off: at the speed of a normal client a bot turned back 29 s before it was there.)
 fn trip_limit(far: f64) -> u64 {
@@ -956,6 +963,9 @@ mod tests {
     #[test]
     fn a_far_base_gets_more_time_and_a_full_load() {
         assert_eq!(trip_limit(0.0), 6000);
+        // no pickaxe there: beside the chests it looks again after a minute, 5.5 minutes off it has time to dig in between
+        assert_eq!((next_look("diamond_pickaxe", 1200, 100), next_look("diamond_pickaxe", 1200, 6600)), (1200, 26_400));
+        assert_eq!(next_look("dirt", 1200, 6600), 1200);
         // 1,100 blocks at 0.2 a tick are 5,500 ticks
         assert!(trip_limit(1100.0) >= 6000 + 5500);
         assert_eq!(full_load(50.0, 100, 28), 100);
