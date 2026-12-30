@@ -88,6 +88,9 @@ pub(super) struct JobState {
     climbs_at: u64,
     /// The bot dug itself out of the finished part of the build this often, and is at it.
     let_free: u32,
+    /// When it last looked for a way through the build beyond its limits: every 30 s once more. (After its eighth way out two
+    /// bots stood in the middle of a register for five minutes each time.)
+    through_at: u64,
     freeing: bool,
     /// Where a block lands when a click on a slab (to double it) comes too late or with another item in hand: over the
     /// slab. Since when it watches the cell.
@@ -1683,7 +1686,7 @@ impl WorkerState {
             let j = &self.active_lease.as_ref().unwrap().job;
             crate::ledger::emit(json!({"event":"job_waits","worker":self.name,"kind":kind,"left":j.left,"said":j.said,"doing":j.doing,"way":j.way,"pos":self.pose.xyz,
                     "path_target":self.path_target,"has_path":self.stepper.has_path(),"clicked":format!("{:?}", j.clicked),
-                    "climb":format!("{:?}", j.climb),"wait_until":j.wait_until,"later":j.later.len(),"skipped":j.skipped.len(),
+                    "climb":format!("{:?}", j.climb),"let_free":j.let_free,"tearing":j.tearing,"opened":j.opened,"late":j.fillers_late,"wait_until":j.wait_until,"later":j.later.len(),"skipped":j.skipped.len(),
                     "moves":self.moves,"next":self.stepper.waypoints.iter().take(4).collect::<Vec<_>>(),"vy":self.stepper.vy,"ground":self.stepper.on_ground,"pending_places":self.pending_places.len(),
                     "tick":self.tick_num,"buckets":self.inv.count_item_named("water_bucket")})
             );
@@ -3705,15 +3708,21 @@ impl WorkerState {
                     let goal = |c: Pos| near(c) && ok(&self.world, eye(c), c) && !self.cell_taken(c);
                     let mut way = trail(&self.world, &plan, feet, &rules, goal, h, nodes);
                     // (or shut in for three seconds: through the build, which is closed again behind it)
-                    let shut_in = !j.tearing && j.let_free < 8 && j.no_perch.is_some_and(|p| p.0 == target && now > p.1 + 60);
-                    if way.is_none() && (j.tearing && j.opened < 3 || shut_in) {
+                    let waited = j.no_perch.is_some_and(|p| p.0 == target && now > p.1 + 60);
+                    let again = waited && now > j.through_at + 600;
+                    let shut_in = !j.tearing && waited && (j.let_free < 8 || again);
+                    if way.is_none() && (j.tearing && (j.opened < 3 || again) || shut_in) {
                         rules.through = true;
                         way = trail(&self.world, &plan, feet, &rules, goal, h, nodes);
                     }
+                    let through = rules.through;
+                    if through {
+                        self.job().through_at = now;
+                    }
                     if let Some(way) = way {
-                        if rules.through && shut_in {
+                        if through && shut_in {
                             self.job().let_free += 1;
-                        } else if rules.through {
+                        } else if through {
                             self.job().open = true;
                         }
                         let end = way.last().map_or(feet, |s| s.to);
