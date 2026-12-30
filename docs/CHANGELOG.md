@@ -38,6 +38,12 @@ Fleet server and Engine both changed: update them together.
 - Fixed: a bot whose time for a section was up stayed shut in between blocks and kept others from them.
 - Fixed: water in a closed basin is poured before the way to it is closed again.
 - Fixed: a chest found empty was never looked into again. With a full pack a bot came back without water.
+- New: a bot closes the build behind it on its way through, and takes its own steps out of cells of the build as soon as it no longer needs them.
+- Fixed: a water or lava cell, or a leaf that takes water, was built over when a bot did not get to it at once. It is tried again before anything goes on top.
+- Fixed: pillars of a bot that lost its connection stayed standing.
+- Fixed: between 20 and 24 blocks from its next block a bot put up a pillar and dug it out again for minutes.
+- Fixed (all jobs): bots swam down deep shafts from side to side and turned back for air on the way. They go straight down now.
+- Fixed (all jobs): a block to be dug at once that the server did not break at once cost a second, and after four times it was called unbreakable.
 - Not built, but listed at the end of the job: what is in chests, text on signs, and entities.
 - Tests: "Build checks" in [TEST_SUITE.md](TEST_SUITE.md).
 

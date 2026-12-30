@@ -308,7 +308,7 @@ impl WorkerState {
         tx_wire.send(SB_PUNCH, &[]).await?;
         self.set_sneak(tx_wire, sneaked).await?;
         if self.trace_clicks {
-            crate::ledger::emit(json!({"event":"place_click","worker":self.name,"seq":self.block_seq,"target":target,"support":sup,
+            crate::ledger::emit(json!({"event":"place_click","worker":self.name,"for":self.active_lease.as_ref().map(|l| l.job.doing()),"way":self.active_lease.as_ref().map(|l| l.job.way()),"seq":self.block_seq,"target":target,"support":sup,
                 "pos":self.pose.xyz,"hotbar":hb,"held":self.inv.slots[36 + usize::from(hb)].as_ref().map(|i| i.count)}));
         }
         let mut ahead_of = None;
@@ -339,6 +339,8 @@ impl WorkerState {
             self.pillar_next_until = self.tick_num + 20;
         }
         self.pillar_jump_until = 0;
+        // (a new block: what failed on the one before it is no reason to call this one unbreakable)
+        self.break_failures.remove(&target);
         if self.active_suite.is_none() {
             self.world.own_placed.insert(target);
         }
@@ -596,6 +598,12 @@ impl WorkerState {
             if pb.expected_ticks <= 1 && !pb.hurried {
                 if elapsed >= 5 {
                     pb.expected_ticks = 6;
+                    // (no instant break after all: the server had it in the air still, just off the block before. It has
+                    // counted since, and with the stop it is through; without, the bot waited 22 ticks and began again)
+                    self.block_seq += 1;
+                    let stop = encode_player_action(PlayerActionKind::StopDestroyBlock, bx, by, bz, face, self.block_seq);
+                    tx_wire.send(SB_PLAYER_ACTION, &stop).await?;
+                    pb.seq = self.block_seq;
                 }
                 return Ok(DigResult::Breaking);
             }
@@ -719,7 +727,7 @@ impl WorkerState {
             };
             self.block_seq += 1;
             if self.trace_clicks {
-                crate::ledger::emit(json!({"event":"dig_start","worker":self.name,"seq":self.block_seq,"target":target,
+                crate::ledger::emit(json!({"event":"dig_start","worker":self.name,"for":self.active_lease.as_ref().map(|l| l.job.doing()),"way":self.active_lease.as_ref().map(|l| l.job.way()),"seq":self.block_seq,"target":target,
                     "expected":expected,"tick":self.tick_num}));
             }
             tx_wire

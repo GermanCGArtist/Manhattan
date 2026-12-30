@@ -222,7 +222,9 @@ where
                             push_neighbor(
                                 cur,
                                 (nx, ny, nz),
-                                g + 25 + drop * 2,
+                                // (from water into deeper water: no cheaper than straight down. A way from side to side
+                                // down a shaft of 70 has no strides, and the bot turned back for air each time)
+                                g + 25 + drop * 2 + if world.is_water(x, y, z) && world.is_water(nx, ny + 1, nz) { SUBMERGED_COST } else { 0 },
                                 &heuristic,
                                 &mut nodes,
                                 &mut open,
@@ -1181,6 +1183,25 @@ mod tests {
         }
         assert_eq!(pose.block_pos(), goal);
         assert!(stepper.on_ground && ticks < 20, "{ticks} ticks");
+    }
+
+    #[test]
+    fn dives_straight_down_a_shaft() {
+        let mut w = flat_test_world();
+        let (stone, water) = (9, crate::registry::find_block_by_name("water").unwrap().start_id);
+        for y in -60..=-19 {
+            for x in 0..=4 {
+                for z in 0..=4 {
+                    let inner = (1..=3).contains(&x) && (1..=3).contains(&z);
+                    w.set_block(x, y, z, if !inner || y == -60 { stone } else if y <= -20 { water } else { 0 });
+                }
+            }
+        }
+        let goal = (1, -58, 3);
+        let h = |x: i32, y: i32, z: i32| ((x - goal.0).abs() + (y - goal.1).abs() + (z - goal.2).abs()) * 10;
+        let way = find_path(&w, (2, -21, 2), |x, y, z| (x, y, z) == goal, h, 20_000).unwrap();
+        let sideways = std::iter::once((2, -21, 2)).chain(way.iter().copied()).zip(way.iter()).filter(|(a, b)| (a.0, a.2) != (b.0, b.2)).count();
+        assert!(sideways <= 2, "{sideways} steps to the side: {way:?}");
     }
 
     #[test]

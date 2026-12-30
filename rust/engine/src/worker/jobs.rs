@@ -141,6 +141,8 @@ pub(super) struct JobState {
     opens_for: Option<(Pos, u64)>,
     /// Blocks of the build it took out to get by, still to be put back: from the next step of the trail on, see close_behind.
     behind: Vec<Pos>,
+    /// How often it took a step of its own out of a cell of the build in passing, see spent_step.
+    tidied: HashMap<Pos, u32>,
     /// How often a fluid with the build about to close over it was put off, see put_off.
     put_off: HashMap<Pos, u32>,
     /// What it was at lately, for the log.
@@ -1454,6 +1456,14 @@ fn way_to_open(world: &World, plan: &schem::Plan, feet: Pos, budget: usize) -> O
         }
         if from.len() >= budget {
             break;
+        }
+        // (straight on in water first: a way down a shaft that went from side to side took longer than its air lasted)
+        for y in [-1, 1] {
+            let q = (c.0, c.1 + y, c.2);
+            if world.is_water(c.0, c.1, c.2) && world.is_water(q.0, q.1, q.2) && !from.contains_key(&q) && is_standable(world, q.0, q.1, q.2) {
+                from.insert(q, c);
+                next.push_back(q);
+            }
         }
         for (x, z) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
             for y in -1..=1 {
@@ -3344,8 +3354,10 @@ impl WorkerState {
             return Ok(());
         }
         // (at the edge of what is loaded the cell to go to changed with every few steps, and the bot walked to and fro)
+        // (all the way to where the work begins: between 20 and 24 blocks off its own pillar against a wall was the nearest wrong
+        // block, it dug that and put it up again, and six bots in a row never got into a finished hall)
         if let Some(c) = self.job().toward {
-            if far(c) > 24.0 {
+            if far(c) > 20.0 {
                 return self.step_travel(tx, c).await;
             }
             self.job().toward = None;
@@ -3526,6 +3538,11 @@ impl WorkerState {
 
         // exact mode digs from the top, the rest as it comes: wrong blocks before new ones
         let more = place.iter().any(|(c, _)| open(c));
+        if let Some(c) = self.spent_step(&dig) {
+            *self.job().tidied.entry(c).or_default() += 1;
+            self.job().doing = format!("dig its step {c:?}");
+            return self.schem_dig(tx, c).await;
+        }
         let next_dig = dig.iter().copied().filter(|c| open(c) && !(more && j.steps.contains(c))).min_by(|a, b| b.1.cmp(&a.1).then(near(a).total_cmp(&near(b))));
         let held = self.held();
         let next_dig = held.filter(|c| next_dig.is_some() && dig.contains(c) && open(c) && !(more && j.steps.contains(c))).or(next_dig);
@@ -3533,7 +3550,7 @@ impl WorkerState {
             self.job().doing = format!("dig {c:?}");
             if far(c) > 20.0 {
                 // (the way there may lead so far round that its chunk is out of sight on it)
-                self.job().toward = Some(c).filter(|_| far(c) > 24.0);
+                self.job().toward = Some(c);
                 return self.step_travel(tx, c).await;
             }
             return self.schem_dig(tx, c).await;
@@ -3713,7 +3730,7 @@ impl WorkerState {
         if let Some((_, c, want)) = best.filter(|b| hanging.is_none_or(|h| b.0 .0 <= h.0 .0 + 3)) {
             self.job().doing = format!("place {c:?}");
             if far(c) > 20.0 {
-                self.job().toward = Some(c).filter(|_| far(c) > 24.0);
+                self.job().toward = Some(c);
                 return self.step_travel(tx, c).await;
             }
             return self.schem_place(tx, c, want).await;
@@ -3733,7 +3750,7 @@ impl WorkerState {
         if let Some((_, c, under)) = hanging {
             self.job().doing = format!("scaffold {under:?} for {c:?}");
             if far(c) > 20.0 {
-                self.job().toward = Some(c).filter(|_| far(c) > 24.0);
+                self.job().toward = Some(c);
                 return self.step_travel(tx, c).await;
             }
             return self.schem_scaffold(tx, c, under).await;
@@ -3787,7 +3804,7 @@ impl WorkerState {
         if let Some((c, s)) = borrowed {
             self.job().doing = format!("scaffold {s:?} next door for {c:?}");
             if far(c) > 20.0 {
-                self.job().toward = Some(c).filter(|_| far(c) > 24.0);
+                self.job().toward = Some(c);
                 return self.step_travel(tx, c).await;
             }
             self.job().borrowed.insert(s, c);
@@ -3796,7 +3813,7 @@ impl WorkerState {
         if !stuck.is_empty() {
             // (what it goes against may be out of sight: 64 hoppers were given up from the chests, six times in a row)
             if let Some(c) = stuck.iter().copied().min_by(|a, b| far(*a).total_cmp(&far(*b))).filter(|c| far(*c) > 20.0) {
-                self.job().toward = Some(c).filter(|_| far(c) > 24.0);
+                self.job().toward = Some(c);
                 return self.step_travel(tx, c).await;
             }
             for c in stuck {
@@ -3817,7 +3834,7 @@ impl WorkerState {
             self.job().doing = format!("take down {c:?}");
             self.tears_down(c);
             if far(c) > 20.0 {
-                self.job().toward = Some(c).filter(|_| far(c) > 24.0);
+                self.job().toward = Some(c);
                 return self.step_travel(tx, c).await;
             }
             return self.schem_dig(tx, c).await;
@@ -4642,6 +4659,48 @@ impl WorkerState {
         done
     }
 
+    /// The build's block here would shut in a cell under it, or beside it further down, that has no water or lava yet.
+    fn seals_dry(&self, plan: &schem::Plan, c: Pos) -> bool {
+        let Some(l) = self.active_lease.as_ref() else { return false };
+        let Some(cells) = l.job.cells.as_ref() else { return false };
+        let near = |p: &Pos| (p.0 - c.0).abs() + (p.2 - c.2).abs() <= 1 && p.1 < c.1 && c.1 - p.1 <= 24;
+        let mut thirsty = HashSet::new();
+        let mut dry = HashSet::new();
+        for (p, want) in cells.iter().filter(|(p, _)| near(p)) {
+            if buried(plan, *p) && self.is_dry(*p) {
+                thirsty.insert(*p);
+            } else if schem::source(*want).is_some() && self.world.get_block(p.0, p.1, p.2).is_some_and(|s| schem::source(s) != schem::source(*want)) {
+                dry.insert(*p);
+            }
+        }
+        dry.contains(&(c.0, c.1 - 1, c.2)) && lid(plan, c) || walls_up(plan, &dry, c) || shuts_dry(plan, &thirsty, c)
+    }
+
+    /// A step of its own in a cell of the build, in reach from where it stands and no longer needed: out with it at once.
+    /// (Left until everything else stood, they were deep in a tunnel closed by then: a register kept dirt where its wires go.)
+    fn spent_step(&self, dig: &[Pos]) -> Option<Pos> {
+        let j = &self.active_lease.as_ref()?.job;
+        if j.steps.is_empty() || !self.stepper.on_ground || self.stepper.has_path() || j.trail.is_some() || j.perch.is_some() || j.lift.is_some() || j.rise.is_some() || self.pending_break.is_some() {
+            return None;
+        }
+        let me = self.pose.xyz;
+        let eye = [me[0], me[1] + 1.62, me[2]];
+        let feet = self.grounded_block_pos();
+        let others = self.feet_of_others();
+        dig.iter().copied().find(|c| {
+            j.steps.contains(c)
+                && self.world.own_placed.contains(c)
+                && !j.skipped.contains_key(c)
+                && j.later.get(c).is_none_or(|t| *t <= self.tick_num)
+                && j.tidied.get(c).is_none_or(|n| *n < 2)
+                && dist_to_block(eye[0], eye[1], eye[2], c.0, c.1, c.2) <= 4.3
+                && (c.0, c.2) != (feet.0, feet.2)
+                && !holds_up(&self.world, feet, *c)
+                && !others.iter().any(|f| carries(&self.world, *f, *c))
+                && !self.world.touches_fluid_side_or_top(c.0, c.1, c.2)
+        })
+    }
+
     /// Nowhere to stand for `target` that the bot can get to: down its pillar, or a block higher where it is. The planned
     /// block goes under its feet if there is one, else a filler. True: given up.
     async fn leave_hole(&mut self, tx: &mut WireWriter, plan: &schem::Plan, target: Pos, feet: Pos) -> Result<bool> {
@@ -4730,7 +4789,7 @@ impl WorkerState {
         match plan.cells.get(&feet).filter(|s| !registry::block_info(**s).is_air()) {
             Some(want) => {
                 let has = schem::item_for(*want).is_some_and(|i| self.inv.find_item_named(&i).is_some());
-                if has && !registry::block_info(*want).is_passable() && !open_clicks(&self.world, feet, *want).is_empty() {
+                if has && !registry::block_info(*want).is_passable() && !open_clicks(&self.world, feet, *want).is_empty() && !self.seals_dry(plan, feet) {
                     self.job().rise = Some(feet);
                     return Ok(false);
                 }
