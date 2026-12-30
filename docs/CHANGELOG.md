@@ -41,6 +41,8 @@ Found with two real jobs, 16 bots each, played like a normal client (`MANHATTAN_
 - Fixed: a bot waiting for work was buried in a fill, stayed there, and the cells it stood in stayed open. It comes up now.
 - Fixed: a bot was left standing on one block high over a pit it had dug.
 - Fixed: a waterfall that dried up with its spring failed its section.
+- Fixed: in a chest, and in a bot's own pockets, everything behind an item with special data (a potion, a banner, a filled shulker
+  box, a renamed item) was invisible to the bots. One ominous bottle hid four pickaxes, and bots walked to the chests in vain (all jobs).
 - Fixed: a bot that lost its section on the way for more dirt never came back to work.
 - **Changed:** up to 8 holes of air deep in a fill no longer keep its section open. Water still does.
 - Known: a fence under water, far down in a finished fill, can stay: by hand it takes longer to cut than a breath lasts.

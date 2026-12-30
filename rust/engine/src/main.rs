@@ -3,6 +3,7 @@
 #![deny(unreachable_patterns)]
 
 mod buildtools;
+mod components;
 mod entities;
 mod fasthash;
 mod harlem;
