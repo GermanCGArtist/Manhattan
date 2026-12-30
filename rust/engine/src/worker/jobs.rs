@@ -70,6 +70,8 @@ pub(super) struct JobState {
     hung: HashSet<Pos>,
     /// The fill cell it walks or swims to, with no dry way there, and where it stood when that got it no closer.
     on_foot: Option<Pos>,
+    /// The cell with a mob in it the bot is on its way to, and since when.
+    mob_at: Option<(Pos, u64)>,
     stuck_at: Option<Pos>,
     /// How many of its own blocks stood, or how many holes of air were open, when that last got fewer, and the tick.
     fewer: Option<(&'static str, usize, u64)>,
@@ -776,6 +778,21 @@ fn shared_plan(hash: &str, project: &Project, placement: Option<&str>) -> Result
     }
     plans.push((key, plan.clone()));
     Ok(plan)
+}
+
+/// Whether the bot has been on its way to the mob in `c` for more than 20 s: for how long.
+fn given_up_on(mob_at: &mut Option<(Pos, u64)>, c: Pos, now: u64) -> Option<u64> {
+    let since = match *mob_at {
+        Some((at, since)) if at == c => since,
+        _ => {
+            *mob_at = Some((c, now));
+            now
+        }
+    };
+    (now > since + 400).then(|| {
+        *mob_at = None;
+        now - since
+    })
 }
 
 impl WorkerState {
@@ -1852,6 +1869,15 @@ impl WorkerState {
         let Some((id, name)) = self.mob_in_cell(c) else { return Ok(false) };
         let p = self.pose.xyz;
         if dist_to_block(p[0], p[1] + 1.62, p[2], c.0, c.1, c.2) > HIT_REACH + 0.3 {
+            // (a fish stayed in a cell the bot had no way to: it stood 5 blocks off for 4 minutes, until its section was taken
+            // back. After 20 s another cell)
+            let now = self.tick_num;
+            if let Some(m) = given_up_on(&mut self.job().mob_at, c, now) {
+                crate::ledger::emit(json!({"event":"mob_in_cell","worker":self.name,"mob":name,"cell":[c.0,c.1,c.2],"pos":p,"ticks":m}));
+                self.job().later.insert(c, now + 400);
+                self.job().shaft = None;
+                return Ok(true);
+            }
             if self.job().shaft != Some(c) {
                 self.job().shaft = Some(c);
                 self.dry.cells.clear();
@@ -2984,6 +3010,18 @@ mod tests {
         assert_eq!(scaffold_cell(&w, &plan, (5, 66, 0), stone), Some((5, 64, 0)));
         assert_eq!(scaffold_cell(&w, &plan, (5, 66, 0), state("oak_log", &[("axis", "z")])).map(|c| (c.0, c.1)), Some((5, 64)));
         assert!(open_clicks(&w, (0, 66, 0), state("sand", &[])).is_empty());
+    }
+
+    #[test]
+    fn a_mob_out_of_reach_is_left_alone_after_20_seconds() {
+        let mut at = None;
+        assert_eq!(given_up_on(&mut at, (0, 60, 0), 1000), None);
+        assert_eq!(given_up_on(&mut at, (0, 60, 0), 1400), None);
+        assert_eq!(given_up_on(&mut at, (0, 60, 0), 1401), Some(401));
+        // the next time from the start, and for another cell too
+        assert_eq!(given_up_on(&mut at, (0, 60, 0), 1402), None);
+        assert_eq!(given_up_on(&mut at, (5, 60, 0), 1900), None);
+        assert_eq!(given_up_on(&mut at, (5, 60, 0), 2000), None);
     }
 
     #[test]

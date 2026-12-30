@@ -363,6 +363,13 @@ fn opens_on_click(name: &str) -> bool {
     name.ends_with("chest") || name.ends_with("shulker_box") || name.ends_with("_door") || name.ends_with("trapdoor") || name.ends_with("_gate") || matches!(name, "barrel" | "furnace" | "crafting_table")
 }
 
+/// How long without headway until a bot looks somewhere else, and how often from then on: 8 and 4 s, and over deep water the way
+/// down and up again (4.5 ticks a block each) and a breath on top.
+fn patience(depth: i32) -> (u64, u64) {
+    let dive = u64::try_from(depth - 8).unwrap_or(0) * 12;
+    (160 + dive, 80 + dive)
+}
+
 impl WorkerState {
     /// One tick of filling open water. False: there is none left here, or it is not to be filled this way.
     pub(super) async fn step_sea(&mut self, tx: &mut WireWriter, boxes: &[Box3], block: Option<&str>) -> Result<bool> {
@@ -517,12 +524,16 @@ impl WorkerState {
         }
         let mut tile = sea.tile.unwrap();
         // no headway for 8 s: somewhere else first
-        if now > sea.since + 160 && (now - sea.since) % 80 == 0 {
+        // (over deep water after the time a dive takes: on its way down through 30 of water a bot was sent to the other half of
+        // its section every 4 s, turned round at the same depth each time, and got nothing done in 5 minutes)
+        let depth = ready.iter().filter(|c| Sea::tile_of(**c) == tile).map(&under).max().unwrap_or(0);
+        let (first, every) = patience(depth);
+        if now > sea.since + first && (now - sea.since) % every == 0 {
             // (only when there is one: with the last piece put off, nothing at all was done any more)
             if let Some(other) = ready.iter().map(|c| Sea::tile_of(*c)).find(|t| *t != tile) {
                 for c in ready.iter().filter(|c| Sea::tile_of(**c) == tile) {
                     let t = sea.tries.entry(*c).or_insert((0, 0));
-                    *t = (t.0, now + 160);
+                    *t = (t.0, now + 2 * every);
                 }
                 tile = other;
                 sea.tile = Some(tile);
@@ -1193,6 +1204,16 @@ mod tests {
         w.set_block(3, 60, 3, registry::state_id("oak_fence", [("waterlogged", "true")]).unwrap());
         assert!(!hard(&w, (2, 60, 2)) && !full(&w, (2, 60, 2)) && in_the_way(&w, (2, 60, 2)));
         assert!(hard(&w, (3, 60, 3)));
+    }
+
+    #[test]
+    fn over_deep_water_there_is_time_for_a_dive() {
+        assert_eq!(patience(0), (160, 80));
+        assert_eq!(patience(8), (160, 80));
+        // 30 deep: down and up are 270 ticks
+        assert!(patience(30).1 > 270);
+        // (and twice within the minute after which the sea is given up)
+        assert!(patience(40).0 + patience(40).1 < 1200);
     }
 
     #[test]
