@@ -1952,6 +1952,8 @@ struct Sections {
     stood: HashMap<(i32, i32, i32), HashSet<(i32, i32, i32)>>,
     surveyed: Vec<Box3>,
     done: Vec<Box3>,
+    /// Fillers bots have put up and nobody has dug again: in a stone farm nothing else tells them from the farm's own stone.
+    fillers: HashSet<(i32, i32, i32)>,
     /// The chunk columns somebody has looked over after they were done.
     looked: HashSet<(i32, i32)>,
 }
@@ -1962,6 +1964,19 @@ fn sections() -> &'static std::sync::Mutex<HashMap<String, Sections>> {
 }
 
 impl WorkerState {
+    /// Notes a filler of the schematic job as put up, or as gone.
+    fn note_filler(&self, c: (i32, i32, i32), up: bool) {
+        let Some(key) = self.schem_key() else { return };
+        if let Ok(mut all) = sections().lock() {
+            let s = all.entry(key).or_default();
+            if up {
+                s.fillers.insert(c);
+            } else {
+                s.fillers.remove(&c);
+            }
+        }
+    }
+
     /// No other bot of this Engine is at work on the job: what is left now nobody else puts right.
     fn alone(&self) -> bool {
         let Some(key) = self.schem_key() else { return false };
@@ -1994,6 +2009,7 @@ impl WorkerState {
             .collect();
         for c in gone.intersection(&self.dug_own) {
             self.world.own_placed.remove(c);
+            self.note_filler(*c, false);
             if self.trace_clicks {
                 crate::ledger::emit(json!({"event":"own_dug","worker":self.name,"target":c}));
             }

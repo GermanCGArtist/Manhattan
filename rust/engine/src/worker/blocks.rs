@@ -349,6 +349,7 @@ impl WorkerState {
         self.break_failures.remove(&target);
         if self.active_suite.is_none() {
             self.world.own_placed.insert(target);
+            self.note_filler(target, true);
         }
         // every block placed while felling trees is scaffolding to take down at the end (the fallbacks
         // place pillar blocks and steps the step itself never sees). In a build the ones that are not what

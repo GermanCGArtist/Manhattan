@@ -2894,10 +2894,12 @@ impl WorkerState {
         let Some(key) = self.schem_key() else { return Vec::new() };
         // (only in sections somebody has looked at before they were built)
         let surveyed = super::sections().lock().ok().and_then(|all| all.get(&key).map(|s| s.surveyed.clone())).unwrap_or_default();
-        let new: Vec<Pos> = match super::sections().lock() {
+        let (new, put_up): (Vec<Pos>, HashSet<Pos>) = match super::sections().lock() {
             Ok(all) => {
                 let Some(s) = all.get(&key) else { return Vec::new() };
-                these.iter().copied().filter(|c| !s.stood.values().any(|before| before.contains(c))).collect()
+                let new: Vec<Pos> = these.iter().copied().filter(|c| !s.stood.values().any(|before| before.contains(c))).collect();
+                let put_up = new.iter().copied().filter(|c| s.fillers.contains(c)).collect();
+                (new, put_up)
             }
             Err(_) => return Vec::new(),
         };
@@ -2912,7 +2914,7 @@ impl WorkerState {
                 if plan.cells.get(c).is_some_and(|w| schem::source(*w).is_some()) && name != "obsidian" {
                     return true;
                 }
-                (fillers.contains(name) || plan.cells.values().any(|w| registry::block_info(*w).name == name)) && !farmed(plan, name)
+                (fillers.contains(name) || plan.cells.values().any(|w| registry::block_info(*w).name == name)) && (put_up.contains(c) || !farmed(plan, name))
             })
             .collect()
     }
@@ -3306,8 +3308,11 @@ impl WorkerState {
             DigResult::Breaking => self.last_dig_tick = self.tick_num,
             DigResult::Done => {
                 self.last_dig_tick = self.tick_num;
-                if self.world.own_placed.remove(&cell) && self.trace_clicks {
-                    crate::ledger::emit(json!({"event":"own_dug","worker":self.name,"target":cell}));
+                if self.world.own_placed.remove(&cell) {
+                    self.note_filler(cell, false);
+                    if self.trace_clicks {
+                        crate::ledger::emit(json!({"event":"own_dug","worker":self.name,"target":cell}));
+                    }
                 }
                 self.job_progress();
             }
