@@ -146,6 +146,8 @@ pub(super) struct JobState {
     seen_wrong: HashMap<Pos, u32>,
     /// Fillers in cells of the build the bot rose on: dug once nothing else is left to place.
     steps: HashSet<Pos>,
+    /// The copper bulbs of the whole plan, as they should be.
+    bulbs: Option<Vec<(Pos, u32)>>,
     /// Old fillers far from here that it goes and takes down.
     pub(super) fetched: HashSet<Pos>,
     /// The cells given up got their second chance.
@@ -1532,6 +1534,15 @@ fn moves_power(plan: &schem::Plan, c: Pos, want: u32) -> bool {
     values.contains(&("extended", "false")) && plan.cells.get(&(c.0 + d.0, c.1 + d.1, c.2 + d.2)).is_some_and(|w| registry::block_info(*w).name == "redstone_block")
 }
 
+/// Where that redstone block goes, if it is not there yet.
+fn front_to_come(world: &World, plan: &schem::Plan, c: Pos, want: u32) -> Option<Pos> {
+    [(1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 1, 0), (0, -1, 0)]
+        .into_iter()
+        .map(|d| (c.0 + d.0, c.1 + d.1, c.2 + d.2))
+        .find(|q| plan.cells.get(q).is_some_and(|w| registry::block_info(*w).name == "redstone_block"))
+        .filter(|q| moves_power(plan, c, want) && world.block_name(q.0, q.1, q.2) != Some("redstone_block"))
+}
+
 /// The cell the bot stands in is the last of its layer: it is the nearest one, and with a second open cell beside it the
 /// bot stepped out of the one into the other and back for good.
 fn place_rank(me: [f64; 3], c: Pos, want: u32) -> PlaceRank {
@@ -2611,6 +2622,28 @@ impl WorkerState {
         self.close_again(own);
     }
 
+    /// The bulbs of the whole circuit in sight that this section's work, or another's after them, has lit.
+    fn take_on_bulbs(&mut self, plan: &schem::Plan) -> bool {
+        if self.job().bulbs.is_none() {
+            let all = plan.finish.iter().filter(|(_, w)| registry::block_info(**w).name.ends_with("copper_bulb")).map(|(c, w)| (*c, *w)).collect();
+            self.job().bulbs = Some(all);
+        }
+        let me = self.pose.block_pos();
+        let j = &self.active_lease.as_ref().unwrap().job;
+        let mine = j.cells.clone().unwrap_or_default();
+        let lit: Vec<Pos> = j.bulbs.iter().flatten()
+            .filter(|(c, w)| (c.0 - me.0).abs().max((c.2 - me.2).abs()) <= 48 && !j.skipped.contains_key(c) && self.world.get_block(c.0, c.1, c.2).is_some_and(|s| schem::remembers(s, *w)))
+            .map(|b| b.0)
+            .filter(|c| !mine.iter().any(|m| m.0 == *c))
+            .collect();
+        if lit.is_empty() {
+            return false;
+        }
+        crate::ledger::emit(json!({"event":"bulbs","worker":self.name,"lit":lit}));
+        self.close_again(lit);
+        true
+    }
+
     /// These cells of the schematic are this section's now, if anything belongs there.
     pub(super) fn close_again(&mut self, these: Vec<Pos>) {
         let Some(plan) = self.world.built.clone() else { return };
@@ -3281,6 +3314,10 @@ impl WorkerState {
                 lids = true;
                 continue;
             }
+            // (put in first, it pushed into the place of the block, which never got there)
+            if front_to_come(&self.world, &plan, *c, *want).is_some_and(|q| place.iter().any(|(p, _)| *p == q && !j.skipped.contains_key(p))) {
+                continue;
+            }
             let item = schem::item_for(*want).unwrap_or_default();
             let have = *carried.entry(item.clone()).or_insert_with(|| self.inv.find_item_named(&item).is_some());
             let n = need.entry(item.clone()).or_insert_with(|| {
@@ -3467,6 +3504,10 @@ impl WorkerState {
         }
         if left == 0 && self.handed_on_lately() && now < *self.job().foreign_since.get_or_insert(now) + 1200 {
             self.job().doing = "wait for what another bot left".into();
+            return Ok(());
+        }
+        if left == 0 && self.take_on_bulbs(&plan) {
+            self.job().section_done = true;
             return Ok(());
         }
         if left == 0 && self.take_on_old_blocks() {
@@ -3711,7 +3752,7 @@ impl WorkerState {
             let held = held == Some(*c);
             // (water: what it sees from here comes before the one it is on its way to)
             let here = full_bucket && todo == schem::Finish::Water && soak_aim(&self.world, from, *c).is_some();
-            let rank = (registry::block_info(is).name == "lever", if here { -1_000_000 } else if held { -1 } else { 0 } + ((f64::from(c.0) - me[0]).powi(2) + (f64::from(c.2) - me[2]).powi(2)) as i64);
+            let rank = (registry::block_info(is).name == "lever" || schem::remembers(is, full), if here { -1_000_000 } else if held { -1 } else { 0 } + ((f64::from(c.0) - me[0]).powi(2) + (f64::from(c.2) - me[2]).powi(2)) as i64);
             if best.as_ref().is_none_or(|b| rank < b.0) {
                 best = Some((rank, *c, full, todo));
             }
@@ -3729,7 +3770,7 @@ impl WorkerState {
             schem::Finish::Done => {}
             schem::Finish::Again => {
                 // (a rail turned by the one placed beside it later is right but for that, whoever placed it)
-                let ours = self.job().placed.contains(&c) || registry::block_info(is).name.ends_with("rail") || matches!(self.job().schem_mode.as_str(), "fix" | "exact");
+                let ours = self.job().placed.contains(&c) || registry::block_info(is).name.ends_with("rail") || schem::remembers(is, full) || matches!(self.job().schem_mode.as_str(), "fix" | "exact");
                 if !ours {
                     self.job_skip(c, "that stand(s) otherwise than wanted");
                     return Ok(true);
@@ -5039,6 +5080,9 @@ mod tests {
         plan.cells.insert((5, 70, 6), piston);
         plan.cells.insert((5, 70, 4), 0);
         assert!(moves_power(&plan, (5, 70, 6), piston) && !moves_power(&plan, (5, 70, 5), block));
+        assert_eq!(front_to_come(&w, &plan, (5, 70, 6), piston), Some((5, 70, 5)));
+        w.set_block(5, 70, 5, block);
+        assert_eq!(front_to_come(&w, &plan, (5, 70, 6), piston), None);
         w.set_block(5, 70, 6, state("sticky_piston", &[("extended", "true"), ("facing", "north")]));
         w.set_block(5, 70, 5, head);
         assert!(!held_out(&w, &plan, (5, 70, 5), block, head), "the block is gone");
@@ -5059,6 +5103,16 @@ mod tests {
         assert!(refills(&w, (1, 64, 0)) && scoop_aim(&w, eye, (1, 64, 0)).is_some());
         w.set_block(1, 65, 0, source);
         assert!(scoop_aim(&w, eye, (1, 64, 0)).is_none(), "a source over it is taken first");
+    }
+
+    #[test]
+    fn a_lit_bulb_is_replaced() {
+        let bulb = |lit, powered| state("waxed_copper_bulb", &[("lit", lit), ("powered", powered)]);
+        let dark = bulb("false", "false");
+        assert!(schem::needs_finish(dark), "it is looked at");
+        assert_eq!(schem::finish(bulb("true", "false"), dark, |_| 0), schem::Finish::Again);
+        assert_eq!(schem::finish(bulb("true", "true"), dark, |_| 0), schem::Finish::Done, "a new one lights at once");
+        assert_eq!(schem::finish(dark, dark, |_| 0), schem::Finish::Done);
     }
 
     #[test]

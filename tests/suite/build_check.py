@@ -64,7 +64,7 @@ def difference(is_, want):
         return "missing" if m in schem_plan.AIR or m in FLOWS else "wrong block"
     found = None
     for k, v in b.items():
-        if a.get(k) == v or k in LIVE or (k == "lit" and "campfire" not in n and "candle" not in n):
+        if a.get(k) == v or k in LIVE or (k == "lit" and "campfire" not in n and "candle" not in n and "bulb" not in n):
             continue
         if k == "open" and n == "iron_trapdoor" and a.get("open") == a.get("powered") and b.get("open") == b.get("powered"):
             # (no hand opens it: it follows the signal, like a lamp)

@@ -528,9 +528,10 @@ pub fn norm(state: u32) -> u32 {
 }
 
 /// A block that placing alone may not make right: `finish` looks at it once the build stands.
-fn needs_finish(state: u32) -> bool {
+pub(crate) fn needs_finish(state: u32) -> bool {
     let name = registry::block_info(state).name;
-    matches!(name, "repeater" | "comparator" | "note_block" | "lever" | "daylight_detector")
+    name.ends_with("copper_bulb")
+        || matches!(name, "repeater" | "comparator" | "note_block" | "lever" | "daylight_detector")
         || name.ends_with("rail")
         || is_chest(name)
         || clicks_open(name)
@@ -601,7 +602,20 @@ pub fn finish(is: u32, want: u32, at: impl Fn(Pos) -> u32) -> Finish {
     if value(want, "waterlogged") == Some("true") && differs("waterlogged") {
         return Finish::Water;
     }
+    if remembers(is, want) {
+        return Finish::Again;
+    }
     Finish::Done
+}
+
+/// A copper bulb that a signal lit while its circuit was being built: it stays lit without one. A new one is dark. (Six of
+/// them hold what a calculator does, and it came up with another operation each time it was built.)
+pub fn remembers(is: u32, want: u32) -> bool {
+    registry::block_info(is).start_id == registry::block_info(want).start_id
+        && registry::block_info(want).name.ends_with("copper_bulb")
+        && value(is, "lit") == Some("true")
+        && value(is, "powered") == Some("false")
+        && value(want, "lit") == Some("false")
 }
 
 /// A fluid the schematic wants a source of, and the bucket for it. (A bubble column is water over soul sand or magma.)
