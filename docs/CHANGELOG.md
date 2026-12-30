@@ -27,11 +27,16 @@ Fleet server and Engine both changed: update them together.
 - New: bots reach any block of a build over pillars, bridges and drops, and get out of a finished one through a hole that is
   closed again behind them.
 - New: pillars and holes that a bot leaves behind are handed on. The next bot that is done with its section sees to them.
-- New: finished blocks that a piston moves during the build are put right.
+- New: finished blocks that a piston moves during the build are put right. The last bot looks over every section once more at the end.
+- **Changed:** a block that turns up inside the build while it goes on, of a kind the build or its pillars use, is taken for a forgotten one
+  and removed. What stood there before the job stays, and so does stone that the build's own water and lava make.
+- New: a bot that cannot get to its section goes through the build, and closes it behind it.
 - **Changed:** a section waits for the ones beside it, without using up a retry, while blocks of theirs are still missing.
 - **Changed:** pistons, hoppers, observers and other blocks that do something are no longer used for pillars and bridges.
 - Fixed: bots fell off their own pillars, or dug away what they were standing on.
 - Fixed: bots walked to and fro between two places, or built and broke the same block, until the section was given back.
+- Fixed: a bot whose time for a section was up stayed shut in between blocks and kept others from them.
+- Fixed: water in a closed basin is poured before the way to it is closed again.
 - Fixed: a chest found empty was never looked into again. With a full pack a bot came back without water.
 - Not built, but listed at the end of the job: what is in chests, text on signs, and entities.
 - Tests: "Build checks" in [TEST_SUITE.md](TEST_SUITE.md).

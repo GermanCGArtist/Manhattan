@@ -119,8 +119,26 @@ def cannot_stand(plan, c, want, is_):
 HARD = ("missing", "wrong block", "direction", "setting", "chest half", "waterlogged", "fluid source", "left behind")
 
 
-def compare_world(world, plan, bounds):
-    """Kinds of difference with their number and some places, and what stands round the build that was not there."""
+def by_bots(log):
+    """Cells a bot put something in, or a piston pushed a bot's filler to, by the clicks in the log. None without --trace."""
+    cells, traced = set(), False
+    for line in log.splitlines():
+        if not line.startswith('{"event":"') or not re.match(r'\{"event":"(place_click|build_click|filler_pushed)"', line):
+            continue
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        traced = traced or d["event"] == "place_click"
+        cells.update(tuple(d[k]) for k in ("target", "to") if isinstance(d.get(k), list))
+    return cells if traced else None
+
+
+def compare_world(world, plan, bounds, placed=None):
+    """Kinds of difference with their number and some places, and what stands round the build that was not there.
+    `placed`: the cells bots put something in. Stone in other cells of a build with water and lava is what those made."""
+    sources = {schem_plan.split(s)[0] for s in plan.cells.values() if schem_plan.split(s)[0] in ("water", "lava") and schem_plan.split(s)[1].get("level") == "0"}
+    farm = placed is not None and len(sources) == 2
     w = mca.World(world)
     counts, places = collections.Counter(), collections.defaultdict(list)
 
@@ -135,6 +153,8 @@ def compare_world(world, plan, bounds):
             kind = "connection at the rim"
         if kind and kind != "no chunk" and cannot_stand(plan, c, want, is_):
             kind = "cannot stand"
+        if kind == "left behind" and farm and c not in placed and mca.base(is_) in ("cobblestone", "stone", "obsidian"):
+            kind = "made by water and lava"
         if kind:
             note(kind, c, is_, want)
     x0, y0, z0, x1, y1, z1 = bounds
@@ -266,7 +286,7 @@ class Session(experiments.Session):
         for r in self.results:
             r["crashes"] = re.findall(r"panicked at ([^\r\n]+)", text)
             plan = schem_plan.plan(spec[r["case"]]["project"])
-            r["differs"], r["places"] = compare_world(os.path.join(self.dir, "world"), plan, plan.bounds())
+            r["differs"], r["places"] = compare_world(os.path.join(self.dir, "world"), plan, plan.bounds(), by_bots(text))
 
 
 def faults(r):
@@ -349,6 +369,12 @@ def run(a, names):
             s = Session(root, i, "A", engine, [(n, 0) for n in group], java, template, env)
             s.run()
             found, bad = s.results, s.problems
+            # (another program took the port before the server had it: once more, on another)
+            log = os.path.join(s.dir, "server.log")
+            if not found and os.path.isfile(log) and "FAILED TO BIND TO PORT" in open(log, encoding="utf-8", errors="replace").read():
+                s = Session(root, i + 500, "A", engine, [(n, 0) for n in group], java, template, env)
+                s.run()
+                found, bad = s.results, s.problems + ["port taken, ran again as s%d" % (i + 500)]
         except Exception as e:
             bad = ["%s: %s" % (type(e).__name__, e)]
         with cond:

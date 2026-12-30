@@ -457,7 +457,7 @@ Other jobs against 3.5.0: job checks 40 of 40 on both. Tunnels with mobs, three 
 ## Build checks (`tests/suite/build_check.py`)
 
     python tests/suite/build_check.py list [--set folder,redstone,made] [--only REGEX]
-    python tests/suite/build_check.py run --run NAME [--smoke | --tricky | --only REGEX | --failed RUN] [--turn 0,1,2,3] [--max-bots 512] [--engine EXE]
+    python tests/suite/build_check.py run --run NAME [--smoke | --tricky | --only REGEX | --failed RUN] [--turn 0,1,2,3] [--max-bots 512] [--engine EXE] [--trace] [--patience N]
     python tests/suite/build_check.py report NAME
     python tests/suite/build_check.py compare OLD NEW
     python tests/suite/build_made.py
@@ -479,12 +479,16 @@ died, none stood still for two minutes, and the job was finished in time. Not co
 
 - what redstone, light or growth change by themselves (power, an extended piston, the age of a plant);
 - flowing water and lava, inside the build or run out of it (the report lists it): only the sources count;
+- cobblestone, stone and obsidian that a build with water and lava makes by itself. Only with `--trace`, as the log then shows that
+  no bot put a block there; without it they count as left behind;
 - how a block at the rim joins neighbours that are not part of the schematic;
 - an iron trapdoor whose `open` follows its signal, as no hand opens it;
 - a block that cannot stand as the schematic has it, such as half a double chest whose other half was cut off, or glass
   panes stored as loose beside other panes (the game always joins them).
 
 What is in chests, text on signs and entities is not built. The job lists it.
+
+`--patience N` gives a case N times as long. A server whose port another program took first is started once more on another port.
 
 `build_logic.py` gives a circuit that bots built and a pasted copy the same inputs and compares both. Whether the pasted copy is a
 fair measure for large circuits is not settled: a difference there does not yet show a fault of the build.
