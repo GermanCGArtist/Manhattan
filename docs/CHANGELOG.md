@@ -20,6 +20,23 @@ Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 - Filling water, bots no longer swim after drowned and guardians that are out of reach.
 - See "Filling water" in [FLEET.md](FLEET.md#filling-water); tests: "Water checks" in [TEST_SUITE.md](TEST_SUITE.md).
 
+### Large jobs far from the chests (Fleet server and Rust Engine, update both)
+Found with two real jobs, 16 bots each, played like a normal client (`MANHATTAN_FAST=0`): fill the water, then dig a box of 128x120x31.
+- **Changed:** a fill in bands goes from the bottom up. From the top down the upper band shut the water below in.
+- Faster: 50 blocks or more from the chests a bot brings 640 blocks for a fill, not 128. Out of blocks there, it hands its section to a bot that has some.
+- Faster: a section more than 200 blocks from a bot is left for up to 15 s to an idle bot much closer to it.
+- Faster: bots tell each other which dump chests are full.
+- Fixed: bots read the End's clock for the time of day and did not go to bed at night.
+- Fixed: on long ways bots turned to every skeleton, ran by creepers and ate in range of a trident.
+- Fixed: a bot cut the corner of a fence one block down, and the server set it back for good.
+- Fixed: bots went to and fro 64 blocks from a section at the bottom of a pit.
+- Fixed: bots turned back halfway down water 30 deep, gave up a pool 24 deep, and waited for good for a fish out of reach.
+- Fixed: bots stayed in a water hole that the fill had closed over, or swam against a roof for minutes.
+- Fixed: a shaft dug through a neighbour's finished fill stayed open.
+- **Changed:** up to 8 holes of air deep in a fill no longer keep its section open. Water still does.
+- Known: a fence under water, far down in a finished fill, can stay: by hand it takes longer to cut than a breath lasts.
+- Known: some blocks right beside the box are dug too (22 to 109 in the last runs).
+
 ## 3.5.0 – strip mines, and many bots on one server (2026-12-28)
 Update the Fleet server mod and the Engine together.
 
