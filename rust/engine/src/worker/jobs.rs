@@ -119,6 +119,8 @@ pub(super) struct JobState {
     scooped: u32,
     /// Clicks with an empty bucket since it last had a full one.
     scoop_misses: u32,
+    /// Since when it has a pool round it and no water in it to aim at.
+    well_since: Option<u64>,
     /// Fillers put beside a dry source's cell to pour against, with that cell: they stay until it is poured.
     props: HashMap<Pos, Pos>,
     /// Its section stands: what is left to do is in others' sections (blocks and holes handed on), and its own is not looked
@@ -768,7 +770,9 @@ fn refills(world: &World, c: Pos) -> bool {
         && [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().filter(|d| water(c.0 + d.0, c.1, c.2 + d.1)).count() >= 2
 }
 
-/// Where to aim an empty bucket so it takes the water of `c`: the first water or block on the ray must be that cell.
+/// Where to aim an empty bucket so it takes the water of `c`: the first source or block on the ray must be that cell.
+/// (Flowing water does not stop an empty bucket. Taken for a lid on the sources under it, it sent a bot 90 blocks down for
+/// every few buckets of a shaft full of water.)
 fn scoop_aim(world: &World, eye: [f64; 3], c: Pos) -> Option<[f64; 3]> {
     let p = [f64::from(c.0) + 0.5, f64::from(c.1) + 0.8, f64::from(c.2) + 0.5];
     let d = [p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]];
@@ -780,7 +784,8 @@ fn scoop_aim(world: &World, eye: [f64; 3], c: Pos) -> Option<[f64; 3]> {
         let b = world.info(at[0], at[1], at[2])?;
         // (a water cell is filled to 8/9 unless there is water on top)
         let over = b.is_fluid() && q[1] - q[1].floor() > 0.889 && !world.is_fluid(at[0], at[1] + 1, at[2]);
-        (!b.is_air() && !over).then_some((at[0], at[1], at[2]))
+        let flows = b.is_fluid() && !b.is_solid() && !world.is_fluid_source(at[0], at[1], at[2]);
+        (!b.is_air() && !over && !flows).then_some((at[0], at[1], at[2]))
     });
     (len <= 4.3 && first == Some(c)).then_some(p)
 }
@@ -3568,17 +3573,23 @@ impl WorkerState {
             let eye = [me[0], me[1] + 1.62, me[2]];
             let f = self.pose.block_pos();
             let empty = self.inv.find_item_named("bucket").filter(|_| bucket == "water_bucket");
+            let near = || (-5..=3).flat_map(|y| (-4..=4).flat_map(move |z| (-4..=4).map(move |x| (f.0 + x, f.1 + y, f.2 + z))));
+            let pool = empty.is_some() && near().any(|c| refills(&self.world, c) && !self.world.is_protected(c.0, c.1, c.2));
             let well = empty.and_then(|slot| {
-                let near = (-5..=3).flat_map(|y| (-4..=4).flat_map(move |z| (-4..=4).map(move |x| (f.0 + x, f.1 + y, f.2 + z))));
-                near.filter(|c| refills(&self.world, *c) && !self.world.is_protected(c.0, c.1, c.2)).find_map(|c| scoop_aim(&self.world, eye, c)).map(|aim| (slot, aim))
+                near().filter(|c| refills(&self.world, *c) && !self.world.is_protected(c.0, c.1, c.2)).find_map(|c| scoop_aim(&self.world, eye, c)).map(|aim| (slot, aim))
             });
             // (one clicked at the same water 630 times and its bucket stayed empty: to the chests then)
             if let Some((slot, aim)) = well.filter(|_| self.job().scooped < 2000 && self.job().scoop_misses < 4) {
                 self.stepper.clear_path();
+                self.job().well_since = None;
                 if self.use_bucket(tx, slot, eye, aim).await? {
                     self.job().scooped += 1;
                     self.job().scoop_misses += 1;
                 }
+                return Ok(true);
+            }
+            // (afloat in it, it sees some in a moment: five seconds)
+            if pool && self.stepper.in_water && self.job().scoop_misses < 4 && now < *self.job().well_since.get_or_insert(now) + 100 {
                 return Ok(true);
             }
             // (each empty one is changed for a full one)
@@ -5020,6 +5031,20 @@ mod tests {
         w.set_block(5, 70, 4, block);
         assert!(held_out(&w, &plan, (5, 70, 5), block, head));
         assert!(on_sticky_arm(&w, (5, 70, 4)) && !on_sticky_arm(&w, (5, 70, 3)));
+    }
+
+    #[test]
+    fn an_empty_bucket_goes_through_flowing_water() {
+        let mut w = flat();
+        let (source, flow) = (state("water", &[("level", "0")]), state("water", &[("level", "2")]));
+        for x in 0..3 {
+            w.set_block(x, 64, 0, source);
+            w.set_block(x, 65, 0, flow);
+        }
+        let eye = [1.5, 66.7, 0.5];
+        assert!(refills(&w, (1, 64, 0)) && scoop_aim(&w, eye, (1, 64, 0)).is_some());
+        w.set_block(1, 65, 0, source);
+        assert!(scoop_aim(&w, eye, (1, 64, 0)).is_none(), "a source over it is taken first");
     }
 
     #[test]
