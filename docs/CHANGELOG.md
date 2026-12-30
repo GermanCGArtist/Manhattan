@@ -41,6 +41,10 @@ Fleet server and Engine both changed: update them together.
 - New: a bot closes the build behind it on its way through, and takes its own steps out of cells of the build as soon as it no longer needs them.
 - Fixed: a water or lava cell, or a leaf that takes water, was built over when a bot did not get to it at once. It is tried again before anything goes on top.
 - Fixed: pillars of a bot that lost its connection stayed standing.
+- Fixed: bots dug their way through leaves with water in them. The water ran out, in one case into the lava of a stone farm.
+- Fixed: bots put their pillar into cells meant for a block with water in it, which then stayed dry.
+- Fixed: a repeater or wire was set on a filler in the place of a neighbour section's block, and fell off with it, over and over.
+- Faster: water over a layer that cannot be filled yet is poured without a wait of ten seconds per bucket.
 - Fixed: between 20 and 24 blocks from its next block a bot put up a pillar and dug it out again for minutes.
 - Fixed (all jobs): bots swam down deep shafts from side to side and turned back for air on the way. They go straight down now.
 - Fixed (all jobs): a block to be dug at once that the server did not break at once cost a second, and after four times it was called unbreakable.

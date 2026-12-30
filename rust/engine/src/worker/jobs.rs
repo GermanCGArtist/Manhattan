@@ -993,7 +993,7 @@ fn trail(world: &World, plan: &schem::Plan, start: Pos, rules: &TrailRules, ok: 
         let can = rules.put
             && !rules.no_fill.contains(&c)
             && !world.is_fluid(c.0, c.1, c.2)
-            && (free && world.is_passable(c.0, c.1, c.2) || world.is_air(c.0, c.1, c.2) && in_any_box(rules.boxes, c.0, c.1, c.2) && !wet_plan(c))
+            && (free && world.is_passable(c.0, c.1, c.2) || world.is_air(c.0, c.1, c.2) && in_any_box(rules.boxes, c.0, c.1, c.2) && !wet_plan(c) && !takes_water(plan, c))
             && !world.touches_fluid_side_or_top(c.0, c.1, c.2)
             && ![(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, 0, 1), (0, 0, -1)].iter().any(|d| wet_plan((c.0 + d.0, c.1 + d.1, c.2 + d.2)));
         can.then_some(if free { 0 } else { 150 })
@@ -1006,6 +1006,9 @@ fn trail(world: &World, plan: &schem::Plan, start: Pos, rules: &TrailRules, ok: 
             && plan.cells.get(&c).is_some_and(|w| world.get_block(c.0, c.1, c.2).is_some_and(|s| schem::same(s, *w)))
             && !world.is_kept_beside_build(c.0, c.1, c.2)
             && !world.touches_fluid_side_or_top(c.0, c.1, c.2)
+            // (nor one with water in it: that stays as a source. Out of one leaf on the way to the chests it ran into the lava of
+            // a stone farm, and two shafts of it were obsidian)
+            && !world.get_block(c.0, c.1, c.2).is_some_and(|s| registry::state_values(s).contains(&("waterlogged", "true")))
             // (nor the floor or a wall of a pool still to be filled)
             && !holds_pool(plan, c)
     };
@@ -3701,7 +3704,10 @@ impl WorkerState {
                     }
                     None => {
                         let boxes = &self.active_lease.as_ref().unwrap().boxes;
-                        let next_door = open_faces(*want).into_iter().find(|f| {
+                        // (what falls off without its block waits for the neighbours': a repeater went on a filler in the place of a
+                        // barrel and off again with it nine times in four seconds)
+                        let falls = registry::block_info(*want).is_passable();
+                        let next_door = open_faces(*want).into_iter().filter(|_| !falls).find(|f| {
                             let n = schem::step(*f);
                             let s = (c.0 - n.0, c.1 - n.1, c.2 - n.2);
                             !in_any_box(boxes, s.0, s.1, s.2)
@@ -3954,7 +3960,9 @@ impl WorkerState {
             .or_else(|| {
                 // (one that did not fill in ten seconds is poured after all)
                 let since = self.active_lease.as_ref().and_then(|l| l.job.dry_since);
-                open.iter().copied().filter(|_| since.is_some_and(|t| now > t + 200)).find(|(c, _)| can_pour(&self.world, *c) && !unbuilt_near(&self.world, plan, *c))
+                let late = |c: &Pos| can_pour(&self.world, *c) && !unbuilt_near(&self.world, plan, *c);
+                let mut left = open.iter().copied().filter(|(c, _)| since.is_some_and(|t| now > t + 200) && late(c));
+                left.clone().find(|(c, w)| !itself(&self.world, *c, *w)).or_else(|| left.next())
             });
         if ready.is_none() {
             let prop = open
@@ -3977,7 +3985,10 @@ impl WorkerState {
             }
             return Ok(true);
         };
-        self.job().dry_since = None;
+        // (over a layer that still waits, the next one need not wait ten seconds again: a shaft took 11 s a bucket)
+        if cell.1 == low {
+            self.job().dry_since = None;
+        }
         self.job().pouring = Some(cell);
         let bucket = schem::source(want).unwrap_or("water_bucket");
         let Some(full) = self.inv.find_item_named(bucket) else {
@@ -4695,6 +4706,9 @@ impl WorkerState {
                 && j.tidied.get(c).is_none_or(|n| *n < 2)
                 && dist_to_block(eye[0], eye[1], eye[2], c.0, c.1, c.2) <= 4.3
                 && (c.0, c.2) != (feet.0, feet.2)
+                // (a repeater set on it a tick before fell off with it)
+                && !holds_others(&self.world, *c)
+                && !self.pending_places.iter().any(|p| (p.target.0 - c.0).abs() + (p.target.1 - c.1).abs() + (p.target.2 - c.2).abs() <= 1)
                 && !holds_up(&self.world, feet, *c)
                 && !others.iter().any(|f| carries(&self.world, *f, *c))
                 && !self.world.touches_fluid_side_or_top(c.0, c.1, c.2)
@@ -5590,6 +5604,58 @@ mod tests {
         // a side stays open: the water gets in later
         plan.cells.remove(&(1, 65, 0));
         assert!(!buried(&plan, (0, 65, 0)));
+    }
+
+    #[test]
+    fn a_trail_spares_blocks_that_hold_water() {
+        let mut w = flat();
+        let (stone, wet, dry) = (state("stone", &[]), state("oak_leaves", &[("waterlogged", "true")]), state("oak_leaves", &[("waterlogged", "false")]));
+        // shut in behind bedrock with one leaf to go out by
+        let bed = state("bedrock", &[]);
+        for y in 64..=66 {
+            for (x, z) in [(1, 0), (-1, 0), (0, -1), (1, 1), (-1, 1), (0, 1)] {
+                w.set_block(x, y, z, bed);
+            }
+        }
+        w.set_block(0, 66, 0, bed);
+        let mut plan = schem::Plan::default();
+        plan.cells.insert((0, 64, 1), dry);
+        plan.cells.insert((0, 65, 1), stone);
+        w.set_block(0, 65, 1, stone);
+        let none = HashSet::new();
+        let look = |w: &World, plan: &schem::Plan| {
+            let rules = TrailRules { own: &none, no_fill: &none, deep: 3, put: true, boxes: &[], through: true };
+            trail(w, plan, (0, 64, 0), &rules, |c| c == (0, 64, 3), |_| 0, 9000).is_some()
+        };
+        for (leaf, through) in [(dry, true), (wet, false)] {
+            w.set_block(0, 64, 1, leaf);
+            assert_eq!(look(&w, &plan), through, "waterlogged: {}", leaf == wet);
+        }
+    }
+
+    #[test]
+    fn no_pillar_in_a_cell_for_a_block_with_water() {
+        let mut w = flat();
+        let (leaf, wet, bed) = (state("oak_leaves", &[("waterlogged", "false")]), state("oak_leaves", &[("waterlogged", "true")]), state("bedrock", &[]));
+        // a pit one wide and three deep: the only way out is up on what it puts under itself
+        for y in 64..=66 {
+            for (x, z) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                w.set_block(x, y, z, bed);
+            }
+        }
+        let boxes = [Box3 { x: -8, y: 60, z: -8, east: 8, top: 80, south: 8 }];
+        let none = HashSet::new();
+        for holds_water in [false, true] {
+            let mut plan = schem::Plan::default();
+            for y in 64..=66 {
+                plan.cells.insert((0, y, 0), leaf);
+                if holds_water {
+                    plan.finish.insert((0, y, 0), wet);
+                }
+            }
+            let rules = TrailRules { own: &none, no_fill: &none, deep: 3, put: true, boxes: &boxes, through: false };
+            assert_eq!(trail(&w, &plan, (0, 64, 0), &rules, |c| c == (1, 67, 0), |_| 0, 9000).is_some(), !holds_water);
+        }
     }
 
     #[test]
