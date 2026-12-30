@@ -348,7 +348,8 @@ public final class ExperimentBridge implements ModInitializer {
             for (int i = 0; i < box.getContainerSize(); i++) {
                 var item = items.get(i % items.size());
                 var in = box.getItem(i);
-                if (in.isEmpty() || in.is(item) && in.getCount() < in.getMaxStackSize()) {
+                // (a builder changes its empty buckets and left-over blocks for what it takes: those slots never filled up again)
+                if (in.isEmpty() || in.is(item) && in.getCount() < in.getMaxStackSize() || build() && !in.is(item)) {
                     box.setItem(i, new net.minecraft.world.item.ItemStack(item, item.getDefaultMaxStackSize()));
                 }
             }

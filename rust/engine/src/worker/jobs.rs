@@ -208,6 +208,10 @@ impl DryWay {
 }
 
 impl JobState {
+    pub(super) fn doing(&self) -> &str {
+        &self.doing
+    }
+
     /// See wants.
     pub(super) fn wants(&self) -> &HashSet<String> {
         &self.wants
@@ -1206,6 +1210,11 @@ fn pour_prop(world: &World, plan: &schem::Plan, c: Pos) -> Option<Pos> {
 /// Nothing to land on within 16 blocks under these feet.
 fn bottomless(world: &World, c: Pos) -> bool {
     !(0..=16).any(|d| world.is_water(c.0, c.1 - d, c.2) || world.holds(c.0, c.1 - d - 1, c.2) || world.get_block(c.0, c.1 - d - 1, c.2).is_none())
+}
+
+/// Who steps off here falls into lava.
+fn over_lava(world: &World, c: Pos) -> bool {
+    (0..=16).map(|d| (c.0, c.1 - d, c.2)).find(|p| world.is_lava(p.0, p.1, p.2) || world.holds(p.0, p.1, p.2)).is_some_and(|p| world.is_lava(p.0, p.1, p.2))
 }
 
 /// The lid of a fluid that is closed in on all sides: once it stands nobody gets a bucket in any more, so it comes after
@@ -3866,7 +3875,7 @@ impl WorkerState {
     /// it stops there and looks for another way.
     fn stop_at_edge(&mut self) {
         let Some(&w) = self.stepper.waypoints.front() else { return };
-        if self.stepper.on_ground && !self.stepper.in_water && bottomless(&self.world, w) {
+        if self.stepper.on_ground && !self.stepper.in_water && (bottomless(&self.world, w) || over_lava(&self.world, w)) {
             self.stepper.clear_path();
             self.path_target = None;
             self.job().trail = None;
@@ -4074,8 +4083,7 @@ impl WorkerState {
     /// To the chests when no path leads there, from inside the build as from on top of it: by a trail to the ground they
     /// stand on. (Out from under the build was not enough: bots stood on a filler beside its top, 30 up, for minutes.)
     /// False: there is a path, or no such way.
-    /// `long`: it has been on its way to this chest for a while, and has got no nearer on foot.
-    pub(super) async fn way_home(&mut self, tx: &mut WireWriter, chest: Pos, long: bool) -> Result<bool> {
+    pub(super) async fn way_home(&mut self, tx: &mut WireWriter, chest: Pos) -> Result<bool> {
         let now = self.tick_num;
         let feet = self.grounded_block_pos();
         if let Some(end) = self.job().home {
@@ -4095,10 +4103,10 @@ impl WorkerState {
         }
         self.job().home_at = now + 60;
         let ground = ground_round(&self.world, chest, 30_000);
-        // (what looks like a walk may be none: over a fence, 20 blocks up, one bot had a way on foot for five minutes)
-        let low = |c: Pos| (c.1 - chest.1).abs() <= 2;
-        let on_foot = !long || low(feet);
-        if ground.is_empty() || ground.contains(&feet) && on_foot {
+        // (a chest too far off to be loaded has no ground yet: down to its height will do. 90 blocks away and 20 up, bots
+        // stood on their fillers until the trip ran out)
+        let there = |c: Pos| if ground.is_empty() { (c.1 - chest.1).abs() <= 2 } else { ground.contains(&c) };
+        if there(feet) {
             self.job().home_since = None;
             return Ok(false);
         }
@@ -4117,7 +4125,7 @@ impl WorkerState {
                 continue;
             }
             let rules = TrailRules { own: &self.world.own_placed, no_fill: &l.job.no_fill, deep, put, boxes: &l.boxes, through: true };
-            way = trail(&self.world, &plan, feet, &rules, |c| ground.contains(&c) && (on_foot || low(c)), h, 12_000)
+            way = trail(&self.world, &plan, feet, &rules, there, h, 12_000)
                 .filter(|w| w.iter().filter(|s| s.put.is_some()).count() <= fillers);
             if way.is_some() {
                 break;
@@ -4783,6 +4791,15 @@ mod tests {
         assert!(bottomless(&w, (0, 90, 0)) && !bottomless(&w, (0, 70, 0)) && !bottomless(&w, (0, 64, 0)));
         w.set_block(0, 89, 0, state("dirt", &[]));
         assert!(!bottomless(&w, (0, 90, 0)));
+    }
+
+    #[test]
+    fn sees_lava_under_the_next_step() {
+        let mut w = flat();
+        w.set_block(0, 66, 0, state("lava", &[("level", "0")]));
+        assert!(over_lava(&w, (0, 70, 0)) && !over_lava(&w, (1, 70, 0)));
+        w.set_block(0, 68, 0, state("stone", &[]));
+        assert!(!over_lava(&w, (0, 70, 0)));
     }
 
     #[test]
