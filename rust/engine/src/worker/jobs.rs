@@ -1061,6 +1061,11 @@ fn steps_gone(steps: &std::collections::VecDeque<Step>, feet: Pos) -> usize {
     steps.iter().take(walks.max(1)).rposition(|s| s.to == feet).map_or(0, |i| i + 1)
 }
 
+/// The next step of a trail is one from here. (Led off by something else, a bot went for it in a straight line, over an edge.)
+fn on_trail(steps: &std::collections::VecDeque<Step>, feet: Pos) -> bool {
+    steps.front().is_some_and(|s| (s.to.0 - feet.0).abs() <= 2 && (s.to.2 - feet.2).abs() <= 2 && s.to.1 <= feet.1 + 2)
+}
+
 /// The columns free of the build beside a place to stand up on it, within 16 blocks of `target`, with that place: up a
 /// pillar there, and on over the build (into a basin over its wall).
 fn climbs(world: &World, plan: &schem::Plan, feet: Pos, target: Pos) -> Vec<(Perch, Pos)> {
@@ -2946,7 +2951,14 @@ impl WorkerState {
         // on its way up to a block, though that leads away from it first (turned back at 20 blocks, eleven bots one after the
         // other never got to a filler in a roof)
         let climbing = self.active_lease.as_ref().and_then(|l| l.job.trail.as_ref().map(|t| t.0).filter(|t| l.job.perch.is_some_and(|p| p.0 == *t)));
-        if let Some(c) = climbing.filter(|c| far(*c) > 20.0) {
+        // (nor off its own stair for another job: on each block it put there another one looked nearer, it walked down to that,
+        // and back to the stair straight over an edge, four times for each of a farm's last blocks)
+        let mid_stair = |c: &Pos| {
+            self.active_lease.as_ref().and_then(|l| l.job.trail.as_ref()).is_some_and(|t| {
+                now <= t.2 + 120 && on_trail(&t.1, feet) && (t.1.iter().any(|s| s.put.is_some()) || self.world.own_placed.contains(&(feet.0, feet.1 - 1, feet.2)))
+            }) && !self.as_planned(*c)
+        };
+        if let Some(c) = climbing.filter(|c| far(*c) > 20.0 || self.pending_break.is_none() && mid_stair(c)) {
             if self.climb_perch(tx, c, |_, _, _| false).await? {
                 self.job_skip(c, "out of reach");
             }
@@ -3897,11 +3909,17 @@ impl WorkerState {
             *since = now;
         }
         let on = steps.len() < before;
+        let off = !on_trail(steps, feet);
         let (Some(step), since) = (steps.front().copied(), *since) else {
             self.job().trail = None;
             return Ok(false);
         };
         let walks: Vec<Pos> = steps.iter().take_while(|s| s.put.is_none() && s.dig.is_none()).map(|s| s.to).collect();
+        if off && self.stepper.on_ground {
+            crate::ledger::emit(json!({"event":"off_trail","worker":self.name,"feet":feet,"to":step.to,"target":target}));
+            self.job().trail = None;
+            return Ok(false);
+        }
         // (the time to get out of the build runs while it gets no further)
         if on && self.job().leaving.is_some() {
             self.job().leaving = Some(now);
@@ -4917,6 +4935,15 @@ mod tests {
         assert!(bottomless(&w, (0, 90, 0)) && !bottomless(&w, (0, 70, 0)) && !bottomless(&w, (0, 64, 0)));
         w.set_block(0, 89, 0, state("dirt", &[]));
         assert!(!bottomless(&w, (0, 90, 0)));
+    }
+
+    #[test]
+    fn knows_when_it_left_its_trail() {
+        let trail: std::collections::VecDeque<Step> = [Step { to: (0, 65, 0), put: Some((0, 64, 0)), dig: None, dig2: None }].into();
+        assert!(on_trail(&trail, (0, 64, 0)) && on_trail(&trail, (1, 64, 1)));
+        assert!(!on_trail(&trail, (7, 64, -5)));
+        assert!(!on_trail(&trail, (0, 58, 1)));
+        assert!(!on_trail(&std::collections::VecDeque::new(), (0, 64, 0)));
     }
 
     #[test]
