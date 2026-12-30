@@ -121,6 +121,8 @@ pub(super) struct JobState {
     section_done: bool,
     /// Blocks and holes in others' sections that it has seen in order: no reason to go back there when they are out of sight.
     seen_fine: HashSet<Pos>,
+    /// Lava and water sources still to pour in its section, and waterlogged blocks to fill.
+    pours: (u32, u32),
     /// The fewest fillers it had since it began to take them down.
     fillers_min: Option<usize>,
     /// The far destinations it has set out for: each has its own three minutes.
@@ -1211,6 +1213,22 @@ fn lid(plan: &schem::Plan, c: Pos) -> bool {
     stands(c, false)
         && plan.cells.get(&(c.0, c.1 - 1, c.2)).is_some_and(|w| registry::block_info(*w).is_fluid() && schem::source(*w).is_some())
         && [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().all(|(x, z)| stands((c.0 + x, c.1 - 1, c.2 + z), true))
+}
+
+/// A source with walls on all sides and more of the fluid on top: a shaft, into which a bucket reaches four blocks.
+fn in_shaft(plan: &schem::Plan, c: Pos) -> bool {
+    let source = |p: Pos| plan.cells.get(&p).and_then(|w| schem::source(*w));
+    source(c).is_some()
+        && source((c.0, c.1 + 1, c.2)) == source(c)
+        && [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().all(|(x, z)| plan.cells.get(&(c.0 + x, c.1, c.2 + z)).is_some_and(|w| registry::block_info(*w).is_solid()))
+}
+
+/// The wall of a shaft in which a cell two or more below is still dry. (Six shafts of nine lava sources were walled up
+/// before the first bucket, and the lower ones were out of reach from anywhere.)
+fn walls_up(plan: &schem::Plan, dry: &HashSet<Pos>, c: Pos) -> bool {
+    [(1, 0), (-1, 0), (0, 1), (0, -1)]
+        .iter()
+        .any(|(x, z)| (2..=24).map(|d| (c.0 + x, c.1 - d, c.2 + z)).any(|q| dry.contains(&q) && in_shaft(plan, q) && plan.cells.get(&(q.0, c.1, q.2)).is_some_and(|w| schem::source(*w).is_some())))
 }
 
 /// The next block of the build over a fluid's cell (up to 24 over it) is not there yet.
@@ -2964,6 +2982,8 @@ impl WorkerState {
             }
         }
         let left = dig.len() + place.len() + pour.len();
+        let lava = pour.iter().filter(|(_, w)| schem::source(*w) == Some("lava_bucket")).count() as u32;
+        self.job().pours = (lava, pour.len() as u32 - lava);
         if left > 0 && self.job().leaving.is_some() {
             // on its way out through the build: the hole is closed from outside
             let built = self.world.built.clone().context("no schematic")?;
@@ -3066,7 +3086,7 @@ impl WorkerState {
         let dry: HashSet<Pos> = pour.iter().map(|p| p.0).filter(|c| j.skipped.get(c).is_none_or(|why| *why == WAITS_BESIDE)).collect();
         let (mut lids, mut short) = (false, false);
         for (c, want) in place.iter().filter(|(c, _)| open(c)) {
-            if dry.contains(&(c.0, c.1 - 1, c.2)) && lid(&plan, *c) {
+            if dry.contains(&(c.0, c.1 - 1, c.2)) && lid(&plan, *c) || walls_up(&plan, &dry, *c) {
                 lids = true;
                 continue;
             }
@@ -3389,7 +3409,9 @@ impl WorkerState {
             // (each empty one is changed for a full one)
             let empty = self.inv.count_item_named("bucket") as usize;
             let room = (self.inv.free_player_slots().saturating_sub(4) as usize + empty).clamp(4, 20) as u32;
-            if !self.job_fetch(vec![(bucket.to_owned(), (open.len() as u32).min(room))]) {
+            // (enough for the layers to come too)
+            let all = if bucket == "lava_bucket" { self.job().pours.0 } else { self.job().pours.1 };
+            if !self.job_fetch(vec![(bucket.to_owned(), all.max(open.len() as u32).min(room))]) {
                 if self.looks_again(bucket) {
                     return Ok(true);
                 }
@@ -3533,7 +3555,18 @@ impl WorkerState {
             }
             schem::Finish::Water => {
                 let Some(full) = self.inv.find_item_named("water_bucket") else {
-                    if !self.job_fetch(vec![("water_bucket".to_owned(), 4)]) && !self.looks_again("water_bucket") {
+                    let empty = self.inv.count_item_named("bucket") as usize;
+                    let room = (self.inv.free_player_slots().saturating_sub(4) as usize + empty).clamp(4, 20) as u32;
+                    let world = &self.world;
+                    let dry = cells.iter().filter(|(c, want)| {
+                        plan.finish.get(c).is_some_and(|full| {
+                            world.get_block(c.0, c.1, c.2).filter(|s| schem::same(*s, *want)).is_some_and(|is| {
+                                schem::finish(is, *full, |o| world.get_block(c.0 + o.0, c.1 + o.1, c.2 + o.2).unwrap_or(0)) == schem::Finish::Water
+                            })
+                        })
+                    });
+                    let n = (dry.count() as u32).clamp(1, room);
+                    if !self.job_fetch(vec![("water_bucket".to_owned(), n)]) && !self.looks_again("water_bucket") {
                         self.job_skip(c, "to fill with water, with no full bucket");
                     }
                     return Ok(true);
@@ -4091,7 +4124,7 @@ impl WorkerState {
         if now >= self.job().early_at {
             let mut found: Vec<Pos> = Vec::new();
             let j = &self.active_lease.as_ref().unwrap().job;
-            let mut roofed: Vec<Pos> = pour.iter().map(|p| p.0).filter(|c| !j.skipped.contains_key(c) && roof_to_come(&self.world, plan, *c)).collect();
+            let mut roofed: Vec<Pos> = pour.iter().map(|p| p.0).filter(|c| !j.skipped.contains_key(c) && (in_shaft(plan, *c) || roof_to_come(&self.world, plan, *c))).collect();
             roofed.sort_unstable_by_key(|c| (c.1, c.0, c.2));
             for c in roofed {
                 if found.first().is_some_and(|f| f.1 < c.1) {
@@ -4657,6 +4690,24 @@ mod tests {
         // open to a side: the bucket gets in there
         plan.cells.remove(&(0, 64, 1));
         assert!(!lid(&plan, (0, 65, 0)));
+    }
+
+    #[test]
+    fn a_shaft_is_filled_as_its_walls_go_up() {
+        let (wall, lava) = (state("cobblestone", &[]), state("lava", &[("level", "0")]));
+        let mut plan = schem::Plan::default();
+        for y in 64..=70 {
+            plan.cells.insert((0, y, 0), lava);
+            for c in [(1, y, 0), (-1, y, 0), (0, y, 1), (0, y, -1)] {
+                plan.cells.insert(c, wall);
+            }
+        }
+        assert!(in_shaft(&plan, (0, 64, 0)) && !in_shaft(&plan, (0, 70, 0)), "the top one is in reach");
+        let dry: HashSet<Pos> = (64..=70).map(|y| (0, y, 0)).collect();
+        assert!(!walls_up(&plan, &dry, (1, 65, 0)) && walls_up(&plan, &dry, (1, 66, 0)));
+        let dry: HashSet<Pos> = (65..=70).map(|y| (0, y, 0)).collect();
+        assert!(!walls_up(&plan, &dry, (1, 66, 0)) && walls_up(&plan, &dry, (1, 67, 0)));
+        assert!(!walls_up(&plan, &dry, (5, 69, 0)), "not its wall");
     }
 
     #[test]
