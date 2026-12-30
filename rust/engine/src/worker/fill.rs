@@ -358,6 +358,17 @@ fn support(world: &World, eye: [f64; 3], c: Pos) -> Option<((i32, i32, i32), Dir
     .map(|s| s.1)
 }
 
+/// No water of the job under it that is still to be filled: over that no roof is built, there is no way down to it any more.
+fn ripe(world: &World, set: &HashSet<Pos>, c: Pos) -> bool {
+    let under = (c.0, c.1 - 1, c.2);
+    !(wet(world, under) && set.contains(&under) && !hard(world, under))
+}
+
+/// A block can go into `c` now: there is one beside it to put it against, and it shuts nothing in.
+fn works(world: &World, set: &HashSet<Pos>, c: Pos) -> bool {
+    !full(world, c) && ripe(world, set, c) && world.find_place_support(c.0, c.1, c.2).is_some()
+}
+
 /// A click on it does something else than put the block there.
 fn opens_on_click(name: &str) -> bool {
     name.ends_with("chest") || name.ends_with("shulker_box") || name.ends_with("_door") || name.ends_with("trapdoor") || name.ends_with("_gate") || matches!(name, "barrel" | "furnace" | "crafting_table")
@@ -541,7 +552,9 @@ impl WorkerState {
         // its section every 4 s, turned round at the same depth each time, and got nothing done in 5 minutes)
         let depth = ready.iter().filter(|c| Sea::tile_of(**c) == tile).map(|c| under_top(&sea.top, c)).max().unwrap_or(0);
         let (first, every) = patience(depth);
-        if now > sea.since + first && (now - sea.since) % every == 0 {
+        // (the time is for the way down: one that hangs in its place goes on as over shallow water)
+        let hangs = now > sea.since + 160 && now > sea.still.1 + 80 && (now - sea.since) % 80 == 0;
+        if hangs || now > sea.since + first && (now - sea.since) % every == 0 {
             // (only when there is one: with the last piece put off, nothing at all was done any more)
             if let Some(other) = ready.iter().map(|c| Sea::tile_of(*c)).find(|t| *t != tile) {
                 for c in ready.iter().filter(|c| Sea::tile_of(**c) == tile) {
@@ -565,15 +578,22 @@ impl WorkerState {
             low = sea.bottom(&self.world, low);
             // (where the area ends over deeper water nothing holds a block down there yet: from the side, where there is
             // rock or fill. The bot waited over the middle of it until it was out of air)
-            let holds = |c: &Pos| self.world.find_place_support(c.0, c.1, c.2).is_some();
-            if !holds(&low) {
-                match here.iter().copied().filter(|c| !full(&self.world, *c) && holds(c)).min_by_key(|c| c.1) {
+            // (nor a cell beside rock with open water under it: nothing is put there, and bots hung over one such for ten minutes,
+            // with fifteen waiting for their section. S1 Airport: a cave that goes on under the box)
+            let can = |c: &Pos| works(&self.world, &sea.set, *c);
+            if !can(&low) {
+                match here.iter().copied().filter(can).min_by_key(|c| c.1) {
                     Some(c) => low = c,
                     None => {
-                        if let Some(c) = ready.iter().filter(|c| !full(&self.world, **c) && holds(c)).min_by_key(|c| c.1) {
+                        if let Some(c) = ready.iter().filter(|c| can(c)).min_by_key(|c| c.1) {
                             sea.tile = Some(Sea::tile_of(*c));
                             sea.column = None;
                             return Ok(true);
+                        }
+                        if now > sea.since + 60 && self.pending_places.is_empty() && !open.iter().any(|c| can(c) || hard(&self.world, *c)) {
+                            crate::ledger::emit(json!({"event":"sea_over","worker":self.name,"why":"no hold","left":open.len(),"cells":open.iter().take(5).collect::<Vec<_>>(),"pos":me}));
+                            sea.over = true;
+                            return Ok(false);
                         }
                     }
                 }
@@ -980,7 +1000,6 @@ impl WorkerState {
         let down = sea.down;
         let mut dig = None;
         let mut hit = None;
-        let ripe = |world: &World, c: Pos| !(wet(world, (c.0, c.1 - 1, c.2)) && sea.set.contains(&(c.0, c.1 - 1, c.2)) && !hard(world, (c.0, c.1 - 1, c.2)));
         let in_reach = |c: Pos| dist_to_block(eye[0], eye[1], eye[2], c.0, c.1, c.2) <= dig_reach();
         let mut near: Vec<Pos> = ready
             .iter()
@@ -990,7 +1009,7 @@ impl WorkerState {
         let flat = |c: &Pos| (f64::from(c.0) + 0.5 - me[0]).powi(2) + (f64::from(c.2) + 0.5 - me[2]).powi(2);
         near.sort_by(|a, b| a.1.cmp(&b.1).then(flat(a).total_cmp(&flat(b))));
         if sea.cutting {
-            if let Some(c) = near.iter().copied().find(|&c| in_the_way(&self.world, c) && ripe(&self.world, c) && in_reach(c)) {
+            if let Some(c) = near.iter().copied().find(|&c| in_the_way(&self.world, c) && ripe(&self.world, &sea.set, c) && in_reach(c)) {
                 return self.cut(tx, sea, c).await;
             }
             sea.cutting = false;
@@ -1008,7 +1027,7 @@ impl WorkerState {
                     continue;
                 }
                 // never a roof over open water: there is no way down to it any more
-                if !ripe(&self.world, c) {
+                if !ripe(&self.world, &sea.set, c) {
                     rest.push(c);
                     continue;
                 }
@@ -1217,6 +1236,20 @@ mod tests {
         w.set_block(3, 60, 3, registry::state_id("oak_fence", [("waterlogged", "true")]).unwrap());
         assert!(!hard(&w, (2, 60, 2)) && !full(&w, (2, 60, 2)) && in_the_way(&w, (2, 60, 2)));
         assert!(hard(&w, (3, 60, 3)));
+    }
+
+    #[test]
+    fn a_cell_with_open_water_under_it_is_not_gone_for() {
+        // a cave that goes on under the box, with rock beside it only higher up
+        let mut w = super::super::tests::world_with_floor();
+        for y in 66..=71 {
+            w.set_block(4, y, 4, id("water"));
+        }
+        w.set_block(5, 70, 4, id("stone"));
+        let set = (67..=71).map(|y| (4, y, 4)).collect();
+        assert!((67..=71).all(|y| !works(&w, &set, (4, y, 4))));
+        w.set_block(5, 67, 4, id("stone"));
+        assert!(works(&w, &set, (4, 67, 4)) && !works(&w, &set, (4, 70, 4)));
     }
 
     #[test]
