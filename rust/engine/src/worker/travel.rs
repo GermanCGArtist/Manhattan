@@ -510,10 +510,20 @@ impl WorkerState {
             }
             // one high: a jump does it (at the edge of a finished floor each put a block under itself, and five stayed there)
             let low = (sx, sz) != (0, 0) && kept(0) && open(1) && open(2) && !self.world.is_solid(here.0, here.1 + 2, here.2);
-            if low && self.stepper.on_ground && self.tick_num % 200 < 150 {
-                self.stepper.set_path(vec![(ahead.0, here.1 + 1, ahead.2)]);
-                self.path_target = None;
-                return Ok(());
+            if low {
+                let now = self.tick_num;
+                if now > self.edge_jump.1 + 100 {
+                    self.edge_jump.0 = now;
+                }
+                self.edge_jump.1 = now;
+                // (five seconds; in the air too, or the block went down in mid-jump)
+                if now < self.edge_jump.0 + 100 {
+                    if self.stepper.on_ground {
+                        self.stepper.set_path(vec![(ahead.0, here.1 + 1, ahead.2)]);
+                        self.path_target = None;
+                    }
+                    return Ok(());
+                }
             }
             if (sx, sz) != (0, 0) && (kept(0) || kept(1)) && !self.world.is_solid(here.0, here.1 + 2, here.2) && self.inv.has_placeable_block(None) {
                 let cell = self.pillar_target_cell(here.0, here.2);

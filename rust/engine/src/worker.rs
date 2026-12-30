@@ -804,6 +804,11 @@ struct WorkerState {
     put_back: VecDeque<((i32, i32, i32), u64)>,
     /// the last positions sent, with their ticks (for the disconnected event)
     moves: VecDeque<(u64, [f64; 3], bool)>,
+    /// The last 60 of them, and where it last stood: what led to a fall.
+    fall_log: VecDeque<(u64, [f64; 3], bool)>,
+    stood: [f64; 3],
+    /// Since when it tries to jump onto a finished edge, and when it last did.
+    edge_jump: (u64, u64),
     /// until then a clear digs what is in reach, whatever its layer
     layers_off_until: u64,
     /// when the last bridge block was placed (sneaking)
@@ -1007,6 +1012,9 @@ impl WorkerState {
             uncrowd_from: ((0, 0, 0), 0),
             put_back: VecDeque::new(),
             moves: VecDeque::new(),
+            fall_log: VecDeque::new(),
+            stood: [0.0, -1.0e9, 0.0],
+            edge_jump: (0, 0),
             lead: Lead::default(),
             acked_tick: 0,
             eat_seq: 0,
@@ -1381,6 +1389,7 @@ impl WorkerState {
         }
         if moved {
             self.moves.push_back((self.tick_num, self.pose.xyz, on_ground));
+            self.log_fall(on_ground);
             if self.moves.len() > 6 {
                 self.moves.pop_front();
             }
@@ -2015,6 +2024,27 @@ impl WorkerState {
         }
     }
 
+    /// Every fall of more than three blocks in schematic work, with the two or three seconds before it.
+    fn log_fall(&mut self, on_ground: bool) {
+        self.fall_log.push_back((self.tick_num, self.pose.xyz, on_ground));
+        if self.fall_log.len() > 60 {
+            self.fall_log.pop_front();
+        }
+        if !on_ground && !self.stepper.in_water {
+            return;
+        }
+        let from = std::mem::replace(&mut self.stood, self.pose.xyz);
+        let deep = from[1] - self.pose.xyz[1];
+        if !(3.5..100.0).contains(&deep) || (from[0] - self.pose.xyz[0]).hypot(from[2] - self.pose.xyz[2]) > 8.0 {
+            return;
+        }
+        let Some(l) = self.active_lease.as_ref().filter(|l| l.kind == "SCHEM_BUILD") else { return };
+        let j = &l.job;
+        crate::ledger::emit(json!({"event":"fell","worker":self.name,"from":from,"to":self.pose.xyz,"water":self.stepper.in_water,
+            "doing":j.doing(),"way":j.way(),"steps":j.next_steps(),"next":self.stepper.waypoints.iter().take(4).collect::<Vec<_>>(),
+            "path_target":self.path_target,"trip":self.trip.is_some(),"log":self.fall_log.iter().map(|m| (m.0, m.1.map(|v| (v * 100.0).round() / 100.0), m.2)).collect::<Vec<_>>()}));
+    }
+
     /// A block of the build a piston pushed out of `from`: whoever is near takes it down.
     fn hand_on_block(&mut self, from: (i32, i32, i32), to: (i32, i32, i32)) {
         let Some(key) = self.schem_key() else { return };
@@ -2049,7 +2079,8 @@ impl WorkerState {
         let Some(l) = self.active_lease.as_ref().filter(|l| l.kind == "SCHEM_BUILD") else { return };
         let me = self.pose.block_pos();
         let far = |c: &(i32, i32, i32)| {
-            (c.0 - me.0).abs().max((c.2 - me.2).abs()) > 12
+            // (nor what it is on its way to take down: handed on again two seconds later, nobody ever got there)
+            !l.job.fetched.contains(c) && (c.0 - me.0).abs().max((c.2 - me.2).abs()) > 12
                 && !l.boxes.iter().any(|b| c.0 >= b.x - 8 && c.0 <= b.east + 8 && c.2 >= b.z - 8 && c.2 <= b.south + 8)
         };
         let gone: Vec<_> = self.world.own_placed.iter().filter(|c| far(c)).copied().collect();
@@ -2107,6 +2138,10 @@ impl WorkerState {
         for c in &old {
             all.remove(c);
             self.world.own_placed.insert(*c);
+        }
+        drop(left);
+        if let Some(l) = self.active_lease.as_mut() {
+            l.job.fetched.extend(old.iter().copied());
         }
         !old.is_empty()
     }

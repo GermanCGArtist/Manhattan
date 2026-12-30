@@ -144,6 +144,8 @@ pub(super) struct JobState {
     seen_wrong: HashMap<Pos, u32>,
     /// Fillers in cells of the build the bot rose on: dug once nothing else is left to place.
     steps: HashSet<Pos>,
+    /// Old fillers far from here that it goes and takes down.
+    pub(super) fetched: HashSet<Pos>,
     /// The cells given up got their second chance.
     retried: bool,
     /// How often a block that stood was touched again: clicked to its setting, or taken out and placed anew.
@@ -215,6 +217,15 @@ impl DryWay {
 impl JobState {
     pub(super) fn doing(&self) -> &str {
         &self.doing
+    }
+
+    pub(super) fn way(&self) -> &str {
+        &self.way
+    }
+
+    /// The next steps of its trail, for the log.
+    pub(super) fn next_steps(&self) -> Vec<String> {
+        self.trail.iter().flat_map(|t| t.1.iter().take(4)).map(|s| format!("{:?} put {:?} dig {:?}", s.to, s.put, s.dig)).collect()
     }
 
     /// See wants.
@@ -2532,7 +2543,8 @@ impl WorkerState {
             .filter(|c| {
                 !j.skipped.contains_key(c)
                     && !j.props.contains_key(c)
-                    && self.world.is_solid(c.0, c.1, c.2)
+                    // (too far off to see: it goes there and looks)
+                    && (self.world.is_solid(c.0, c.1, c.2) || j.fetched.contains(c) && !self.world.chunks.contains_key(&(c.0 >> 4, c.2 >> 4)))
                     && !self.world.is_kept(c.0, c.1, c.2)
                     && !self.as_planned(**c)
                     // (the way there may lead farther off)
