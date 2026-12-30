@@ -1449,6 +1449,11 @@ fn way_to_open(world: &World, plan: &schem::Plan, feet: Pos, budget: usize) -> O
     None
 }
 
+/// The schematic's cells in these boxes. (A section's box is as high as numbers go: cell by cell through it never ended.)
+fn cells_within<'a>(plan: &'a schem::Plan, boxes: &'a [Box3]) -> impl Iterator<Item = Pos> + 'a {
+    plan.cells.keys().copied().filter(|c| in_any_box(boxes, c.0, c.1, c.2))
+}
+
 /// Floor or wall of a cell with a source.
 fn holds_pool(plan: &schem::Plan, c: Pos) -> bool {
     [(0, 1, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1)]
@@ -2738,7 +2743,7 @@ impl WorkerState {
         // (in the cells the build leaves free too: the ground, somebody's house)
         let boxes = &self.active_lease.as_ref().unwrap().boxes;
         let mut stood: HashSet<Pos> = HashSet::new();
-        for c in cells(boxes) {
+        for c in cells_within(plan, boxes) {
             if self.world.is_solid(c.0, c.1, c.2) && !self.as_planned(c) && !self.world.own_placed.contains(&c) && !self.fillers_of_others(&[c]) {
                 stood.insert(c);
             }
@@ -5511,6 +5516,18 @@ mod tests {
         assert_eq!(amend(stone, stone, "add"), None);
         assert_eq!(amend(air, air, "add"), None);
         assert_eq!(amend(torch, air, "add"), None, "somebody's light");
+    }
+
+    #[test]
+    fn a_section_without_top_or_bottom_is_surveyed_by_the_plan() {
+        let mut plan = schem::Plan::default();
+        for c in [(0, 64, 0), (15, 90, 15), (16, 64, 0)] {
+            plan.cells.insert(c, state("stone", &[]));
+        }
+        let boxes = [Box3::new(0, i32::MIN, 0, 15, i32::MAX, 15).unwrap()];
+        let mut found: Vec<Pos> = cells_within(&plan, &boxes).collect();
+        found.sort();
+        assert_eq!(found, [(0, 64, 0), (15, 90, 15)]);
     }
 
     #[test]
