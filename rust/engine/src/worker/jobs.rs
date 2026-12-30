@@ -137,8 +137,15 @@ pub(super) struct JobState {
     /// The filler it takes down now, and those that are gone.
     tears: Option<Pos>,
     torn: HashSet<Pos>,
+    /// Holes it has taken on before their time, as the last bot.
+    pub(super) retook: HashSet<Pos>,
+    /// Cells it has put right in its last look over the build, each once.
+    amended: HashSet<Pos>,
+    /// The columns still to look over, and since when it has got to no new one.
+    tour: Option<(HashMap<(i32, i32), Vec<Pos>>, u64)>,
     /// Cells of others it took a filler out of, told to all.
     uncovers: HashSet<Pos>,
+    surveyed: bool,
     /// Its time is up, it only gets out of the build.
     time_up: bool,
     /// The far destinations it has set out for: each has its own three minutes.
@@ -338,6 +345,19 @@ pub(super) fn grows_over(name: &str) -> bool {
         "short_grass" | "tall_grass" | "short_dry_grass" | "tall_dry_grass" | "fern" | "large_fern" | "dead_bush" | "vine" | "seagrass"
             | "tall_seagrass" | "fire" | "soul_fire" | "bush" | "leaf_litter" | "hanging_roots" | "crimson_roots" | "warped_roots" | "nether_sprouts"
     )
+}
+
+/// A cell of a finished section at the last look: a block to put in (Some(true)), one that has no business there if it did
+/// not stand there before the build (Some(false)), or in order.
+fn amend(is: u32, want: u32, mode: &str) -> Option<bool> {
+    if registry::block_info(want).is_air() {
+        return registry::block_info(is).is_solid().then_some(false);
+    }
+    match cell_work(is, want, mode, false) {
+        CellWork::Place => Some(true),
+        CellWork::Dig | CellWork::Foreign => Some(false),
+        _ => None,
+    }
 }
 
 fn cell_work(world_state: u32, want: u32, mode: &str, ours: bool) -> CellWork {
@@ -1677,6 +1697,11 @@ impl WorkerState {
         self.job_need.clear();
         crate::ledger::emit(json!({"event":"job_end","worker":self.name,"outcome":outcome,"reason":reason}));
         self.hand_on_own_blocks();
+        if let Some(key) = self.schem_key().filter(|_| outcome == "DONE") {
+            if let Ok(mut all) = super::sections().lock() {
+                all.entry(key).or_default().done.extend(self.active_lease.as_ref().unwrap().boxes.iter().cloned());
+            }
+        }
         let lease = self.active_lease.take().unwrap();
         self.report_lease(tx, lease, outcome.to_owned(), reason).await
     }
@@ -2689,6 +2714,127 @@ impl WorkerState {
         self.close_again(own);
     }
 
+    /// The first look at a section: what stands there now and is no part of the build stays standing, see take_on_strays.
+    fn survey(&mut self, plan: &schem::Plan) {
+        let Some(key) = self.schem_key() else { return };
+        let Some(b) = self.active_lease.as_ref().and_then(|l| l.boxes.first()).map(|b| (b.x, b.top, b.z)) else { return };
+        // (in the cells the build leaves free too: the ground, somebody's house)
+        let boxes = &self.active_lease.as_ref().unwrap().boxes;
+        let mut stood: HashSet<Pos> = HashSet::new();
+        for c in cells(boxes) {
+            if self.world.is_solid(c.0, c.1, c.2) && !self.as_planned(c) && !self.world.own_placed.contains(&c) && !self.fillers_of_others(&[c]) {
+                stood.insert(c);
+            }
+        }
+        if let Ok(mut all) = super::sections().lock() {
+            let s = all.entry(key).or_default();
+            if !s.stood.contains_key(&b) {
+                s.surveyed.extend(boxes.iter().cloned());
+                s.stood.insert(b, stood);
+            }
+        }
+    }
+
+    /// Of these cells those with a block of the build's kinds, or a filler, that did not stand there before it: pistons pushed
+    /// them on, and no bot knew them for its own any more.
+    fn not_there_before(&self, plan: &schem::Plan, these: &[Pos]) -> Vec<Pos> {
+        let Some(key) = self.schem_key() else { return Vec::new() };
+        // (only in sections somebody has looked at before they were built)
+        let surveyed = super::sections().lock().ok().and_then(|all| all.get(&key).map(|s| s.surveyed.clone())).unwrap_or_default();
+        let new: Vec<Pos> = match super::sections().lock() {
+            Ok(all) => {
+                let Some(s) = all.get(&key) else { return Vec::new() };
+                these.iter().copied().filter(|c| !s.stood.values().any(|before| before.contains(c))).collect()
+            }
+            Err(_) => return Vec::new(),
+        };
+        let fillers: HashSet<String> = self.filler_need().into_iter().map(|n| n.0).chain(["dirt".to_owned(), "cobblestone".to_owned()]).collect();
+        new.into_iter()
+            .filter(|c| in_any_box(&surveyed, c.0, c.1, c.2))
+            .filter(|c| !on_sticky_arm(&self.world, *c) && !self.fillers_of_others(&[*c]))
+            .filter(|c| {
+                let Some(is) = self.world.get_block(c.0, c.1, c.2) else { return false };
+                let name = registry::block_info(is).name;
+                fillers.contains(name) || plan.cells.values().any(|w| registry::block_info(*w).name == name)
+            })
+            .collect()
+    }
+
+    fn take_on_strays(&mut self, plan: &schem::Plan, others: &[Pos]) -> bool {
+        let new: Vec<Pos> = others.iter().copied().filter(|c| !self.job().amended.contains(c)).collect();
+        if new.is_empty() {
+            return false;
+        }
+        self.job().amended.extend(new.iter().copied());
+        let strays = self.not_there_before(plan, &new);
+        if strays.is_empty() {
+            return false;
+        }
+        crate::ledger::emit(json!({"event":"strays","worker":self.name,"cells":strays}));
+        self.world.own_placed.extend(strays.iter().copied());
+        self.close_again(strays);
+        true
+    }
+
+    /// The last bot at work goes past every section that is done, once, and puts right what is out or too much there. (A
+    /// piston pushed a block into a section that was done, with nobody in sight.) False: nothing to look at.
+    async fn look_over(&mut self, tx: &mut WireWriter, plan: &schem::Plan) -> Result<bool> {
+        let now = self.tick_num;
+        let Some(key) = self.schem_key().filter(|_| self.alone()) else { return Ok(false) };
+        if self.job().tour.is_none() {
+            let done = super::sections().lock().ok().and_then(|all| all.get(&key).map(|s| s.done.clone())).unwrap_or_default();
+            let done: Vec<Box3> = done.into_iter().chain(self.active_lease.as_ref().unwrap().boxes.iter().cloned()).collect();
+            let mut columns: HashMap<(i32, i32), Vec<Pos>> = HashMap::new();
+            for c in plan.cells.keys().filter(|c| in_any_box(&done, c.0, c.1, c.2)) {
+                columns.entry((c.0 >> 4, c.2 >> 4)).or_default().push(*c);
+            }
+            self.job().tour = Some((columns, now));
+        }
+        let Some((mut columns, mut since)) = self.job().tour.take() else { return Ok(false) };
+        let seen: Vec<(i32, i32)> = columns.keys().filter(|c| self.world.chunks.contains_key(c)).copied().take(8).collect();
+        let (mut holes, mut much) = (Vec::new(), Vec::new());
+        let mode = self.job().schem_mode.clone();
+        for k in &seen {
+            since = now;
+            for c in columns.remove(k).unwrap_or_default() {
+                let (Some(is), Some(&want)) = (self.world.get_block(c.0, c.1, c.2), plan.cells.get(&c)) else { continue };
+                let Some(out) = amend(is, want, &mode) else { continue };
+                if self.job().amended.contains(&c) || held_out(&self.world, plan, c, want, is) || out && dry_cane(&self.world, plan, c, want) {
+                    continue;
+                }
+                if out { &mut holes } else { &mut much }.push(c);
+            }
+        }
+        let next = {
+            let looked = super::sections().lock();
+            let f = self.pose.block_pos();
+            looked.ok().and_then(|mut all| {
+                let s = all.entry(key).or_default();
+                s.looked.extend(seen.iter().copied());
+                columns.keys().filter(|c| !s.looked.contains(c)).min_by_key(|c| ((c.0 * 16 + 8 - f.0).abs() + (c.1 * 16 + 8 - f.2).abs(), **c)).copied()
+            })
+        };
+        self.job().tour = Some((columns, since));
+        let much = self.not_there_before(plan, &much);
+        if !holes.is_empty() || !much.is_empty() {
+            crate::ledger::emit(json!({"event":"amends","worker":self.name,"holes":holes,"much":much}));
+            self.job().amended.extend(holes.iter().chain(&much).copied());
+            self.world.own_placed.extend(much.iter().copied());
+            self.close_again(holes.into_iter().chain(much).collect());
+            self.job().section_done = true;
+            return Ok(true);
+        }
+        if !seen.is_empty() {
+            return Ok(true);
+        }
+        // (two minutes without a new one: that is all it gets to)
+        let Some(k) = next.filter(|_| now < since + 2400) else { return Ok(false) };
+        self.job().doing = format!("look over {k:?}");
+        let y = self.pose.block_pos().1;
+        self.step_travel(tx, (k.0 * 16 + 8, y, k.1 * 16 + 8)).await?;
+        Ok(true)
+    }
+
     /// The bulbs of the whole circuit in sight that this section's work, or another's after them, has lit.
     fn take_on_bulbs(&mut self, plan: &schem::Plan) -> bool {
         if self.job().bulbs.is_none() {
@@ -3192,6 +3338,10 @@ impl WorkerState {
             }
         }
         self.job().seen_fine.extend(fine);
+        if unloaded.is_none() && !self.job().surveyed {
+            self.job().surveyed = true;
+            self.survey(&built);
+        }
         for (c, is, want) in wrong {
             if self.job().seen_wrong.insert(c, is) != Some(is) {
                 if let Some(q) = pushed_on(&self.world, &built, c, want) {
@@ -3578,7 +3728,10 @@ impl WorkerState {
             self.job().section_done = true;
             return Ok(());
         }
-        if left == 0 && self.handed_on_lately() && now < *self.job().foreign_since.get_or_insert(now) + 1200 {
+        if left == 0 && self.take_on_strays(&plan, &others) {
+            return Ok(());
+        }
+        if left == 0 && !self.alone() && self.handed_on_lately() && now < *self.job().foreign_since.get_or_insert(now) + 1200 {
             self.job().doing = "wait for what another bot left".into();
             return Ok(());
         }
@@ -3589,6 +3742,9 @@ impl WorkerState {
         if left == 0 && self.take_on_old_blocks() {
             self.job().section_done = true;
             self.close_after_old_blocks();
+            return Ok(());
+        }
+        if left == 0 && self.look_over(tx, &plan).await? {
             return Ok(());
         }
         // (with blocks given up too, or it stays where the next one is to build them)
@@ -5294,6 +5450,17 @@ mod tests {
         assert!(refills(&w, (1, 64, 0)) && scoop_aim(&w, eye, (1, 64, 0)).is_some());
         w.set_block(1, 65, 0, source);
         assert!(scoop_aim(&w, eye, (1, 64, 0)).is_none(), "a source over it is taken first");
+    }
+
+    #[test]
+    fn the_last_look_sees_what_is_out_and_what_is_too_much() {
+        let [air, stone, dirt, torch] = ["air", "stone", "dirt", "torch"].map(|n| state(n, &[]));
+        assert_eq!(amend(air, stone, "add"), Some(true), "a pane out");
+        assert_eq!(amend(dirt, stone, "add"), Some(false), "a filler in the place of a block");
+        assert_eq!(amend(stone, air, "add"), Some(false), "pushed into a free cell");
+        assert_eq!(amend(stone, stone, "add"), None);
+        assert_eq!(amend(air, air, "add"), None);
+        assert_eq!(amend(torch, air, "add"), None, "somebody's light");
     }
 
     #[test]

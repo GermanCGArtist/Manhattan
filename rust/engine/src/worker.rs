@@ -1940,7 +1940,29 @@ fn standing() -> &'static std::sync::Mutex<Standing> {
     STAND.get_or_init(Default::default)
 }
 
+/// What is known of a schematic job's sections.
+#[derive(Default)]
+struct Sections {
+    /// What stood in each before the build and is no part of it, by the section's first box corner.
+    stood: HashMap<(i32, i32, i32), HashSet<(i32, i32, i32)>>,
+    surveyed: Vec<Box3>,
+    done: Vec<Box3>,
+    /// The chunk columns somebody has looked over after they were done.
+    looked: HashSet<(i32, i32)>,
+}
+
+fn sections() -> &'static std::sync::Mutex<HashMap<String, Sections>> {
+    static SECTIONS: std::sync::OnceLock<std::sync::Mutex<HashMap<String, Sections>>> = std::sync::OnceLock::new();
+    SECTIONS.get_or_init(Default::default)
+}
+
 impl WorkerState {
+    /// No other bot of this Engine is at work on the job: what is left now nobody else puts right.
+    fn alone(&self) -> bool {
+        let Some(key) = self.schem_key() else { return false };
+        standing().lock().is_ok_and(|all| all.get(&key).is_none_or(|bots| bots.keys().all(|n| *n == self.name)))
+    }
+
     fn schem_key(&self) -> Option<String> {
         self.active_lease.as_ref().filter(|l| l.kind == "SCHEM_BUILD").map(|l| format!("{} {}", l.project_hash, l.job_id))
     }
@@ -2123,10 +2145,13 @@ impl WorkerState {
         let (key, now) = (format!("{} {}", l.project_hash, l.job_id), now_ms());
         let d = |c: &(i32, i32, i32)| (c.0 - me.0).abs().max((c.2 - me.2).abs());
         // (given up by four, nobody gets there)
+        // (the last bot had put a pillar up two seconds before, handed it on, and was done)
+        let alone = self.alone();
+        let retook = &l.job.retook;
         let holes: Vec<_> = opened().lock().ok().and_then(|mut open| {
             let all = open.get_mut(&key)?;
             // (as far as fillers: those a bot left at the far end of a 160 long farm stayed)
-            let mut mine: Vec<_> = all.iter().filter(|(c, (t, n))| *n <= 4 && now > *t + 20_000 && d(c) <= 400).map(|(c, _)| *c).collect();
+            let mut mine: Vec<_> = all.iter().filter(|(c, (t, n))| *n <= 4 && (now > *t + 20_000 || alone && !retook.contains(c)) && d(c) <= 400).map(|(c, _)| *c).collect();
             mine.sort_unstable_by_key(|c| (d(c), *c));
             mine.truncate(16);
             // (whoever takes it on has a minute; the count of those who gave up stays)
@@ -2140,6 +2165,9 @@ impl WorkerState {
             Some(mine.into_iter().filter(|c| !self.as_planned(*c)).collect())
         }).unwrap_or_default();
         if !holes.is_empty() {
+            if let Some(l) = self.active_lease.as_mut() {
+                l.job.retook.extend(holes.iter().copied());
+            }
             if let Some(all) = handed_on().lock().ok().as_mut().and_then(|left| left.get_mut(&key)) {
                 for c in &holes {
                     if all.remove(c).is_some() {
@@ -2152,7 +2180,7 @@ impl WorkerState {
         }
         let Ok(mut left) = handed_on().lock() else { return false };
         let Some(all) = left.get_mut(&key) else { return false };
-        let mut old: Vec<_> = all.iter().filter(|(c, t)| now > **t + 20_000 && d(c) <= if now > **t + 40_000 { 400 } else { 80 }).map(|(c, _)| *c).collect();
+        let mut old: Vec<_> = all.iter().filter(|(c, t)| if alone { d(c) <= 400 } else { now > **t + 20_000 && d(c) <= if now > **t + 40_000 { 400 } else { 80 } }).map(|(c, _)| *c).collect();
         old.sort_unstable_by_key(|c| (d(c), *c));
         old.truncate(16);
         for c in &old {
