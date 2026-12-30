@@ -618,6 +618,10 @@ impl WorkerState {
             let l = self.active_lease.as_mut().unwrap();
             // (travel has its own watchdog: the work's 5-minute count starts when work does)
             l.progress_tick = now;
+            // (to the next place of the same job: it is as far off as it is)
+            if l.kind == "SCHEM_BUILD" && l.job.sets_out(center) {
+                l.travel_best = (d, now);
+            }
             if d < l.travel_best.0 - 8.0 {
                 l.travel_best = (d, now);
             }
