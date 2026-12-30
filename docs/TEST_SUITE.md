@@ -478,6 +478,7 @@ A case passes when every block, direction, setting and fluid source is right, no
 died, none stood still for two minutes, and the job was finished in time. Not counted as wrong:
 
 - what redstone, light or growth change by themselves (power, an extended piston, the age of a plant);
+- flowing water and lava, inside the build or run out of it (the report lists it): only the sources count;
 - how a block at the rim joins neighbours that are not part of the schematic;
 - an iron trapdoor whose `open` follows its signal, as no hand opens it;
 - a block that cannot stand as the schematic has it, such as half a double chest whose other half was cut off.
