@@ -100,6 +100,8 @@ pub(super) struct JobState {
 pub(super) struct DryWay {
     /// The block a waiting bot stands on in the air, with one placed under it: dug next (`step_off_island`).
     off: Option<Pos>,
+    /// The last search for a way to work found none.
+    none: bool,
     /// The block under which one is placed, and how many ticks it has been tried.
     lower: Option<(Pos, u32)>,
     /// Where it may dig: the area of its last fill.
@@ -292,6 +294,11 @@ fn under_rock(world: &World, c: Pos) -> Option<Pos> {
         y += 1;
     }
     (y + 1..y + 160).any(|k| world.is_solid(c.0, k, c.2)).then_some((c.0, y, c.2))
+}
+
+/// Coming down on `off`, one block at a time: on it, or on the one below it.
+fn on_the_way_down(off: Option<Pos>, under: Pos) -> bool {
+    off.is_some_and(|o| (o.0, o.2) == (under.0, under.2) && (0..=1).contains(&(o.1 - under.1)))
 }
 
 /// Rock on three sides or more, as at the bottom of a shaft.
@@ -1815,6 +1822,31 @@ impl WorkerState {
         if !self.stepper.on_ground || self.stepper.has_path() || self.tick_num < self.dry.look {
             return Ok(false);
         }
+        self.come_down(tx, under).await
+    }
+
+    /// The same for one with work it has no way to. (It had dug away all round the block it stood on, 16 over the floor of the
+    /// pit, and gave up one block of its section after the other for 4 minutes. S1 Airport)
+    pub(super) async fn step_off_work_island(&mut self, tx: &mut WireWriter) -> Result<bool> {
+        let here = self.grounded_block_pos();
+        let under = (here.0, here.1 - 1, here.2);
+        if !on_the_way_down(self.dry.off, under) && !self.dry.none {
+            return Ok(false);
+        }
+        if !self.stepper.on_ground {
+            return Ok(on_the_way_down(self.dry.off, under));
+        }
+        self.stepper.clear_path();
+        self.path_target = None;
+        let down = self.come_down(tx, under).await?;
+        if !down {
+            self.dry.off = None;
+            self.dry.none = false;
+        }
+        Ok(down)
+    }
+
+    async fn come_down(&mut self, tx: &mut WireWriter, under: Pos) -> Result<bool> {
         if open_cost(&self.world, &self.dry.area, self, under).is_none_or(|c| c == 0) {
             return Ok(false);
         }
@@ -1862,6 +1894,7 @@ impl WorkerState {
         let here = self.grounded_block_pos();
         let (start, pillar) = self.way_start(here);
         let way = way_to_work(&self.world, &self.dry.area, self, start, sup, pillar);
+        self.dry.none = way.is_none();
         if !self.take_way(way, [sup.0, sup.1, sup.2], here) {
             self.dry.look = self.tick_num + 100;
             return Ok(false);
@@ -2823,6 +2856,12 @@ mod tests {
             let clicks = open_clicks(&w, (1, 66, 1), full);
             assert!(clicks.len() == 1 && clicks[0].0.face as u8 == face as u8 && clicks[0].1 == (1, 66, 1), "{t}");
         }
+    }
+
+    #[test]
+    fn it_comes_down_from_its_block_until_it_is_somewhere_else() {
+        assert!(on_the_way_down(Some((4, 36, 4)), (4, 36, 4)) && on_the_way_down(Some((4, 36, 4)), (4, 35, 4)));
+        assert!(!on_the_way_down(Some((4, 36, 4)), (4, 30, 4)) && !on_the_way_down(Some((4, 36, 4)), (5, 36, 4)) && !on_the_way_down(None, (4, 36, 4)));
     }
 
     #[test]

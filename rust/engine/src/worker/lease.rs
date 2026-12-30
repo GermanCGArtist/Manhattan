@@ -1633,6 +1633,9 @@ impl WorkerState {
             DigResult::OutOfReach => {
                 // no closer for 3 s: down the wall, up it or through what is left standing
                 let held = self.chase.is_some_and(|c| c.0 == target && self.tick_num > c.2 + 60);
+                if kind == "CLEAR_AREA" && self.step_off_work_island(tx_wire).await? {
+                    return Ok(());
+                }
                 if held && kind == "CLEAR_AREA" && self.stepper.on_ground && self.step_work_way(tx_wire, target).await? {
                     return Ok(());
                 }
