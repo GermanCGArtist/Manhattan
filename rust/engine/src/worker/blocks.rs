@@ -80,11 +80,21 @@ impl WorkerState {
             }
             if accepted {
                 self.refused_run = 0;
+                self.refused_at.remove(&p.target);
             } else {
                 self.refused_run += 1;
+                let n = self.refused_here(p.target);
+                self.refused_at.insert(p.target, (n + 1, self.tick_num));
                 self.inv.give_back_hotbar(p.hotbar, p.item);
             }
         }
+    }
+
+    /// How often in a row the server refused a block in that cell. After 30 s it is worth another try.
+    pub(super) fn refused_here(&mut self, c: (i32, i32, i32)) -> u32 {
+        let now = self.tick_num;
+        self.refused_at.retain(|_, v| now < v.1 + 600);
+        self.refused_at.get(&c).map_or(0, |v| v.0)
     }
 
     /// After the server wrote slots: the clicks it had not come to are done on top of what it said.

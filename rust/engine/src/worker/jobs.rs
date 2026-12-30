@@ -94,7 +94,7 @@ pub(super) struct JobState {
 }
 
 /// A way the bot digs and builds for itself (`dry_way`), to water under rock and out into the open again.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(super) struct DryWay {
     /// The block a waiting bot stands on in the air, with one placed under it: dug next (`step_off_island`).
     off: Option<Pos>,
@@ -1697,8 +1697,9 @@ impl WorkerState {
                 return Ok(true);
             }
             // (24 blocks under one bot were refused in half a minute, and it went on until its section was over: sea-01)
-            // (on a trip it holds no section, and nothing is counted)
-            let tries = self.active_lease.as_ref().and_then(|l| l.job.tries.get(&here)).copied().unwrap_or(0);
+            // (only what was refused: with those it took counted too, no bot got up from a cell any more in which it had put a
+            // block seven times. S1 End Portal, three of 16 bots)
+            let tries = self.refused_here(here);
             if let Some((id, name)) = self.mob_in_cell(here).filter(|_| tries > 1) {
                 self.strike(tx, id, name, here).await?;
                 return Ok(true);
@@ -1708,11 +1709,6 @@ impl WorkerState {
                 return Ok(true);
             }
             match self.try_place_block_opts(tx, here, None, false).await? {
-                PlaceOutcome::Placed => {
-                    if let Some(l) = self.active_lease.as_mut() {
-                        *l.job.tries.entry(here).or_default() += 1;
-                    }
-                }
                 PlaceOutcome::NoBlocks | PlaceOutcome::NoSupport => self.dry.cells.clear(),
                 _ => {}
             }
@@ -1819,10 +1815,16 @@ impl WorkerState {
             self.dry.cells.clear();
             self.dry.tries = 0;
         }
+        // (given up: not a word more, in the air either. The pillar that comes next jumped, this waited for it to land, and the
+        // bot jumped on the spot for 50 minutes without putting a block down. S1 End Portal)
+        if self.dry.cells.is_empty() && (self.dry.tries > 4 || self.tick_num < self.dry.look) {
+            return Ok(false);
+        }
         if self.follow_way(tx).await? {
             return Ok(true);
         }
-        if self.dry.tries > 4 || self.tick_num < self.dry.look {
+        if self.dry.tries > 4 {
+            self.dry.cells.clear();
             return Ok(false);
         }
         let here = self.grounded_block_pos();
@@ -2678,6 +2680,43 @@ mod tests {
         assert_eq!(gave_up, Some(450));
         // one less: more time
         assert!(!no_fewer(&mut fewer, "own", 2, 460, 400) && !no_fewer(&mut fewer, "own", 2, 860, 400));
+    }
+
+    #[tokio::test]
+    async fn a_way_given_up_is_no_reason_to_wait_in_the_air() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = tokio::net::TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
+        let _server = listener.accept().await.unwrap();
+        let mut wire = WireWriter { compression: None, tx: client.into_split().1 };
+        let mut bot = WorkerState::new("jumper".into(), None);
+        bot.world = flat();
+        // at the top of its jump, on the way up to a block 9 higher
+        bot.pose.xyz = [4.5, 65.2, 4.5];
+        bot.stepper.on_ground = false;
+        let sup = (4, 73, 4);
+        bot.dry.work = Some(sup);
+        bot.dry.tries = 5;
+        assert!(!bot.step_work_way(&mut wire, sup).await.unwrap());
+        bot.dry.tries = 0;
+        bot.dry.look = bot.tick_num + 50;
+        assert!(!bot.step_work_way(&mut wire, sup).await.unwrap());
+        // with a way still to be looked for it waits until it is down
+        bot.dry.look = 0;
+        assert!(bot.step_work_way(&mut wire, sup).await.unwrap());
+    }
+
+    #[test]
+    fn only_refused_blocks_count_and_not_for_good() {
+        let mut bot = WorkerState::new("refused_at".into(), None);
+        let c = (1, 64, 1);
+        for n in 1..=7 {
+            let k = bot.refused_here(c);
+            bot.refused_at.insert(c, (k + 1, bot.tick_num));
+            assert_eq!(bot.refused_here(c), n);
+            bot.tick_num += 20;
+        }
+        bot.tick_num += 600;
+        assert_eq!(bot.refused_here(c), 0);
     }
 
     /// The way out of a shaft is also taken on a trip, without a section: `job()` there ends the bot.

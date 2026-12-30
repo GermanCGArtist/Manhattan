@@ -7,6 +7,21 @@ fn still_far(dist: f64, near: bool) -> bool {
     dist > if near { 96.0 } else { 64.0 }
 }
 
+/// Five minutes of work within 4 blocks with nothing dug or placed. (A jump on the spot is no way.)
+pub(super) fn stands_still(still: &mut ([f64; 3], u32), me: [f64; 3], acts: bool) -> bool {
+    let moved = (0..3).any(|i| (still.0[i] - me[i]).abs() > 4.0);
+    if moved || acts {
+        *still = (me, 0);
+        return false;
+    }
+    still.1 += 1;
+    if still.1 > 6000 {
+        still.1 = 0;
+        return true;
+    }
+    false
+}
+
 impl WorkerState {
     pub(super) async fn step_active_lease(&mut self, tx_wire: &mut WireWriter) -> Result<()> {
         if self.survive(tx_wire).await? {
@@ -887,6 +902,17 @@ impl WorkerState {
         }
 
         let now = self.tick_num;
+        // (whatever it is that holds it, and whatever counts as progress there: three bots held their sections for up to 70
+        // minutes, jumping on the spot, and twelve waited for these. S1 End Portal)
+        let acts = self.pending_break.is_some() || now <= self.last_dig_tick.max(self.last_place_tick) + 40;
+        if stands_still(&mut self.still, self.pose.xyz, acts) {
+            crate::ledger::emit(json!({"event":"lease_unreached","worker":self.name,"why":"stood still","pos":self.pose.xyz,
+                "ground":self.stepper.on_ground,"dry":format!("{:?}", self.dry)}));
+            let lease = self.active_lease.take().unwrap();
+            self.chase = None;
+            self.stepper.clear_path();
+            return self.report_lease(tx_wire, lease, "DEFERRED".to_owned(), "stood still for 5 minutes".to_owned()).await;
+        }
         if let Some(l) = self.active_lease.as_mut().filter(|l| !l.spared.is_empty()) {
             let over: Vec<_> = l.spared.iter().filter(|(_, t)| **t <= now).map(|(c, _)| *c).collect();
             for c in over {

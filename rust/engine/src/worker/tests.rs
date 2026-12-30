@@ -649,3 +649,16 @@ async fn a_refused_report_leaves_the_bot_free_to_ask_for_work() {
         assert_eq!(bot.pending_claim.is_some(), waits, "accepted {accepted}, duplicate {duplicate}");
     }
 }
+
+#[test]
+fn a_bot_that_only_jumps_on_the_spot_gives_its_section_back() {
+    use super::lease::stands_still;
+    let mut still = ([0.0; 3], 0);
+    let jump = |t: u32| [4.5, 32.0 + f64::from(t % 12) / 10.0, 4.5];
+    let first = (0..20_000).find(|&t| stands_still(&mut still, jump(t), false));
+    assert_eq!(first, Some(6001));
+    // one that digs, or goes somewhere, does not
+    let mut still = ([0.0; 3], 0);
+    assert!((0..20_000).all(|t| !stands_still(&mut still, jump(t), t % 1000 == 0)));
+    assert!((0..20_000).all(|t| !stands_still(&mut still, [f64::from(t) * 0.01, 64.0, 0.0], false)));
+}

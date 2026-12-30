@@ -738,6 +738,10 @@ struct WorkerState {
     pillar_jump_until: u64,
     /// The last pillar block was just placed: the chase it is for places the next one at once until then.
     pillar_next_until: u64,
+    /// How often in a row the server refused a block in a cell, and when last (see `refused_here`).
+    refused_at: HashMap<(i32, i32, i32), (u32, u64)>,
+    /// Where the bot has been standing on its section, and for how many ticks with nothing done.
+    still: ([f64; 3], u32),
     /// Short of air on a dive: up until it is back.
     surfacing: bool,
     /// The block over a bot that others closed in while they filled: it may dig it (`break_out`).
@@ -965,6 +969,8 @@ impl WorkerState {
             trace_clicks: std::env::var_os("MANHATTAN_TRACE").or_else(|| std::env::var_os("MANHATTAN_TRACE_CLICKS")).is_some(),
             pillar_jump_until: 0,
             pillar_next_until: 0,
+            refused_at: HashMap::new(),
+            still: ([0.0; 3], 0),
             surfacing: false,
             way_up: None,
             bridge_step: None,
