@@ -742,6 +742,29 @@ fn a_way_out_goes_round_the_pond_over_it() {
     }
 }
 
+/// S1 Airport: in a shaft of rock the way winds up round itself, and none of its steps may rest on what it has dug.
+#[test]
+fn a_winding_way_out_keeps_its_own_floor() {
+    let mut world = world_with_floor();
+    let hard = id_of("bedrock");
+    for x in 8..=20 {
+        for z in 8..=20 {
+            for y in -60..=-30 {
+                let shaft = (13..=15).contains(&x) && (13..=15).contains(&z);
+                world.set_block(x, y, z, if shaft { id_of("andesite") } else { hard });
+            }
+        }
+    }
+    for y in -45..=-44 {
+        world.set_block(14, y, 14, 0);
+    }
+    let way = super::breakout::way_out(&world, (14, -45, 14)).expect("a way");
+    for (i, c) in way.iter().enumerate() {
+        let under = (c.0, c.1 - 1, c.2);
+        assert!(way[..i].iter().all(|p| *p != under && (p.0, p.1 + 1, p.2) != under), "{c:?} rests on nothing");
+    }
+}
+
 #[test]
 fn a_wall_that_holds_a_lake_back_stays() {
     let mut world = world_with_floor();

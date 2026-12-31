@@ -946,6 +946,11 @@ impl WorkerState {
                 branch = format!("carve_nothing head={head:?} feet={feet:?}");
             }
         }
+        // (what is in its way is not for it to dig, and it asked for the same block again and again: round it)
+        let refused = branch.ends_with("Unbreakable") || branch.starts_with("carve_nothing");
+        if refused && self.stepper.on_ground && self.start_break_out(tx_wire, here).await? {
+            branch = "break_out".into();
+        }
         if self.tick_num % 100 == 0 || self.trace {
             crate::ledger::emit(json!({"event":"unstick","worker":self.name,"target":target,"here":[here.0,here.1,here.2],
                     "pillar":allow_pillar,"bridge":allow_bridge,"blocks":self.inv.has_placeable_block(None),

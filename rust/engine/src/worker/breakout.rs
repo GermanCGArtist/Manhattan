@@ -101,8 +101,20 @@ pub(super) fn way_out(world: &World, here: Pos) -> Option<Vec<Pos>> {
                 cost += 40;
                 world.is_solid(c.0, c.1, c.2) && (floods || !touches(c)) && holds_nothing_back(world, c)
             });
+            // (a way that winds up round itself has dug the floor of its own next steps: a bot stood two minutes before one)
+            let mut back = (cur, 0);
+            let holds = swims || loop {
+                let from = seen[&back.0].1;
+                if from == back.0 || back.1 > 24 {
+                    break true;
+                }
+                if under == from || under == (from.0, from.1 + 1, from.2) || room(from, back.0).contains(&under) {
+                    break false;
+                }
+                back = (from, back.1 + 1);
+            };
             let g = g + cost;
-            if free && seen.get(&to).is_none_or(|s| g < s.0) {
+            if free && holds && seen.get(&to).is_none_or(|s| g < s.0) {
                 seen.insert(to, (g, cur));
                 open.push(Reverse((g + to_go(to), g, to)));
             }
@@ -200,6 +212,12 @@ impl WorkerState {
                 return Ok(false);
             }
         } else if !self.stepper.has_path() {
+            let to = b.way[b.next];
+            let floats = self.world.is_water(to.0, to.1, to.2) || self.world.is_water(to.0, to.1 - 1, to.2);
+            if !floats && !self.world.holds(to.0, to.1 - 1, to.2) {
+                crate::ledger::emit(json!({"event":"break_out_end","worker":self.name,"pos":self.pose.xyz,"no_floor":to}));
+                return Ok(false);
+            }
             let open = (b.next..b.way.len()).take_while(|&i| shut(self, i).is_none()).map(|i| b.way[i]);
             let start = (!near(self.pose.block_pos(), last, false)).then_some(last);
             self.stepper.set_path(start.into_iter().chain(open).collect());
