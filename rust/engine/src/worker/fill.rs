@@ -416,6 +416,11 @@ fn works(world: &World, set: &HashSet<Pos>, c: Pos) -> bool {
     !full(world, c) && ripe(world, set, c) && world.find_place_support(c.0, c.1, c.2).is_some()
 }
 
+/// `goal` is down in a pit the bot at `feet` is at.
+fn pit_below(feet: Pos, goal: Pos) -> bool {
+    feet.1 - goal.1 > 8 && (feet.0 - goal.0).abs().max((feet.2 - goal.2).abs()) <= 24
+}
+
 /// A click on it does something else than put the block there.
 fn opens_on_click(name: &str) -> bool {
     name.ends_with("chest") || name.ends_with("shulker_box") || name.ends_with("_door") || name.ends_with("trapdoor") || name.ends_with("_gate") || matches!(name, "barrel" | "furnace" | "crafting_table")
@@ -860,6 +865,13 @@ impl WorkerState {
                 return Ok(());
             }
             return self.climb(tx).await;
+        }
+        // (from the rim to the floor of a pit there is none either, and the nearest a path came to it was a pocket of air in the
+        // flooded cave behind the wall: two bots stayed in there for the 82 cells of their section. S1 Airport. Standing still
+        // it gives the sea up in 15 s, and the old way builds steps down)
+        if pit_below(feet, goal) {
+            self.stepper.clear_path();
+            return Ok(());
         }
         self.step_travel(tx, goal).await
     }

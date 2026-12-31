@@ -1582,6 +1582,11 @@ impl WorkerState {
             rise.extend(plan(from)?);
             Some(rise)
         }) });
+        // (in a cave behind the pit's wall no cell has a way from there: out first, then down from the rim)
+        if way.is_none() && self.under_cover() && self.start_break_out(tx, here).await? {
+            self.dry.tries = 0;
+            return Ok(Some(false));
+        }
         Ok(Some(!self.take_way(way, [cell.0, cell.1, cell.2], here)))
     }
 
