@@ -46,7 +46,38 @@ fn room(from: Pos, to: Pos) -> Vec<Pos> {
     v
 }
 
-/// The way from `here` with the least to dig to a cell under the open sky that leads on.
+/// How a cell of a way was reached.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum How {
+    Walked,
+    Swum,
+    Dug,
+}
+
+/// The cells it gets to from `from` on foot, with nothing dug or placed and no fall deeper than 3: at most 1500.
+fn walk(world: &World, from: Pos) -> HashSet<Pos> {
+    let open = |c: Pos| movement::is_open_for_body(world, c.0, c.1, c.2);
+    let mut got = HashSet::from([from]);
+    let mut next = vec![from];
+    while let Some(cur) = next.pop().filter(|_| got.len() < 1500) {
+        for (dx, dz) in SIDES {
+            let to = (cur.0 + dx, cur.1, cur.2 + dz);
+            let up = (to.0, to.1 + 1, to.2);
+            let land = if open(to) && open(up) {
+                (0..=3).map(|d| (to.0, to.1 - d, to.2)).take_while(|c| open(*c)).find(|c| world.holds(c.0, c.1 - 1, c.2) || world.is_water(c.0, c.1, c.2))
+            } else {
+                (open(up) && open((to.0, to.1 + 2, to.2)) && open((cur.0, cur.1 + 2, cur.2)) && world.holds(to.0, to.1, to.2)).then_some(up)
+            };
+            if let Some(c) = land.filter(|c| got.insert(*c)) {
+                next.push(c);
+            }
+        }
+    }
+    got
+}
+
+/// The way from `here` with the least to dig to a cell under the open sky that leads on, and not only back to `here`: on a
+/// shelf in the airport's pit the next block of the shelf was the way out, 23 times in 2 minutes.
 pub(super) fn way_out(world: &World, here: Pos) -> Option<Vec<Pos>> {
     // blocks up to the open sky: a step up in rock costs three to dig (without that the search never got out of a cliff)
     let mut roofs: HashMap<(i32, i32), i32> = HashMap::new();
@@ -55,7 +86,9 @@ pub(super) fn way_out(world: &World, here: Pos) -> Option<Vec<Pos>> {
         (*top + 1).saturating_sub(c.1).max(0) * 110
     };
     let mut open = BinaryHeap::from([Reverse((to_go(here), 0i32, here))]);
-    let mut seen: HashMap<Pos, (i32, Pos)> = HashMap::from([(here, (0, here))]);
+    // (cost, from where, and how: where it walks to, it could have gone all along)
+    let mut seen: HashMap<Pos, (i32, Pos, How)> = HashMap::from([(here, (0, here, How::Walked))]);
+    let mut inside: HashSet<Pos> = HashSet::new();
     let mut looked = 0;
     while let Some(Reverse((_, g, cur))) = open.pop() {
         if g > seen[&cur].0 {
@@ -65,8 +98,15 @@ pub(super) fn way_out(world: &World, here: Pos) -> Option<Vec<Pos>> {
         if looked > 12_000 {
             return None;
         }
-        let sky = cur != here && to_go(cur) == 0;
-        if sky && movement::find_path(world, cur, |x, _, z| (x - cur.0).abs().max((z - cur.2).abs()) > 10, |_, _, _| 0, 2000).is_some() {
+        let how = seen[&cur].2;
+        let sky = how != How::Walked && to_go(cur) == 0 && !inside.contains(&cur);
+        if sky && how == How::Dug {
+            let round = walk(world, cur);
+            if round.iter().any(|c| seen.get(c).is_some_and(|s| s.2 == How::Walked)) {
+                inside.extend(round);
+            }
+        }
+        if sky && !inside.contains(&cur) && movement::find_path(world, cur, |x, _, z| (x - cur.0).abs().max((z - cur.2).abs()) > 10, |_, _, _| 0, 2000).is_some() {
             let mut way = vec![cur];
             while way[way.len() - 1] != here {
                 way.push(seen[&way[way.len() - 1]].1);
@@ -94,11 +134,13 @@ pub(super) fn way_out(world: &World, here: Pos) -> Option<Vec<Pos>> {
             let touches = |c: Pos| world.touches_fluid_side_or_top(c.0, c.1, c.2);
             let floods = wet(cur) || world.is_solid(cur.0, cur.1, cur.2) && touches(cur);
             let mut cost = 10 + if wet((to.0, to.1 + 1, to.2)) { 20 } else { 0 };
+            let mut by = if how == How::Walked && wet((to.0, to.1 + 1, to.2)) { How::Swum } else { how };
             let free = room(cur, to).into_iter().all(|c| {
                 if movement::is_open_for_body(world, c.0, c.1, c.2) {
                     return true;
                 }
                 cost += 40;
+                by = How::Dug;
                 world.is_solid(c.0, c.1, c.2) && (floods || !touches(c)) && holds_nothing_back(world, c)
             });
             // (a way that winds up round itself has dug the floor of its own next steps: a bot stood two minutes before one)
@@ -115,7 +157,7 @@ pub(super) fn way_out(world: &World, here: Pos) -> Option<Vec<Pos>> {
             };
             let g = g + cost;
             if free && holds && seen.get(&to).is_none_or(|s| g < s.0) {
-                seen.insert(to, (g, cur));
+                seen.insert(to, (g, cur, by));
                 open.push(Reverse((g + to_go(to), g, to)));
             }
         }

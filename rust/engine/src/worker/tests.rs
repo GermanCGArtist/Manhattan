@@ -765,6 +765,28 @@ fn a_winding_way_out_keeps_its_own_floor() {
     }
 }
 
+/// S1 End Portal: a bot without blocks on a wide shelf in a pit. Along the shelf is not out, up through the wall is.
+#[test]
+fn a_shelf_in_the_pit_is_not_out() {
+    let mut world = world_with_floor();
+    for x in 0..=31 {
+        for z in 0..=10 {
+            for y in -60..=-34 {
+                world.set_block(x, y, z, id_of("andesite"));
+            }
+        }
+        for z in 11..=13 {
+            world.set_block(x, -41, z, id_of("dirt"));
+        }
+    }
+    // (a lump on the shelf is no way out either)
+    for y in -40..=-39 {
+        world.set_block(16, y, 12, id_of("dirt"));
+    }
+    let way = super::breakout::way_out(&world, (14, -40, 12)).expect("a way");
+    assert_eq!(way[way.len() - 1].1, -33);
+}
+
 #[test]
 fn a_wall_that_holds_a_lake_back_stays() {
     let mut world = world_with_floor();
