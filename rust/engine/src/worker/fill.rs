@@ -182,6 +182,8 @@ pub(super) struct Sea {
     seen: u64,
     /// How often it came up for air since a cell was last filled.
     dives: u32,
+    /// Ticks of a long walk since then that did not count.
+    walked: u64,
     /// The column being dug open again, and the cell under the fill it goes down to.
     down: Option<((i32, i32), Pos)>,
     down_since: u64,
@@ -314,7 +316,7 @@ impl Sea {
         cells.sort_by_key(|c| (c.1, c.0, c.2));
         cells.dedup();
         let left = cells.len();
-        Self { set: cells.iter().copied().collect(), cells, top, tile: None, column: None, tries: HashMap::new(), left, best: left + 1, since: tick, still: ([f64::MAX; 3], tick), seen: tick, dives: 0, down: None, down_since: 0, cutting: false, said: String::new(), over: left == 0, again: false }
+        Self { set: cells.iter().copied().collect(), cells, top, tile: None, column: None, tries: HashMap::new(), left, best: left + 1, since: tick, still: ([f64::MAX; 3], tick), seen: tick, dives: 0, walked: 0, down: None, down_since: 0, cutting: false, said: String::new(), over: left == 0, again: false }
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -470,14 +472,14 @@ impl WorkerState {
             self.finish_sea(tx, format!("{n} block(s) that hold water left")).await?;
             return Ok(true);
         }
-        let r = if sea.over { Ok(false) } else { self.fill_sea(tx, &mut sea, block).await };
+        let r = if sea.over { Ok(false) } else { self.fill_sea(tx, &mut sea, boxes, block).await };
         if self.active_lease.is_some() {
             *self.job_sea() = Some(sea);
         }
         r
     }
 
-    async fn fill_sea(&mut self, tx: &mut WireWriter, sea: &mut Sea, block: Option<&str>) -> Result<bool> {
+    async fn fill_sea(&mut self, tx: &mut WireWriter, sea: &mut Sea, boxes: &[Box3], block: Option<&str>) -> Result<bool> {
         let now = self.tick_num;
         let open: Vec<Pos> = sea.cells.iter().copied().filter(|c| !full(&self.world, *c)).collect();
         sea.left = open.len();
@@ -485,6 +487,12 @@ impl WorkerState {
             sea.best = sea.left;
             sea.since = now;
             sea.dives = 0;
+            sea.walked = 0;
+        }
+        // (a long walk to a cell is headway, for a minute of it: every 4 s it was sent to another cell, by another way)
+        if self.stepper.waypoints.len() > 16 && sea.walked < 1200 && self.path_target.is_some_and(|t| in_any_box(boxes, t.0, t.1, t.2)) {
+            sea.walked += 1;
+            sea.since += 1;
         }
         self.sea_left(open.len());
         if open.is_empty() {

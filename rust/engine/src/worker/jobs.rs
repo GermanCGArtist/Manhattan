@@ -1063,8 +1063,11 @@ impl WorkerState {
             dx.hypot(dz)
         };
         let near = boxes.iter().map(dist).fold(f64::MAX, f64::min);
+        // (on the way round to a cell of its own it goes on: into the pit it was 40 blocks along the rim and down, and 20 off
+        // it was led back, to and fro for good. S1 End Portal)
+        let round = self.stepper.has_path() && self.path_target.is_some_and(|t| in_any_box(boxes, t.0, t.1, t.2));
         let l = self.active_lease.as_mut().unwrap();
-        l.travelling = near > if l.travelling { 12.0 } else { 20.0 };
+        l.travelling = near > if l.travelling { 12.0 } else if round { 96.0 } else { 20.0 };
         let b = if l.travelling { boxes.first() } else { boxes.iter().find(|b| !self.world.is_box_loaded(b)) }?;
         let (x, z) = ((b.x + b.east).div_euclid(2), (b.z + b.south).div_euclid(2));
         // over ground: aimed at a section 40 down, the way led through the caves on the way there, and their mobs
