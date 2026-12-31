@@ -61,6 +61,8 @@ Fleet server and Engine both changed: update them together.
 - Fixed: a temporary block stayed if a bot with nothing left to do stood on it.
 - Fixed: a bot waited two minutes instead of one for the blocks round a water or lava source next door.
 - Fixed: a bot on its own pillar beside lava tried to dig the same block every tick for minutes.
+- Fixed: a bot on its way down a long drop steered for a new way above it, missed the block it was to land on, and fell to its death.
+- Fixed: a note block that pistons pushed into the place of another in a finished section kept the wrong note.
 - Fixed: a temporary block in the place of a redstone part was built over, and the part was missing for good.
 - Fixed: after something else in between, a bot went on along its old way in a straight line, over lava it had just poured.
 - Faster: a bot no longer waits a minute for blocks beside a fluid that it has given up itself.

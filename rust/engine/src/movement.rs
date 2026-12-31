@@ -595,7 +595,10 @@ impl Stepper {
         let mut h_coll = false;
         let prev_xz = (pose.xyz[0], pose.xyz[2]);
 
-        if let Some(&(wx, wy, wz)) = self.waypoints.front() {
+        // Falling past it: a way planned in mid-air led back up, and the bot steered for it, off the block 11 or 15 below that
+        // it had stepped down to. (Two bots fell 25 and 26 that way, and died.)
+        let past = |wy: i32| !self.on_ground && !self.in_water && self.vy < 0.0 && f64::from(wy) > pose.xyz[1] + 1.5;
+        if let Some(&(wx, wy, wz)) = self.waypoints.front().filter(|w| !past(w.1)) {
             let mut tx = f64::from(wx) + 0.5;
             let mut tz = f64::from(wz) + 0.5;
             let need_jump = wy > pose.xyz[1].floor() as i32;
@@ -1320,6 +1323,26 @@ mod tests {
                 stepper.tick(&mut pose, &world);
             }
             assert_eq!(pose.block_pos(), (9, -60, 5), "stride {stride}");
+        }
+    }
+
+    #[test]
+    fn falls_straight_with_a_way_back_up() {
+        let mut world = flat_test_world();
+        world.set_block(6, -50, 5, 1);
+        for stride in [0.0, 4.0] {
+            let mut pose = Pose { xyz: [6.5, -40.0, 5.5], angles: [0.0, 0.0] };
+            let mut stepper = Stepper { stride, ..Default::default() };
+            for t in 0..60 {
+                if t == 8 {
+                    stepper.set_path(vec![(7, -39, 5), (8, -39, 5)]);
+                }
+                stepper.tick(&mut pose, &world);
+                if stepper.on_ground {
+                    break;
+                }
+            }
+            assert_eq!(pose.block_pos(), (6, -49, 5), "stride {stride}");
         }
     }
 

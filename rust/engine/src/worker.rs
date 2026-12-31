@@ -2060,10 +2060,11 @@ impl WorkerState {
             // (nor what this bot opened itself, or put there)
             let own = self.world.own_placed.contains(&c)
                 || self.active_lease.as_ref().is_some_and(|l| l.job.has_cell(c));
-            if ours || own || jobs::on_sticky_arm(&self.world, c) || self.fillers_of_others(&[c]) || self.as_planned(c) || self.world.block_name(c.0, c.1, c.2).is_some_and(|n| matches!(n, "moving_piston" | "piston_head")) {
+            if ours || own || jobs::on_sticky_arm(&self.world, c) || self.fillers_of_others(&[c]) || self.as_wanted(c) || self.world.block_name(c.0, c.1, c.2).is_some_and(|n| matches!(n, "moving_piston" | "piston_head")) {
                 continue;
             }
-            if self.world.is_solid(c.0, c.1, c.2) {
+            // (a note block with another's note stays, and is tuned)
+            if self.world.is_solid(c.0, c.1, c.2) && !self.as_planned(c) {
                 wrong.push(c);
             }
             if !crate::registry::block_info(*want).is_air() {
@@ -2180,13 +2181,13 @@ impl WorkerState {
             mine.truncate(16);
             // (whoever takes it on has a minute; the count of those who gave up stays)
             for c in &mine {
-                if self.as_planned(*c) {
+                if self.as_wanted(*c) {
                     all.remove(c);
                 } else if let Some(e) = all.get_mut(c) {
                     e.0 = now + 60_000;
                 }
             }
-            Some(mine.into_iter().filter(|c| !self.as_planned(*c)).collect())
+            Some(mine.into_iter().filter(|c| !self.as_wanted(*c)).collect())
         }).unwrap_or_default();
         if !holes.is_empty() {
             if let Some(l) = self.active_lease.as_mut() {
@@ -2240,7 +2241,7 @@ impl WorkerState {
         let hole = opened().lock().is_ok_and(|all| {
             all.get(&key).is_some_and(|open| {
                 open.iter().any(|(c, (t, n))| {
-                    *n <= 4 && now <= *t + 20_000 && (c.0 - me.0).abs().max((c.2 - me.2).abs()) <= 400 && !self.as_planned(*c)
+                    *n <= 4 && now <= *t + 20_000 && (c.0 - me.0).abs().max((c.2 - me.2).abs()) <= 400 && !self.as_wanted(*c)
                 })
             })
         });

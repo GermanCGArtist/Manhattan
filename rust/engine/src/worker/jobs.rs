@@ -367,6 +367,15 @@ pub(super) fn grows_over(name: &str) -> bool {
     )
 }
 
+/// A note block that stands where the schematic has one with another note.
+fn out_of_tune(world: &World, plan: &schem::Plan, c: Pos) -> bool {
+    plan.finish.get(&c).zip(world.get_block(c.0, c.1, c.2)).is_some_and(|(want, is)| {
+        registry::block_info(is).name == "note_block"
+            && registry::block_info(*want).name == "note_block"
+            && matches!(schem::finish(is, *want, |_| 0), schem::Finish::Click(..))
+    })
+}
+
 /// A cell of a finished section at the last look: a block to put in (Some(true)), one that has no business there if it did
 /// not stand there before the build (Some(false)), or in order.
 fn amend(is: u32, want: u32, mode: &str) -> Option<bool> {
@@ -2842,6 +2851,12 @@ impl WorkerState {
         want.zip(self.world.get_block(c.0, c.1, c.2)).is_some_and(|(want, state)| schem::same(state, want))
     }
 
+    /// The planned block, and not a note block with the note of another. (Pistons pushed a row of them on by one in a section
+    /// that was done: the right block in each place, and one of them with its neighbour's note.)
+    pub(super) fn as_wanted(&self, c: Pos) -> bool {
+        self.as_planned(c) && !self.world.built.as_ref().is_some_and(|p| out_of_tune(&self.world, p, c))
+    }
+
     /// The cell the bot is on its way to: it stays the next one. (By distance alone another was nearer after two steps, and
     /// the bot went to and fro between the two for good.)
     fn held(&self) -> Option<Pos> {
@@ -2976,7 +2991,7 @@ impl WorkerState {
             since = now;
             for c in columns.remove(k).unwrap_or_default() {
                 let (Some(is), Some(&want)) = (self.world.get_block(c.0, c.1, c.2), plan.cells.get(&c)) else { continue };
-                let Some(out) = amend(is, want, &mode) else { continue };
+                let Some(out) = amend(is, want, &mode).or(out_of_tune(&self.world, plan, c).then_some(true)) else { continue };
                 if self.job().amended.contains(&c) || held_out(&self.world, plan, c, want, is) || out && dry_cane(&self.world, plan, c, want) {
                     continue;
                 }
@@ -5568,6 +5583,20 @@ mod tests {
         w.set_block(1, 80, 1, air);
         w.set_block(1, 80, 2, note);
         assert!(w.moved.contains_key(&(1, 80, 1)) && w.moved.contains_key(&(1, 80, 2)), "pushed on by one");
+    }
+
+    #[test]
+    fn a_note_block_with_anothers_note_is_out_of_tune() {
+        let mut w = flat();
+        let note = |n: &str| state("note_block", &[("note", n)]);
+        let mut plan = schem::Plan::default();
+        plan.cells.insert((1, 80, 1), schem::norm(note("20")));
+        plan.finish.insert((1, 80, 1), note("20"));
+        assert!(!out_of_tune(&w, &plan, (1, 80, 1)), "none there");
+        w.set_block(1, 80, 1, note("20"));
+        assert!(!out_of_tune(&w, &plan, (1, 80, 1)));
+        w.set_block(1, 80, 1, note("7"));
+        assert!(out_of_tune(&w, &plan, (1, 80, 1)));
     }
 
     #[test]
