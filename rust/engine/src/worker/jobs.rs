@@ -123,6 +123,8 @@ pub(super) struct JobState {
     hole_up_at: u64,
     /// Another bot's fillers stand in the section's cells since then: it waits for them to go.
     foreign_since: Option<u64>,
+    /// Since when it waits for another bot to get off its last fillers.
+    carried_since: Option<u64>,
     /// Buckets filled again out of poured water.
     scooped: u32,
     /// Clicks with an empty bucket since it last had a full one.
@@ -1726,6 +1728,17 @@ fn over_a_jump(name: &str) -> bool {
     name.ends_with("_wall") || name.ends_with("_fence") || name.ends_with("_fence_gate")
 }
 
+/// Nothing under the middle of the bot: the cell beside it whose floor holds it, if there is room for it.
+fn on_edge(world: &World, xyz: [f64; 3]) -> Option<Pos> {
+    let f = (xyz[0].floor() as i32, xyz[1].floor() as i32, xyz[2].floor() as i32);
+    if world.holds(f.0, f.1 - 1, f.2) || world.is_water(f.0, f.1, f.2) {
+        return None;
+    }
+    let mut beside: Vec<Pos> = (-1..=1).flat_map(|x| (-1..=1).map(move |z| (f.0 + x, f.1, f.2 + z))).filter(|c| *c != f && body_in(xyz, *c)).collect();
+    beside.sort_by_key(|c| (c.0 - f.0).abs() + (c.2 - f.2).abs());
+    beside.into_iter().find(|c| world.holds(c.0, c.1 - 1, c.2) && is_standable(world, c.0, c.1, c.2))
+}
+
 fn body_in(xyz: [f64; 3], c: Pos) -> bool {
     let hit = |lo: f64, hi: f64, b: i32| hi > f64::from(b) && lo < f64::from(b + 1);
     hit(xyz[0] - 0.3, xyz[0] + 0.3, c.0) && hit(xyz[1], xyz[1] + 1.8, c.1) && hit(xyz[2] - 0.3, xyz[2] + 0.3, c.2)
@@ -3065,6 +3078,14 @@ impl WorkerState {
         true
     }
 
+    /// Own fillers that stay only because another bot stands on them, see next_teardown.
+    fn fillers_under_others(&self) -> Vec<Pos> {
+        let others = self.feet_of_others();
+        let Some(j) = self.active_lease.as_ref().map(|l| &l.job) else { return Vec::new() };
+        let own = self.world.own_placed.iter().copied();
+        own.filter(|c| self.world.is_solid(c.0, c.1, c.2) && !self.as_planned(*c) && !j.skipped.contains_key(c) && others.iter().any(|f| carries(&self.world, *f, *c))).collect()
+    }
+
     /// Cells handed on open that nobody closed, with no other bot left to do it.
     fn holes_next_door(&self, plan: &schem::Plan) -> usize {
         let Some(key) = self.schem_key().filter(|_| self.alone()) else { return 0 };
@@ -4017,6 +4038,20 @@ impl WorkerState {
         if left == 0 && self.look_over(tx, &plan).await? {
             return Ok(());
         }
+        // (a bot with nothing to do stood on the last stone of its bridge: nobody dug that, and it stayed)
+        if left == 0 && self.alone() {
+            let under = self.fillers_under_others();
+            if !under.is_empty() {
+                for c in &under {
+                    (1..=2).for_each(|d| _ = self.cell_taken((c.0, c.1 + d, c.2)));
+                }
+                self.job().doing = format!("wait for a bot to get off {:?}", under[0]);
+                if now < *self.job().carried_since.get_or_insert(now) + 400 {
+                    return Ok(());
+                }
+                return self.finish_job(tx, "DEFERRED", format!("{} own block(s) left under another bot", under.len())).await;
+            }
+        }
         // (with blocks given up too, or it stays where the next one is to build them)
         if self.walled_in(tx, &plan).await? {
             return Ok(());
@@ -4418,6 +4453,14 @@ impl WorkerState {
         }
         let plan = self.world.built.clone().context("no schematic")?;
         let feet = self.grounded_block_pos();
+        // (its own pillar dug under it, it hung on the stair next door by a shoulder, and no way began there)
+        if now % 40 == 0 && self.stepper.on_ground {
+            if let Some(c) = on_edge(&self.world, self.pose.xyz) {
+                self.stepper.set_path(vec![c]);
+                self.path_target = None;
+                return Ok(false);
+            }
+        }
         if self.job().trail.as_ref().is_some_and(|w| w.0 == target) {
             return self.step_trail(tx, target, feet).await;
         }
@@ -5405,6 +5448,29 @@ impl WorkerState {
             }
             return Ok(());
         }
+        // (off the middle of its cell, a shoulder in the one next door: it jumped there for five minutes to make room)
+        if self.stepper.on_ground && (c.0, c.2) != (feet.0, feet.2) && body_in(self.pose.xyz, c) {
+            if !self.stepper.has_path() {
+                let tries = self.job().tries.entry(c).or_default();
+                *tries += 1;
+                if *tries > 20 {
+                    self.job_skip(cell, "out of reach");
+                    return Ok(());
+                }
+                let to = if self.world.holds(feet.0, feet.1 - 1, feet.2) { feet } else { on_edge(&self.world, self.pose.xyz).unwrap_or(feet) };
+                self.stepper.set_path(vec![to]);
+                self.path_target = None;
+            }
+            return Ok(());
+        }
+        // where to stand for it is looked for round the cell itself: with its foot on the ground 32 lower there is no such
+        // place (22 s for each of eight stairs). What is in reach up here first, then down to the foot
+        let foot = (c.1 - cell.1).abs() > 5;
+        if foot && feet.1 > c.1 + 10 && !self.job().retried {
+            self.job_skip(cell, "over a scaffold that begins far below");
+            return Ok(());
+        }
+        let round = if foot { c } else { cell };
         match self.try_place_block(tx, c, None).await? {
             PlaceOutcome::Placed => {
                 let tries = self.job().tries.entry(c).or_default();
@@ -5418,7 +5484,7 @@ impl WorkerState {
             PlaceOutcome::TooFar => {
                 let at = self.world.find_place_support(c.0, c.1, c.2).map_or(c, |s| s.0);
                 let reach = move |_: &World, eye: [f64; 3], feet: Pos| dist_to_block(eye[0], eye[1], eye[2], at.0, at.1, at.2) <= 4.3 && feet != c && (feet.0, feet.1 + 1, feet.2) != c;
-                if self.job_walk(tx, cell, reach).await? {
+                if self.job_walk(tx, round, reach).await? {
                     self.job_skip(cell, "out of reach");
                 }
             }
@@ -5463,6 +5529,17 @@ mod tests {
         w.set_block(1, 80, 1, air);
         w.set_block(1, 80, 2, note);
         assert!(w.moved.contains_key(&(1, 80, 1)) && w.moved.contains_key(&(1, 80, 2)), "pushed on by one");
+    }
+
+    #[test]
+    fn from_an_edge_onto_the_block_that_holds_it() {
+        let mut w = flat();
+        w.set_block(1, 80, 1, state("stone", &[]));
+        assert_eq!(on_edge(&w, [2.29, 81.0, 1.5]), Some((1, 81, 1)), "by a shoulder");
+        assert_eq!(on_edge(&w, [1.5, 81.0, 1.5]), None, "in the middle of it");
+        assert_eq!(on_edge(&w, [2.5, 81.0, 1.5]), None, "past it");
+        w.set_block(1, 82, 1, state("stone", &[]));
+        assert_eq!(on_edge(&w, [2.29, 81.0, 1.5]), None, "no room for its head");
     }
 
     #[test]
