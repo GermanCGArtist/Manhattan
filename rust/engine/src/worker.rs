@@ -769,6 +769,8 @@ struct WorkerState {
     job_need: Vec<(String, u32)>,
     /// `first_load` of the last section taken: a trip before the next one brings as much.
     last_load: Vec<(String, u32)>,
+    /// How far from the chests its last section was.
+    work_far: f64,
     /// The tunnel the last section was in, while the bot may still stand in it, and since when.
     left_tunnel: Option<(Vec<Box3>, u64)>,
     /// In a strip mine: the way from its entrance to where the bot is (empty: outside).
@@ -1002,6 +1004,7 @@ impl WorkerState {
             rest_until: 0,
             job_need: Vec::new(),
             last_load: Vec::new(),
+            work_far: 0.0,
             pillar_cells: HashSet::new(),
             teleports: 0,
             sent_pos: None,

@@ -722,6 +722,26 @@ fn off_a_leftover_block_through_the_wall_beside_it() {
     assert!(super::breakout::way_out(&world, here).is_none());
 }
 
+/// S1 End Portal: under a pond the last block was a dam by the time the bot got to it, 40 times over.
+#[test]
+fn a_way_out_goes_round_the_pond_over_it() {
+    let mut world = world_with_floor();
+    for x in 0..=31 {
+        for z in 0..=20 {
+            for y in -60..=-34 {
+                let pond = y >= -35 && x < 24;
+                world.set_block(x, y, z, id_of(if pond { "water" } else { "andesite" }));
+            }
+        }
+    }
+    world.set_block(14, -41, 21, id_of("dirt"));
+    let way = super::breakout::way_out(&world, (14, -40, 21)).expect("a way");
+    assert!(way[way.len() - 1].0 >= 24);
+    for c in &way {
+        assert!(!world.touches_fluid_side_or_top(c.0, c.1 + 1, c.2), "{c:?} lets the pond in");
+    }
+}
+
 #[test]
 fn a_wall_that_holds_a_lake_back_stays() {
     let mut world = world_with_floor();

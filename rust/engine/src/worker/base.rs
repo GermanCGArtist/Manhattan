@@ -524,12 +524,18 @@ impl WorkerState {
             // the next look a minute later, then 2, 4, 8, 10: 47 of 64 bots came to a chest that was still being
             // filled, and dug stone by hand for the 10 minutes until the next look
             let short = self.trip_kinds(&base, false, false);
+            // (there and back at a normal walk, wherever this trip began: bots that started beside the chests found no food in
+            // 45 s, turned round for it a minute later, and never got to a section 1,000 blocks off)
+            if let Some(b) = self.active_lease.as_ref().and_then(|l| l.boxes.first()) {
+                self.work_far = self.base_far_from([f64::from(b.x), f64::from(b.y), f64::from(b.z)]);
+            }
+            let way = (self.work_far * 10.0) as u64;
             let (until, now) = (&self.trip_unmet_until, self.tick_num);
             self.trip_unmet_wait.retain(|k, _| short.contains(k) || until.get(k).is_some_and(|t| *t > now));
             for k in short {
                 let wait = self.trip_unmet_wait.get(&k).map_or(1200, |w| (w * 2).min(12_000));
                 self.trip_unmet_wait.insert(k.clone(), wait);
-                self.trip_unmet_until.insert(k.clone(), self.tick_num + next_look(&k, wait, self.tick_num - trip.started));
+                self.trip_unmet_until.insert(k.clone(), self.tick_num + next_look(&k, wait, (self.tick_num - trip.started).max(way)));
                 unmet.push(k);
             }
         }
@@ -878,9 +884,9 @@ const FIRST_LOAD: u32 = 640;
 
 /// Ticks until a bot looks again for what a trip of `took` ticks did not find. (The chests of the S1 End Portal are 5 minutes
 /// off: a bot without a pickaxe was hardly back at its section when it set off again, dug nothing, and held it for 44 minutes.)
-/// Without a tool it can dig by hand meanwhile; without blocks to place it can do nothing, and looks again soon.
+/// Without a tool it can dig by hand meanwhile, and work hungry without food; without blocks to place it can do nothing, and looks again soon.
 fn next_look(kind: &str, wait: u64, took: u64) -> u64 {
-    if crate::inventory::tool_category(kind).is_some() { wait.max(took * 4) } else { wait }
+    if kind == "food" || crate::inventory::tool_category(kind).is_some() { wait.max(took * 4) } else { wait }
 }
 
 /// Ticks a trip may take: 5 minutes, and for the way there half as long again as at a normal walk. (The chests of the S1
@@ -965,6 +971,7 @@ mod tests {
         assert_eq!(trip_limit(0.0), 6000);
         // no pickaxe there: beside the chests it looks again after a minute, 5.5 minutes off it has time to dig in between
         assert_eq!((next_look("diamond_pickaxe", 1200, 100), next_look("diamond_pickaxe", 1200, 6600)), (1200, 26_400));
+        assert_eq!((next_look("food", 1200, 800), next_look("food", 1200, 10_000)), (3200, 40_000));
         assert_eq!(next_look("dirt", 1200, 6600), 1200);
         // 1,100 blocks at 0.2 a tick are 5,500 ticks
         assert!(trip_limit(1100.0) >= 6000 + 5500);

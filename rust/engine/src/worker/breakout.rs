@@ -90,13 +90,16 @@ pub(super) fn way_out(world: &World, here: Pos) -> Option<Vec<Pos>> {
             if to.1 > cur.1 && !wet(to) && !world.holds(cur.0, cur.1 - 1, cur.2) && !wet(cur) {
                 continue;
             }
+            // (beside a dry cell of the way, dug by then, a block with water at it is a dam, whatever is round it now)
+            let touches = |c: Pos| world.touches_fluid_side_or_top(c.0, c.1, c.2);
+            let floods = wet(cur) || world.is_solid(cur.0, cur.1, cur.2) && touches(cur);
             let mut cost = 10 + if wet((to.0, to.1 + 1, to.2)) { 20 } else { 0 };
             let free = room(cur, to).into_iter().all(|c| {
                 if movement::is_open_for_body(world, c.0, c.1, c.2) {
                     return true;
                 }
                 cost += 40;
-                world.is_solid(c.0, c.1, c.2) && holds_nothing_back(world, c)
+                world.is_solid(c.0, c.1, c.2) && (floods || !touches(c)) && holds_nothing_back(world, c)
             });
             let g = g + cost;
             if free && seen.get(&to).is_none_or(|s| g < s.0) {
