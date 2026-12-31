@@ -1023,7 +1023,8 @@ fn trail(world: &World, plan: &schem::Plan, start: Pos, rules: &TrailRules, ok: 
     // (what stands or hangs on it falls off with it and has to be built again)
     let out_cost = |c: Pos| if holds_others(world, c) { 390 } else { 90 };
     let own = |c: Pos| {
-        rules.own.contains(&c) && world.is_solid(c.0, c.1, c.2) && !plan.cells.get(&c).is_some_and(|w| world.get_block(c.0, c.1, c.2).is_some_and(|s| schem::same(s, *w)))
+        // (one that would not come out neither: the same way was found again 8521 times)
+        rules.own.contains(&c) && !rules.no_fill.contains(&c) && world.is_solid(c.0, c.1, c.2) && !plan.cells.get(&c).is_some_and(|w| world.get_block(c.0, c.1, c.2).is_some_and(|s| schem::same(s, *w)))
     };
     let mut open = std::collections::BinaryHeap::new();
     let mut seen: HashMap<Pos, (i32, Pos, Step)> = HashMap::new();
@@ -1718,6 +1719,11 @@ fn place_rank(me: [f64; 3], c: Pos, want: u32) -> PlaceRank {
 fn describe(state: u32) -> String {
     let props: Vec<String> = registry::state_values(state).iter().map(|(k, v)| format!("{k}={v}")).collect();
     format!("{}[{}]", registry::block_info(state).name, props.join(","))
+}
+
+/// Half a block taller than a full one: no jump is high enough to put it under the own feet.
+fn over_a_jump(name: &str) -> bool {
+    name.ends_with("_wall") || name.ends_with("_fence") || name.ends_with("_fence_gate")
 }
 
 fn body_in(xyz: [f64; 3], c: Pos) -> bool {
@@ -4681,9 +4687,17 @@ impl WorkerState {
             }
             self.opens_build(b);
         }
+        // (its own filler in water that ran round it: as in leave_hole)
+        let own = self.world.own_placed.contains(&c) && !self.as_planned(c);
+        let lava = [(1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 1, 0), (0, -1, 0)].iter().any(|d| self.world.is_lava(c.0 + d.0, c.1 + d.1, c.2 + d.2));
+        let wade = self.wade;
+        if own && !lava {
+            self.wade = Some(c);
+        }
         let old = std::mem::replace(&mut self.world.let_out, true);
         let done = self.job_dig(tx, c).await;
         self.world.let_out = old;
+        self.wade = wade;
         done?;
         if self.job().skipped.contains_key(&c) {
             // it stays: another way (one bot tried to dig up the same bamboo 9385 times)
@@ -4901,14 +4915,17 @@ impl WorkerState {
         let soaks = takes_water(plan, feet);
         // the planned block goes under its feet, if it is no lid over something dry and does not bury a step of its own
         let on_step = self.job().steps.contains(&under) && self.world.own_placed.contains(&under) && !self.as_planned(under);
+        // (three times refused: a filler then. The same one was chosen again and again for five minutes)
+        let refused = self.job().tries.get(&feet).is_some_and(|n| *n >= 3);
         let rises = !on_step
+            && !refused
             && !self.stepper.in_water
             && (self.world.is_air(feet.0, feet.1, feet.2) || grows_over(self.world.block_name(feet.0, feet.1, feet.2).unwrap_or("")))
             && !self.world.is_solid(feet.0, feet.1 + 2, feet.2)
             && feet.1 <= target.1 + 2
             && plan.cells.get(&feet).is_some_and(|w| {
                 let b = registry::block_info(*w);
-                !b.is_air() && !b.is_fluid() && !b.is_passable() && schem::item_for(*w).is_some_and(|i| self.inv.find_item_named(&i).is_some()) && !open_clicks(&self.world, feet, *w).is_empty()
+                !b.is_air() && !b.is_fluid() && !b.is_passable() && !over_a_jump(b.name) && schem::item_for(*w).is_some_and(|i| self.inv.find_item_named(&i).is_some()) && !open_clicks(&self.world, feet, *w).is_empty()
             })
             && !self.seals_dry(plan, feet);
         // (also where a filler may not: in a shaft of leaves with water in them, pistons over all its walls, a bot stood for
@@ -5673,6 +5690,21 @@ mod tests {
     }
 
     #[test]
+    fn a_filler_that_would_not_come_out_is_no_way_down() {
+        let mut w = flat();
+        let own: HashSet<Pos> = (64..90).map(|y| (0, y, 0)).collect();
+        for c in &own {
+            w.set_block(c.0, c.1, c.2, state("dirt", &[]));
+        }
+        let down = |no_fill: &HashSet<Pos>| {
+            let rules = TrailRules { own: &own, no_fill, deep: 3, put: false, boxes: &[], through: false };
+            trail(&w, &schem::Plan::default(), (0, 90, 0), &rules, |c| c == (0, 88, 0), |_| 0, 4000)
+        };
+        assert!(down(&HashSet::new()).is_some());
+        assert!(down(&HashSet::from([(0, 89, 0)])).is_none());
+    }
+
+    #[test]
     fn a_trail_leads_out_through_the_build_when_it_may() {
         let mut w = flat();
         let (stone, hopper) = (state("stone", &[]), state("hopper", &[("facing", "down")]));
@@ -5922,6 +5954,12 @@ mod tests {
         assert!(bottomless(&w, (0, 90, 0)) && !bottomless(&w, (0, 70, 0)) && !bottomless(&w, (0, 64, 0)));
         w.set_block(0, 89, 0, state("dirt", &[]));
         assert!(!bottomless(&w, (0, 90, 0)));
+    }
+
+    #[test]
+    fn no_wall_goes_under_the_own_feet() {
+        assert!(over_a_jump("polished_tuff_wall") && over_a_jump("oak_fence") && over_a_jump("oak_fence_gate"));
+        assert!(!over_a_jump("stone") && !over_a_jump("oak_slab") && !over_a_jump("glass_pane"));
     }
 
     #[test]

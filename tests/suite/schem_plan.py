@@ -142,6 +142,8 @@ class Turn:
                 v = str((r + 4 * self.q) % 16)
             elif k == "facing":
                 v = self.word(v)
+            elif k == "orientation":
+                v = "_".join(self.word(p) for p in v.split("_"))
             elif k == "shape" and name.endswith("rail"):
                 w = [self.word(p) for p in v.split("_")]
                 v = PAIRS.get(frozenset(w)) or "_".join(w)

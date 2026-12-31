@@ -3,7 +3,7 @@
     python tests/suite/build_logic.py RUN [--only REGEX] [--at-once 6]
 
 For each redstone schematic of a build_check.py run: a server on a copy of the run's world pastes the schematic beside
-the build, gives both the same inputs (each lever flipped; without levers a redstone block at each wire that ends at
+the build, clones that copy so that every block in it gets its updates, gives build and clone the same inputs (each lever flipped; without levers a redstone block at each wire that ends at
 the rim) and compares the power of every wire, torch, repeater and lamp after each. "moved" counts the cells an input
 changed in the pasted one: with 0 the test says nothing. Results: tmp/suite/build/<run>/logic.json.
 """
@@ -76,10 +76,13 @@ def check(r, run_dir, d, java, template, env):
     shutil.copytree(os.path.join(run_dir, r["session"], "world"), os.path.join(d, "world"))
     s = Server(d, java, env)
     try:
-        s.do("forceload add %d %d %d %d" % (b[0] - 8, b[2] - 8, b[3] + 8, b[5] + dz + 8), "gamerule random_tick_speed 0")
+        s.do("forceload add %d %d %d %d" % (b[0] - 8, b[2] - 8, b[3] + 8, b[5] + 2 * dz + 8), "gamerule random_tick_speed 0",
+             "gamerule max_block_modifications 2000000")
         solid = sorted((c for c, x in plan.cells.items() if mca.base(x) not in schem_plan.AIR), key=lambda c: (c[1], c[2], c[0]))
-        s.do(*("setblock %d %d %d minecraft:%s strict" % (x, y, z + dz, plan.cells[x, y, z]) for x, y, z in solid))
-        s.settle()
+        s.do(*("setblock %d %d %d minecraft:%s strict" % (x, y, z + 2 * dz, plan.cells[x, y, z]) for x, y, z in solid))
+        # (set without updates nothing in the copy knows its neighbours: the measure is a clone of it, which tells them all)
+        s.do("clone %d %d %d %d %d %d %d %d %d" % (b[0], b[1], b[2] + 2 * dz, b[3], b[4], b[5] + 2 * dz, b[0], b[1], b[2] + dz))
+        s.settle(200)
 
         def look():
             w = mca.World(os.path.join(d, "world"))
