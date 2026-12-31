@@ -3065,6 +3065,19 @@ impl WorkerState {
         true
     }
 
+    /// Cells handed on open that nobody closed, with no other bot left to do it.
+    fn holes_next_door(&self, plan: &schem::Plan) -> usize {
+        let Some(key) = self.schem_key().filter(|_| self.alone()) else { return 0 };
+        let mode = &self.active_lease.as_ref().unwrap().job.schem_mode;
+        let open: Vec<Pos> = super::opened().lock().ok().and_then(|all| all.get(&key).map(|o| o.keys().copied().collect())).unwrap_or_default();
+        open.into_iter()
+            .filter(|c| {
+                let (Some(is), Some(&want)) = (self.world.get_block(c.0, c.1, c.2), plan.cells.get(c)) else { return false };
+                amend(is, want, mode) == Some(true) && !held_out(&self.world, plan, *c, want, is) && !dry_cane(&self.world, plan, *c, want)
+            })
+            .count()
+    }
+
     /// To the nearest cell beside this one the bot can stand in.
     fn step_aside(&mut self) {
         if self.stepper.has_path() {
@@ -3983,7 +3996,9 @@ impl WorkerState {
             self.job().section_done = true;
             return Ok(());
         }
-        if left == 0 && self.take_on_strays(&plan, &others) {
+        // (with cells given up too: an observer a piston had pushed into the place of the TNT shut off the last source)
+        if self.take_on_strays(&plan, &others) {
+            self.job().retried = false;
             return Ok(());
         }
         if left == 0 && !self.alone() && self.handed_on_lately() && now < *self.job().foreign_since.get_or_insert(now) + 1200 {
@@ -4032,6 +4047,11 @@ impl WorkerState {
             notes.push(format!("not built: {}", extras.iter().map(|(w, n)| format!("{n} {w}")).collect::<Vec<_>>().join(", ")));
         }
         let unlike = self.job().skipped.len();
+        // (given back to nobody: the last bot was done with a wire of the next section missing)
+        let next_door = if left == 0 && unlike == 0 { self.holes_next_door(&plan) } else { 0 };
+        if next_door > 0 {
+            return self.finish_job(tx, "DEFERRED", format!("{next_door} block(s) left in sections that were done")).await;
+        }
         if left == 0 && unlike == 0 {
             notes.insert(0, "built".into());
             return self.finish_job(tx, "DONE", notes.join(", ")).await;

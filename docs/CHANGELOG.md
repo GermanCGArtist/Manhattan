@@ -54,6 +54,8 @@ Fleet server and Engine both changed: update them together.
 - Fixed: a bot lost track of a few of its temporary blocks in a stone farm and took them for the farm's own stone.
 - Fixed: a bot on top of a wall or fence tried for minutes to put the next one under its own feet, which no jump is high enough for.
 - Fixed: a bot on a temporary block with water beside it could not dig it away and chose the same way down again, 20 times a second for minutes.
+- Fixed: a schematic section could be reported as built with a block missing next door that nobody was left to put in. It is tried again now.
+- Fixed: a block that a piston had pushed into a schematic's cell stayed there if anything else of the section was left to build.
 - Fixed: after something else in between, a bot went on along its old way in a straight line, over lava it had just poured.
 - Faster: a bot no longer waits a minute for blocks beside a fluid that it has given up itself.
 - Faster: water over a layer that cannot be filled yet is poured without a wait of ten seconds per bucket.
