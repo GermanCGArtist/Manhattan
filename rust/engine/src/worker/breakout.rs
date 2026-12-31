@@ -132,19 +132,19 @@ impl WorkerState {
         if self.stepper.on_ground && !self.stepper.in_water && !self.inv.has_placeable_block(None) {
             let loose = ["gravel", "sand", "red_sand"].map(|n| (n, self.inv.count_item_named(n))).into_iter().max_by_key(|n| n.1);
             if let Some((name, n)) = loose.filter(|l| l.1 > 0) {
-                if pillar_to_edge(&self.world, here, n as i32).is_some() {
-                    let cell = self.pillar_target_cell(here.0, here.2);
-                    if matches!(self.try_place_block_opts(tx, cell, Some(name), true).await?, PlaceOutcome::Placed) {
-                        self.pillar_cells.insert(cell);
-                    }
-                    return Ok(true);
+                if let Some(up) = pillar_to_edge(&self.world, here, n as i32) {
+                    crate::ledger::emit(json!({"event":"loose_pillar","worker":self.name,"pos":self.pose.xyz,"of":name,"up":up}));
+                    self.stepper.clear_path();
+                    self.path_target = None;
+                    self.loose_pillar = Some(((here.0, here.1 + up, here.2), name, self.tick_num + 200));
+                    return self.step_break_out(tx).await;
                 }
             }
         }
         // (a search through rock: not every tick)
         self.break_out_again = self.tick_num + 100;
         let way = way_out(&self.world, here);
-        crate::ledger::emit(json!({"event":"break_out","worker":self.name,"pos":self.pose.xyz,"cells":way.as_ref().map(Vec::len),"to":way.as_ref().and_then(|w| w.last())}));
+        crate::ledger::emit(json!({"event":"break_out","worker":self.name,"pos":self.pose.xyz,"way":way}));
         let Some(way) = way else { return Ok(false) };
         self.stepper.clear_path();
         self.path_target = None;
@@ -154,8 +154,20 @@ impl WorkerState {
 
     /// On along the way out: what is in the way of the next cell dug, then on to it. True when it used the tick.
     pub(super) async fn step_break_out(&mut self, tx: &mut WireWriter) -> Result<bool> {
-        let Some(mut b) = self.break_out.take() else { return Ok(false) };
         let mut here = self.pose.block_pos();
+        if let Some((top, name, until)) = self.loose_pillar {
+            if (here.0, here.2) != (top.0, top.2) || self.stepper.on_ground && here.1 >= top.1 || self.tick_num > until {
+                self.loose_pillar = None;
+                return Ok(false);
+            }
+            // (the block goes under the feet in the middle of the jump: every tick asks)
+            let cell = self.pillar_target_cell(top.0, top.2);
+            if matches!(self.try_place_block_opts(tx, cell, Some(name), true).await?, PlaceOutcome::Placed) {
+                self.pillar_cells.insert(cell);
+            }
+            return Ok(true);
+        }
+        let Some(mut b) = self.break_out.take() else { return Ok(false) };
         // (bobbing at the surface, it is in one cell and the one over it by turns)
         let near = |a: Pos, c: Pos, wet: bool| (a.0, a.2) == (c.0, c.2) && (a.1 == c.1 || wet && (a.1 - c.1).abs() == 1);
         let wet = self.stepper.in_water;
@@ -166,19 +178,22 @@ impl WorkerState {
         let last = b.way[b.next - 1];
         let off = (here.0 - last.0).abs() + (here.2 - last.2).abs() > 2 || (here.1 - last.1).abs() > 2;
         if b.next >= b.way.len() || off || self.tick_num > b.until {
-            crate::ledger::emit(json!({"event":"break_out_end","worker":self.name,"pos":self.pose.xyz,"out":b.next >= b.way.len()}));
+            crate::ledger::emit(json!({"event":"break_out_end","worker":self.name,"pos":self.pose.xyz,"out":b.next >= b.way.len(),"off":off,"next":b.way.get(b.next)}));
             return Ok(false);
         }
         let shut = |s: &Self, i: usize| room(b.way[i - 1], b.way[i]).into_iter().find(|c| s.world.is_solid(c.0, c.1, c.2));
         if let Some(c) = shut(self, b.next) {
             if !holds_nothing_back(&self.world, c) {
+                crate::ledger::emit(json!({"event":"break_out_end","worker":self.name,"pos":self.pose.xyz,"holds":c}));
                 return Ok(false);
             }
             self.stepper.clear_path();
             self.break_out_cell = Some(c);
             let r = self.drive_break(tx, c).await;
             self.break_out_cell = None;
-            if matches!(r?, DigResult::Unbreakable | DigResult::Wet) {
+            let r = r?;
+            if matches!(r, DigResult::Unbreakable | DigResult::Wet) {
+                crate::ledger::emit(json!({"event":"break_out_end","worker":self.name,"pos":self.pose.xyz,"refused":c,"by":format!("{r:?}")}));
                 return Ok(false);
             }
         } else if !self.stepper.has_path() {
