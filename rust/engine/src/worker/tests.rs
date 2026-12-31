@@ -697,3 +697,90 @@ fn a_fill_knows_how_high_its_section_is() {
     let high = Box3::from_bounds([2352, 112, 944, 2367, 119, 959]);
     assert!(!below_here(fill_middle(&[high], (2359, 33, 951)).1, 32, 50.0));
 }
+
+fn id_of(name: &str) -> u32 {
+    crate::registry::find_block_by_name(name).unwrap().start_id
+}
+
+/// S1 Airport: the last block of a section at the foot of the pit's wall, 21 deep under it, and nothing to place.
+#[test]
+fn off_a_leftover_block_through_the_wall_beside_it() {
+    let mut world = world_with_floor();
+    for x in 0..=31 {
+        for z in 0..=20 {
+            for y in -60..=-34 {
+                world.set_block(x, y, z, id_of("andesite"));
+            }
+        }
+    }
+    world.set_block(14, -41, 21, id_of("dirt"));
+    let here = (14, -40, 21);
+    let way = super::breakout::way_out(&world, here).expect("a way");
+    assert_eq!((way[0], way[way.len() - 1].1), (here, -33));
+    // not through protected ground, nor with a lake behind the wall
+    world.kept_boxes = vec![Box3 { x: 0, y: -64, z: 0, east: 31, top: 300, south: 20 }];
+    assert!(super::breakout::way_out(&world, here).is_none());
+}
+
+#[test]
+fn a_wall_that_holds_a_lake_back_stays() {
+    let mut world = world_with_floor();
+    for x in 0..=31 {
+        for y in -60..=-39 {
+            world.set_block(x, y, 20, id_of("dirt"));
+            for z in 0..20 {
+                world.set_block(x, y, z, id_of("water"));
+            }
+        }
+    }
+    world.set_block(14, -41, 21, id_of("dirt"));
+    let here = (14, -40, 21);
+    assert!(!super::breakout::holds_nothing_back(&world, (14, -40, 20)));
+    assert!(super::breakout::way_out(&world, here).is_none());
+    // two blocks of gravel lead up onto it
+    assert_eq!(super::breakout::pillar_to_edge(&world, here, 3), Some(1));
+    world.set_block(14, -36, 21, id_of("stone"));
+    world.set_block(14, -37, 20, id_of("dirt"));
+    assert_eq!(super::breakout::pillar_to_edge(&world, here, 0), None);
+    // with earth in place of the lake the same wall is a way
+    for x in 0..=31 {
+        for y in -60..=-39 {
+            for z in 0..20 {
+                world.set_block(x, y, z, id_of("dirt"));
+            }
+        }
+    }
+    world.set_block(14, -36, 21, 0);
+    assert!(super::breakout::way_out(&world, here).is_some());
+}
+
+/// The hole under the base: water below its floor, blocks of the bots' own all round, chests over it.
+#[test]
+fn out_from_under_a_floor_through_the_water() {
+    let mut world = world_with_floor();
+    for x in 0..=31 {
+        for z in 0..=31 {
+            for y in -60..=-58 {
+                world.set_block(x, y, z, id_of("water"));
+            }
+            if (9..=21).contains(&x) && (9..=21).contains(&z) {
+                world.set_block(x, -57, z, id_of("stone_bricks"));
+            }
+        }
+    }
+    world.kept_boxes = vec![Box3 { x: 9, y: -57, z: 9, east: 21, top: -40, south: 21 }];
+    world.set_block(19, -57, 15, 0);
+    world.set_block(19, -56, 15, id_of("chest"));
+    for (x, z) in [(18, 15), (20, 15), (19, 16), (19, 14)] {
+        for y in -60..=-58 {
+            world.set_block(x, y, z, id_of("diorite"));
+        }
+    }
+    let here = (19, -58, 15);
+    let way = super::breakout::way_out(&world, here).expect("a way");
+    let end = way[way.len() - 1];
+    assert!(!(9..=21).contains(&end.0) || !(9..=21).contains(&end.2), "{end:?}");
+    // beside a dry cellar the block stays
+    world.set_block(21, -58, 15, 0);
+    assert!(!super::breakout::holds_nothing_back(&world, (20, -58, 15)));
+}

@@ -502,7 +502,7 @@ impl WorkerState {
         let way_in = self.in_wet_opening()
             && in_any_box(&self.active_lease.as_ref().unwrap().boxes, bx, by, bz)
             && !tunnel::lava_by(&self.world, target);
-        if self.active_lease.is_some() && !free && !kelp && !pond_log && !own_in_basin && !door && !way_in && opens && self.wade != Some(target) && !self.boxed_in(target) {
+        if self.active_lease.is_some() && !free && !kelp && !pond_log && !own_in_basin && !door && !way_in && opens && self.wade != Some(target) && self.break_out_cell != Some(target) && !self.boxed_in(target) {
             if let Some(old) = self.pending_break.take() {
                 self.maybe_abort_break(tx_wire, old.pos).await?;
             }

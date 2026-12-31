@@ -845,6 +845,7 @@ impl WorkerState {
         let Some(cells) = &l.job.diggable else { return false };
         !cells.contains(&c)
             && self.way_up != Some(c)
+            && self.break_out_cell != Some(c)
             && !self.world.own_placed.contains(&c)
             && !self.surfacing
             && c != self.eye_cell()

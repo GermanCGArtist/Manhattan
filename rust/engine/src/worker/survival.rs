@@ -250,6 +250,10 @@ impl WorkerState {
             self.act = Some("escape");
             return Ok(true);
         }
+        if self.step_break_out(tx_wire).await? {
+            self.act = Some("escape");
+            return Ok(true);
+        }
         // eating: lease work never ate, so health stopped coming back once food fell under 18 and night
         // mobs wore the bots down (23 deaths in the 64-bot trench, zombies, pillagers, spiders)
         if self.lease_eat_until > 0 {
