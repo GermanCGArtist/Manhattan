@@ -3861,6 +3861,16 @@ impl WorkerState {
                 }
             }
         }
+        if let Some(c) = climbing.map(|b| b.0).or(best.map(|b| b.1)).and_then(|c| self.step_under(c)) {
+            let j = self.job();
+            *j.tidied.entry(c).or_default() += 1;
+            j.skipped.remove(&c);
+            (j.trail, j.perch, j.lift, j.rise) = (None, None, None, None);
+            j.doing = format!("dig its step {c:?} in reach before it is built over");
+            self.stepper.clear_path();
+            self.path_target = None;
+            return self.schem_dig(tx, c).await;
+        }
         if let Some((c, want)) = climbing {
             self.job().doing = format!("place {c:?}");
             return self.schem_place(tx, c, want).await;
@@ -3988,9 +3998,10 @@ impl WorkerState {
         }
         if !self.job().skipped.is_empty() && !self.job().retried {
             // the blocks around may have come since: every cell given up once more
+            // (not what waits for the neighbours' sections: a second minute on the spot for one source, and the bot counted as stuck)
             let j = self.job();
             j.retried = true;
-            j.skipped.clear();
+            j.skipped.retain(|_, why| *why == WAITS_BESIDE);
             j.tries.clear();
             return Ok(());
         }
@@ -4468,7 +4479,8 @@ impl WorkerState {
         let under = (feet.0, feet.1 - 1, feet.2);
         let own_under = self.world.own_placed.contains(&under) && !self.as_planned(under);
         // (the last block of a bridge high up is no pillar to go down)
-        let on_pillar = own_under && safe_down(&self.world, under);
+        // (nor one it has given up: with lava beside the block it stood on, it tried that one every tick for two minutes)
+        let on_pillar = own_under && safe_down(&self.world, under) && !self.job().skipped.contains_key(&under);
         let held = self.job().perch.filter(|p| p.0 == target);
         if held.is_some_and(|p| now > p.2 + 600 + 20 * (p.1 .1 - feet.1).unsigned_abs() as u64) {
             self.job().perch = None;
@@ -4608,7 +4620,7 @@ impl WorkerState {
                 _ => {}
             }
         } else if feet.1 > top.1 && on_pillar {
-            self.job_dig(tx, under).await?;
+            self.dig_under(tx, under).await?;
         } else if (self.pose.xyz[0] - f64::from(feet.0) - 0.5).hypot(self.pose.xyz[2] - f64::from(feet.2) - 0.5) > 0.1 {
             // there, but not at the cell's middle
             self.stepper.set_path(vec![feet]);
@@ -4918,6 +4930,42 @@ impl WorkerState {
         })
     }
 
+    /// Down its own pillar by a block, beside water too, but not beside lava.
+    /// (Its own filler beside the build's water: given up and tried again 2237 times, for seven minutes.)
+    async fn dig_under(&mut self, tx: &mut WireWriter, under: Pos) -> Result<()> {
+        let lava = [(0, -1, 0), (0, 1, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1)];
+        let lava = lava.iter().any(|d| self.world.is_lava(under.0 + d.0, under.1 + d.1, under.2 + d.2));
+        let old = self.wade;
+        if !lava {
+            self.wade = Some(under);
+        }
+        let dug = self.job_dig(tx, under).await;
+        self.wade = old;
+        dug
+    }
+
+    /// A step of its own right under `c`, in reach from here though given up before: it goes before `c` is built on it.
+    /// (Out of reach a second earlier, a dirt block was built over from where it could be dug, and a repeater never got there.)
+    fn step_under(&self, c: Pos) -> Option<Pos> {
+        let j = &self.active_lease.as_ref()?.job;
+        let under = (c.0, c.1 - 1, c.2);
+        let me = self.pose.xyz;
+        let feet = self.grounded_block_pos();
+        (j.steps.contains(&under)
+            && self.world.own_placed.contains(&under)
+            && self.world.is_solid(under.0, under.1, under.2)
+            && !self.as_planned(under)
+            && self.stepper.on_ground
+            && self.pending_break.is_none()
+            && j.tidied.get(&under).is_none_or(|n| *n < 6)
+            && dist_to_block(me[0], me[1] + 1.62, me[2], under.0, under.1, under.2) <= 4.3
+            && !holds_others(&self.world, under)
+            && !holds_up(&self.world, feet, under)
+            && !self.feet_of_others().iter().any(|f| carries(&self.world, *f, under))
+            && !self.world.touches_fluid_side_or_top(under.0, under.1, under.2))
+        .then_some(under)
+    }
+
     /// Nowhere to stand for `target` that the bot can get to: down its pillar, or a block higher where it is. The planned
     /// block goes under its feet if there is one, else a filler. True: given up.
     async fn leave_hole(&mut self, tx: &mut WireWriter, plan: &schem::Plan, target: Pos, feet: Pos) -> Result<bool> {
@@ -4941,16 +4989,7 @@ impl WorkerState {
             return Ok(true);
         }
         if down && pillar {
-            // (its own filler beside the build's water: given up and tried again 2237 times, for seven minutes)
-            let lava = [(0, -1, 0), (0, 1, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1)];
-            let lava = lava.iter().any(|d| self.world.is_lava(under.0 + d.0, under.1 + d.1, under.2 + d.2));
-            let old = self.wade;
-            if !lava {
-                self.wade = Some(under);
-            }
-            let dug = self.job_dig(tx, under).await;
-            self.wade = old;
-            dug?;
+            self.dig_under(tx, under).await?;
             // (what is in reach from down there is looked for before it goes up)
             self.job().hole_up_at = now + 45;
             return Ok(false);

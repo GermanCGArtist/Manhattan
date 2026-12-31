@@ -59,6 +59,9 @@ Fleet server and Engine both changed: update them together.
 - Fixed: a bot high up looked in vain, 22 seconds per block, for a place to begin a scaffold on the ground far below.
 - Fixed: a bot half in the cell it wanted to fill jumped on the spot for minutes instead of stepping aside.
 - Fixed: a temporary block stayed if a bot with nothing left to do stood on it.
+- Fixed: a bot waited two minutes instead of one for the blocks round a water or lava source next door.
+- Fixed: a bot on its own pillar beside lava tried to dig the same block every tick for minutes.
+- Fixed: a temporary block in the place of a redstone part was built over, and the part was missing for good.
 - Fixed: after something else in between, a bot went on along its old way in a straight line, over lava it had just poured.
 - Faster: a bot no longer waits a minute for blocks beside a fluid that it has given up itself.
 - Faster: water over a layer that cannot be filled yet is poured without a wait of ten seconds per bucket.
