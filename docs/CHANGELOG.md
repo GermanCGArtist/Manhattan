@@ -20,6 +20,16 @@ Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 - Filling water, bots no longer swim after drowned and guardians that are out of reach.
 - See "Filling water" in [FLEET.md](FLEET.md#filling-water); tests: "Water checks" in [TEST_SUITE.md](TEST_SUITE.md).
 
+### Bots that start where the last run left them (Rust Engine)
+Found by playing two real jobs from the server's own save: the bots began on leftover blocks over a pit, in a flooded hole under the
+base and with what they had in their pockets, not beside full chests.
+- Fixed: a bot with nothing to place stood for good on a leftover block in a pit, or in a hole under a floor. It digs or swims its
+  way out now, never through protected blocks or a block that holds back water or lava. With only gravel or sand it builds up on that.
+- Fixed: with no food in the chests bots walked back to look again a minute later. Far off they never got to their section.
+- Fixed: refused a block it may not dig, a bot asked for the same one for ever.
+- Fixed: on the way down into a pit bots swam into a flooded cave beside it and stayed there.
+- **Changed:** the Fleet server jar has the client's version. It was called 1.0.0 in every release, so an old one looked like a new one.
+
 ### Large jobs far from the chests (Fleet server and Rust Engine, update both)
 Found with two real jobs, 16 bots each, played like a normal client (`MANHATTAN_FAST=0`): fill the water, then dig a box of 128x120x31.
 - **Changed:** a fill in bands goes from the bottom up. From the top down the upper band shut the water below in.
