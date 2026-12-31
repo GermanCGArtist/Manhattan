@@ -14,6 +14,9 @@ import subprocess
 import sys
 import time
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "deming"))
+import waves  # noqa: E402  (mod_version)
+
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 # A Deming checkout beside this one, or wherever MANHATTAN_DEMING_DIR points.
 DEMING_DIR = pathlib.Path(os.environ.get("MANHATTAN_DEMING_DIR") or REPO_ROOT.parent / "Deming")
@@ -320,8 +323,8 @@ def main() -> int:
                         if cached_fabric_api
                         else {"modrinth": {"project_id_or_slug": "fabric-api", "version_id": None}}
                     ),
-                    {"local_path": "fleet-server/build/libs/manhattan-fleet-server-1.0.0.jar"},
-                    {"local_path": "fleet-server/build/libs/manhattan-fleet-benchbridge-1.0.0.jar"},
+                    {"local_path": f"fleet-server/build/libs/manhattan-fleet-server-{waves.mod_version()}.jar"},
+                    {"local_path": f"fleet-server/build/libs/manhattan-fleet-benchbridge-{waves.mod_version()}.jar"},
                 ],
                 "test_rule": {
                     "log_pattern": {

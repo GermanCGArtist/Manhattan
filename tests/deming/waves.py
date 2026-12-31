@@ -45,17 +45,6 @@ def mod_version():
     sys.exit("no mod_version in gradle.properties")
 
 
-def fleet_version():
-    """mod_version of the manhattan-fleet-server checkout next to this repo (for the fleet specs)."""
-    p = os.path.join(os.path.dirname(REPO), "manhattan-fleet-server", "gradle.properties")
-    if not os.path.exists(p):
-        return None
-    for line in open(p, encoding="utf-8"):
-        if line.startswith("mod_version="):
-            return line.split("=", 1)[1].strip()
-    return None
-
-
 def mc_version():
     for line in open(os.path.join(REPO, "gradle.properties"), encoding="utf-8"):
         if line.startswith("minecraft_version="):
@@ -65,16 +54,14 @@ def mc_version():
 
 def set_version(ver):
     """Rewrites only the jar names and Minecraft versions, so the files keep their formatting."""
-    fver = fleet_version()
     mc = mc_version()
     for f in sorted(glob.glob(os.path.join(SPECS, "*.json"))):
         t = open(f, newline="", encoding="utf-8").read()
         n = re.sub(r"build/libs/manhattan-testbridge-[\w.\-]+?\.jar", "build/libs/manhattan-testbridge-%s.jar" % ver, t)
         n = re.sub(r"(?<![\w-])build/libs/manhattan-(?!testbridge|fleet)[\w.\-]+?\.jar", "build/libs/manhattan-%s.jar" % ver, n)
         n = re.sub(r'"mc_version": "[^"]+"', '"mc_version": "%s"' % mc, n)
-        if fver:
-            n = re.sub(r"manhattan-fleet-server-[\d][\w.\-]*?\.jar", "manhattan-fleet-server-%s.jar" % fver, n)
-            n = re.sub(r"manhattan-fleet-benchbridge-[\w.\-]+?\.jar", "manhattan-fleet-benchbridge-%s.jar" % fver, n)
+        n = re.sub(r"manhattan-fleet-server-[\d][\w.\-]*?\.jar", "manhattan-fleet-server-%s.jar" % ver, n)
+        n = re.sub(r"manhattan-fleet-benchbridge-[\w.\-]+?\.jar", "manhattan-fleet-benchbridge-%s.jar" % ver, n)
         if n != t:
             open(f, "w", newline="", encoding="utf-8").write(n)
             print("updated", os.path.basename(f))

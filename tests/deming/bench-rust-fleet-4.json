@@ -45,7 +45,7 @@
         }
       },
       {
-        "local_path": "fleet-server/build/libs/manhattan-fleet-server-1.0.0.jar"
+        "local_path": "fleet-server/build/libs/manhattan-fleet-server-3.5.0.jar"
       }
     ]
   },
