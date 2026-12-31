@@ -4,9 +4,11 @@ use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
 type Pos = (i32, i32, i32);
+/// Ticks for one cell of a way: three blocks of stone by hand and a bit.
+const ONE_CELL: u64 = 500;
 const SIDES: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
 
-/// A way out under way: its cells (the first is where it began), the next one, and until when.
+/// A way out under way: its cells (the first is where it began), the next one, and until when it has to be there.
 #[derive(Clone, Debug)]
 pub(super) struct BreakOut {
     way: Vec<Pos>,
@@ -205,7 +207,7 @@ impl WorkerState {
         let Some(way) = way else { return Ok(false) };
         self.stepper.clear_path();
         self.path_target = None;
-        self.break_out = Some(BreakOut { until: self.tick_num + 400 + way.len() as u64 * 100, way, next: 1 });
+        self.break_out = Some(BreakOut { until: self.tick_num + ONE_CELL, way, next: 1 });
         Ok(true)
     }
 
@@ -230,6 +232,7 @@ impl WorkerState {
         let wet = self.stepper.in_water;
         if let Some(i) = (b.next..b.way.len()).rev().find(|&i| near(here, b.way[i], wet)) {
             b.next = i + 1;
+            b.until = self.tick_num + ONE_CELL;
             here = b.way[i];
         }
         let last = b.way[b.next - 1];
