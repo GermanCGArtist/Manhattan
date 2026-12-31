@@ -46,7 +46,6 @@ manhattan-real-raid=%(raid)d
 manhattan-real-kit=%(kit)s
 manhattan-real-keep-inventory=%(keep)s
 manhattan-real-restock=%(restock)s
-manhattan-real-keys=%(keys)s
 entity-broadcast-range-percentage=%(entity_range)d
 """
 
@@ -93,8 +92,8 @@ def run_job(run_dir, world, project, bots, start, minutes, engine=None, java=Non
         "port": port, "view": view, "sim": sim, "project": esc(os.path.abspath(project)), "bots": bots,
         "start": start, "timeout": minutes * 60, "retries": retries, "drops": "true" if drops else "false",
         "entity_range": entity_range, "raid": raid, "kit": kit, "difficulty": difficulty,
-        "keep": "true" if keep_inventory else "false", "restock": "true" if restock else "false",
-        "keys": esc(os.path.abspath(keys)) if keys else ""})
+        "keep": "true" if keep_inventory else "false", "restock": "true" if restock else "false"}
+        + ("manhattan-real-keys=%s\n" % esc(os.path.abspath(keys)) if keys else ""))
     tmp = os.path.join(REPO, "tmp", "jt")
     os.makedirs(tmp, exist_ok=True)
     senv = dict(os.environ, TMP=tmp, TEMP=tmp)
