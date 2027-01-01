@@ -106,17 +106,24 @@ fn a_stop_that_broke_nothing_goes_out_again() {
         last_swing_tick: 0,
         stop_sent: false,
         again: (0, 0),
+        game: 1000,
         seq: 7,
         retries: 0,
         had_falling_above: false,
     };
-    assert!(!blocks::stop_again(&pb, 200, 7), "not stopped yet");
+    assert!(!blocks::stop_again(&pb, 98, 200, 7, 1060), "not stopped yet");
     (pb.stop_sent, pb.again) = (true, (0, 98));
-    assert!(!blocks::stop_again(&pb, 200, 6), "no answer yet");
-    assert!(!blocks::stop_again(&pb, 100, 7), "the news of the broken block may be on its way");
-    assert!(blocks::stop_again(&pb, 101, 7));
-    pb.again = (5, 130);
-    assert!(!blocks::stop_again(&pb, 1000, 7), "anew after the fifth");
+    assert!(!blocks::stop_again(&pb, 98, 200, 6, 1060), "no answer yet");
+    assert!(!blocks::stop_again(&pb, 98, 100, 7, 1060), "the news of the broken block may be on its way");
+    assert!(blocks::stop_again(&pb, 98, 101, 7, 1060));
+    pb.again = (9, 180);
+    assert!(blocks::stop_again(&pb, 98, 200, 7, 1180), "the server is not through with it");
+    assert!(!blocks::stop_again(&pb, 98, 200, 7, 1190), "it has done them all: anew");
+    pb.again = (9, 380);
+    assert!(!blocks::stop_again(&pb, 98, 400, 7, 1000), "its clock stands still: not for good");
+    // a short one is begun anew at once
+    pb.again = (1, 13);
+    assert!(blocks::stop_again(&pb, 10, 20, 7, 1000) && !blocks::stop_again(&pb, 10, 30, 7, 1000));
 }
 
 #[test]

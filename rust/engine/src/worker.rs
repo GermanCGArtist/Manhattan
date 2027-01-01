@@ -385,6 +385,8 @@ struct PendingBreak {
     stop_sent: bool,
     /// how often the stop went out again, and when it last did
     again: (u8, u64),
+    /// the server's game time at the start (as of its last word on it, one a second)
+    game: i64,
     /// sequence of the last action sent for this break
     seq: i32,
     retries: u8,

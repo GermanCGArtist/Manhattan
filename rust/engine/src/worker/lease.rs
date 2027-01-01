@@ -704,7 +704,7 @@ impl WorkerState {
                 format!("could not reach the chunk: stuck {d:.0} blocks away")).await?;
             return Ok(());
         }
-        if self.way_in(tx_wire, center, d).await? {
+        if self.way_in(tx_wire, center).await? {
             return Ok(());
         }
         // (it climbed out of the caves: not into them again, but down from over the section)

@@ -18,12 +18,16 @@ pub(super) fn swapped_since(ops: &[(i32, u64, SlotOp)], inv_slot: u8, hotbar_slo
 }
 
 /// Whether the stop of this dig goes out once more: the server has answered the last one, and had 3 ticks to say that the
-/// block is gone. Later each time, for a server that runs slower than the bot; then the dig begins anew.
-pub(super) fn stop_again(pb: &PendingBreak, now: u64, acked: i32) -> bool {
-    pb.stop_sent && pb.expected_ticks > 1 && acked >= pb.seq && pb.again.0 < STOPS_AGAIN && now >= pb.again.1 + 3 + 4 * u64::from(pb.again.0)
+/// block is gone. `need` is the dig's ticks by now, `game` the server's time: a long dig is begun anew only when the server
+/// would have broken the block by itself after a stop that came too early, at 100 % (`need` is up to 70 %). (One that came
+/// out of a stall 147 ticks behind was sent five stops in 3 s, all too early, and the bot drowned.)
+pub(super) fn stop_again(pb: &PendingBreak, need: u64, now: u64, acked: i32, game: i64) -> bool {
+    let since = now - pb.started_tick;
+    let counted = if pb.game == 0 { 0 } else { (game - pb.game).max(0) as u64 };
+    let wait = 3 + 4 * u64::from(pb.again.0.min(3));
+    let worth = since < need + 16 || need > LONG_DIG && counted < need * 3 / 2 + 40 && since < 4 * need;
+    pb.stop_sent && need > 1 && acked >= pb.seq && now >= pb.again.1 + wait && worth
 }
-
-const STOPS_AGAIN: u8 = 5;
 
 /// Ticks for a whole dig over which the block counts as gone only when the server says so.
 const LONG_DIG: u64 = 40;
@@ -624,6 +628,10 @@ impl WorkerState {
         let steady = self.stepper.on_ground && !self.stepper.in_water;
         if let Some(pb) = &mut self.pending_break {
             let elapsed = self.tick_num - pb.started_tick;
+            // (the server's count begins when it comes to the start, which may be seconds later)
+            if !pb.stop_sent && self.acked_seq < pb.seq {
+                pb.game = self.game_time;
+            }
             // begun afloat, and now it stands in the dry: the server counts all of it at the speed it has at the end. It
             // went on for the 3 minutes that stone takes under water, where 7 seconds were enough
             let need = if pb.hurried { hurried_ticks(self.inv.best_progress_for(state, true, false).1) } else { full };
@@ -667,14 +675,14 @@ impl WorkerState {
                 if pb.hurried && full <= LONG_DIG {
                     self.go_ahead(target, state, full);
                 }
-            } else if stop_again(pb, self.tick_num, self.acked_seq) {
+            } else if stop_again(pb, expected_now, self.tick_num, self.acked_seq, self.game_time) {
                 // Answered, and the block still stands: the server had counted a tick or two less than the bot, and a stop
                 // under 70 % breaks nothing. It counts on from the same start: a second stop finishes the dig, where
                 // beginning anew took all of it once more. (Bots under a lid had no air left for that.)
                 self.block_seq += 1;
                 let stop = encode_player_action(PlayerActionKind::StopDestroyBlock, bx, by, bz, face, self.block_seq);
                 tx_wire.send(SB_PLAYER_ACTION, &stop).await?;
-                pb.again = (pb.again.0 + 1, self.tick_num);
+                pb.again = (pb.again.0.saturating_add(1), self.tick_num);
                 pb.seq = self.block_seq;
             } else if elapsed >= expected_now + 16
                 && elapsed < expected_now + ACTION_ACK_TICKS
@@ -740,6 +748,7 @@ impl WorkerState {
                     last_swing_tick: self.tick_num,
                     stop_sent: false,
                     again: (0, 0),
+                    game: self.game_time,
                     seq: self.block_seq,
                     retries,
                     had_falling_above: self.world.has_falling_above(bx, by, bz)
@@ -812,6 +821,7 @@ impl WorkerState {
                 // waited for the retry, and a 16x10x5 box took 17 minutes)
                 stop_sent: at_once,
                 again: (0, 0),
+                game: self.game_time,
                 seq: self.block_seq,
                 retries: 0,
                 had_falling_above: self.world.has_falling_above(bx, by, bz),

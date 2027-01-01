@@ -5521,7 +5521,7 @@ impl WorkerState {
     /// Fifteen seconds no nearer to its section, or to a hole it is to close, though it is not far: the build stands between,
     /// and it goes through and closes it behind it. (Outside the glass of a finished hall bots climbed to its eaves and stood
     /// there for the three minutes, one for eleven.) False: not so, or no such way.
-    pub(super) async fn way_in(&mut self, tx: &mut WireWriter, c: Pos, d: f64) -> Result<bool> {
+    pub(super) async fn way_in(&mut self, tx: &mut WireWriter, c: Pos) -> Result<bool> {
         let now = self.tick_num;
         let Some(best) = self.active_lease.as_ref().filter(|l| l.kind == "SCHEM_BUILD").map(|l| l.travel_best.1) else { return Ok(false) };
         let feet = self.grounded_block_pos();
