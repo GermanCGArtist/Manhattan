@@ -48,10 +48,10 @@
         }
       },
       {
-        "local_path": "fleet-server/build/libs/manhattan-fleet-server-1.0.0.jar"
+        "local_path": "fleet-server/build/libs/manhattan-fleet-server-3.5.0.jar"
       },
       {
-        "local_path": "fleet-server/build/libs/manhattan-fleet-benchbridge-1.0.0.jar"
+        "local_path": "fleet-server/build/libs/manhattan-fleet-benchbridge-3.5.0.jar"
       }
     ],
     "test_rule": {

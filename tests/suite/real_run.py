@@ -17,6 +17,7 @@ import argparse, json, os, re, shutil, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
+import as_server  # noqa: E402
 import server_run  # noqa: E402
 
 PROPERTIES = """online-mode=false
@@ -55,7 +56,8 @@ def esc(path):
 
 def run_job(run_dir, world, project, bots, start, minutes, engine=None, java=None, retries=3, drops=True,
             raid=0, kit="full", entity_range=100, view=8, sim=6, server_ram_mb=8192, difficulty="normal",
-            keep_inventory=True, extra_mods=(), status=None, clean=True, restock=False):
+            keep_inventory=True, extra_mods=(), status=None, clean=True, restock=False,
+            keys=None, players=None, libs=None):
     """One real-job run in run_dir (created fresh): a copy of world, a server with the bridge, an Engine with
     bots workers. extra_mods: jar paths copied into the server's mods. status(dict) is called every loop with
     the run's state (phase, last REAL_PROGRESS line, result). clean=False keeps files already in run_dir.
@@ -79,16 +81,19 @@ def run_job(run_dir, world, project, bots, start, minutes, engine=None, java=Non
         q = os.path.join(run_dir, "world", f)
         if os.path.isfile(q):
             os.remove(q)
+    if players:
+        as_server.put_players(players, os.path.join(run_dir, "world"), bots)
     port = server_run.free_port()
     # mods, libraries and launcher as for the suite servers; then our own properties
-    server_run.prepare_server(run_dir, template, port, os.path.join(run_dir, "none.json"))
+    server_run.prepare_server(run_dir, template, port, os.path.join(run_dir, "none.json"), libs=libs)
     for m in extra_mods:
         shutil.copy(m, os.path.join(run_dir, "mods"))
     open(os.path.join(run_dir, "server.properties"), "w").write(PROPERTIES % {
         "port": port, "view": view, "sim": sim, "project": esc(os.path.abspath(project)), "bots": bots,
         "start": start, "timeout": minutes * 60, "retries": retries, "drops": "true" if drops else "false",
         "entity_range": entity_range, "raid": raid, "kit": kit, "difficulty": difficulty,
-        "keep": "true" if keep_inventory else "false", "restock": "true" if restock else "false"})
+        "keep": "true" if keep_inventory else "false", "restock": "true" if restock else "false"}
+        + ("manhattan-real-keys=%s\n" % esc(os.path.abspath(keys)) if keys else ""))
     tmp = os.path.join(REPO, "tmp", "jt")
     os.makedirs(tmp, exist_ok=True)
     senv = dict(os.environ, TMP=tmp, TEMP=tmp)

@@ -42,6 +42,7 @@ use tokio::time::Instant;
 
 mod base;
 mod blocks;
+mod breakout;
 mod combat;
 mod fill;
 mod jobs;
@@ -754,6 +755,12 @@ struct WorkerState {
     surfacing: bool,
     /// The block over a bot that others closed in while they filled: it may dig it (`break_out`).
     way_up: Option<(i32, i32, i32)>,
+    /// The way it digs or swims out of a trap, the block of it dug right now, and no new search before this tick.
+    break_out: Option<breakout::BreakOut>,
+    break_out_cell: Option<(i32, i32, i32)>,
+    break_out_again: u64,
+    /// Up on a pillar of gravel or sand: to where, of what, until when.
+    loose_pillar: Option<((i32, i32, i32), &'static str, u64)>,
     /// The bridge block just placed, and until when the chase it is for keeps its target and steps onto it.
     bridge_step: Option<((i32, i32, i32), u64)>,
     /// blocks this bot placed (pillars, steps): taken down before a lease is reported, so a pillar built from
@@ -766,6 +773,8 @@ struct WorkerState {
     job_need: Vec<(String, u32)>,
     /// `first_load` of the last section taken: a trip before the next one brings as much.
     last_load: Vec<(String, u32)>,
+    /// How far from the chests its last section was.
+    work_far: f64,
     /// The tunnel the last section was in, while the bot may still stand in it, and since when.
     left_tunnel: Option<(Vec<Box3>, u64)>,
     /// In a strip mine: the way from its entrance to where the bot is (empty: outside).
@@ -990,6 +999,10 @@ impl WorkerState {
             drop_chase: (0, 0),
             surfacing: false,
             way_up: None,
+            break_out: None,
+            break_out_cell: None,
+            break_out_again: 0,
+            loose_pillar: None,
             bridge_step: None,
             climb_until: 0,
             sleep_beds: (Vec::new(), None),
@@ -1002,6 +1015,7 @@ impl WorkerState {
             rest_until: 0,
             job_need: Vec::new(),
             last_load: Vec::new(),
+            work_far: 0.0,
             pillar_cells: HashSet::new(),
             teleports: 0,
             sent_pos: None,

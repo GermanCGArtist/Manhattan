@@ -33,6 +33,7 @@ import zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
+import as_server  # noqa: E402
 import job_census  # noqa: E402
 import mca  # noqa: E402
 import real_run  # noqa: E402
@@ -153,6 +154,10 @@ def main():
     ap.add_argument("--sim", type=int, default=6)
     ap.add_argument("--entity-range", type=int, default=100)
     ap.add_argument("--restock", action="store_true", help="add wanted items to the chests when they nearly run out (counted)")
+    ap.add_argument("--as-server", metavar="WORLD", help="a backup of the server's world that holds the job in its Fleet save: the "
+                    "project and the section names exactly as the server had them, and the bots as they stood there (place, things, bed)")
+    ap.add_argument("--keys", help="JSON list of section names to submit instead of the bridge's own plan")
+    ap.add_argument("--libs", help="folder with the Fleet server and bridge jars (default: this checkout's build)")
     ap.add_argument("--detach", action="store_true", help="run in a process of its own and return at once")
     a = ap.parse_args()
 
@@ -210,6 +215,18 @@ def main():
     drops = rule("block_drops", rule("doTileDrops", True))
     mods, mod_notes = check_mods(a.mods)
     job = a.job
+    keys = a.keys
+    if a.as_server:
+        real = as_server.job(a.as_server, project["id"])
+        if real is None:
+            sys.exit("no job of project %s in the Fleet save of %s" % (project["id"], a.as_server))
+        a.start, a.kit = "spawn", "own"
+        if not keys:
+            project, names = real
+            job = os.path.join(run_dir, "job.mproj")
+            json.dump(project, open(job, "w", encoding="utf-8"), indent=1)
+            keys = os.path.join(run_dir, "keys.json")
+            json.dump(names, open(keys, "w"))
     if embed_files(project):
         job = os.path.join(run_dir, "job.mproj")
         json.dump(project, open(job, "w", encoding="utf-8"), indent=1)
@@ -247,7 +264,8 @@ def main():
 
     real_run.run_job(run_dir, world, job, a.bots, a.start, a.minutes, engine=a.engine, java=a.java, drops=drops,
                      kit=a.kit, entity_range=a.entity_range, view=a.view, sim=a.sim, server_ram_mb=a.server_ram_mb,
-                     difficulty=difficulty, keep_inventory=keep_inventory, extra_mods=mods, status=status, clean=False, restock=a.restock)
+                     difficulty=difficulty, keep_inventory=keep_inventory, extra_mods=mods, status=status, clean=False, restock=a.restock,
+                     keys=keys, players=a.as_server, libs=a.libs)
     status({"phase": "census after the run"})
     try:
         json.dump(job_census.census(os.path.join(run_dir, "world"), project, world),

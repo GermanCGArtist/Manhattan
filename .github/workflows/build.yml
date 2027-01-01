@@ -50,7 +50,7 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         with:
           name: manhattan-fleet-server
-          path: fleet-server/build/libs/manhattan-fleet-server-1.0.0.jar
+          path: fleet-server/build/libs/manhattan-fleet-server-*.jar
           if-no-files-found: error
 
   rust:

@@ -114,6 +114,8 @@ public final class RealJobBridge implements ModInitializer {
     /** manhattan-real-kit=bare: armour only; the bots fetch tools, food and dirt from the project's chests.
      * manhattan-real-kit=none: the bots start with nothing at all, as on a real server (dry runs). */
     private boolean bareKit, noKit;
+    /** manhattan-real-kit=own: the bots keep what their player files hold. */
+    private boolean ownKit;
     /** manhattan-real-start=spawn: the bots stay where the server put them and walk from there. */
     private boolean walkFromSpawn;
     /** manhattan-real-kit=want: the project's want-list in ordinary breakable tools (efficiency 2, unbreaking 2),
@@ -159,6 +161,7 @@ public final class RealJobBridge implements ModInitializer {
         raidEvery = Integer.parseInt(readProperty("manhattan-real-raid", "0").trim());
         String kit = readProperty("manhattan-real-kit", "full").trim();
         noKit = "none".equalsIgnoreCase(kit);
+        ownKit = "own".equalsIgnoreCase(kit);
         supply = Boolean.parseBoolean(readProperty("manhattan-real-supply", "false").trim());
         restock = Boolean.parseBoolean(readProperty("manhattan-real-restock", "false").trim());
         wantKit = "want".equalsIgnoreCase(kit);
@@ -375,6 +378,10 @@ public final class RealJobBridge implements ModInitializer {
                     Math.max(4, (int) Math.ceil(Math.sqrt(bots)) + 2), name));
         }
         if (equipped.add(name)) {
+            if (ownKit) {
+                LOG.info("[Real] equipped {} (its own things) at {}", name, p.blockPosition().toShortString());
+                return;
+            }
             run(server, "clear " + name);
             if (noKit) {
                 LOG.info("[Real] equipped {} (no kit) at {}", name, p.blockPosition().toShortString());
@@ -765,6 +772,22 @@ public final class RealJobBridge implements ModInitializer {
         if (size <= 0) size = 16;
         int sizeY = project.has("chunkSizeY") ? project.get("chunkSizeY").getAsInt() : 0;
         List<ChunkSpec> out = new ArrayList<>();
+        // manhattan-real-keys: the sections by name, as a client submitted them (a list of its own hid for weeks that
+        // the client cut jobs in another way than plan() does)
+        String named = readProperty("manhattan-real-keys", "").trim();
+        if (!named.isEmpty()) {
+            try {
+                for (JsonElement e : JsonParser.parseString(Files.readString(Path.of(named))).getAsJsonArray()) {
+                    String key = e.getAsString();
+                    if (!running.contains(key.substring(0, key.indexOf('/')))) continue;
+                    String[] at = key.substring(key.indexOf('/') + 1).split(",");
+                    out.add(spec(key, Integer.parseInt(at[0]), Integer.parseInt(at[1]), size));
+                }
+            } catch (IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+            return out;
+        }
         for (JsonElement te : project.getAsJsonArray("tasks")) {
             JsonObject t = te.getAsJsonObject();
             String taskId = text(t, "id");

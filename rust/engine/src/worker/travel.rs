@@ -881,7 +881,11 @@ impl WorkerState {
                 if matches!(r, PlaceOutcome::Placed) {
                     self.pillar_cells.insert(cell);
                 } else if !matches!(r, PlaceOutcome::NeedJumpWait | PlaceOutcome::Cooldown) {
-                    branch = format!("dry_off {shut:?} {:?}", self.dry_off(tx_wire, shut).await?);
+                    let dry = self.dry_off(tx_wire, shut).await?;
+                    branch = format!("dry_off {shut:?} {dry:?}");
+                    if dry.is_none() && self.start_break_out(tx_wire, here).await? {
+                        branch = "break_out".into();
+                    }
                 }
             } else if wet_under {
                 branch = format!("dry_off {under:?} {:?}", self.dry_off(tx_wire, under).await?);
@@ -951,10 +955,18 @@ impl WorkerState {
                         self.bridge_step = Some((floor, self.tick_num + 60));
                     }
                     branch = format!("step_in ledge {step:?} {r:?}");
+                    if matches!(r, PlaceOutcome::NoSupport | PlaceOutcome::NoBlocks) && self.start_break_out(tx_wire, here).await? {
+                        branch = "break_out".into();
+                    }
                 }
             } else {
                 branch = format!("carve_nothing head={head:?} feet={feet:?}");
             }
+        }
+        // (what is in its way is not for it to dig, and it asked for the same block again and again: round it)
+        let refused = branch.ends_with("Unbreakable") || branch.starts_with("carve_nothing");
+        if refused && self.stepper.on_ground && self.start_break_out(tx_wire, here).await? {
+            branch = "break_out".into();
         }
         if self.tick_num % 100 == 0 || self.trace {
             crate::ledger::emit(json!({"event":"unstick","worker":self.name,"target":target,"here":[here.0,here.1,here.2],

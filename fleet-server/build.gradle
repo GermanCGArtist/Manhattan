@@ -3,7 +3,8 @@ plugins {
 }
 
 base { archivesName = 'manhattan-fleet-server' }
-version = project.mod_version
+// the client's version: at 1.0.0 in every release nobody could tell an old server jar from a new one
+version = rootProject.mod_version
 group = project.maven_group
 
 repositories {

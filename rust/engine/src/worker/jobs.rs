@@ -1881,6 +1881,7 @@ impl WorkerState {
         let Some(cells) = &l.job.diggable else { return false };
         !cells.contains(&c)
             && self.way_up != Some(c)
+            && self.break_out_cell != Some(c)
             && !self.world.own_placed.contains(&c)
             && !self.surfacing
             && c != self.eye_cell()
@@ -2222,8 +2223,11 @@ impl WorkerState {
             dx.hypot(dz)
         };
         let near = boxes.iter().map(dist).fold(f64::MAX, f64::min);
+        // (on the way round to a cell of its own it goes on: into the pit it was 40 blocks along the rim and down, and 20 off
+        // it was led back, to and fro for good. S1 End Portal)
+        let round = self.stepper.has_path() && self.path_target.is_some_and(|t| in_any_box(boxes, t.0, t.1, t.2));
         let l = self.active_lease.as_mut().unwrap();
-        l.travelling = near > if l.travelling { 12.0 } else { 20.0 };
+        l.travelling = near > if l.travelling { 12.0 } else if round { 96.0 } else { 20.0 };
         let b = if l.travelling { boxes.first() } else { boxes.iter().find(|b| !self.world.is_box_loaded(b)) }?;
         let (x, z) = ((b.x + b.east).div_euclid(2), (b.z + b.south).div_euclid(2));
         // over ground: aimed at a section 40 down, the way led through the caves on the way there, and their mobs
@@ -2745,6 +2749,11 @@ impl WorkerState {
             rise.extend(plan(from)?);
             Some(rise)
         }) });
+        // (in a cave behind the pit's wall no cell has a way from there: out first, then down from the rim)
+        if way.is_none() && self.under_cover() && self.start_break_out(tx, here).await? {
+            self.dry.tries = 0;
+            return Ok(Some(false));
+        }
         Ok(Some(!self.take_way(way, [cell.0, cell.1, cell.2], here)))
     }
 
