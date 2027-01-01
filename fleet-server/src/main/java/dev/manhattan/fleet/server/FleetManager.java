@@ -1417,6 +1417,17 @@ public final class FleetManager {
         return "no chunk left to hand out";
     }
 
+    /** A schematic section with blocks that hang on, or fluids held by, a section beside it that is not built yet. */
+    static boolean waitsForNeighbours(FleetJob job, ChunkEntry ce, String reason) {
+        if (reason == null) return false;
+        if (!reason.contains("with nothing to build against") && !reason.contains("waiting for blocks beside them")) return false;
+        for (ChunkEntry o : job.chunks.values()) {
+            if (o == ce || o.state == ChunkState.DONE || o.state == ChunkState.FAILED || o.state == ChunkState.DEFERRED) continue;
+            if (Math.abs(o.centerX - ce.centerX) <= 24 && Math.abs(o.centerZ - ce.centerZ) <= 24) return true;
+        }
+        return false;
+    }
+
     private boolean isFreeNow(ChunkEntry ce, long nowMs) {
         if (ce.state == ChunkState.PENDING) return true;
         return ce.state == ChunkState.DEFERRED && ce.tries < config.maxChunkRetries && nowMs >= ce.nextRetryAtMs;
@@ -1513,7 +1524,10 @@ public final class FleetManager {
                 && ce.unreached < config.maxChunkRetries * UNREACHED_LIMIT;
         // Neither does a bot whose base ran out of materials (B2 Los2, 2026-12-08: empty dirt chests failed eight fill
         // chunks): the chunk waits for the chests to be refilled, up to SUPPLY_LIMIT x the retries.
-        boolean supplyShort = !unreached && outcome == ChunkState.DEFERRED && isSupplyShort(reason)
+        // Nor does a section of a schematic that waits for the ones beside it while those are still to be built (a row of
+        // hoppers over the border was failed for good in 90 s, 10 minutes before the first of them stood next door).
+        boolean waits = outcome == ChunkState.DEFERRED && waitsForNeighbours(job, ce, reason);
+        boolean supplyShort = !unreached && outcome == ChunkState.DEFERRED && (waits || isSupplyShort(reason))
                 && ce.supplyShort < config.maxChunkRetries * SUPPLY_LIMIT * (isHandOver(reason) ? 5 : 1);
         // A chunk whose only leftovers touch water outside anything the fleet fills never changes by itself (B2 Los2,
         // 2026-12-09: bots handed 16 such chunks back in 0 s each from 200 blocks away and failed them in minutes).
@@ -1594,7 +1608,9 @@ public final class FleetManager {
         } else {
             clearChunkOwner(job, ce, ChunkState.DEFERRED);
             ce.nextRetryAtMs = clockMs.getAsLong()
-                    + (supplyShort && isHandOver(reason) ? 1 : supplyShort ? config.supplyCooldownSeconds
+                    + (supplyShort && isHandOver(reason) ? 1
+                        : waits && supplyShort ? Math.min(60, config.supplyCooldownSeconds)
+                        : supplyShort ? config.supplyCooldownSeconds
                         : wetRepeat ? config.wetCooldownSeconds : config.deferCooldownSeconds) * 1000L;
         }
 

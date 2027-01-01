@@ -115,13 +115,13 @@ public final class ExperimentBridge implements ModInitializer {
         PlayerBlockBreakEvents.AFTER.register((level, player, pos, state, entity) -> {
             if (jobId == null) return;
             if (tunnel()) dug(player, pos, state);
-            if (fill()) busy(player);
+            if (fill() || build()) busy(player);
             if (inWork(pos.getX(), pos.getY(), pos.getZ())) brokenInside++;
             else brokenOutside++;
         });
         // cells a bot fills itself (a creeper's crater, a step up): it may dig those blocks again
         net.fabricmc.fabric.api.event.player.UseBlockCallback.EVENT.register((player, level, hand, hit) -> {
-            if (jobId != null && fill()) busy(player);
+            if (jobId != null && (fill() || build())) busy(player);
             if (jobId != null && tunnel() && player.getItemInHand(hand).getItem() instanceof net.minecraft.world.item.BlockItem) {
                 BlockPos at = level.getBlockState(hit.getBlockPos()).canBeReplaced() ? hit.getBlockPos() : hit.getBlockPos().relative(hit.getDirection());
                 if (level.getBlockState(at).canBeReplaced()) filled.add(at.asLong());
@@ -334,7 +334,7 @@ public final class ExperimentBridge implements ModInitializer {
         return mod == null || mod.manager() == null ? null : mod.manager().jobsView().get(jobId);
     }
 
-    /** The chests of the case are full again: {@code stock} is a list of {at: [x, y, z], item}. */
+    /** The chests of the case are full again: {@code stock} is a list of {at: [x, y, z], item} or {at, items: [...]}, whose items share the slots. */
     private void stock(MinecraftServer server) {
         if (!c.has("stock")) return;
         for (JsonElement e : c.getAsJsonArray("stock")) {
@@ -342,14 +342,27 @@ public final class ExperimentBridge implements ModInitializer {
             JsonArray a = o.getAsJsonArray("at");
             BlockPos at = new BlockPos(a.get(0).getAsInt(), a.get(1).getAsInt(), a.get(2).getAsInt());
             if (!(server.overworld().getBlockEntity(at) instanceof net.minecraft.world.Container box)) continue;
-            var item = BuiltInRegistries.ITEM.getValue(net.minecraft.resources.Identifier.parse(o.get("item").getAsString()));
+            List<net.minecraft.world.item.Item> items = new ArrayList<>();
+            if (o.has("items")) for (JsonElement i : o.getAsJsonArray("items")) items.add(item(i.getAsString()));
+            else items.add(item(o.get("item").getAsString()));
             for (int i = 0; i < box.getContainerSize(); i++) {
+                var item = items.get(i % items.size());
                 var in = box.getItem(i);
-                if (in.isEmpty() || in.is(item) && in.getCount() < in.getMaxStackSize()) {
+                // (a builder changes its empty buckets and left-over blocks for what it takes: those slots never filled up again)
+                if (in.isEmpty() || in.is(item) && in.getCount() < in.getMaxStackSize() || build() && !in.is(item)) {
                     box.setItem(i, new net.minecraft.world.item.ItemStack(item, item.getDefaultMaxStackSize()));
                 }
             }
         }
+    }
+
+    private static net.minecraft.world.item.Item item(String id) {
+        return BuiltInRegistries.ITEM.getValue(net.minecraft.resources.Identifier.parse(id));
+    }
+
+    /** A schematic build: {@code build} makes {@code left} count empty cells. */
+    private boolean build() {
+        return c != null && c.has("build");
     }
 
     private boolean tunnel() {
@@ -535,7 +548,7 @@ public final class ExperimentBridge implements ModInitializer {
             for (var e : server.overworld().getAllEntities()) if (e instanceof net.minecraft.world.entity.item.ItemEntity) itemsSeen++;
         }
         if (caseTicks % 10 != 0) return;
-        if (tunnel() || fill()) watchBots(server, fm);
+        if (tunnel() || fill() || build()) watchBots(server, fm);
         if (caseTicks % 20 == 0) stock(server);
         int left = left(server);
         for (int pct : new int[]{50, 90, 99, 100}) {
@@ -708,6 +721,15 @@ public final class ExperimentBridge implements ModInitializer {
         r.addProperty("broken_outside", brokenOutside);
         if (fill()) fillResult(server, r);
         else outside(server, r);
+        if (build()) {
+            r.addProperty("stuck_s", stuck.values().stream().mapToInt(v -> v).max().orElse(0) / 20);
+            r.add("stuck_bots", strings(stuckAt.entrySet().stream().map(e -> e.getKey() + " " + e.getValue()).toList()));
+            r.addProperty("job_reason", job.statusReason);
+            // what each section said at its end, also a finished one: "built, 3 cell(s) no bot can place"
+            JsonArray said = new JsonArray();
+            for (ChunkEntry ce : job.chunks.values()) if (ce.reason != null && !ce.reason.isBlank()) said.add(ce.chunkKey + "=" + ce.state + " (" + ce.reason + ")");
+            r.add("sections_said", said);
+        }
         if (tunnel()) {
             r.addProperty("dug_outside", dugOutsideCount);
             r.add("dug_outside_places", strings(dugOutside));

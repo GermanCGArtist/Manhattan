@@ -57,13 +57,14 @@ impl WorkerState {
                 self.start_trip(reason);
             }
         }
-        if self.trip.is_some() {
+        if let Some((began, idle)) = self.trip.as_ref().map(|t| (t.started, t.took.is_empty() && t.dumped == 0)) {
             self.step_trip(tx_wire).await?;
             if self.trip.is_none() {
-                // back to the section: its watchdogs start over
+                // back to the section: its watchdogs start over (after a trip for nothing they only leave its time out:
+                // bots that went five times a second were never found out)
                 let now = self.tick_num;
                 if let Some(l) = &mut self.active_lease {
-                    l.progress_tick = now;
+                    l.progress_tick = if idle { (l.progress_tick + now.saturating_sub(began)).min(now) } else { now };
                     l.started_tick = now;
                     l.travel_best = (f64::MAX, now);
                 }
@@ -384,6 +385,13 @@ impl WorkerState {
         })
     }
 
+    /// The cells other bots of this Engine have their feet in.
+    pub(super) fn feet_of_others(&self) -> Vec<(i32, i32, i32)> {
+        bot_positions().lock().map_or(Vec::new(), |m| {
+            m.iter().filter(|(n, _)| **n != self.name).map(|(_, p)| (p[0].floor() as i32, (p[1] + 0.01).floor() as i32, p[2].floor() as i32)).collect()
+        })
+    }
+
     /// Another bot of this Engine stands in the cell: asks it to move off.
     pub(super) fn cell_taken(&self, cell: (i32, i32, i32)) -> bool {
         let taken = bot_positions().lock().is_ok_and(|m| m.iter().any(|(n, p)| *n != self.name && stands_in(*p, cell)));
@@ -673,6 +681,10 @@ impl WorkerState {
             let l = self.active_lease.as_mut().unwrap();
             // (travel has its own watchdog: the work's 5-minute count starts when work does)
             l.progress_tick = now;
+            // (to the next place of the same job: it is as far off as it is)
+            if l.kind == "SCHEM_BUILD" && l.job.sets_out(center) {
+                l.travel_best = (d, now);
+            }
             if d < l.travel_best.0 - 8.0 {
                 l.travel_best = (d, now);
             }
@@ -685,10 +697,14 @@ impl WorkerState {
             if let Some(pb) = self.pending_break.take() {
                 self.maybe_abort_break(tx_wire, pb.pos).await?;
             }
+            self.hand_on_own_blocks();
             let lease = self.active_lease.take().unwrap();
             self.chase = None;
             self.report_lease(tx_wire, lease, "DEFERRED".to_owned(),
                 format!("could not reach the chunk: stuck {d:.0} blocks away")).await?;
+            return Ok(());
+        }
+        if self.way_in(tx_wire, center).await? {
             return Ok(());
         }
         // (it climbed out of the caves: not into them again, but down from over the section)
@@ -1269,6 +1285,7 @@ impl WorkerState {
             if self.step_collect() {
                 return Ok(());
             }
+            self.hand_on_own_blocks();
             let lease = self.active_lease.take().unwrap();
             {
                 let mut own = std::mem::take(&mut self.world.own_placed);
@@ -1488,6 +1505,7 @@ impl WorkerState {
                 if let Some(pb) = self.pending_break.take() {
                     self.maybe_abort_break(tx_wire, pb.pos).await?;
                 }
+                self.hand_on_own_blocks();
                 let lease = self.active_lease.take().unwrap();
                 self.chase = None;
                 self.report_lease(tx_wire, lease, "DEFERRED".to_owned(),

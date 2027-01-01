@@ -2,7 +2,7 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
-## Unreleased
+## 3.6.0 – schematics built block for block, and water filled by diving (2027-01-01)
 
 ### Filling water (`FILL_WATER`, Rust Engine)
 - New: open water is filled by diving bots, from the bed up, with no roof over it and no scaffold.
@@ -19,6 +19,63 @@ Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 - Faster: up to nine stacks a tick out of a chest, and no walk to a far second chest for the last stacks of a load (all jobs).
 - Filling water, bots no longer swim after drowned and guardians that are out of reach.
 - See "Filling water" in [FLEET.md](FLEET.md#filling-water); tests: "Water checks" in [TEST_SUITE.md](TEST_SUITE.md).
+
+### Schematic builds (`SCHEM_BUILD`, Rust Engine)
+Fleet server and Engine both changed: update them together.
+- New: water and lava sources, waterlogged blocks, settings (repeater delay, notes, open gates and trapdoors), double chests,
+  rail shapes and door hinges are built as the schematic has them.
+- New: bots reach any block of a build over pillars, bridges and drops, and get out of a finished one through a hole that is
+  closed again behind them.
+- New: pillars and holes that a bot leaves behind are handed on. The next bot that is done with its section sees to them.
+- New: finished blocks that a piston moves during the build are put right. The last bot looks over every section once more at the end.
+- **Changed:** a block that turns up inside the build while it goes on, of a kind the build or its pillars use, is taken for a forgotten one
+  and removed. What stood there before the job stays, and so does stone that the build's own water and lava make.
+- New: a bot that cannot get to its section goes through the build, and closes it behind it.
+- **Changed:** a section waits for the ones beside it, without using up a retry, while blocks of theirs are still missing.
+- **Changed:** pistons, hoppers, observers and other blocks that do something are no longer used for pillars and bridges.
+- Fixed: bots fell off their own pillars, or dug away what they were standing on.
+- Fixed: bots walked to and fro between two places, or built and broke the same block, until the section was given back.
+- Fixed: a bot whose time for a section was up stayed shut in between blocks and kept others from them.
+- Fixed: water in a closed basin is poured before the way to it is closed again.
+- Fixed: a chest found empty was never looked into again. With a full pack a bot came back without water.
+- New: a bot closes the build behind it on its way through, and takes its own steps out of cells of the build as soon as it no longer needs them.
+- Fixed: a water or lava cell, or a leaf that takes water, was built over when a bot did not get to it at once. It is tried again before anything goes on top.
+- Fixed: pillars of a bot that lost its connection stayed standing.
+- Fixed: bots dug their way through leaves with water in them.
+- Fixed: bots put their pillar into cells meant for a block with water in it, which then stayed dry.
+- Fixed: a repeater or wire was set on a filler in the place of a neighbour section's block, and fell off with it, over and over.
+- **Changed:** TNT goes in last, when everything else in its section stands, is filled and is set. A cobblestone farm went off again and again while it was being built.
+- Fixed: a bot built over its own temporary steps and had to open the finished build again for each of them. They come out first now.
+- Fixed: a torch or wire on a block that a bot dug through on its way was not put back.
+- Fixed: fillers were put into lava or water that was already poured, and stone in a lava cell was taken for a farm's own and left there.
+- Fixed: a bot ran to and fro between two blocks to finish until its section was given back.
+- Fixed: a bot stood for minutes in a shaft it had just filled, with the build over the shaft's walls. It rises on the next planned block, or opens the build over a wall.
+- Fixed: blocks put into running water to dry a spot were left standing round a schematic.
+- Fixed: a bot lost track of a few of its temporary blocks in a stone farm and took them for the farm's own stone.
+- Fixed: a bot on top of a wall or fence tried for minutes to put the next one under its own feet, which no jump is high enough for.
+- Fixed: a bot on a temporary block with water beside it could not dig it away and chose the same way down again, 20 times a second for minutes.
+- Fixed: a schematic section could be reported as built with a block missing next door that nobody was left to put in. It is tried again now.
+- Fixed: a block that a piston had pushed into a schematic's cell stayed there if anything else of the section was left to build.
+- Fixed: a bot high up looked in vain, 22 seconds per block, for a place to begin a scaffold on the ground far below.
+- Fixed: a bot half in the cell it wanted to fill jumped on the spot for minutes instead of stepping aside.
+- Fixed: a temporary block stayed if a bot with nothing left to do stood on it.
+- Fixed: a bot waited two minutes instead of one for the blocks round a water or lava source next door.
+- Fixed: a bot on its own pillar beside lava tried to dig the same block every tick for minutes.
+- Fixed: a bot on its way down a long drop steered for a new way above it, missed the block it was to land on, and fell to its death.
+- Fixed: a note block that pistons pushed into the place of another in a finished section kept the wrong note.
+- Fixed: a temporary block in the place of a redstone part was built over, and the part was missing for good.
+- Fixed: after something else in between, a bot went on along its old way in a straight line, over lava it had just poured.
+- Faster: a bot no longer waits a minute for blocks beside a fluid that it has given up itself.
+- Faster: water over a layer that cannot be filled yet is poured without a wait of ten seconds per bucket.
+- Fixed: between 20 and 24 blocks from its next block a bot put up a pillar and dug it out again for minutes.
+- Fixed (all jobs): bots swam down deep shafts from side to side and turned back for air on the way. They go straight down now.
+- Fixed (all jobs): on a slow server the early end of a dig could come a tick too soon and break nothing. The bot took the block for gone and
+  then dug all of it again. Under water, with a lid over their heads, bots drowned over that. The end is sent again now.
+- Fixed (all jobs): a block to be dug at once that the server did not break at once cost a second, and after four times it was called unbreakable.
+- Known: in a very dense redstone build (a 16x8 bit register file of 9,388 blocks) bots can lose their way. In 1 of 6 tries 3 blocks were missing, and in
+  another a bot stood still for 5 minutes. The job lists what is missing.
+- Not built, but listed at the end of the job: what is in chests, text on signs, and entities.
+- Tests: "Build checks" in [TEST_SUITE.md](TEST_SUITE.md).
 
 ### Large jobs far from the chests (Fleet server and Rust Engine, update both)
 Found with two real jobs, 16 bots each, played like a normal client (`MANHATTAN_FAST=0`): fill the water, then dig a box of 128x120x31.

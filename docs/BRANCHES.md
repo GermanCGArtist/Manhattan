@@ -10,7 +10,6 @@ State of the remote branches on **2026-12-31**. "Ahead" is the number of commits
 | Branch | Ahead / behind | Last commit | What is on it |
 |---|---|---|---|
 | `fix/s1-day726` | 11 / 0 | 2026-12-31 | In progress: the S1 jobs on the Day 726 world |
-| `feat/schematic-build` | 61 / 56 | 2026-12-31 | In progress: schematic builds in the Rust Engine |
 | `tests/move-to-testing-repo` | 1 / 268 | 2026-12-26 | Pull request 8: moves the tests, harnesses and test docs to the private Manhattan-Testing repository. Conflicts with everything that changed a test since |
 | `codex/manhattan-rust` | 2 / 592 | 2026-12-19 | Suite parity work, and a spectator stream to a viewer (`viewer-protocol` crate). Conflicts with today's Engine |
 | `claude/project-thread-w3uaju` | 9 / 653 | 2026-12-12 | Pull request 1: the MCP bridge reads the fleet through the client |
@@ -24,6 +23,7 @@ They have no commits of their own. 35 older ones were deleted on 2026-12-27.
 
 | Branch | Last commit | Note |
 |---|---|---|
+| `feat/schematic-build` | 2027-01-01 | Schematic builds; released in 3.6.0 |
 | `fix/s1-day723` | 2026-12-30 |  |
 | `feat/water-fill` | 2026-12-29 |  |
 | `feat/strip-mine` | 2026-12-28 |  |

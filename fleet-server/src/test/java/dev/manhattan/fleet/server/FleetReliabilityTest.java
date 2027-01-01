@@ -39,6 +39,7 @@ final class FleetReliabilityTest {
         testFailureRecordKeepsAttempts();
         testUnreachedUsesNoRetry();
         testSupplyShortUsesNoRetry();
+        testWaitingForNeighboursUsesNoRetry();
         testHandOverFarFromTheChests();
         testFarBotLeavesTheChunkToANearerOne();
         testUnchangedWetLeftoverUsesNoRetry();
@@ -583,6 +584,31 @@ final class FleetReliabilityTest {
         List<ChunkSpec> other = List.of(new ChunkSpec("u/0,0", 0, 0, 0, 0));
         FleetJob third = fm.submitJob("q", "Q", "{\"id\":\"q\"}", "minecraft:overworld", p, other, List.of(), "Ed");
         check(!third.waitForPrevious, "a job over other chunks does not wait");
+        passed++;
+    }
+
+    /** A row of hoppers over a section's border: failed for good in 90 s, long before the first stood next door. */
+    private static void testWaitingForNeighboursUsesNoRetry() {
+        AtomicLong clock = new AtomicLong(16_000_000L);
+        FleetManager fm = new FleetManager(new FleetConfig(), clock::get);
+        for (int i = 0; i < 2; i++) fm.registerBot("u" + i, "B" + i, ClientMode.WORKER, List.of(), null, "minecraft:overworld", 0, 64, 0);
+        AssignmentPolicy p = new AssignmentPolicy();
+        p.maxBots = 64;
+        p.maxDistance = 0;
+        fm.submitJob("p", "P", "{\"id\":\"p\"}", "minecraft:overworld", p,
+                List.of(new ChunkSpec("t/0,0", 0, 0, 8, 8), new ChunkSpec("t/16,0", 1, 0, 24, 8)), List.of(), "Ed");
+        WorkGrant a = fm.claimWork("u0", "minecraft:overworld", 0, 64, 0, null);
+        WorkGrant b = fm.claimWork("u1", "minecraft:overworld", 0, 64, 0, null);
+        String why = "64 block(s) left: 64 with nothing to build against";
+        fm.reportChunk("u0", a.jobId, a.chunkKey, ChunkState.DEFERRED, why, a.leaseEpoch, "a", null);
+        ChunkEntry ce = fm.jobsView().get(a.jobId).chunks.get(a.chunkKey);
+        check(ce.tries == 0 && ce.state == ChunkState.DEFERRED, "the one beside it is in work: no retry used, tries " + ce.tries);
+        fm.reportChunk("u1", b.jobId, b.chunkKey, ChunkState.DONE, "built", b.leaseEpoch, "b", null);
+        clock.addAndGet(61_000L);
+        a = fm.claimWork("u0", "minecraft:overworld", 0, 64, 0, null);
+        check(!a.idle, "handed out again after a minute");
+        fm.reportChunk("u0", a.jobId, a.chunkKey, ChunkState.DEFERRED, why, a.leaseEpoch, "c", null);
+        check(ce.tries == 1, "the one beside it is done: a retry, tries " + ce.tries);
         passed++;
     }
 
