@@ -474,6 +474,7 @@ impl WorkerState {
                 }
                 self.sent_pos = None;
                 self.stepper.reset();
+                self.stepper.sense(self.pose.xyz, &self.world);
                 self.stepper.careful = 20;
                 self.pending_break = None;
                 self.path_target = None;

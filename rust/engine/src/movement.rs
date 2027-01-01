@@ -420,6 +420,17 @@ impl Stepper {
         self.stuck_ticks = 0;
     }
 
+    /// Put somewhere by the server: whether it floats or stands there. (With 'on dry ground' after every reset a dig
+    /// under water was planned for 9 ticks where the server wanted 225, and a bot under a lid drowned.)
+    pub fn sense(&mut self, at: [f64; 3], world: &World) {
+        let (x, y, z) = (at[0].floor() as i32, at[1].floor() as i32, at[2].floor() as i32);
+        if world.get_block(x, y - 1, z).is_none() {
+            return;
+        }
+        self.in_water = world.is_water(x, y, z) || world.is_water(x, (at[1] + 0.4).floor() as i32, z);
+        self.on_ground = has_floor_support(world, at[0], at[1], at[2]) && (at[1] - at[1].floor()).abs() < 0.08 || on_fence(world, at);
+    }
+
     pub fn clear_path(&mut self) {
         self.waypoints.clear();
         self.stuck_ticks = 0;
@@ -581,13 +592,16 @@ impl Stepper {
         }
         // out of it, not further in
         let off = |x: f64, z: f64, b: &(i32, i32, i32)| (x - f64::from(b.0) - 0.5).abs().max((z - f64::from(b.2) - 0.5).abs());
+        // (nor up into one its head only touches: 0.00001 inside the lid over it, a bot swam on up into that, was put back
+        // by the server every tick, and drowned)
+        let touches = |b: &(i32, i32, i32)| (0.0..0.01).contains(&(at[1] + PLAYER_H - f64::from(b.1)));
         let clear = |x: f64, y: f64, z: f64| {
             if burning {
                 !aabb_any(x, y, z, |bx, by, bz| world.is_solid(bx, by, bz))
             } else {
                 !aabb_any(x, y, z, |bx, by, bz| {
                     !is_open_for_body(world, bx, by, bz)
-                        && !inside.iter().any(|b| *b == (bx, by, bz) && off(x, z, b) >= off(at[0], at[2], b) - 1e-9)
+                        && !inside.iter().any(|b| *b == (bx, by, bz) && off(x, z, b) >= off(at[0], at[2], b) - 1e-9 && !(y > at[1] && touches(b)))
                 })
             }
         };
@@ -1344,6 +1358,33 @@ mod tests {
             }
             assert_eq!(pose.block_pos(), (6, -49, 5), "stride {stride}");
         }
+    }
+
+    /// Under water, the head 0.00001 inside the lid as the server had put it: it stays under it and knows it floats.
+    #[test]
+    fn stays_under_a_lid_its_head_touches() {
+        let mut world = flat_test_world();
+        let water = crate::registry::find_block_by_name("water").unwrap().start_id;
+        for y in -60..=-56 {
+            for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                world.set_block(5 + dx, y, 5 + dz, 1);
+            }
+            world.set_block(5, y, 5, water);
+        }
+        world.set_block(5, -55, 5, 1);
+        assert!(world.is_water(5, -58, 5));
+        let mut pose = Pose { xyz: [5.5, -56.79999, 5.5], angles: [0.0, 0.0] };
+        let mut s = Stepper::default();
+        s.reset();
+        s.sense(pose.xyz, &world);
+        assert!(s.in_water && !s.on_ground);
+        for _ in 0..40 {
+            s.swim_up = true;
+            s.tick(&mut pose, &world);
+            assert!(pose.xyz[1] <= -56.79999 + 1e-9, "{:?}", pose.xyz);
+        }
+        s.sense([5.5, -60.0, 5.5], &world);
+        assert!(s.in_water && s.on_ground);
     }
 
     #[test]

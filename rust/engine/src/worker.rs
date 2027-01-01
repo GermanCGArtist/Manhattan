@@ -381,6 +381,8 @@ struct PendingBreak {
     expected_ticks: u64,
     last_swing_tick: u64,
     stop_sent: bool,
+    /// how often the stop went out again, and when it last did
+    again: (u8, u64),
     /// sequence of the last action sent for this break
     seq: i32,
     retries: u8,

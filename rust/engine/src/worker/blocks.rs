@@ -17,6 +17,17 @@ pub(super) fn swapped_since(ops: &[(i32, u64, SlotOp)], inv_slot: u8, hotbar_slo
     })
 }
 
+/// Whether the stop of this dig goes out once more: the server has answered the last one, and had 3 ticks to say that the
+/// block is gone. Later each time, for a server that runs slower than the bot; then the dig begins anew.
+pub(super) fn stop_again(pb: &PendingBreak, now: u64, acked: i32) -> bool {
+    pb.stop_sent && pb.expected_ticks > 1 && acked >= pb.seq && pb.again.0 < STOPS_AGAIN && now >= pb.again.1 + 3 + 4 * u64::from(pb.again.0)
+}
+
+const STOPS_AGAIN: u8 = 5;
+
+/// Ticks for a whole dig over which the block counts as gone only when the server says so.
+const LONG_DIG: u64 = 40;
+
 impl WorkerState {
     pub(super) async fn select_slot_choice(&mut self, tx_wire: &mut WireWriter, choice: SlotChoice) -> Result<u8> {
         match choice {
@@ -634,9 +645,21 @@ impl WorkerState {
                 tx_wire.send(SB_PUNCH, &[]).await?;
                 pb.stop_sent = true;
                 pb.seq = self.block_seq;
-                if pb.hurried {
+                pb.again = (0, self.tick_num);
+                // (a long one waits for the server's word: the stop may have come too early for it. The bot took the lid
+                // over its head for gone, swam up into it, and noticed only after the whole dig once more)
+                if pb.hurried && full <= LONG_DIG {
                     self.go_ahead(target, state, full);
                 }
+            } else if stop_again(pb, self.tick_num, self.acked_seq) {
+                // Answered, and the block still stands: the server had counted a tick or two less than the bot, and a stop
+                // under 70 % breaks nothing. It counts on from the same start: a second stop finishes the dig, where
+                // beginning anew took all of it once more. (Bots under a lid had no air left for that.)
+                self.block_seq += 1;
+                let stop = encode_player_action(PlayerActionKind::StopDestroyBlock, bx, by, bz, face, self.block_seq);
+                tx_wire.send(SB_PLAYER_ACTION, &stop).await?;
+                pb.again = (pb.again.0 + 1, self.tick_num);
+                pb.seq = self.block_seq;
             } else if elapsed >= expected_now + 16
                 && elapsed < expected_now + ACTION_ACK_TICKS
                 && (self.acked_seq < pb.seq || self.tick_num < self.acked_tick + 16)
@@ -700,6 +723,7 @@ impl WorkerState {
                     expected_ticks: expected.max(1) + u64::from(retries) * 4,
                     last_swing_tick: self.tick_num,
                     stop_sent: false,
+                    again: (0, 0),
                     seq: self.block_seq,
                     retries,
                     had_falling_above: self.world.has_falling_above(bx, by, bz)
@@ -771,6 +795,7 @@ impl WorkerState {
                 // (an instant break needs no stop; a hurried dig of one tick does: without it every hasted dirt block
                 // waited for the retry, and a 16x10x5 box took 17 minutes)
                 stop_sent: at_once,
+                again: (0, 0),
                 seq: self.block_seq,
                 retries: 0,
                 had_falling_above: self.world.has_falling_above(bx, by, bz),
