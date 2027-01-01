@@ -2838,7 +2838,12 @@ impl WorkerState {
             return Ok(false);
         }
         if now < self.dry.up {
-            if self.straight_up(tx, here).await? {
+            // (out of the water with nothing over or round it, it is out. Without this a bot went on for the whole minute,
+            // one block after another to 60 over the job, bridged off from up there and stood on that for half an hour)
+            let top = self.dry.area.iter().map(|b| b.top).max();
+            let covered = top.is_some_and(|t| (here.1 + 2..=t).any(|y| self.world.is_solid(here.0, y, here.2)));
+            let clear = !self.stepper.in_water && !covered && !walled(&self.world, here);
+            if !clear && top.is_none_or(|t| here.1 <= t) && self.straight_up(tx, here).await? {
                 return Ok(true);
             }
             self.dry.up = 0;

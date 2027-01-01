@@ -26,6 +26,8 @@ Found by dry runs of a script job with 8 bots.
 - Fixed: bots plugging water with fish in it placed into the same cells for minutes. The fish is hit first.
 - Fixed: over a protected floor (a road bed) a bot could not pillar up, and blocks high over it were left behind. It steps
   off the protected columns and pillars from there.
+- Fixed: a bot out of a flooded hole went on stacking blocks under itself for a minute, far over the job, bridged away at
+  that height and stayed there. The climb ends once it is out of the water, and at the job's top at the latest.
 
 ### Bots that start where the last run left them (Rust Engine)
 Found by playing two real jobs from the server's own save: the bots began on leftover blocks over a pit, in a flooded hole under the
