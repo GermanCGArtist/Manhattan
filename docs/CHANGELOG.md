@@ -20,6 +20,10 @@ Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 - Filling water, bots no longer swim after drowned and guardians that are out of reach.
 - See "Filling water" in [FLEET.md](FLEET.md#filling-water); tests: "Water checks" in [TEST_SUITE.md](TEST_SUITE.md).
 
+### Diamond Under Flex (Rust Engine)
+Found by dry runs of a script job with 8 bots.
+- Fixed: a bot in a flooded cave built steps round itself with its head under water, shut its own way out and drowned.
+
 ### Bots that start where the last run left them (Rust Engine)
 Found by playing two real jobs from the server's own save: the bots began on leftover blocks over a pit, in a flooded hole under the
 base and with what they had in their pockets, not beside full chests.

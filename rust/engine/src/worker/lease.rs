@@ -1423,8 +1423,13 @@ impl WorkerState {
                     return Ok(());
                 }
                 // a pit under the job (water at y62, the boxes from 69): no plug cell; a block in the water
-                // at the feet or beside them, toward the target, to stand on and pillar from
-                if target.1 > feet.1 + 1 && self.tick_num >= self.place_cooldown_until && self.tick_num >= self.water_step_off_until {
+                // at the feet or beside them, toward the target, to stand on and pillar from. Never with the head under
+                // water: a bot in a flooded cave under the protected floor walled itself in with seven such blocks and drowned
+                if target.1 > feet.1 + 1
+                    && !self.world.is_water(feet.0, feet.1 + 1, feet.2)
+                    && self.tick_num >= self.place_cooldown_until
+                    && self.tick_num >= self.water_step_off_until
+                {
                     // its own cell only with room to jump over the block
                     let can_jump = !self.world.is_solid(feet.0, feet.1 + 2, feet.2);
                     let mut best: Option<(i32, (i32, i32, i32))> = None;
