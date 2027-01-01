@@ -43,6 +43,9 @@ pub(super) fn chased_long(chase: &mut (u64, u64), now: u64) -> bool {
     now > chase.0 + 600
 }
 
+/// How far under both its ends a long walk may go.
+const CAVE_DEPTH: i32 = 16;
+
 impl WorkerState {
     /// Afloat outside the section with nothing to plug: to the nearest dry cell by the job. True while on the way there;
     /// a new try every 5 s at most.
@@ -187,6 +190,10 @@ impl WorkerState {
         let tx = f64::from(target.0) + 0.5;
         let ty = f64::from(target.1) + 0.5;
         let tz = f64::from(target.2) + 0.5;
+        // a long trip stays above ground: only part of the way is found, and the end of it nearest the target was often
+        // down a cave under the way there (bots walked to y 30 and the skeletons)
+        let floor = (!near).then(|| start.1.min(target.1) - CAVE_DEPTH);
+        self.world.path_floor = floor;
         let path = movement::find_path(
             &self.world,
             start,
@@ -207,23 +214,33 @@ impl WorkerState {
                 dx * dx + dy * dy + dz * dz <= 3.7 * 3.7
             });
             if !p.is_empty() {
+                self.world.path_floor = None;
                 self.stepper.set_path(p);
                 self.walk_short = (!full).then_some(target);
                 return full;
             }
         }
-        if let Some(p) = movement::find_path(
-            &self.world,
-            start,
-            |x, y, z| {
-                let dx = f64::from(x) + 0.5 - tx;
-                let dy = f64::from(y) + 1.62 - ty;
-                let dz = f64::from(z) + 0.5 - tz;
-                dx * dx + dy * dy + dz * dz <= 3.7 * 3.7
-            },
-            |x, y, z| ((x - target.0).abs() + (y - target.1).abs() + (z - target.2).abs()) * 10,
-            budget,
-        ) {
+        let search = |world: &World| {
+            movement::find_path(
+                world,
+                start,
+                |x, y, z| {
+                    let dx = f64::from(x) + 0.5 - tx;
+                    let dy = f64::from(y) + 1.62 - ty;
+                    let dz = f64::from(z) + 0.5 - tz;
+                    dx * dx + dy * dy + dz * dz <= 3.7 * 3.7
+                },
+                |x, y, z| ((x - target.0).abs() + (y - target.1).abs() + (z - target.2).abs()) * 10,
+                budget,
+            )
+        };
+        let mut way = search(&self.world);
+        self.world.path_floor = None;
+        // (no way at all above it: then by whatever way there is)
+        if way.is_none() && floor.is_some() {
+            way = search(&self.world);
+        }
+        if let Some(p) = way {
             let full = p.last().is_some_and(|&(x, y, z)| {
                 let dx = f64::from(x) + 0.5 - tx;
                 let dy = f64::from(y) + 1.62 - ty;

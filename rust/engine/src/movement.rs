@@ -146,6 +146,9 @@ where
         if g > nodes.get(&cur).map_or(i32::MAX, |n| n.0) {
             continue;
         }
+        if world.path_floor.is_some_and(|f| cur.1 < f) {
+            continue;
+        }
         if goal_fn(cur.0, cur.1, cur.2) && (world.roof.is_none() || !world.off_tunnel(cur.0, cur.1, cur.2)) {
             return Some(reconstruct(&nodes, cur, start));
         }

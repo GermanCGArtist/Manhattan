@@ -31,6 +31,8 @@ Found by dry runs of a script job with 8 bots.
 - Fixed: a bed in the area to clear was never dug and failed its section. The project's own beds stay untouchable.
 - Changed: a bot high up (a pillar, a roof) with a far place to go rides down first. It bridges at height only where there
   is land that way within 24 blocks, or no safe way down.
+- Fixed: on a long trip bots walked down through caves, 30 blocks under their way, and skeletons shot them. Such a walk
+  stays within 16 blocks under both its ends.
 
 ### Bots that start where the last run left them (Rust Engine)
 Found by playing two real jobs from the server's own save: the bots began on leftover blocks over a pit, in a flooded hole under the

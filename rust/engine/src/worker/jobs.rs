@@ -7039,6 +7039,28 @@ mod tests {
     }
 
     #[test]
+    fn a_long_walk_keeps_above_its_floor() {
+        let mut w = flat();
+        // a trench 30 deep from the start toward the target, a step down at a time
+        let stone = state("stone", &[]);
+        for x in 0..=30 {
+            for y in 20..63 {
+                w.set_block(x, y, 0, stone);
+            }
+        }
+        for x in 1..=30 {
+            for y in (64 - x)..64 {
+                w.set_block(x, y, 0, 0);
+            }
+        }
+        let find = |w: &World| crate::movement::find_path(w, (0, 64, 0), |_, _, _| false, |x, y, z| (40 - x).abs() * 100 + y * 200 + z.abs(), 20_000).unwrap();
+        w.path_floor = Some(48);
+        assert!(find(&w).iter().all(|c| c.1 >= 48));
+        w.path_floor = None;
+        assert!(find(&w).iter().any(|c| c.1 < 48));
+    }
+
+    #[test]
     fn down_before_a_bridge_in_the_sky() {
         let stone = state("stone", &[]);
         let mut w = flat();
