@@ -153,6 +153,7 @@ impl WorkerState {
                                "scaffold":plan.scaffold.0.len() + plan.scaffold.1.len(),"dump":plan.dump.0.len() + plan.dump.1.len(),
                                "want":plan.want,"keep":plan.keep})
                     );
+                    self.world.bed_spots = plan.beds.clone();
                     self.base = Some((project_hash.clone(), std::sync::Arc::new(plan)));
                 }
                 // work this Engine cannot do is handed back FAILED (an error here ended the worker)

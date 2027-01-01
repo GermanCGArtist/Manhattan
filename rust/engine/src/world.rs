@@ -92,6 +92,8 @@ pub struct World {
     pub let_out: bool,
     /// The boxes of the Fleet section under way or done last: only in them a container is dug. None outside Fleet work.
     pub work_boxes: Option<Vec<Box3>>,
+    /// The project's beds.
+    pub bed_spots: Vec<[i32; 3]>,
     /// The areas of other jobs: no water is plugged there.
     pub foreign: Vec<Box3>,
     /// While a source outside the job is being plugged: nothing is dug but in these boxes.
@@ -289,8 +291,14 @@ impl World {
 
     pub fn is_unbreakable(&self, x: i32, y: i32, z: i32) -> bool {
         // beds count as unbreakable: the base beds hold the bots' respawn points (a bot carving its way out
-        // of the base broke the bed it had just set its spawn at)
-        self.info(x, y, z).is_some_and(|b| b.is_unbreakable() || b.name.ends_with("_bed")) || self.is_kept(x, y, z)
+        // of the base broke the bed it had just set its spawn at). A bed in the section that is none of the
+        // project's is work like any block: a house to be cleared failed its section over one
+        let bed = |b: &registry::BlockInfo| {
+            b.name.ends_with("_bed")
+                && (!self.work_boxes.as_ref().is_some_and(|w| w.iter().any(|b| b.covers(x, y, z)))
+                    || self.bed_spots.iter().any(|s| (s[0] - x).abs() <= 2 && (s[1] - y).abs() <= 1 && (s[2] - z).abs() <= 2))
+        };
+        self.info(x, y, z).is_some_and(|b| b.is_unbreakable() || bed(b)) || self.is_kept(x, y, z)
     }
 
     pub fn block_name(&self, x: i32, y: i32, z: i32) -> Option<&'static str> {

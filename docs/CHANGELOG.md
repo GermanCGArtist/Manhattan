@@ -28,6 +28,7 @@ Found by dry runs of a script job with 8 bots.
   off the protected columns and pillars from there.
 - Fixed: a bot out of a flooded hole went on stacking blocks under itself for a minute, far over the job, bridged away at
   that height and stayed there. The climb ends once it is out of the water, and at the job's top at the latest.
+- Fixed: a bed in the area to clear was never dug and failed its section. The project's own beds stay untouchable.
 
 ### Bots that start where the last run left them (Rust Engine)
 Found by playing two real jobs from the server's own save: the bots began on leftover blocks over a pit, in a flooded hole under the
