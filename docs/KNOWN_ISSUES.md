@@ -35,6 +35,14 @@ the last record, not re-checked by running the game.
 | unverified | Bots still die to monsters: 7 to 13 deaths in the 60 mob cases with 2 to 32 bots | TEST_SUITE.md, "Tunnel checks" |
 | unverified | The two real tunnels are tested as rebuilt from their exports in a built hill, not in the real world. Nothing was tried on a real server | TEST_SUITE.md, "Tunnel checks" |
 
+## Schematic builds (fleet, 2027-01-01)
+
+| Status | Issue | Source |
+|---|---|---|
+| bug | In a very dense redstone build bots lose their way: `16x8-bit-register-file` (9,388 blocks) came out right in 4 of 6 tries, once with 3 blocks missing, once after a bot had stood still for 5 minutes | TEST_SUITE.md, "Build checks" |
+| missing | What is in chests, text on signs, and entities are not built; the job lists them at its end | `rust/engine/src/worker/jobs.rs` |
+| unverified | Tested on local servers only | TEST_SUITE.md, "Build checks" |
+
 ## Strip mines (fleet, 2026-12-28)
 
 | Status | Issue | Source |

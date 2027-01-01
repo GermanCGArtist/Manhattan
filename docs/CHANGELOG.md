@@ -2,7 +2,7 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
-## Unreleased
+## 3.6.0 – schematics built block for block, and water filled by diving (2027-01-01)
 
 ### Filling water (`FILL_WATER`, Rust Engine)
 - New: open water is filled by diving bots, from the bed up, with no roof over it and no scaffold.
@@ -72,6 +72,8 @@ Fleet server and Engine both changed: update them together.
 - Fixed (all jobs): on a slow server the early end of a dig could come a tick too soon and break nothing. The bot took the block for gone and
   then dug all of it again. Under water, with a lid over their heads, bots drowned over that. The end is sent again now.
 - Fixed (all jobs): a block to be dug at once that the server did not break at once cost a second, and after four times it was called unbreakable.
+- Known: in a very dense redstone build (a 16x8 bit register file of 9,388 blocks) bots can lose their way. In 1 of 6 tries 3 blocks were missing, and in
+  another a bot stood still for 5 minutes. The job lists what is missing.
 - Not built, but listed at the end of the job: what is in chests, text on signs, and entities.
 - Tests: "Build checks" in [TEST_SUITE.md](TEST_SUITE.md).
 
