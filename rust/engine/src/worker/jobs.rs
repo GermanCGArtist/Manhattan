@@ -7039,6 +7039,31 @@ mod tests {
     }
 
     #[test]
+    fn down_before_a_bridge_in_the_sky() {
+        let stone = state("stone", &[]);
+        let mut w = flat();
+        let put = |w: &mut World, x: i32, y: i32, z: i32| w.set_block(x, y, z, stone);
+        // on a pillar 20 over the ground, home far off
+        for y in 64..84 {
+            put(&mut w, 0, y, 0);
+        }
+        let home = [-200, 84, 0];
+        assert!(super::super::come_down(&w, (0, 84, 0), home));
+        // not to a place close by, nor to one higher up
+        assert!(!super::super::come_down(&w, (0, 84, 0), [-10, 84, 0]));
+        assert!(!super::super::come_down(&w, (0, 84, 0), [-200, 120, 0]));
+        // land that way at this height: bridged over to it
+        put(&mut w, -12, 83, 0);
+        assert!(super::super::come_down(&w, (0, 84, 0), [0, 84, 200]));
+        assert!(!super::super::come_down(&w, (0, 84, 0), home));
+        // its own bridge out there is no land
+        w.own_placed.insert((-12, 83, 0));
+        assert!(super::super::come_down(&w, (0, 84, 0), home));
+        // on the ground nothing changes
+        assert!(!super::super::come_down(&w, (0, 64, 15), [-400, 64, 0]));
+    }
+
+    #[test]
     fn out_of_an_open_pit_and_over_its_wall() {
         let (stone, water) = (state("stone", &[]), state("water", &[("level", "0")]));
         let mut w = flat();

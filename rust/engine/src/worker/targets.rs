@@ -20,6 +20,35 @@ pub(super) fn over_ground(world: &World, me: (i32, i32, i32), to: (i32, i32, i32
     ground(to).unwrap_or(to.1).max(ground(me).unwrap_or(me.1)).max(me.1)
 }
 
+/// Up on a pillar or a build, with a far place to go to and no land that way at this height: down first. (A bridge begun up
+/// there went all the way home in the sky.) Only where the block under the feet is the bot's to ride down.
+pub(super) fn come_down(world: &World, here: (i32, i32, i32), target: [i32; 3]) -> bool {
+    const NEAR: i32 = 24;
+    let (dx, dz) = (target[0] - here.0, target[2] - here.2);
+    let far = dx.abs().max(dz.abs());
+    if far <= NEAR || target[1] > here.1 + 1 {
+        return false;
+    }
+    let holds = |x: i32, y: i32, z: i32| world.is_solid(x, y, z) || world.is_fluid(x, y, z);
+    // (more than 3 down to anything on the next column: lower gaps are simply bridged)
+    if (1..=4).any(|d| holds(here.0 + dx.signum(), here.1 - d, here.2 + dz.signum())) {
+        return false;
+    }
+    // (a ravine or a courtyard has its other side near: that is bridged. Bridges of the bots' own are no land)
+    let landfall = (2..=NEAR).any(|s| {
+        let (x, z) = (here.0 + dx * s / far, here.2 + dz * s / far);
+        (here.1 - 4..=here.1 + 1).any(|y| holds(x, y, z) && !world.own_placed.contains(&(x, y, z)))
+    });
+    let under = (here.0, here.1 - 1, here.2);
+    let pillar = || {
+        (1..=2).all(|d| [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().all(|&(sx, sz)| !world.is_solid(here.0 + sx, here.1 - d, here.2 + sz)))
+    };
+    !landfall
+        && (world.own_placed.contains(&under)
+            || world.work_boxes.as_ref().is_some_and(|w| w.iter().any(|b| b.covers(under.0, under.1, under.2)))
+            || pillar())
+}
+
 /// A player standing at `p` has nothing but `c` under it, and more than 3 to fall without.
 pub(super) fn would_fall(world: &World, p: [f64; 3], c: (i32, i32, i32), health: f32) -> bool {
     let y = (p[1] - 0.01).floor() as i32;

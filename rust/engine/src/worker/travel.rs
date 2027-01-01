@@ -634,7 +634,8 @@ impl WorkerState {
             self.stepper.set_path(vec![land]);
             self.path_target = None;
             branch = format!("step_off {land:?}");
-        } else if target[1] < here.1
+        } else if (target[1] < here.1
+            || allow_bridge && self.stepper.on_ground && !self.stepper.has_path() && come_down(&self.world, here, target))
             && dig_down_safe(&self.world, here)
             // (a block that holds water back stays: on from its top)
             && !(self.active_lease.is_some() && self.world.touches_fluid_side_or_top(here.0, here.1 - 1, here.2))
