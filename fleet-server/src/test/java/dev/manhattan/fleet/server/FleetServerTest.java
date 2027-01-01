@@ -25,6 +25,7 @@ public final class FleetServerTest {
         testSleepCoordinatorNearestAndFailover();
         testChestCoordinatorLocksAndSync();
         testTaskOrderAndTopDownYBandGating();
+        testFillGoesFromTheBottomUp();
         testDeferredPriorityCooldownAndMaxRetries();
         testOneLayerLookaheadWhenTopBandClaimed();
         testTerracedLookaheadAndDepthCap();
@@ -369,6 +370,29 @@ public final class FleetServerTest {
         WorkGrant g4 = fm.claimWork("u1", "minecraft:overworld", 32, 64, 0, g1.projectHash);
         assertTrue("clear_area/32,0,48".equals(g4.chunkKey),
                 "Bottom Y-band (48) unlocks only after entire top band is DONE");
+        passed++;
+    }
+
+    /** The water fill of the S1 Airport, handed out from the top, shut the water of the lower bands in under itself. */
+    private static void testFillGoesFromTheBottomUp() {
+        AtomicLong clock = new AtomicLong(7_500_000L);
+        FleetManager fm = new FleetManager(new FleetConfig(), clock::get);
+        fm.registerBot("u1", "Bot1", ClientMode.WORKER, List.of(), null, "minecraft:overworld", 0, 64, 0);
+        fm.registerBot("u2", "Bot2", ClientMode.WORKER, List.of(), null, "minecraft:overworld", 0, 64, 0);
+        AssignmentPolicy p = new AssignmentPolicy();
+        p.maxBots = 2;
+        p.maxDistance = 0;
+        List<ChunkSpec> chunks = List.of(
+                new ChunkSpec("f/0,0,52", 0, 0, 0, 0), new ChunkSpec("f/0,0,36", 0, 0, 0, 0), new ChunkSpec("f/0,0,20", 0, 0, 0, 0));
+        String json = "{\"tasks\":[{\"id\":\"f\",\"kind\":\"FILL_WATER\"}]}";
+        FleetJob job = fm.submitJob("p1", "Fill", json, "minecraft:overworld", p, chunks, List.of(), "Admin");
+        for (int y : new int[] {20, 36, 52}) {
+            WorkGrant g = fm.claimWork("u1", "minecraft:overworld", 0, 64, 0, job.projectHash);
+            assertTrue(("f/0,0," + y).equals(g.chunkKey), "fill from the bottom, y " + y + " next, got " + g.chunkKey);
+            assertTrue(fm.claimWork("u2", "minecraft:overworld", 0, 64, 0, job.projectHash).idle, "nothing over a band still being filled");
+            fm.reportChunk("u1", job.jobId, g.chunkKey, ChunkState.DONE, "");
+            clock.addAndGet(60_000L);
+        }
         passed++;
     }
 

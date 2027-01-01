@@ -263,6 +263,8 @@ public final class FleetModels {
         public transient long noTorchUntilMs;
         /** Had no blocks to close a tunnel's holes with: it digs first until then. */
         public transient long noBlocksUntilMs;
+        /** Since when a chunk far from it was left to an idle bot closer by; 0 when none was. */
+        public transient long farSinceMs;
         public String dimension = "minecraft:overworld";
         public int x;
         public int y;

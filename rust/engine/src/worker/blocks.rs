@@ -106,11 +106,21 @@ impl WorkerState {
             }
             if accepted {
                 self.refused_run = 0;
+                self.refused_at.remove(&p.target);
             } else {
                 self.refused_run += 1;
+                let n = self.refused_here(p.target);
+                self.refused_at.insert(p.target, (n + 1, self.tick_num));
                 self.inv.give_back_hotbar(p.hotbar, p.item);
             }
         }
+    }
+
+    /// How often in a row the server refused a block in that cell. After 30 s it is worth another try.
+    pub(super) fn refused_here(&mut self, c: (i32, i32, i32)) -> u32 {
+        let now = self.tick_num;
+        self.refused_at.retain(|_, v| now < v.1 + 600);
+        self.refused_at.get(&c).map_or(0, |v| v.0)
     }
 
     /// After the server wrote slots: the clicks it had not come to are done on top of what it said.
@@ -159,7 +169,9 @@ impl WorkerState {
             self.refused_run = 0;
             self.held_slot = -1;
             tx_wire.send(SB_CONTAINER_CLICK, &encode_resync(self.inv.state_id)).await?;
-            crate::ledger::emit(json!({"event":"resync","worker":self.name,"target":[target.0,target.1,target.2],"held":self.inv.held_hotbar,
+            let c = [f64::from(target.0) + 0.5, f64::from(target.1) + 0.5, f64::from(target.2) + 0.5];
+            let near: Vec<_> = self.entities.by_id.values().filter(|e| (0..3).all(|i| (e.xyz[i] - c[i]).abs() < 2.0)).map(|e| (e.name, e.xyz)).take(6).collect();
+            crate::ledger::emit(json!({"event":"resync","worker":self.name,"target":[target.0,target.1,target.2],"near":near,"pos":self.pose.xyz,"held":self.inv.held_hotbar,
                 "count":self.inv.slots[36 + usize::from(self.inv.held_hotbar.min(8))].as_ref().map(|i| i.count)}));
             self.place_cooldown_until = now + 10;
             return Ok(PlaceOutcome::Cooldown);
@@ -361,6 +373,9 @@ impl WorkerState {
         if self.active_suite.is_none() {
             self.world.own_placed.insert(target);
             self.note_filler(target, true);
+            if self.active_lease.as_ref().is_some_and(|l| l.kind == "FILL_WATER") {
+                fill::note_filled(target);
+            }
         }
         // every block placed while felling trees is scaffolding to take down at the end (the fallbacks
         // place pillar blocks and steps the step itself never sees). In a build the ones that are not what
@@ -494,6 +509,7 @@ impl WorkerState {
             return Ok(DigResult::Unbreakable);
         }
         self.log_ground(target);
+        self.note_reopened(target);
         let state = self.world.get_block(bx, by, bz).unwrap_or(0);
         let kelp = registry::block_info(state).is_kelp();
         if registry::block_info(state).is_air() || (registry::block_info(state).is_fluid() && !kelp) {

@@ -15,6 +15,8 @@ type Pos = (i32, i32, i32);
 const TILE: i32 = 8;
 /// Blocks sent that the server has not answered: more of them make a slow tick slower still.
 const AHEAD: usize = 192;
+/// How deep a bot gets with one breath, with some time at the bottom (without the long strides of the fast mode).
+const ONE_BREATH: i32 = 26;
 /// Blocks a tick.
 const A_TICK: usize = 48;
 /// Blocks kept back for cells the server refused.
@@ -22,11 +24,24 @@ const RESERVE: usize = 24;
 
 /// What a section held when a job first came to it. A bot that takes it over sees the holes and the water left under the
 /// fill, which look like any other cave by then.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct Before {
     cells: Vec<Pos>,
     top: HashMap<(i32, i32), i32>,
     pub(super) was: HashSet<Pos>,
+    /// Those of them water only ran through (`runs`).
+    pub(super) ran: HashSet<Pos>,
+}
+
+/// Water on its way down or out from a spring, no spring itself.
+pub(super) fn runs(world: &World, c: Pos) -> bool {
+    world.block_name(c.0, c.1, c.2) == Some("water") && !world.is_fluid_source(c.0, c.1, c.2)
+}
+
+/// Where water ran through and is gone with its spring: no hole anybody left. (Nine cells of a waterfall in a ravine, in reach
+/// of nobody, failed their section after three tries. S1 End Portal)
+pub(super) fn dried<'a>(world: &'a World, ran: &'a HashSet<Pos>) -> impl Iterator<Item = Pos> + 'a {
+    ran.iter().copied().filter(|c| world.info(c.0, c.1, c.2).is_some_and(|b| b.is_air()))
 }
 
 type Sections = HashMap<(String, String), std::sync::Arc<Before>>;
@@ -40,14 +55,84 @@ pub(super) fn before(key: &(String, String)) -> Option<std::sync::Arc<Before>> {
     sections().lock().ok()?.get(key).cloned()
 }
 
-pub(super) fn remember(key: (String, String), sea: Option<&Sea>, was: &HashSet<Pos>) {
-    let b = Before { cells: sea.map(|s| s.cells.clone()).unwrap_or_default(), top: sea.map(|s| s.top.clone()).unwrap_or_default(), was: was.clone() };
+pub(super) fn remember(key: (String, String), sea: Option<&Sea>, was: &HashSet<Pos>, ran: &HashSet<Pos>) {
+    let b = Before { cells: sea.map(|s| s.cells.clone()).unwrap_or_default(), top: sea.map(|s| s.top.clone()).unwrap_or_default(), was: was.clone(), ran: ran.clone() };
+    note_wanted(&key.0, b.cells.iter().chain(&b.was).copied());
     if let Ok(mut m) = sections().lock() {
         // (jobs that were called off)
         if m.len() >= 1024 {
             m.retain(|k, _| k.0 == key.0);
         }
         m.insert(key, std::sync::Arc::new(b));
+    }
+}
+
+/// What the bots of this Engine placed while filling. (A neighbour's fill passed for the shore: a bot on it was not let
+/// down to a cell left under it, and stood there until it gave the section up. S1 Airport)
+fn filled() -> &'static std::sync::Mutex<HashSet<Pos>> {
+    static FILLED: std::sync::OnceLock<std::sync::Mutex<HashSet<Pos>>> = std::sync::OnceLock::new();
+    FILLED.get_or_init(|| std::sync::Mutex::new(HashSet::new()))
+}
+
+pub(super) fn note_filled(c: Pos) {
+    if let Ok(mut f) = filled().lock() {
+        // (a long life of jobs: it only costs a way through old fill)
+        if f.len() >= 2_000_000 {
+            f.clear();
+        }
+        f.insert(c);
+    }
+}
+
+pub(super) fn is_filled(c: Pos) -> bool {
+    filled().lock().is_ok_and(|f| f.contains(&c))
+}
+
+/// The corners of the sections this Engine's bots took on to dig.
+fn dug_boxes() -> &'static std::sync::Mutex<HashSet<[i32; 6]>> {
+    static DUG: std::sync::OnceLock<std::sync::Mutex<HashSet<[i32; 6]>>> = std::sync::OnceLock::new();
+    DUG.get_or_init(|| std::sync::Mutex::new(HashSet::new()))
+}
+
+/// A section is dug from now on: a bot that waits in a hole there puts nothing back.
+pub(super) fn note_digging(boxes: &[Box3]) {
+    if let Ok(mut d) = dug_boxes().lock() {
+        d.extend(boxes.iter().map(|b| [b.x, b.east, b.y, b.top, b.z, b.south]));
+    }
+}
+
+fn is_dug_area(c: Pos) -> bool {
+    dug_boxes().lock().is_ok_and(|d| d.iter().any(|b| (b[0]..=b[1]).contains(&c.0) && (b[2]..=b[3]).contains(&c.1) && (b[4]..=b[5]).contains(&c.2)))
+}
+
+/// Every cell the sections of a job are to fill, by job.
+fn wanted() -> &'static std::sync::Mutex<HashMap<String, HashSet<Pos>>> {
+    static WANTED: std::sync::OnceLock<std::sync::Mutex<HashMap<String, HashSet<Pos>>>> = std::sync::OnceLock::new();
+    WANTED.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+fn note_wanted(job: &str, cells: impl Iterator<Item = Pos>) {
+    if let Ok(mut w) = wanted().lock() {
+        if w.len() >= 4 && !w.contains_key(job) {
+            w.clear();
+        }
+        w.entry(job.to_owned()).or_default().extend(cells);
+    }
+}
+
+pub(super) fn is_wanted(job: &str, c: Pos) -> bool {
+    wanted().lock().is_ok_and(|w| w.get(job).is_some_and(|s| s.contains(&c)))
+}
+
+/// A cell of another section this one's bot dug open: from now on it is this section's to close, whoever has it.
+pub(super) fn reopen(key: &(String, String), c: Pos, top: i32) {
+    if let Some(b) = sections().lock().ok().as_mut().and_then(|m| m.get_mut(key)) {
+        let b = std::sync::Arc::make_mut(b);
+        if !b.cells.contains(&c) {
+            b.cells.push(c);
+            b.top.entry((c.0, c.2)).or_insert(top);
+            b.was.insert(c);
+        }
     }
 }
 
@@ -61,6 +146,18 @@ pub(super) fn forget(key: &(String, String)) {
 fn filled_here(c: Pos) -> Option<i32> {
     let m = sections().lock().ok()?;
     m.values().filter_map(|b| b.top.get(&(c.0, c.2)).filter(|t| c.1 <= **t).filter(|_| b.cells.contains(&c)).copied()).max()
+}
+
+/// The top of what was filled over a bot's head, in a fill that is no open water. (One that waited for work was buried in a
+/// filled pool and stood there for good, and the server took no block for the two cells it was in: water case lava-03)
+/// Also with the fill over its head dug open: it goes up through there. The walls are fill too, else it is the pit dug later.
+fn fill_over(world: &World, feet: Pos) -> Option<i32> {
+    let wall = |d: &(i32, i32)| (0..2).any(|y| is_filled((feet.0 + d.0, feet.1 + y, feet.2 + d.1)) && world.is_solid(feet.0 + d.0, feet.1 + y, feet.2 + d.1));
+    if ![(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(wall) || is_dug_area(feet) {
+        return None;
+    }
+    // (what it stands in counts when it was fill: two under the surface nothing is left over its head, and it stopped there)
+    (feet.1..=feet.1 + 32).take_while(|&y| y < feet.1 + 2 || is_filled((feet.0, y, feet.2))).filter(|&y| is_filled((feet.0, y, feet.2))).last()
 }
 
 /// The open water of a section, as it was when the bot came to it.
@@ -79,8 +176,12 @@ pub(super) struct Sea {
     left: usize,
     best: usize,
     since: u64,
+    /// Where the bot stands with nothing under way, and since when.
+    still: ([f64; 3], u64),
     /// The last tick the bot was at it: trips and fights are not time without headway.
     seen: u64,
+    /// How often it came up for air since a cell was last filled.
+    dives: u32,
     /// The column being dug open again, and the cell under the fill it goes down to.
     down: Option<((i32, i32), Pos)>,
     down_since: u64,
@@ -133,6 +234,11 @@ fn walled_in(world: &World, feet: Pos) -> bool {
     [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().all(|d| (0..2).all(|y| world.is_solid(feet.0 + d.0, feet.1 + y, feet.2 + d.1)))
 }
 
+/// In the last cell of its way up out of the fill, one deep: it stood there, and that one cell stayed open.
+fn in_hole(world: &World, feet: Pos) -> bool {
+    is_filled(feet) && [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().all(|d| world.is_solid(feet.0 + d.0, feet.1, feet.2 + d.1))
+}
+
 fn full(world: &World, c: Pos) -> bool {
     world.is_solid(c.0, c.1, c.2) && !wet(world, c)
 }
@@ -143,6 +249,9 @@ fn hard(world: &World, c: Pos) -> bool {
     !full(world, c)
         && in_the_way(world, c)
         && !matches!(world.block_name(c.0, c.1, c.2), Some("ice" | "kelp" | "kelp_plant" | "sea_pickle"))
+        // (gone in a second or two under water too: three bots each dug at a dry way down to one glow lichen until their time
+        // was up, and the section failed. S1 End Portal)
+        && !matches!(world.block_name(c.0, c.1, c.2), Some("glow_lichen" | "sculk_vein" | "resin_clump" | "hanging_roots" | "small_dripleaf" | "big_dripleaf" | "big_dripleaf_stem" | "mangrove_propagule"))
         && !world.block_name(c.0, c.1, c.2).is_some_and(|n| n.contains("coral"))
 }
 
@@ -205,11 +314,22 @@ impl Sea {
         cells.sort_by_key(|c| (c.1, c.0, c.2));
         cells.dedup();
         let left = cells.len();
-        Self { set: cells.iter().copied().collect(), cells, top, tile: None, column: None, tries: HashMap::new(), left, best: left + 1, since: tick, seen: tick, down: None, down_since: 0, cutting: false, said: String::new(), over: left == 0, again: false }
+        Self { set: cells.iter().copied().collect(), cells, top, tile: None, column: None, tries: HashMap::new(), left, best: left + 1, since: tick, still: ([f64::MAX; 3], tick), seen: tick, dives: 0, down: None, down_since: 0, cutting: false, said: String::new(), over: left == 0, again: false }
     }
 
     pub(super) fn is_empty(&self) -> bool {
         self.cells.is_empty()
+    }
+
+    /// One more cell to fill: dug open on the way through a neighbour's fill.
+    pub(super) fn also(&mut self, c: Pos, top: i32) {
+        if self.set.insert(c) {
+            let at = self.cells.partition_point(|o| (o.1, o.0, o.2) < (c.1, c.0, c.2));
+            self.cells.insert(at, c);
+            self.top.entry((c.0, c.2)).or_insert(top);
+            // (one more open is no step back)
+            self.best = self.best.saturating_add(1);
+        }
     }
 
     /// Cells that are still no block, once the old way finds no fluid any more.
@@ -217,11 +337,18 @@ impl Sea {
         self.cells.iter().filter(|c| !full(world, **c)).count()
     }
 
+    /// Those of them that hold water; the others are holes of air.
+    pub(super) fn wet(&self, world: &World) -> usize {
+        self.cells.iter().filter(|c| wet(world, **c)).count()
+    }
+
     /// From the start with those, once. False: it has been.
     pub(super) fn once_more(&mut self, now: u64) -> bool {
         if std::mem::replace(&mut self.again, true) {
             return false;
         }
+        self.still.1 = now;
+        self.dives = 0;
         (self.over, self.since, self.best, self.down, self.tile, self.column) = (false, now, usize::MAX, None, None, None);
         self.tries.clear();
         true
@@ -278,9 +405,39 @@ fn support(world: &World, eye: [f64; 3], c: Pos) -> Option<((i32, i32, i32), Dir
     .map(|s| s.1)
 }
 
+/// No water of the job under it that is still to be filled: over that no roof is built, there is no way down to it any more.
+fn ripe(world: &World, set: &HashSet<Pos>, c: Pos) -> bool {
+    let under = (c.0, c.1 - 1, c.2);
+    !(wet(world, under) && set.contains(&under) && !hard(world, under))
+}
+
+/// A block can go into `c` now: there is one beside it to put it against, and it shuts nothing in.
+fn works(world: &World, set: &HashSet<Pos>, c: Pos) -> bool {
+    !full(world, c) && ripe(world, set, c) && world.find_place_support(c.0, c.1, c.2).is_some()
+}
+
 /// A click on it does something else than put the block there.
 fn opens_on_click(name: &str) -> bool {
     name.ends_with("chest") || name.ends_with("shulker_box") || name.ends_with("_door") || name.ends_with("trapdoor") || name.ends_with("_gate") || matches!(name, "barrel" | "furnace" | "crafting_table")
+}
+
+/// How long without headway until a bot looks somewhere else, and how often from then on: 8 and 4 s, and over deep water the way
+/// down and up again (4.5 ticks a block each) and a breath on top.
+fn patience(depth: i32) -> (u64, u64) {
+    let dive = u64::try_from(depth - 8).unwrap_or(0) * 12;
+    (160 + dive, 80 + dive)
+}
+
+/// How long the sea goes on without a cell less, and how long when only holes of air are left: a minute and half of one, over
+/// deep water three dives and two. (Two dives into water 30 deep took the minute, and 1,862 cells were left to the slow way: sea-01)
+fn time_for(depth: i32) -> (u64, u64) {
+    let (first, every) = patience(depth);
+    ((3 * (first + every)).max(1200), (2 * (first + every)).max(600))
+}
+
+/// How deep a cell is under the top of its water.
+fn under_top(top: &HashMap<(i32, i32), i32>, c: &Pos) -> i32 {
+    top.get(&(c.0, c.2)).map_or(0, |t| t - c.1)
 }
 
 impl WorkerState {
@@ -293,7 +450,11 @@ impl WorkerState {
         };
         if now > sea.seen + 5 {
             let away = now - sea.seen;
+            if away < 300 && self.stepper.in_water && self.trip.is_none() {
+                sea.dives += 1;
+            }
             sea.since += away;
+            sea.still.1 += away;
             sea.down_since += away;
         }
         sea.seen = now;
@@ -318,14 +479,28 @@ impl WorkerState {
         if sea.left < sea.best {
             sea.best = sea.left;
             sea.since = now;
+            sea.dives = 0;
         }
         self.sea_left(open.len());
         if open.is_empty() {
             // (all of it is there as the bot sees it: wait for the server's word)
             return Ok(!self.pending_places.is_empty());
         }
-        if now > sea.since + 1200 {
-            crate::ledger::emit(json!({"event":"sea_over","worker":self.name,"left":open.len(),"cells":open.iter().take(5).collect::<Vec<_>>(),"pos":self.pose.xyz}));
+        let (me, at) = (self.pose.xyz, sea.still.0);
+        let acts = self.pending_break.is_some() || !self.pending_places.is_empty() || now <= self.last_dig_tick.max(self.last_place_tick) + 5;
+        if acts || (0..3).any(|k| (me[k] - at[k]).abs() > 1.5) {
+            sea.still = (me, now);
+        }
+        // (it stood for the whole minute where there was no way to the last cells: 22 % of the S1 Airport's fill)
+        let deepest = open.iter().map(|c| under_top(&sea.top, c)).max().unwrap_or(0);
+        let (long, short) = time_for(deepest);
+        let idle = now > sea.still.1.max(sea.since) + 300 && !open.iter().any(|c| hard(&self.world, *c));
+        let air = now > sea.since + short && !open.iter().any(|c| wet(&self.world, *c));
+        // (too deep for one breath: seven bots went half the way down a waterfall 40 high and up again, for a minute or two
+        // each. The old way builds a dry one: S1 Airport)
+        let deep = sea.dives >= 3 && sea.down.is_none() && self.stepper.in_water && open.iter().all(|c| under_top(&sea.top, c) > ONE_BREATH);
+        if idle || air || deep || now > sea.since + long {
+            crate::ledger::emit(json!({"event":"sea_over","worker":self.name,"why":if deep { "deep" } else if idle { "idle" } else { "time" },"left":open.len(),"cells":open.iter().take(5).collect::<Vec<_>>(),"pos":self.pose.xyz}));
             sea.over = true;
             return Ok(false);
         }
@@ -420,12 +595,18 @@ impl WorkerState {
         }
         let mut tile = sea.tile.unwrap();
         // no headway for 8 s: somewhere else first
-        if now > sea.since + 160 && (now - sea.since) % 80 == 0 {
+        // (over deep water after the time a dive takes: on its way down through 30 of water a bot was sent to the other half of
+        // its section every 4 s, turned round at the same depth each time, and got nothing done in 5 minutes)
+        let depth = ready.iter().filter(|c| Sea::tile_of(**c) == tile).map(|c| under_top(&sea.top, c)).max().unwrap_or(0);
+        let (first, every) = patience(depth);
+        // (the time is for the way down: one that hangs in its place goes on as over shallow water)
+        let hangs = now > sea.since + 160 && now > sea.still.1 + 80 && (now - sea.since) % 80 == 0;
+        if hangs || now > sea.since + first && (now - sea.since) % every == 0 {
             // (only when there is one: with the last piece put off, nothing at all was done any more)
             if let Some(other) = ready.iter().map(|c| Sea::tile_of(*c)).find(|t| *t != tile) {
                 for c in ready.iter().filter(|c| Sea::tile_of(**c) == tile) {
                     let t = sea.tries.entry(*c).or_insert((0, 0));
-                    *t = (t.0, now + 160);
+                    *t = (t.0, now + 2 * every);
                 }
                 tile = other;
                 sea.tile = Some(tile);
@@ -444,15 +625,22 @@ impl WorkerState {
             low = sea.bottom(&self.world, low);
             // (where the area ends over deeper water nothing holds a block down there yet: from the side, where there is
             // rock or fill. The bot waited over the middle of it until it was out of air)
-            let holds = |c: &Pos| self.world.find_place_support(c.0, c.1, c.2).is_some();
-            if !holds(&low) {
-                match here.iter().copied().filter(|c| !full(&self.world, *c) && holds(c)).min_by_key(|c| c.1) {
+            // (nor a cell beside rock with open water under it: nothing is put there, and bots hung over one such for ten minutes,
+            // with fifteen waiting for their section. S1 Airport: a cave that goes on under the box)
+            let can = |c: &Pos| works(&self.world, &sea.set, *c);
+            if !can(&low) {
+                match here.iter().copied().filter(can).min_by_key(|c| c.1) {
                     Some(c) => low = c,
                     None => {
-                        if let Some(c) = ready.iter().filter(|c| !full(&self.world, **c) && holds(c)).min_by_key(|c| c.1) {
+                        if let Some(c) = ready.iter().filter(|c| can(c)).min_by_key(|c| c.1) {
                             sea.tile = Some(Sea::tile_of(*c));
                             sea.column = None;
                             return Ok(true);
+                        }
+                        if now > sea.since + 60 && self.pending_places.is_empty() && !open.iter().any(|c| can(c) || hard(&self.world, *c)) {
+                            crate::ledger::emit(json!({"event":"sea_over","worker":self.name,"why":"no hold","left":open.len(),"cells":open.iter().take(5).collect::<Vec<_>>(),"pos":me}));
+                            sea.over = true;
+                            return Ok(false);
                         }
                     }
                 }
@@ -712,7 +900,7 @@ impl WorkerState {
     }
 
     /// Digs the block of the fill over the bot's head.
-    async fn dig_up(&mut self, tx: &mut WireWriter, roof: Pos) -> Result<()> {
+    pub(super) async fn dig_up(&mut self, tx: &mut WireWriter, roof: Pos) -> Result<()> {
         self.stepper.clear_path();
         self.way_up = Some(roof);
         let old = self.wade.replace(roof);
@@ -726,13 +914,13 @@ impl WorkerState {
     /// where there was water, on blocks that close the hole again. False: it is not shut in.
     pub(super) async fn break_out(&mut self, tx: &mut WireWriter) -> Result<bool> {
         let feet = self.grounded_block_pos();
-        if !walled_in(&self.world, feet) {
+        if !walled_in(&self.world, feet) && (self.active_lease.is_some() || !in_hole(&self.world, feet)) {
             return Ok(false);
         }
         let top = match &self.active_lease {
             Some(l) if l.job.in_job(feet) => l.boxes.iter().map(|b| b.top).max(),
             Some(_) => None,
-            None => filled_here(feet),
+            None => filled_here(feet).or_else(|| fill_over(&self.world, feet)),
         };
         let Some(top) = top else { return Ok(false) };
         let solid = |y: i32| self.world.is_solid(feet.0, y, feet.2);
@@ -802,8 +990,12 @@ impl WorkerState {
         if self.rise() {
             return Ok(true);
         }
-        let room = (self.inv.free_player_slots() * 64).max(64);
-        let want = u32::try_from(left).unwrap_or(u32::MAX).clamp(1, room);
+        if self.far_off() {
+            let what = block.unwrap_or("blocks").to_owned();
+            self.hand_over(tx, &what, left).await?;
+            return Ok(true);
+        }
+        let want = self.load_of(left);
         let need = match block {
             Some(b) => vec![(b.strip_prefix("minecraft:").unwrap_or(b).to_owned(), want)],
             None => self.fill_need(want),
@@ -855,7 +1047,6 @@ impl WorkerState {
         let down = sea.down;
         let mut dig = None;
         let mut hit = None;
-        let ripe = |world: &World, c: Pos| !(wet(world, (c.0, c.1 - 1, c.2)) && sea.set.contains(&(c.0, c.1 - 1, c.2)) && !hard(world, (c.0, c.1 - 1, c.2)));
         let in_reach = |c: Pos| dist_to_block(eye[0], eye[1], eye[2], c.0, c.1, c.2) <= dig_reach();
         let mut near: Vec<Pos> = ready
             .iter()
@@ -865,7 +1056,7 @@ impl WorkerState {
         let flat = |c: &Pos| (f64::from(c.0) + 0.5 - me[0]).powi(2) + (f64::from(c.2) + 0.5 - me[2]).powi(2);
         near.sort_by(|a, b| a.1.cmp(&b.1).then(flat(a).total_cmp(&flat(b))));
         if sea.cutting {
-            if let Some(c) = near.iter().copied().find(|&c| in_the_way(&self.world, c) && ripe(&self.world, c) && in_reach(c)) {
+            if let Some(c) = near.iter().copied().find(|&c| in_the_way(&self.world, c) && ripe(&self.world, &sea.set, c) && in_reach(c)) {
                 return self.cut(tx, sea, c).await;
             }
             sea.cutting = false;
@@ -883,7 +1074,7 @@ impl WorkerState {
                     continue;
                 }
                 // never a roof over open water: there is no way down to it any more
-                if !ripe(&self.world, c) {
+                if !ripe(&self.world, &sea.set, c) {
                     rest.push(c);
                     continue;
                 }
@@ -985,7 +1176,7 @@ mod tests {
         let (mut w, boxes) = pool();
         let first = Sea::look(&w, &boxes, 0, None);
         let key = ("job of this test".to_owned(), "t/0,0".to_owned());
-        remember(key.clone(), Some(&first), &HashSet::new());
+        remember(key.clone(), Some(&first), &HashSet::new(), &HashSet::new());
         for (x, y, z) in first.cells().to_vec() {
             w.set_block(x, y, z, id("dirt"));
         }
@@ -1057,11 +1248,129 @@ mod tests {
     }
 
     #[test]
+    fn a_neighbours_fill_dug_open_is_closed_by_who_dug_it() {
+        let (mut w, boxes) = pool();
+        let key = ("job-reopen".to_owned(), "a".to_owned());
+        let mut sea = Sea::look(&w, &boxes, 0, None);
+        remember(key.clone(), Some(&sea), &HashSet::new(), &HashSet::new());
+        note_wanted(&key.0, [(10, 60, 10)].into_iter());
+        assert!(is_wanted(&key.0, (10, 60, 10)) && is_wanted(&key.0, (2, 60, 2)) && !is_wanted(&key.0, (10, 64, 10)));
+        for x in 0..8 {
+            for z in 0..8 {
+                for y in 60..63 {
+                    w.set_block(x, y, z, id("dirt"));
+                }
+            }
+        }
+        w.set_block(10, 60, 10, 0);
+        assert_eq!(sea.missing(&w), 0);
+        sea.also((10, 60, 10), 62);
+        sea.also((10, 60, 10), 62);
+        assert_eq!(sea.missing(&w), 1);
+        assert!(sea.cells().windows(2).all(|p| (p[0].1, p[0].0, p[0].2) < (p[1].1, p[1].0, p[1].2)));
+        // the bot that takes the section over has it too
+        reopen(&key, (10, 60, 10), 62);
+        let next = Sea::look(&w, &boxes, 0, before(&key).as_deref());
+        assert_eq!(next.missing(&w), 1);
+        assert!(before(&key).unwrap().was.contains(&(10, 60, 10)));
+        forget(&key);
+    }
+
+    #[test]
+    fn a_glow_lichen_in_the_water_is_no_hard_block() {
+        let (mut w, _) = pool();
+        w.set_block(2, 60, 2, registry::state_id("glow_lichen", [("down", "true"), ("waterlogged", "true")]).unwrap());
+        w.set_block(3, 60, 3, registry::state_id("oak_fence", [("waterlogged", "true")]).unwrap());
+        assert!(!hard(&w, (2, 60, 2)) && !full(&w, (2, 60, 2)) && in_the_way(&w, (2, 60, 2)));
+        assert!(hard(&w, (3, 60, 3)));
+    }
+
+    #[test]
+    fn a_cell_with_open_water_under_it_is_not_gone_for() {
+        // a cave that goes on under the box, with rock beside it only higher up
+        let mut w = super::super::tests::world_with_floor();
+        for y in 66..=71 {
+            w.set_block(4, y, 4, id("water"));
+        }
+        w.set_block(5, 70, 4, id("stone"));
+        let set = (67..=71).map(|y| (4, y, 4)).collect();
+        assert!((67..=71).all(|y| !works(&w, &set, (4, y, 4))));
+        w.set_block(5, 67, 4, id("stone"));
+        assert!(works(&w, &set, (4, 67, 4)) && !works(&w, &set, (4, 70, 4)));
+    }
+
+    #[test]
+    fn over_deep_water_the_sea_goes_on_for_longer() {
+        assert_eq!(time_for(5), (1200, 600));
+        assert_eq!(time_for(12), (1200, 672));
+        assert_eq!(time_for(30), (2304, 1536));
+    }
+
+    #[test]
+    fn over_deep_water_there_is_time_for_a_dive() {
+        assert_eq!(patience(0), (160, 80));
+        assert_eq!(patience(8), (160, 80));
+        // 30 deep: down and up are 270 ticks
+        assert!(patience(30).1 > 270);
+        // (and twice within the minute after which the sea is given up)
+        assert!(patience(40).0 + patience(40).1 < 1200);
+    }
+
+    #[test]
     fn a_narrow_column_is_filled_from_its_bottom() {
         let (mut w, boxes) = pool();
         let sea = Sea::look(&w, &boxes, 0, None);
         assert_eq!(sea.bottom(&w, (2, 62, 2)), (2, 60, 2));
         w.set_block(2, 60, 2, id("dirt"));
         assert_eq!(sea.bottom(&w, (2, 62, 2)), (2, 61, 2));
+    }
+
+    #[test]
+    fn a_bot_buried_in_a_filled_pool_knows_it() {
+        let mut w = crate::worker::tests::world_with_floor();
+        let dirt = crate::registry::find_block_by_name("dirt").unwrap().start_id as u32;
+        for y in 73..=75 {
+            w.set_block(7, y, 7, dirt);
+        }
+        // (the ground over a cave is not)
+        assert_eq!(fill_over(&w, (7, 71, 7)), None);
+        note_filled((7, 73, 7));
+        note_filled((7, 74, 7));
+        assert_eq!(fill_over(&w, (7, 71, 7)), None);
+        w.set_block(8, 71, 7, dirt);
+        note_filled((8, 71, 7));
+        assert_eq!(fill_over(&w, (7, 71, 7)), Some(74));
+        // (it has dug the first one open, and stopped there: three cells were left in place of two)
+        w.set_block(7, 73, 7, 0);
+        assert_eq!(fill_over(&w, (7, 71, 7)), Some(74));
+        // all the way up, to the last cell and not over it
+        for y in 72..=76 {
+            w.set_block(8, y, 7, dirt);
+            note_filled((8, y, 7));
+            assert_eq!(fill_over(&w, (7, y, 7)), (y <= 74).then_some(74), "at {y}");
+        }
+        // one deep, with room to every side over it
+        for d in [(7, 6), (7, 8), (6, 7)] {
+            w.set_block(d.0, 74, d.1, dirt);
+        }
+        w.set_block(7, 74, 7, 0);
+        assert!(in_hole(&w, (7, 74, 7)) && !walled_in(&w, (7, 74, 7)) && !in_hole(&w, (7, 75, 7)));
+        // the pit dug there later is no fill
+        note_digging(&[Box3 { x: 0, y: 64, z: 0, east: 15, top: 79, south: 15 }]);
+        assert_eq!(fill_over(&w, (7, 74, 7)), None);
+    }
+
+    #[test]
+    fn a_waterfall_that_dried_up_is_no_hole() {
+        let mut w = crate::worker::tests::world_with_floor();
+        let water = crate::registry::find_block_by_name("water").unwrap().start_id as u32;
+        // (the first state is a spring, the eighth after it falls)
+        w.set_block(3, 70, 3, water);
+        w.set_block(3, 69, 3, water + 8);
+        assert!(!runs(&w, (3, 70, 3)) && runs(&w, (3, 69, 3)) && !runs(&w, (3, 71, 3)));
+        let ran = HashSet::from([(3, 69, 3)]);
+        assert_eq!(dried(&w, &ran).count(), 0);
+        w.set_block(3, 69, 3, 0);
+        assert_eq!(dried(&w, &ran).count(), 1);
     }
 }

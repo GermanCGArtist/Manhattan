@@ -111,6 +111,28 @@ HUT[3, 1, 1] = "oak_stairs[facing=east,half=top]"
 HUT[1, 2, 3] = "wall_torch[facing=east]"
 HUT[3, 1, 3] = "lantern[hanging=false]"
 HUT[3, 1, 2] = "stone_slab[type=double]"
+# items that carry data of their own: in front of what a bot is after in a chest. (An ominous bottle hid four pickaxes.)
+# The Engine has no table for can_break and consumable: it has to find its way on behind those.
+ODD = ['ominous_bottle[ominous_bottle_amplifier=1]',
+       'white_banner[item_name={translate:"block.minecraft.ominous_banner"},rarity="uncommon",tooltip_display={hidden_components:["banner_patterns"]},'
+       'banner_patterns=[{pattern:"rhombus",color:"cyan"},{pattern:"border",color:"black"}]]',
+       'potion[potion_contents={potion:"strength",custom_color:255,custom_name:"x",custom_effects:[{id:"speed",amplifier:1,duration:200}]}]',
+       'shulker_box[container=[{slot:0,item:{id:"diamond_pickaxe",components:{enchantments:{efficiency:5},custom_name:"a"}}},{slot:5,item:{id:"dirt",count:64}}]]',
+       'enchanted_book[stored_enchantments={mending:1,unbreaking:3}]',
+       'diamond_sword[custom_name={text:"Blade",color:"red"},lore=["a",{text:"b",bold:true}],damage=5,'
+       'attribute_modifiers=[{type:"attack_damage",amount:5,operation:"add_value",id:"a:b",slot:"mainhand"}]]',
+       'filled_map[map_id=3]', 'written_book[written_book_content={title:"t",author:"a",pages:["one",{text:"two"}]}]',
+       'writable_book[writable_book_content={pages:["one","two"]}]',
+       'diamond_shovel[can_break={blocks:"stone"}]',
+       'firework_rocket[fireworks={flight_duration:2,explosions:[{shape:"star",colors:[I;255,65280],fade_colors:[I;1],has_trail:true}]}]',
+       'firework_star[firework_explosion={shape:"creeper",colors:[I;255]}]', 'leather_boots[dyed_color=255]',
+       'iron_chestplate[trim={material:"gold",pattern:"coast"}]', 'compass[lodestone_tracker={target:{dimension:"overworld",pos:[I;1,2,3]},tracked:false}]',
+       'player_head[profile={id:[I;1,2,3,4],name:"abc",properties:[{name:"textures",value:"eA=="}]}]', 'goat_horn[instrument="ponder_goat_horn"]',
+       'suspicious_stew[suspicious_stew_effects=[{id:"speed",duration:100}]]', 'crossbow[charged_projectiles=[{id:"arrow"}]]',
+       'bundle[bundle_contents=[{id:"dirt",count:3},{id:"stick"}]]', 'apple[consumable={consume_seconds:2}]',
+       'axolotl_bucket[axolotl/variant="cyan",bucket_entity_data={Age:0}]', 'decorated_pot[pot_decorations={back:{id:"brick"},front:{id:"angler_pottery_sherd"}}]',
+       'bee_nest[block_state={honey_level:"3"}]', 'stick[custom_data={a:1,b:[1,2],c:{d:"e"}},enchantment_glint_override=true,custom_model_data={floats:[1f],strings:["s"]}]',
+       'spawner[block_entity_data={id:"mob_spawner",Delay:5s}]']
 STOCK = ["stone_bricks 64", "oak_planks 64", "oak_log 64", "oak_stairs 64", "oak_slab 64", "oak_door 8", "furnace 8", "torch 64",
          "lantern 8", "stone_slab 64", "dirt 64", "dirt 64"]
 
@@ -206,6 +228,10 @@ def cases(tmp):
     a.add({"kind": "DUMP"}, ["give @a cobblestone 64"], [], state="FAILED", reason="no dump chest")
     a = At("restock")
     a.add({"kind": "RESTOCK"}, a.chest(3, 0, -9, "torch 64", "torch 64"), ["execute if entity @a[nbt={Inventory:[{id:\"minecraft:torch\"}]}]"],
+          places={"toolChest": a.xyz(3, 0, -9)}, survival={"want": {"diamond_pickaxe": 1, "torch": 32}, "restockEnabled": False})
+    a = At("restock_odd_items")
+    a.add({"kind": "RESTOCK"}, a.chest(3, 0, -9, *ODD, "torch 64"),
+          ["execute if entity @a[nbt={Inventory:[{id:\"minecraft:torch\"}]}]"] + ["execute if items block %s container.%d *" % (a.p(3, 0, -9), i) for i in range(len(ODD))],
           places={"toolChest": a.xyz(3, 0, -9)}, survival={"want": {"diamond_pickaxe": 1, "torch": 32}, "restockEnabled": False})
     a = At("restock_empty")
     a.add({"kind": "RESTOCK"}, a.chest(3, 0, -9), [], places={"toolChest": a.xyz(3, 0, -9)}, state="DEFERRED", reason="no torch",

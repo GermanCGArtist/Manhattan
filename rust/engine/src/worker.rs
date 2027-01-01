@@ -296,6 +296,8 @@ struct ActiveLease {
     own_since: Option<u64>,
     /// Where the bot is headed (x, z) while the section is far off.
     aim: Option<(i32, i32)>,
+    /// It has come near: `aim` stays off until it is well away again.
+    near: bool,
     /// The block the bot travels to.
     heading: Option<(i32, i32, i32)>,
     /// Sources plugged further than a block outside the boxes.
@@ -636,6 +638,8 @@ struct WorkerState {
     health: f32,
     food: i32,
     air_supply: i32,
+    /// Air the way up from where it dives takes, and when that was looked at.
+    air_need: (u64, i64),
     /// the server's LivingEntity flags for this bot: 0x01 = using an item
     living_flags: u8,
     /// eats in a row the server did not start (the next goes 30 s later)
@@ -736,6 +740,14 @@ struct WorkerState {
     pillar_jump_until: u64,
     /// The last pillar block was just placed: the chase it is for places the next one at once until then.
     pillar_next_until: u64,
+    /// How often in a row the server refused a block in a cell, and when last (see `refused_here`).
+    refused_at: HashMap<(i32, i32, i32), (u32, u64)>,
+    /// Where the bot has been standing on its section, and for how many ticks with nothing done.
+    still: ([f64; 3], u32),
+    /// The section it goes to from straight above: the caves toward it led nowhere, and it has climbed out of them.
+    from_above: Option<(i32, i32, i32)>,
+    /// Out of blocks and after drops: since when, and when last.
+    drop_chase: (u64, u64),
     /// Short of air on a dive: up until it is back.
     surfacing: bool,
     /// The block over a bot that others closed in while they filled: it may dig it (`break_out`).
@@ -750,6 +762,8 @@ struct WorkerState {
     sleep_beds: (Vec<[i32; 3]>, Option<[i32; 3]>),
     /// What the job under way needs from the base's chests, beside the tools and keep blocks.
     job_need: Vec<(String, u32)>,
+    /// `first_load` of the last section taken: a trip before the next one brings as much.
+    last_load: Vec<(String, u32)>,
     /// The tunnel the last section was in, while the bot may still stand in it, and since when.
     left_tunnel: Option<(Vec<Box3>, u64)>,
     /// In a strip mine: the way from its entrance to where the bot is (empty: outside).
@@ -912,6 +926,7 @@ impl WorkerState {
             health: 20.0,
             food: 20,
             air_supply: 300,
+            air_need: (0, 0),
             living_flags: 0,
             eat_fail: 0,
             lease_eat_until: 0,
@@ -967,6 +982,10 @@ impl WorkerState {
             trace_clicks: std::env::var_os("MANHATTAN_TRACE").or_else(|| std::env::var_os("MANHATTAN_TRACE_CLICKS")).is_some(),
             pillar_jump_until: 0,
             pillar_next_until: 0,
+            refused_at: HashMap::new(),
+            still: ([0.0; 3], 0),
+            from_above: None,
+            drop_chase: (0, 0),
             surfacing: false,
             way_up: None,
             bridge_step: None,
@@ -980,6 +999,7 @@ impl WorkerState {
             stranded: None,
             rest_until: 0,
             job_need: Vec::new(),
+            last_load: Vec::new(),
             pillar_cells: HashSet::new(),
             teleports: 0,
             sent_pos: None,
@@ -1624,6 +1644,8 @@ struct Trip {
     /// The nearest it has been to that chest.
     chest_near: f64,
     started: u64,
+    /// Ticks it may take.
+    limit: u64,
     click_cd: u64,
     same_slot: (i16, u32),
     /// items the bot carried when it last clicked: the next click waits for the inventory to change (or

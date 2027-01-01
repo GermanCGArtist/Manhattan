@@ -165,6 +165,7 @@ impl Inventory {
         let cid = num(&mut data)?;
         let sid = num(&mut data)? as i32;
         let len = num(&mut data)?;
+        let stacks = decode_stacks(data, len, self.efficiency_ench_id)?;
         if cid != 0 {
             if let Some(oc) = self.open_container.as_mut().filter(|c| c.id == cid) {
                 oc.state_id = sid;
@@ -172,11 +173,8 @@ impl Inventory {
                 if len > oc.slots.len() {
                     oc.slots.resize(len, None);
                 }
-                for i in 0..len {
-                    let (stack, patch_ok) = decode_item_stack(&mut data, self.efficiency_ench_id)?;
-                    if i < oc.slots.len() {
-                        oc.slots[i] = stack;
-                    }
+                for (i, stack) in stacks.into_iter().enumerate() {
+                    oc.slots[i] = stack;
                     if i >= oc.slot_count {
                         let pk = i - oc.slot_count;
                         if pk < 36 {
@@ -185,38 +183,19 @@ impl Inventory {
                             self.server_writes[9 + pk] = self.server_writes[9 + pk].wrapping_add(1);
                         }
                     }
-                    if !patch_ok {
-                        break;
-                    }
                 }
             } else if self.closed.is_some_and(|c| c.0 == cid) {
-                for i in 0..len {
-                    let (stack, patch_ok) = decode_item_stack(&mut data, self.efficiency_ench_id)?;
+                for (i, stack) in stacks.into_iter().enumerate() {
                     if let Some(s) = self.late_slot(cid, i) {
                         self.server_wrote(s, stack);
-                    }
-                    if !patch_ok {
-                        break;
                     }
                 }
             }
             return Ok(());
         }
         self.state_id = sid;
-        let mut parsed_all = true;
-        for i in 0..len {
-            let (stack, patch_ok) = decode_item_stack(&mut data, self.efficiency_ench_id)?;
-            if i < self.slots.len() {
-                self.server_wrote(i, stack);
-            }
-            if !patch_ok {
-                parsed_all = false;
-                break;
-            }
-        }
-        if !parsed_all {
-            // Remaining stacks had an unknown un-delimited component type; earlier slots stay valid.
-            return Ok(());
+        for (i, stack) in stacks.into_iter().enumerate().take(self.slots.len()) {
+            self.server_wrote(i, stack);
         }
         Ok(())
     }
@@ -978,10 +957,68 @@ fn is_dumpable_item(st: &SlotItem) -> bool {
     )
 }
 
-fn decode_item_stack(
-    b: &mut &[u8],
-    efficiency_ench_id: Option<usize>,
-) -> Result<(Option<SlotItem>, bool)> {
+/// The `n` stacks of a window's contents. Behind a stack with data of an unknown kind it goes on where all the rest reads
+/// without a fault to the packet's end; if there is no such place, the stacks up to that one are all there is.
+fn decode_stacks(mut b: &[u8], n: usize, efficiency_ench_id: Option<usize>) -> Result<Vec<Option<SlotItem>>> {
+    let mut out = Vec::new();
+    while out.len() < n {
+        let (stack, whole) = decode_item_stack(&mut b, efficiency_ench_id)?;
+        out.push(stack);
+        if !whole {
+            let mut tries = 500_000;
+            let at = next_stack(b, n - out.len(), 2, usize::MAX, &mut tries).map(|a| a.0);
+            let item = stack.and_then(|s| item_info(s.item_id)).map(|i| i.name);
+            crate::ledger::emit(serde_json::json!({"event":"unknown_item_data","item":item,"slot":out.len() - 1,"of":n,"passed":at}));
+            let Some(at) = at else { break };
+            b = &b[at..];
+        }
+    }
+    Ok(out)
+}
+
+/// How far on in `b` the last `n` stacks of a window start (after them comes the one on the cursor, and nothing else), and
+/// how many bytes are passed over in all. `more`: so many of them may have data of an unknown kind themselves.
+/// Bytes out of the middle of such data can read like items too: the way that passes over the fewest is the right one.
+fn next_stack(b: &[u8], n: usize, more: u32, under: usize, tries: &mut u32) -> Option<(usize, usize)> {
+    let mut best: Option<(usize, usize)> = None;
+    for at in 0..b.len() {
+        let limit = best.map_or(under, |b| b.1);
+        if at >= limit {
+            break;
+        }
+        let mut rest = &b[at..];
+        let mut left = n + 1;
+        let passed = loop {
+            if left == 0 {
+                break rest.is_empty().then_some(at);
+            }
+            if *tries == 0 {
+                return best;
+            }
+            *tries -= 1;
+            left -= 1;
+            match decode_stack(&mut rest, None, true) {
+                Ok((Some(s), _)) if s.count > 99 || s.item_id == 0 || item_info(s.item_id).is_none() => break None,
+                Ok((_, true)) => {}
+                Ok((_, false)) if more > 0 && left > 0 => {
+                    break next_stack(rest, left - 1, more - 1, limit - at, tries).map(|a| at + a.1);
+                }
+                _ => break None,
+            }
+        };
+        if let Some(all) = passed.filter(|p| *p < limit) {
+            best = Some((at, all));
+        }
+    }
+    best
+}
+
+fn decode_item_stack(b: &mut &[u8], efficiency_ench_id: Option<usize>) -> Result<(Option<SlotItem>, bool)> {
+    decode_stack(b, efficiency_ench_id, false)
+}
+
+/// `strict`: an error for what the server would not send (a kind of data twice, or one that does not exist).
+fn decode_stack(b: &mut &[u8], efficiency_ench_id: Option<usize>, strict: bool) -> Result<(Option<SlotItem>, bool)> {
     let count = num(b)? as u32;
     if count == 0 {
         return Ok((None, true));
@@ -991,9 +1028,14 @@ fn decode_item_stack(
     let removed = num(b)?;
     let mut efficiency = 0u8;
     let mut patch_ok = true;
+    let mut seen = 0u128;
 
     for _ in 0..added {
         let comp_id = num(b)?;
+        if strict {
+            ensure!(comp_id < crate::components::KINDS && seen & 1 << comp_id == 0, "no item data");
+            seen |= 1 << comp_id;
+        }
         match comp_id {
             COMP_MAX_STACK_SIZE | COMP_MAX_DAMAGE | COMP_DAMAGE | COMP_REPAIR_COST => {
                 let _ = num(b)?;
@@ -1010,8 +1052,14 @@ fn decode_item_stack(
                 }
             }
             _ => {
-                patch_ok = false;
-                break;
+                match crate::components::skip(b, comp_id) {
+                    Ok(true) => {}
+                    Err(e) if strict => return Err(e),
+                    _ => {
+                        patch_ok = false;
+                        break;
+                    }
+                }
             }
         }
     }
@@ -1132,6 +1180,30 @@ mod tests {
             Some(SlotChoice::SwapFromInv { inv_slot: 12, .. })
         ));
         assert_eq!(t_dirt, 1);
+    }
+
+    #[test]
+    fn reads_on_behind_items_with_data_of_their_own() {
+        let id = |n: &str| find_item_by_name(n).unwrap().id as usize;
+        let plain = |n: &str| [var(1), var(id(n)), var(0), var(0)].concat();
+        let bottle = [var(1), var(id("ominous_bottle")), var(1), var(0), var(65), var(1)].concat();
+        // can_break (here: a list of one, for one block) is not in the table: the packet's end shows what is behind it
+        let odd = [var(1), var(id("diamond_shovel")), var(1), var(0), var(15), vec![1, 1, 2, 1, 0, 0, 0, 0]].concat();
+        for first in [vec![&bottle], vec![&odd], vec![&odd, &bottle, &odd]] {
+            let mut pkt = [var(3), var(1), var(27 + 36)].concat();
+            first.iter().for_each(|i| pkt.extend(*i));
+            pkt.extend(plain("diamond_pickaxe"));
+            pkt.extend(vec![0; 26 - first.len()]);
+            pkt.extend(plain("bread"));
+            pkt.extend([0; 35]);
+            pkt.push(0);
+            let mut inv = Inventory::default();
+            inv.apply_open_screen(&[var(3), var(2)].concat()).unwrap();
+            inv.apply_set_content(&pkt).unwrap();
+            let want = ["diamond_pickaxe".to_owned()];
+            assert_eq!(inv.best_container_take(&want).map(|t| (t.2, t.3)), Some((first.len() as i16, "diamond_pickaxe")));
+            assert_eq!(inv.slots[9].map(|s| s.item_id as usize), Some(id("bread")));
+        }
     }
 
     #[test]

@@ -40,6 +40,8 @@ final class FleetReliabilityTest {
         testUnreachedUsesNoRetry();
         testSupplyShortUsesNoRetry();
         testWaitingForNeighboursUsesNoRetry();
+        testHandOverFarFromTheChests();
+        testFarBotLeavesTheChunkToANearerOne();
         testUnchangedWetLeftoverUsesNoRetry();
         testUnchangedCountLeftoverUsesNoRetry();
         testStuckBotUsesNoRetry();
@@ -637,6 +639,35 @@ final class FleetReliabilityTest {
             fm.reportChunk("u0", x.jobId, x.chunkKey, ChunkState.DEFERRED, "supplies short: no dirt", x.leaseEpoch, "c" + i, null);
         }
         check(ce.state == ChunkState.FAILED, "a never-refilled base still ends: " + ce.state + " short " + ce.supplyShort);
+        passed++;
+    }
+
+    private static void testFarBotLeavesTheChunkToANearerOne() {
+        AtomicLong clock = new AtomicLong(15_000_000L);
+        FleetManager fm = oneJob(clock, 1, "A");
+        check(!fm.claimWork("u0", "minecraft:overworld", 1100, 64, 0, null).idle, "nobody nearer: it goes");
+        fm = oneJob(clock, 1, "A", "B"); // (B is at 0, 64, 0)
+        check(fm.claimWork("u0", "minecraft:overworld", 1100, 64, 0, null).idle, "left to B, who stands beside it");
+        clock.addAndGet(16_000L);
+        fm.registerBot("u1", "B", ClientMode.WORKER, List.of(), null, "minecraft:overworld", 0, 64, 0);
+        check(!fm.claimWork("u0", "minecraft:overworld", 1100, 64, 0, null).idle, "B did not take it");
+        passed++;
+    }
+
+    /** Out of blocks a long way from the chests: the next bot, with its own blocks, goes on at once. */
+    private static void testHandOverFarFromTheChests() {
+        AtomicLong clock = new AtomicLong(15_000_000L);
+        FleetManager fm = oneJob(clock, 1, "A");
+        ChunkEntry ce = null;
+        for (int i = 0; i < 20; i++) {
+            clock.addAndGet(2_000L);
+            WorkGrant w = fm.claimWork("u0", "minecraft:overworld", 0, 64, 0, null);
+            check(!w.idle, "free again after a moment, hand-over " + i);
+            ce = fm.jobsView().get(w.jobId).chunks.get(w.chunkKey);
+            fm.reportChunk("u0", w.jobId, w.chunkKey, ChunkState.DEFERRED,
+                    "supplies short: out of dirt far from the chests, 200 fluid cell(s) left", w.leaseEpoch, "h" + i, null);
+        }
+        check(ce.tries == 0 && ce.state == ChunkState.DEFERRED, "a hand-over uses no retry: " + ce.tries + " " + ce.state);
         passed++;
     }
 
