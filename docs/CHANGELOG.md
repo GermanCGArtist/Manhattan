@@ -24,6 +24,8 @@ Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 Found by dry runs of a script job with 8 bots.
 - Fixed: a bot in a flooded cave built steps round itself with its head under water, shut its own way out and drowned.
 - Fixed: bots plugging water with fish in it placed into the same cells for minutes. The fish is hit first.
+- Fixed: over a protected floor (a road bed) a bot could not pillar up, and blocks high over it were left behind. It steps
+  off the protected columns and pillars from there.
 
 ### Bots that start where the last run left them (Rust Engine)
 Found by playing two real jobs from the server's own save: the bots began on leftover blocks over a pit, in a flooded hole under the

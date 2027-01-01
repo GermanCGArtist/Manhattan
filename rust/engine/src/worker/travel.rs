@@ -675,7 +675,11 @@ impl WorkerState {
                         })
                     })
                     .flatten();
-                if let Some(c) = aside {
+                if self.world.is_protected(cell.0, cell.1, cell.2) {
+                    // a protected floor under the feet's cell: the pillar goes up in a column outside it. (One grass
+                    // block 46 over a road's protected bed, and its section failed in every run)
+                    branch = self.step_off_protected(tx_wire, here, target).await?;
+                } else if let Some(c) = aside {
                     // a torch the tunnel keeps: the pillar goes up beside it
                     self.stepper.set_path(vec![c]);
                     self.path_target = None;
@@ -975,6 +979,36 @@ impl WorkerState {
             );
         }
         Ok(())
+    }
+
+    /// One step toward a column beside `here` whose cell at the feet is not protected, the nearest to `target`: onto it
+    /// where it has a floor, else the floor goes in first.
+    async fn step_off_protected(&mut self, tx: &mut WireWriter, here: (i32, i32, i32), target: [i32; 3]) -> Result<String> {
+        let w = &self.world;
+        let side = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+            .map(|(dx, dz)| (here.0 + dx, here.1, here.2 + dz))
+            .into_iter()
+            .filter(|&(x, y, z)| {
+                !w.is_protected(x, y, z) && !w.is_solid(x, y, z) && !w.is_solid(x, y + 1, z) && !w.is_lava(x, y, z)
+                    && (w.is_solid(x, y - 1, z) || !w.is_protected(x, y - 1, z))
+            })
+            .min_by_key(|c| (c.0 - target[0]).abs() + (c.2 - target[2]).abs());
+        let Some(c) = side else { return Ok("off_protected none".into()) };
+        if self.world.is_solid(c.0, c.1 - 1, c.2) {
+            self.stepper.set_path(vec![c]);
+            self.path_target = None;
+            return Ok(format!("off_protected {c:?}"));
+        }
+        let floor = (c.0, c.1 - 1, c.2);
+        let r = self.try_place_block(tx, floor, None).await?;
+        if matches!(r, PlaceOutcome::Placed) {
+            if self.active_lease.is_some() {
+                self.pillar_cells.insert(floor);
+            }
+            self.stepper.set_path(vec![c]);
+            self.path_target = None;
+        }
+        Ok(format!("off_protected floor {floor:?} {r:?}"))
     }
 
     /// Debug: the blocks a finished clear leaves in its area, and why.
