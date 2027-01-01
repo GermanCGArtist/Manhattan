@@ -958,7 +958,7 @@ impl WorkerState {
     }
 
     /// Hits the mob in a cell at hand. False: there is none, or it is too far off.
-    async fn hit_near(&mut self, tx: &mut WireWriter, c: Pos) -> Result<bool> {
+    pub(super) async fn hit_near(&mut self, tx: &mut WireWriter, c: Pos) -> Result<bool> {
         let p = self.pose.xyz;
         if self.mob_in_cell(c).is_none() || dist_to_block(p[0], p[1] + 1.62, p[2], c.0, c.1, c.2) > HIT_REACH + 0.3 {
             return Ok(false);

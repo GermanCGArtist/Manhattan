@@ -504,6 +504,10 @@ impl WorkerState {
         }
         // (of cobblestone in a tunnel: a door in it is told by that)
         let kind = self.active_lease.as_ref().and_then(|l| l.tunnel.as_ref()).map(|_| "cobblestone");
+        // (the server takes no block where a fish is: bots under a salmon pond placed into the same cells for five minutes)
+        if self.hit_near(tx_wire, cell).await? {
+            return Ok(true);
+        }
         let placed = self.try_place_block(tx_wire, cell, kind).await?;
         let waited = self.tick_num - since;
         if waited > 0 && waited % 100 == 0 {
