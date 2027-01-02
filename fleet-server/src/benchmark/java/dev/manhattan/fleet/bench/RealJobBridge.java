@@ -855,7 +855,7 @@ public final class RealJobBridge implements ModInitializer {
             case FILL_WATER -> st.getFluidState().isEmpty() ? Verdict.SETTLED : Verdict.LEFT;
             case DRAIN -> st.getFluidState().isEmpty() ? Verdict.PASS : Verdict.LEFT;
             case FLOOD -> solid(st) ? Verdict.PASS
-                    : st.getFluidState().is(net.minecraft.world.level.material.Fluids.WATER) ? Verdict.SETTLED : Verdict.LEFT;
+                    : st.getFluidState().isSourceOfType(net.minecraft.world.level.material.Fluids.WATER) ? Verdict.SETTLED : Verdict.LEFT;
             case SCHEM_BUILD -> {
                 BlockState want = c.plan.cells.get(q.asLong());
                 if (want.isAir()) yield c.mode.equals("exact") && !st.isAir() && !liquid(st) ? Verdict.LEFT : Verdict.PASS;

@@ -6205,7 +6205,7 @@ mod tests {
         let client = tokio::net::TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
         let _server = listener.accept().await.unwrap();
         let mut wire = WireWriter { compression: None, tx: client.into_split().1 };
-        let mut bot = WorkerState::new("jumper".into(), None);
+        let mut bot = WorkerState::new("jumper".into(), None, Default::default());
         bot.world = flat();
         // at the top of its jump, on the way up to a block 9 higher
         bot.pose.xyz = [4.5, 65.2, 4.5];
@@ -6224,7 +6224,7 @@ mod tests {
 
     #[test]
     fn only_refused_blocks_count_and_not_for_good() {
-        let mut bot = WorkerState::new("refused_at".into(), None);
+        let mut bot = WorkerState::new("refused_at".into(), None, Default::default());
         let c = (1, 64, 1);
         for n in 1..=7 {
             let k = bot.refused_here(c);

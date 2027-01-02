@@ -1,52 +1,50 @@
-//! Minecraft 26.3 (protocol 777) Play packet IDs, encoders, and teleport pose state.
+//! Minecraft 26.4 (protocol 778 and 779) Play packet IDs, encoders, and teleport pose state.
 
 use crate::wire::{num, pack_block_pos, string, var, var_i32, Wire};
 use anyhow::{ensure, Result};
 use manhattan_core::fleet::{frame_for_wire, CHANNEL};
 
-pub const PROTOCOL: usize = 777;
-
-// Clientbound Play packet IDs (26.3 GameProtocols)
+// Clientbound Play packet IDs (26.4 GameProtocols; those of 26.3 go through `Version::play_packet`)
 #[allow(dead_code)]
-pub const CB_BLOCK_CHANGED_ACK: usize = 4;
-pub const CB_BLOCK_UPDATE: usize = 8;
-pub const CB_CHUNK_BATCH_FINISHED: usize = 11;
+pub const CB_BLOCK_CHANGED_ACK: usize = 5;
+pub const CB_BLOCK_UPDATE: usize = 9;
+pub const CB_CHUNK_BATCH_FINISHED: usize = 12;
 pub const CB_ADD_ENTITY: usize = 1;
-pub const CB_CONTAINER_CLOSE: usize = 17;
-pub const CB_CONTAINER_SET_CONTENT: usize = 18;
-pub const CB_CONTAINER_SET_SLOT: usize = 20;
-pub const CB_CUSTOM_PAYLOAD: usize = 24;
-pub const CB_DAMAGE_EVENT: usize = 25;
-pub const CB_DISCONNECT: usize = 32;
-pub const CB_ENTITY_POSITION_SYNC: usize = 35;
-pub const CB_EXPLODE: usize = 36;
-pub const CB_FORGET_LEVEL_CHUNK: usize = 38;
-pub const CB_KEEP_ALIVE: usize = 45;
-pub const CB_LEVEL_CHUNK_WITH_LIGHT: usize = 46;
-pub const CB_LOGIN: usize = 50;
-pub const CB_MOVE_ENTITY_POS: usize = 54;
-pub const CB_MOVE_ENTITY_POS_ROT: usize = 55;
-pub const CB_OPEN_SCREEN: usize = 60;
-pub const CB_PING: usize = 62;
-pub const CB_PLAYER_POSITION: usize = 73;
-pub const CB_REMOVE_ENTITIES: usize = 78;
-pub const CB_REMOVE_MOB_EFFECT: usize = 79;
-pub const CB_RESPAWN: usize = 84;
-pub const CB_SECTION_BLOCKS_UPDATE: usize = 86;
-pub const CB_SET_ENTITY_DATA: usize = 101;
-pub const CB_SET_HEALTH: usize = 106;
-pub const CB_SET_HELD_SLOT: usize = 107;
-pub const CB_SET_PASSENGERS: usize = 109;
-pub const CB_SET_PLAYER_INVENTORY: usize = 110;
-pub const CB_SET_TIME: usize = 115;
-pub const CB_TAKE_ITEM_ENTITY: usize = 127;
-pub const CB_TELEPORT_ENTITY: usize = 128;
-pub const CB_UPDATE_MOB_EFFECT: usize = 135;
+pub const CB_CONTAINER_CLOSE: usize = 18;
+pub const CB_CONTAINER_SET_CONTENT: usize = 19;
+pub const CB_CONTAINER_SET_SLOT: usize = 21;
+pub const CB_CUSTOM_PAYLOAD: usize = 25;
+pub const CB_DAMAGE_EVENT: usize = 26;
+pub const CB_DISCONNECT: usize = 33;
+pub const CB_ENTITY_POSITION_SYNC: usize = 36;
+pub const CB_EXPLODE: usize = 37;
+pub const CB_FORGET_LEVEL_CHUNK: usize = 39;
+pub const CB_KEEP_ALIVE: usize = 46;
+pub const CB_LEVEL_CHUNK_WITH_LIGHT: usize = 47;
+pub const CB_LOGIN: usize = 51;
+pub const CB_MOVE_ENTITY_POS: usize = 55;
+pub const CB_MOVE_ENTITY_POS_ROT: usize = 56;
+pub const CB_OPEN_SCREEN: usize = 61;
+pub const CB_PING: usize = 63;
+pub const CB_PLAYER_POSITION: usize = 74;
+pub const CB_REMOVE_ENTITIES: usize = 79;
+pub const CB_REMOVE_MOB_EFFECT: usize = 80;
+pub const CB_RESPAWN: usize = 85;
+pub const CB_SECTION_BLOCKS_UPDATE: usize = 87;
+pub const CB_SET_ENTITY_DATA: usize = 102;
+pub const CB_SET_HEALTH: usize = 107;
+pub const CB_SET_HELD_SLOT: usize = 108;
+pub const CB_SET_PASSENGERS: usize = 110;
+pub const CB_SET_PLAYER_INVENTORY: usize = 111;
+pub const CB_SET_TIME: usize = 116;
+pub const CB_TAKE_ITEM_ENTITY: usize = 128;
+pub const CB_TELEPORT_ENTITY: usize = 129;
+pub const CB_UPDATE_MOB_EFFECT: usize = 136;
 
 pub const MOB_EFFECT_HASTE: usize = 2;
 pub const MOB_EFFECT_MINING_FATIGUE: usize = 3;
 
-// Serverbound Play packet IDs (26.3 GameProtocols)
+// Serverbound Play packet IDs (the same in 26.3 and 26.4 GameProtocols)
 pub const SB_ACCEPT_TELEPORTATION: usize = 0;
 pub const SB_ATTACK: usize = 1;
 pub const SB_CHUNK_BATCH_RECEIVED: usize = 11;
@@ -78,7 +76,7 @@ pub enum PlayerActionKind {
     ChangeDestroyDirection = 1,
     AbortDestroyBlock = 2,
     StopDestroyBlock = 3,
-    // (26.3: 4 drops the stack in hand, 5 one of it)
+    // (4 drops the stack in hand, 5 one of it)
     ReleaseUseItem = 6,
 }
 
@@ -93,7 +91,7 @@ pub enum Direction {
     East = 5,
 }
 
-// Protocol 777 acknowledges the resolved position and rotation as well as the id.
+// The client acknowledges the resolved position and rotation as well as the id.
 #[derive(Default, Debug, Clone)]
 pub struct Pose {
     pub xyz: [f64; 3],
@@ -197,7 +195,7 @@ pub fn encode_set_carried_item(slot: i16) -> Vec<u8> {
     slot.to_be_bytes().to_vec()
 }
 
-/// Encodes `ServerboundUseItemOnPacket` for Minecraft 26.3.
+/// Encodes `ServerboundUseItemOnPacket` for Minecraft 26.3 and 26.4.
 #[allow(clippy::too_many_arguments)]
 pub fn encode_use_item_on(
     hand: usize,
@@ -223,7 +221,7 @@ pub fn encode_use_item_on(
     out
 }
 
-/// Encodes `ServerboundUseItemPacket` for Minecraft 26.3 (`hand`, `sequence`, `yRot`, `xRot`).
+/// Encodes `ServerboundUseItemPacket` for Minecraft 26.3 and 26.4 (`hand`, `sequence`, `yRot`, `xRot`).
 pub fn encode_use_item(hand: usize, sequence: i32, yaw: f32, pitch: f32) -> Vec<u8> {
     let mut out = Vec::with_capacity(16);
     out.extend(var(hand));

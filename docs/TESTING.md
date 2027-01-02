@@ -61,6 +61,8 @@ tests\ingame\run.bat --attach           use the testing instance that is already
 
 Needs: Python 3.9+ (standard library only), the Modrinth App with Minecraft 26.3 + Fabric Loader 0.20.1 already
 downloaded once (its `meta` folder; any 26.3 Fabric 0.20.1 profile that has been started once is enough).
+For 26.4.1: `gradlew -Pmc=26.4.1 build`, once `python tests/ingame/client_meta.py 26.4.1` (fetches the game into
+`tmp/ingame/meta`), then run the tests with `MANHATTAN_MC=26.4.1` in the environment.
 Baritone is not used any more; Litematica and MaLiLib are copied from the `Bestes_projekt_1.26.3` profile if it is there.
 
 Nothing to do by hand: there is **no Microsoft login**. The test starts the game itself in offline mode (user

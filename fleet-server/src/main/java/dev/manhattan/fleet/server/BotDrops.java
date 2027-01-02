@@ -1,5 +1,6 @@
 package dev.manhattan.fleet.server;
 
+import dev.manhattan.fleet.mc.Mc;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -49,7 +50,7 @@ public final class BotDrops {
             if (taken > 0) player.awardStat(Stats.ITEM_PICKED_UP.get(item), taken);
             if (!drop.isEmpty()) Block.popResource(level, pos, drop);
         }
-        state.spawnAfterBreak(level, pos, tool, true);   // the experience of an ore
+        Mc.spawnAfterBreak(state, level, pos, tool, player);
         return true;
     }
 }

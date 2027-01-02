@@ -15,6 +15,7 @@ mod protocol;
 mod registry;
 mod schem;
 mod script;
+mod version;
 mod westside;
 mod wire;
 mod worker;
@@ -38,7 +39,7 @@ use wire::{num, string, text};
 use worker::{connect_play, disconnect_reason, offline_id};
 
 async fn probe(name: &str, port: u16, require_fleet: bool, require_lease: bool) -> Result<()> {
-    let (mut io, _) = connect_play(name, port, require_fleet).await?;
+    let (mut io, _, version) = connect_play(name, port, require_fleet).await?;
     let mut pose = Pose::default();
     let mut loaded = false;
     let mut lease = None::<String>;
@@ -50,7 +51,7 @@ async fn probe(name: &str, port: u16, require_fleet: bool, require_lease: bool) 
     loop {
         let packet = io.recv().await.context("play receive")?;
         let mut b = packet.as_slice();
-        match num(&mut b)? {
+        match version.play_packet(num(&mut b)?) {
             CB_CHUNK_BATCH_FINISHED => io.send(SB_CHUNK_BATCH_RECEIVED, &8f32.to_be_bytes()).await?,
             CB_CUSTOM_PAYLOAD if require_fleet => {
                 if text(&mut b)? == CHANNEL {

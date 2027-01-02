@@ -2,7 +2,6 @@ package dev.manhattan.headless;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.util.Mth;
 
 import java.util.function.BooleanSupplier;
 
@@ -62,7 +61,7 @@ public final class FreeLook {
     /** The mouse moved (same scale as {@code Entity.turn}). */
     public static void turn(double dx, double dy) {
         yaw += (float) dx * 0.15f;
-        pitch = Mth.clamp(pitch + (float) dy * 0.15f, -90.0f, 90.0f);
+        pitch = Math.clamp(pitch + (float) dy * 0.15f, -90.0f, 90.0f);
     }
 
     public static void tick(Minecraft mc) {

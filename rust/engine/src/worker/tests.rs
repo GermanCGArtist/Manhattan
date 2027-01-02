@@ -1,15 +1,15 @@
 #[test]
 fn a_bot_that_was_kicked_knows_its_own_blocks_again() {
-    let mut before = WorkerState::new("KickedBot".to_owned(), None);
+    let mut before = WorkerState::new("KickedBot".to_owned(), None, Default::default());
     before.world.own_placed.insert((8, 1, 2));
     drop(before);
-    let mut back = WorkerState::new("KickedBot".to_owned(), None);
+    let mut back = WorkerState::new("KickedBot".to_owned(), None, Default::default());
     back.take_back_own_blocks();
     assert!(back.world.own_placed.contains(&(8, 1, 2)));
     // one that finished leaves nothing to know
     back.done = true;
     drop(back);
-    let mut next = WorkerState::new("KickedBot".to_owned(), None);
+    let mut next = WorkerState::new("KickedBot".to_owned(), None, Default::default());
     next.take_back_own_blocks();
     assert!(next.world.own_placed.is_empty());
 }
@@ -281,7 +281,7 @@ async fn off_the_ledge(blocks: bool, change: impl FnOnce(&mut World)) -> Option<
     let _server = listener.accept().await.unwrap();
     let mut wire = super::WireWriter { compression: None, tx: client.into_split().1 };
     let stone = crate::registry::find_block_by_name("stone").unwrap().start_id;
-    let mut bot = super::WorkerState::new("ledge".into(), None);
+    let mut bot = super::WorkerState::new("ledge".into(), None, Default::default());
     bot.world = world_with_floor();
     bot.world.set_block(4, -21, 4, stone);
     bot.world.set_block(4, -18, 4, stone);
@@ -661,7 +661,7 @@ async fn a_refused_report_leaves_the_bot_free_to_ask_for_work() {
         let client = tokio::net::TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
         let _server = listener.accept().await.unwrap();
         let mut wire = super::WireWriter { compression: None, tx: client.into_split().1 };
-        let mut bot = super::WorkerState::new("refused".into(), None);
+        let mut bot = super::WorkerState::new("refused".into(), None, Default::default());
         bot.pending_claim = Some("refused-1".into());
         bot.pending_report = Some(super::PendingReport {
             msg_id: "m".into(),

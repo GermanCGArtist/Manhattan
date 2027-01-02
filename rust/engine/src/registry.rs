@@ -1,11 +1,11 @@
-//! Minecraft 26.3 block state and item registry lookup with vanilla break-tick calculation.
+//! Minecraft 26.4 block state and item registry lookup with vanilla break-tick calculation.
 
 use std::sync::OnceLock;
 
-const BLOCKS_TSV: &str = include_str!("../data/mc26_3_blocks.tsv");
-const STATES_TSV: &str = include_str!("../data/mc26_3_states.tsv");
-const ITEMS_TSV: &str = include_str!("../data/mc26_3_items.tsv");
-const ENTITIES_TSV: &str = include_str!("../data/mc26_3_entities.tsv");
+const BLOCKS_TSV: &str = include_str!("../data/mc26_4_blocks.tsv");
+const STATES_TSV: &str = include_str!("../data/mc26_4_states.tsv");
+const ITEMS_TSV: &str = include_str!("../data/mc26_4_items.tsv");
+const ENTITIES_TSV: &str = include_str!("../data/mc26_4_entities.tsv");
 
 const FLAG_AIR: u8 = 1;
 const FLAG_PASSABLE: u8 = 2;
@@ -290,32 +290,49 @@ pub fn entity_info(id: u32) -> Option<&'static EntityInfo> {
 }
 
 /// The properties of one block, in the order its state ids count them (the last one fastest).
-struct StateProps {
+pub struct StateProps {
     default_offset: u32,
     props: Vec<(&'static str, Vec<&'static str>)>,
+}
+
+impl StateProps {
+    /// The values of the block's state number `rest`, counted from its first.
+    pub fn values(&self, mut rest: u32) -> Vec<(&'static str, &'static str)> {
+        let mut out: Vec<_> = self
+            .props
+            .iter()
+            .rev()
+            .map(|(k, vals)| {
+                let v = vals[(rest % vals.len() as u32) as usize];
+                rest /= vals.len() as u32;
+                (*k, v)
+            })
+            .collect();
+        out.reverse();
+        out
+    }
+}
+
+/// The blocks of a table of states by name.
+pub fn parse_state_props(table: &'static str) -> impl Iterator<Item = (&'static str, StateProps)> {
+    table.lines().filter(|l| !l.is_empty()).map(|l| {
+        let mut cols = l.split('\t');
+        let name = cols.next().unwrap();
+        let default_offset = cols.next().unwrap().parse().unwrap();
+        let props = cols
+            .map(|c| {
+                let (k, v) = c.split_once('=').unwrap();
+                (k, v.split(',').collect())
+            })
+            .collect();
+        (name, StateProps { default_offset, props })
+    })
 }
 
 fn state_props(name: &str) -> Option<&'static StateProps> {
     static TABLE: OnceLock<std::collections::HashMap<&'static str, StateProps>> = OnceLock::new();
     TABLE
-        .get_or_init(|| {
-            STATES_TSV
-                .lines()
-                .filter(|l| !l.is_empty())
-                .map(|l| {
-                    let mut cols = l.split('\t');
-                    let name = cols.next().unwrap();
-                    let default_offset = cols.next().unwrap().parse().unwrap();
-                    let props = cols
-                        .map(|c| {
-                            let (k, v) = c.split_once('=').unwrap();
-                            (k, v.split(',').collect())
-                        })
-                        .collect();
-                    (name, StateProps { default_offset, props })
-                })
-                .collect()
-        })
+        .get_or_init(|| parse_state_props(STATES_TSV).collect())
         .get(name)
 }
 
@@ -346,19 +363,7 @@ pub fn state_id<'a>(name: &str, props: impl IntoIterator<Item = (&'a str, &'a st
 pub fn state_values(state: u32) -> Vec<(&'static str, &'static str)> {
     let info = block_info(state);
     let Some(sp) = state_props(info.name) else { return Vec::new() };
-    let mut rest = state - info.start_id;
-    let mut out: Vec<_> = sp
-        .props
-        .iter()
-        .rev()
-        .map(|(k, vals)| {
-            let v = vals[(rest % vals.len() as u32) as usize];
-            rest /= vals.len() as u32;
-            (*k, v)
-        })
-        .collect();
-    out.reverse();
-    out
+    sp.values(state - info.start_id)
 }
 
 pub fn find_block_by_name(name: &str) -> Option<&'static BlockInfo> {
@@ -373,6 +378,10 @@ pub fn find_item_by_name(name: &str) -> Option<&'static ItemInfo> {
         .iter()
         .filter_map(|o| o.as_ref())
         .find(|i| i.name == needle)
+}
+
+pub fn find_entity_by_name(name: &str) -> Option<u32> {
+    entities().iter().flatten().find(|e| e.name == name).map(|e| e.id)
 }
 
 /// Vanilla survival break time in ticks (20 Hz). Returns `u64::MAX` for unbreakable blocks.
@@ -487,7 +496,7 @@ mod tests {
     }
 
     #[test]
-    fn block_classifications_match_vanilla_26_3() {
+    fn block_classifications_match_vanilla() {
         assert!(block_info(0).is_air());
         assert!(!block_info(0).is_solid());
 

@@ -1,6 +1,7 @@
-//! Entity tracking and self air-supply tracking from MC 26.3 Play packets.
+//! Entity tracking and self air-supply tracking from Play packets.
 
 use crate::registry::{entity_info, EntityKind};
+use crate::version::Version;
 use crate::wire::{num, read_bytes, read_f64, read_i16, read_i32, read_u8, read_varint_i32, read_varlong_u64};
 use anyhow::Result;
 use std::collections::HashMap;
@@ -28,12 +29,18 @@ const MOUNTS: [&str; 7] = ["chicken", "horse", "skeleton_horse", "camel", "nauti
 
 #[derive(Default, Debug)]
 pub struct EntityTracker {
+    /// whose ids the server sends
+    pub version: Version,
     pub by_id: HashMap<i32, TrackedEntity>,
     /// Who rides whom (vehicle, its passengers).
     riders: HashMap<i32, Vec<i32>>,
 }
 
 impl EntityTracker {
+    pub fn new(version: Version) -> Self {
+        Self { version, ..Self::default() }
+    }
+
     pub fn clear(&mut self) {
         self.by_id.clear();
         self.riders.clear();
@@ -68,7 +75,7 @@ impl EntityTracker {
     pub fn apply_add_entity(&mut self, mut b: &[u8]) -> Result<()> {
         let id = read_varint_i32(&mut b)?;
         let _uuid = read_bytes(&mut b, 16)?;
-        let type_id = num(&mut b)? as u32;
+        let type_id = self.version.entity(num(&mut b)? as u32);
         let x = read_f64(&mut b)?;
         let y = read_f64(&mut b)?;
         let z = read_f64(&mut b)?;
@@ -131,6 +138,9 @@ impl EntityTracker {
             ent.xyz[1] += dy;
             ent.xyz[2] += dz;
         } else {
+            if !self.version.is_26_3() {
+                let _starts_at_once = read_u8(&mut b)?;
+            }
             for _ in 0..step_count {
                 let _tick_offset = num(&mut b)?;
                 let dx = f64::from(read_i16(&mut b)?) / 4096.0;
@@ -295,7 +305,7 @@ mod tests {
         let java = include_str!("../../../fleet-server/src/main/java/dev/manhattan/fleet/server/BotView.java");
         let list = java.split_once("HARMLESS = Set.of(").unwrap().1.split_once(");").unwrap().0;
         let mut shown: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
-        let table = include_str!("../data/mc26_3_entities.tsv");
+        let table = include_str!("../data/mc26_4_entities.tsv");
         let mut kept: Vec<&str> = table
             .lines()
             .filter_map(|l| l.split('\t').nth(1))
@@ -348,6 +358,30 @@ mod tests {
         t.apply_move_entity(&mv).unwrap();
         assert_eq!(t.by_id[&2].xyz, [49.0, 1.5, 0.0]);
         assert!(!t.by_id[&1].is_hostile, "the chicken itself is left alone");
+    }
+
+    #[test]
+    fn a_path_of_steps_reads_in_both_versions() {
+        for version in Version::KNOWN {
+            let mut t = EntityTracker::new(version);
+            let zombie = (0..300).find(|i| entity_info(version.entity(*i)).is_some_and(|e| e.name == "zombie")).unwrap();
+            let mut add = [var(5), vec![0; 16], var(zombie as usize)].concat();
+            add.extend([0; 24]);
+            t.apply_add_entity(&add).unwrap();
+            assert_eq!(t.by_id[&5].name, "zombie");
+            let mut mv = [var(5), var(2 << 1)].concat();
+            if !version.is_26_3() {
+                mv.push(1);
+            }
+            for tick in 0..2 {
+                mv.extend(var(tick));
+                for d in [4096i16, 0, 2048] {
+                    mv.extend(d.to_be_bytes());
+                }
+            }
+            t.apply_move_entity(&mv).unwrap();
+            assert_eq!(t.by_id[&5].xyz, [2.0, 0.0, 1.0]);
+        }
     }
 
     #[test]

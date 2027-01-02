@@ -199,6 +199,10 @@ pub struct Wire {
 }
 
 impl Wire {
+    pub fn new(socket: TcpStream) -> Self {
+        Self { socket, compression: None }
+    }
+
     pub async fn send(&mut self, id: usize, data: &[u8]) -> Result<()> {
         let frame = encode_packet(id, data, self.compression)?;
         self.socket.write_all(&frame).await?;

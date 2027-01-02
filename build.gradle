@@ -4,6 +4,8 @@ plugins {
 
 version = project.mod_version
 group = project.maven_group
+apply from: rootProject.file('gradle/minecraft.gradle')
+sourceSets.main.java.srcDir "src/mc${mc.line}/java"
 
 repositories {
     mavenLocal()
@@ -12,10 +14,10 @@ repositories {
 
 dependencies {
     // MC 26.1+ is unobfuscated: no mappings, plain implementation instead of modImplementation
-    minecraft "com.mojang:minecraft:${project.minecraft_version}"
+    minecraft "com.mojang:minecraft:${mc.minecraft}"
     implementation "net.fabricmc:fabric-loader:${project.loader_version}"
-    implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
-    implementation "dev.liskov:liskov:${project.liskov_version}"
+    implementation "net.fabricmc.fabric-api:fabric-api:${mc.fabric_api}"
+    implementation "dev.liskov:liskov:${mc.liskov}"
 }
 
 // The test bridge for tests/ingame: its own jar (build/libs/manhattan-testbridge-<version>.jar), only ever
@@ -28,9 +30,11 @@ sourceSets {
 }
 processIngameResources {
     def version = project.version
+    def range = mc.range
     inputs.property "version", version
+    inputs.property "minecraft", range
     filesMatching("fabric.mod.json") {
-        expand "version": version
+        expand "version": version, "minecraft": range
     }
 }
 tasks.register('testBridgeJar', Jar) {
@@ -43,10 +47,12 @@ tasks.named('assemble') { dependsOn 'testBridgeJar' }
 
 processResources {
     def version = project.version
+    def range = mc.range
     inputs.property "version", version
+    inputs.property "minecraft", range
 
     filesMatching("fabric.mod.json") {
-        expand "version": version
+        expand "version": version, "minecraft": range
     }
 }
 

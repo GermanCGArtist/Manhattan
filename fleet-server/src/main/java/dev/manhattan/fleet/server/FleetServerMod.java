@@ -1,5 +1,6 @@
 package dev.manhattan.fleet.server;
 
+import dev.manhattan.fleet.mc.Args;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -997,11 +998,16 @@ public final class FleetServerMod implements ModInitializer {
         return GSON.toJson(env);
     }
 
+    /** (26.4 sends commands as data: a check of another kind crashes when the world loads) */
+    private static net.minecraft.server.permissions.PermissionProviderCheck<net.minecraft.commands.CommandSourceStack> level(
+            net.minecraft.server.permissions.PermissionLevel level) {
+        return Commands.hasPermission(new net.minecraft.server.permissions.PermissionCheck.Require(
+                new net.minecraft.server.permissions.Permission.HasCommandLevel(level)));
+    }
+
     private void registerCommands(com.mojang.brigadier.CommandDispatcher<net.minecraft.commands.CommandSourceStack> dispatcher) {
         dispatcher.register(Commands.literal("fleet")
-                .requires(src -> src.permissions().hasPermission(
-                        new net.minecraft.server.permissions.Permission.HasCommandLevel(
-                                net.minecraft.server.permissions.PermissionLevel.GAMEMASTERS)))
+                .requires(level(net.minecraft.server.permissions.PermissionLevel.GAMEMASTERS))
                 .then(Commands.literal("status").executes(ctx -> {
                     FleetSnapshot snap = manager.snapshot();
                     long onlineWorkers = snap.bots.stream().filter(b -> b.online).count();
@@ -1019,7 +1025,7 @@ public final class FleetServerMod implements ModInitializer {
                     return 1;
                 }))
                 .then(Commands.literal("pause")
-                        .then(Commands.argument("jobId", StringArgumentType.word()).executes(ctx -> {
+                        .then(Commands.argument("jobId", Args.word()).executes(ctx -> {
                             String id = StringArgumentType.getString(ctx, "jobId");
                             boolean ok = manager.pauseJob(id);
                             if (ok) {
@@ -1031,7 +1037,7 @@ public final class FleetServerMod implements ModInitializer {
                             return ok ? 1 : 0;
                         })))
                 .then(Commands.literal("resume")
-                        .then(Commands.argument("jobId", StringArgumentType.word()).executes(ctx -> {
+                        .then(Commands.argument("jobId", Args.word()).executes(ctx -> {
                             String id = StringArgumentType.getString(ctx, "jobId");
                             boolean ok = manager.resumeJob(id);
                             if (ok) {
@@ -1043,7 +1049,7 @@ public final class FleetServerMod implements ModInitializer {
                             return ok ? 1 : 0;
                         })))
                 .then(Commands.literal("retry")
-                        .then(Commands.argument("jobId", StringArgumentType.word()).executes(ctx -> {
+                        .then(Commands.argument("jobId", Args.word()).executes(ctx -> {
                             String id = StringArgumentType.getString(ctx, "jobId");
                             int n = manager.retryFailedChunks(id);
                             ctx.getSource().sendSuccess(() -> Component.literal(n > 0
@@ -1052,7 +1058,7 @@ public final class FleetServerMod implements ModInitializer {
                             return n;
                         })))
                 .then(Commands.literal("cancel")
-                        .then(Commands.argument("jobId", StringArgumentType.word()).executes(ctx -> {
+                        .then(Commands.argument("jobId", Args.word()).executes(ctx -> {
                             String id = StringArgumentType.getString(ctx, "jobId");
                             boolean ok = manager.cancelJob(id);
                             if (ok) {
@@ -1095,12 +1101,9 @@ public final class FleetServerMod implements ModInitializer {
                     return snap.jobs.size();
                 }))
                 .then(Commands.literal("move")
-                        .then(Commands.argument("jobId", StringArgumentType.word())
-                                .then(Commands.argument("where", StringArgumentType.word())
-                                        .suggests((c, b) -> {
-                                            for (String w : List.of("up", "down", "top", "bottom")) b.suggest(w);
-                                            return b.buildFuture();
-                                        })
+                        .then(Commands.argument("jobId", Args.word())
+                                .then(Commands.argument("where", Args.word())
+                                        .suggests(Args.oneOf("up", "down", "top", "bottom"))
                                         .executes(ctx -> {
                                             String id = StringArgumentType.getString(ctx, "jobId");
                                             String where = StringArgumentType.getString(ctx, "where");
@@ -1112,8 +1115,8 @@ public final class FleetServerMod implements ModInitializer {
                                             return ok ? 1 : 0;
                                         }))))
                 .then(Commands.literal("pin")
-                        .then(Commands.argument("bot", StringArgumentType.word())
-                                .then(Commands.argument("jobId", StringArgumentType.word()).executes(ctx -> {
+                        .then(Commands.argument("bot", Args.word())
+                                .then(Commands.argument("jobId", Args.word()).executes(ctx -> {
                                     String botName = StringArgumentType.getString(ctx, "bot");
                                     String id = StringArgumentType.getString(ctx, "jobId");
                                     BotRecord rec = manager.findBot(botName);
@@ -1129,7 +1132,7 @@ public final class FleetServerMod implements ModInitializer {
                                     return ok ? 1 : 0;
                                 }))))
                 .then(Commands.literal("unpin")
-                        .then(Commands.argument("bot", StringArgumentType.word()).executes(ctx -> {
+                        .then(Commands.argument("bot", Args.word()).executes(ctx -> {
                             String botName = StringArgumentType.getString(ctx, "bot");
                             BotRecord rec = manager.findBot(botName);
                             boolean ok = rec != null && manager.unpinWorker(rec.uuid);
@@ -1140,8 +1143,8 @@ public final class FleetServerMod implements ModInitializer {
                             return ok ? 1 : 0;
                         })))
                 .then(Commands.literal("scale")
-                        .then(Commands.argument("jobId", StringArgumentType.word())
-                                .then(Commands.argument("maxBots", IntegerArgumentType.integer(1, 256)).executes(ctx -> {
+                        .then(Commands.argument("jobId", Args.word())
+                                .then(Commands.argument("maxBots", Args.integer(1, 256)).executes(ctx -> {
                                     String id = StringArgumentType.getString(ctx, "jobId");
                                     int n = IntegerArgumentType.getInteger(ctx, "maxBots");
                                     boolean ok = manager.setMaxBots(id, n);
@@ -1152,8 +1155,8 @@ public final class FleetServerMod implements ModInitializer {
                                     return ok ? 1 : 0;
                                 }))))
                 .then(Commands.literal("add")
-                        .then(Commands.argument("jobId", StringArgumentType.word())
-                                .then(Commands.argument("bot", StringArgumentType.word()).executes(ctx -> {
+                        .then(Commands.argument("jobId", Args.word())
+                                .then(Commands.argument("bot", Args.word()).executes(ctx -> {
                                     String id = StringArgumentType.getString(ctx, "jobId");
                                     String bot = StringArgumentType.getString(ctx, "bot");
                                     boolean ok = manager.addWorkerToJob(id, bot);
@@ -1164,8 +1167,8 @@ public final class FleetServerMod implements ModInitializer {
                                     return ok ? 1 : 0;
                                 }))))
                 .then(Commands.literal("remove")
-                        .then(Commands.argument("jobId", StringArgumentType.word())
-                                .then(Commands.argument("bot", StringArgumentType.word()).executes(ctx -> {
+                        .then(Commands.argument("jobId", Args.word())
+                                .then(Commands.argument("bot", Args.word()).executes(ctx -> {
                                     String id = StringArgumentType.getString(ctx, "jobId");
                                     String bot = StringArgumentType.getString(ctx, "bot");
                                     if (manager.jobsView().get(id) == null) {
@@ -1185,7 +1188,7 @@ public final class FleetServerMod implements ModInitializer {
                                     return 1;
                                 }))))
                 .then(Commands.literal("hold")
-                        .then(Commands.argument("bot", StringArgumentType.word()).executes(ctx -> {
+                        .then(Commands.argument("bot", Args.word()).executes(ctx -> {
                             String bot = StringArgumentType.getString(ctx, "bot");
                             BotRecord rec = manager.findBot(bot);
                             boolean ok = rec != null && manager.stopWorker(rec.uuid, true);
@@ -1199,7 +1202,7 @@ public final class FleetServerMod implements ModInitializer {
                             return ok ? 1 : 0;
                         })))
                 .then(Commands.literal("unhold")
-                        .then(Commands.argument("bot", StringArgumentType.word()).executes(ctx -> {
+                        .then(Commands.argument("bot", Args.word()).executes(ctx -> {
                             String bot = StringArgumentType.getString(ctx, "bot");
                             BotRecord rec = manager.findBot(bot);
                             boolean ok = rec != null && manager.resumeWorker(rec.uuid);
@@ -1212,11 +1215,11 @@ public final class FleetServerMod implements ModInitializer {
                             return ok ? 1 : 0;
                         })))
                 .then(Commands.literal("record")
-                        .then(Commands.argument("jobId", StringArgumentType.word())
+                        .then(Commands.argument("jobId", Args.word())
                                 .then(Commands.literal("on")
                                         .executes(ctx -> setRecordingCommand(ctx.getSource(),
                                                 StringArgumentType.getString(ctx, "jobId"), true, null))
-                                        .then(Commands.argument("segmentSeconds", IntegerArgumentType.integer(30, 3600))
+                                        .then(Commands.argument("segmentSeconds", Args.integer(30, 3600))
                                                 .executes(ctx -> setRecordingCommand(ctx.getSource(),
                                                         StringArgumentType.getString(ctx, "jobId"), true,
                                                         IntegerArgumentType.getInteger(ctx, "segmentSeconds")))))
@@ -1229,7 +1232,7 @@ public final class FleetServerMod implements ModInitializer {
                                 .then(Commands.literal("handoff")
                                         .executes(ctx -> handoffRecordingCommand(ctx.getSource(),
                                                 StringArgumentType.getString(ctx, "jobId"), null))
-                                        .then(Commands.argument("bot", StringArgumentType.word())
+                                        .then(Commands.argument("bot", Args.word())
                                                 .executes(ctx -> handoffRecordingCommand(ctx.getSource(),
                                                         StringArgumentType.getString(ctx, "jobId"),
                                                         StringArgumentType.getString(ctx, "bot")))))))
@@ -1300,9 +1303,7 @@ public final class FleetServerMod implements ModInitializer {
     private static com.mojang.brigadier.builder.LiteralArgumentBuilder<net.minecraft.commands.CommandSourceStack> botCommands() {
         String pairing = "Copy config/manhattan-fleet-bots-pairing.json to the bots' PC, import it, then delete it on both sides.";
         return Commands.literal("bots")
-                .requires(src -> src.permissions().hasPermission(
-                        new net.minecraft.server.permissions.Permission.HasCommandLevel(
-                                net.minecraft.server.permissions.PermissionLevel.OWNERS)))
+                .requires(level(net.minecraft.server.permissions.PermissionLevel.OWNERS))
                 .then(Commands.literal("status").executes(ctx -> {
                     MinecraftServer server = ctx.getSource().getServer();
                     var r = BotLogin.roster();
@@ -1326,13 +1327,13 @@ public final class FleetServerMod implements ModInitializer {
                     return "Bot login is off, " + BotLogin.kickStale(server, "bot login was turned off") + " bot(s) kicked.";
                 })))
                 .then(Commands.literal("add")
-                        .then(Commands.argument("count", IntegerArgumentType.integer(1, 256)).executes(ctx ->
+                        .then(Commands.argument("count", Args.integer(1, 256)).executes(ctx ->
                                 botChange(ctx.getSource(), server -> {
                                     List<String> added = BotLogin.roster().add(IntegerArgumentType.getInteger(ctx, "count"));
                                     return "Registered " + String.join(", ", added) + ". " + pairing;
                                 }))))
                 .then(Commands.literal("remove")
-                        .then(Commands.argument("name", StringArgumentType.word()).executes(ctx ->
+                        .then(Commands.argument("name", Args.word()).executes(ctx ->
                                 botChange(ctx.getSource(), server -> {
                                     String name = StringArgumentType.getString(ctx, "name");
                                     if (!BotLogin.roster().remove(name)) throw new java.io.IOException(name + " is not registered");
@@ -1340,7 +1341,7 @@ public final class FleetServerMod implements ModInitializer {
                                     return "Removed " + name + ".";
                                 }))))
                 .then(Commands.literal("cap")
-                        .then(Commands.argument("count", IntegerArgumentType.integer(0, 256)).executes(ctx ->
+                        .then(Commands.argument("count", Args.integer(0, 256)).executes(ctx ->
                                 botChange(ctx.getSource(), server -> {
                                     int n = IntegerArgumentType.getInteger(ctx, "count");
                                     BotLogin.roster().setCap(n);

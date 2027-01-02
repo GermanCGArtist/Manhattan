@@ -1,5 +1,6 @@
 package dev.manhattan.fleet.bench;
 
+import dev.manhattan.fleet.mc.Mc;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -848,8 +849,8 @@ public final class SuiteServerBridge {
                     // a floor under sea level is under water: known from the noise, without generating the chunk
                     // (an ocean search generated thousands and held the server for minutes)
                     // (not in a frozen ocean, whose ice counts as ground)
-                    if (gen.getBaseHeight(x, z, Heightmap.Types.OCEAN_FLOOR_WG, level, random) < gen.getSeaLevel()
-                            && !level.getUncachedNoiseBiome(x >> 2, gen.getSeaLevel() >> 2, z >> 2)
+                    if (gen.getFirstFreeHeight(x, z, Heightmap.Types.OCEAN_FLOOR_WG, level, random) < gen.getSeaLevel()
+                            && !Mc.uncachedBiome(level, x, gen.getSeaLevel(), z)
                                     .getRegisteredName().contains("frozen")) continue;
                     level.getChunk(x >> 4, z >> 4);
                     int y = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);

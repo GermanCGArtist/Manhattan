@@ -320,7 +320,7 @@ impl WorkerState {
         self.heard_tick = self.tick_num;
         let _t = crate::prof::PACKET.time();
         let mut b = packet.as_slice();
-        let id = num(&mut b)?;
+        let id = self.world.version.play_packet(num(&mut b)?);
         crate::prof::packet_in(id as usize, packet.len());
         match id {
             CB_CHUNK_BATCH_FINISHED => {

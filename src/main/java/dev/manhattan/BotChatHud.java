@@ -1,6 +1,6 @@
 package dev.manhattan;
 
-import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import dev.manhattan.mc.Mc;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -38,7 +38,7 @@ final class BotChatHud {
     private static final Deque<Line> lines = new ArrayDeque<>();
 
     static void register() {
-        HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("baritonequeue", "bot_chat"), BotChatHud::extract);
+        Mc.hud(Identifier.fromNamespaceAndPath("baritonequeue", "bot_chat"), BotChatHud::extract);
     }
 
     /** Adds a bot message (any thread). */

@@ -42,10 +42,10 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Generates {@code rust/engine/data/mc26_3_blocks.tsv} and {@code mc26_3_items.tsv}
- * from Minecraft 26.3 registries and prints exact protocol packet / component IDs.
+ * Generates {@code rust/engine/data/mc<version>_blocks.tsv}, {@code _states}, {@code _items} and {@code _entities}
+ * from the registries of the Minecraft version this is built for and prints exact protocol packet / component IDs.
  */
-public final class DumpRegistries263 {
+public final class DumpRegistries {
     private static <T extends Comparable<T>> List<String> valueNames(net.minecraft.world.level.block.state.properties.Property<T> p) {
         List<String> out = new ArrayList<>();
         for (T v : p.getPossibleValues()) out.add(p.getName(v));
@@ -62,6 +62,9 @@ public final class DumpRegistries263 {
 
         Path outDir = args.length > 0 ? Path.of(args[0]) : Path.of("../rust/engine/data");
         Files.createDirectories(outDir);
+        // 26.4.1 has the ids of 26.4: one set of tables per game drop
+        String[] v = SharedConstants.getCurrentVersion().id().split("\\.");
+        String prefix = "mc" + v[0] + "_" + v[1] + "_";
 
         Map<String, Set<String>> tagCache = new HashMap<>();
         Set<String> pickaxeBlocks = loadBlockTag("minecraft:mineable/pickaxe", tagCache);
@@ -138,7 +141,7 @@ public final class DumpRegistries263 {
                     .append(r.tool).append('\t')
                     .append(r.sourceStateId).append('\n');
         }
-        Files.writeString(outDir.resolve("mc26_3_blocks.tsv"), blocksTsv.toString(), StandardCharsets.UTF_8);
+        Files.writeString(outDir.resolve(prefix + "blocks.tsv"), blocksTsv.toString(), StandardCharsets.UTF_8);
 
         // Block states: the default state's offset from the block's first id, and the properties in the order the ids
         // count them (the last one fastest). Checked here against every state's real id.
@@ -160,7 +163,7 @@ public final class DumpRegistries263 {
             for (var p : props) statesTsv.append('\t').append(p.getName()).append('=').append(String.join(",", valueNames(p)));
             statesTsv.append('\n');
         }
-        Files.writeString(outDir.resolve("mc26_3_states.tsv"), statesTsv.toString(), StandardCharsets.UTF_8);
+        Files.writeString(outDir.resolve(prefix + "states.tsv"), statesTsv.toString(), StandardCharsets.UTF_8);
 
         Set<String> foods = Set.of(
                 "apple", "baked_potato", "beef", "beetroot", "beetroot_soup", "bread", "carrot",
@@ -221,7 +224,7 @@ public final class DumpRegistries263 {
                     .append(solidPlaceable ? 1 : 0).append('\t')
                     .append(isFood ? 1 : 0).append('\n');
         }
-        Files.writeString(outDir.resolve("mc26_3_items.tsv"), itemsTsv.toString(), StandardCharsets.UTF_8);
+        Files.writeString(outDir.resolve(prefix + "items.tsv"), itemsTsv.toString(), StandardCharsets.UTF_8);
 
         StringBuilder entitiesTsv = new StringBuilder();
         for (EntityType<?> et : BuiltInRegistries.ENTITY_TYPE) {
@@ -237,7 +240,7 @@ public final class DumpRegistries263 {
                     .append(key).append('\t')
                     .append(cat).append('\n');
         }
-        Files.writeString(outDir.resolve("mc26_3_entities.tsv"), entitiesTsv.toString(), StandardCharsets.UTF_8);
+        Files.writeString(outDir.resolve(prefix + "entities.tsv"), entitiesTsv.toString(), StandardCharsets.UTF_8);
 
         System.out.println("Wrote " + ranges.size() + " block ranges, " + BuiltInRegistries.ITEM.size()
                 + " items, and " + BuiltInRegistries.ENTITY_TYPE.size() + " entities to " + outDir.toAbsolutePath());
@@ -299,7 +302,7 @@ public final class DumpRegistries263 {
         cache.put(tagId, out);
         String name = tagId.startsWith("minecraft:") ? tagId.substring("minecraft:".length()) : tagId;
         String res = "data/minecraft/tags/block/" + name + ".json";
-        try (InputStream is = DumpRegistries263.class.getClassLoader().getResourceAsStream(res)) {
+        try (InputStream is = DumpRegistries.class.getClassLoader().getResourceAsStream(res)) {
             if (is == null) return out;
             JsonObject obj = JsonParser.parseReader(new InputStreamReader(is, StandardCharsets.UTF_8)).getAsJsonObject();
             for (JsonElement el : obj.getAsJsonArray("values")) {

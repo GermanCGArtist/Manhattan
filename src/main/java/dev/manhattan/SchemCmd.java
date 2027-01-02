@@ -1,5 +1,6 @@
 package dev.manhattan;
 
+import dev.manhattan.mc.Args;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
@@ -230,10 +231,10 @@ final class SchemCmd {
                 .then(ClientCommands.literal("list").executes(c -> list() > 0 ? 1 : 0))
                 .then(ClientCommands.literal("stop").executes(c -> stop()))
                 .then(ClientCommands.literal("move")
-                        .then(ClientCommands.argument("which", StringArgumentType.word())
-                                .then(ClientCommands.argument("dx", IntegerArgumentType.integer())
-                                        .then(ClientCommands.argument("dy", IntegerArgumentType.integer())
-                                                .then(ClientCommands.argument("dz", IntegerArgumentType.integer())
+                        .then(ClientCommands.argument("which", Args.word())
+                                .then(ClientCommands.argument("dx", Args.integer())
+                                        .then(ClientCommands.argument("dy", Args.integer())
+                                                .then(ClientCommands.argument("dz", Args.integer())
                                                         .executes(c -> move(StringArgumentType.getString(c, "which"), IntegerArgumentType.getInteger(c, "dx"),
                                                                 IntegerArgumentType.getInteger(c, "dy"), IntegerArgumentType.getInteger(c, "dz"))))))))
                 .then(verb("build", Mode.ADD))
@@ -244,7 +245,7 @@ final class SchemCmd {
     private static com.mojang.brigadier.builder.LiteralArgumentBuilder<FabricClientCommandSource> verb(String name, Mode def) {
         return ClientCommands.literal(name)
                 .executes(c -> run(name, "", def))
-                .then(ClientCommands.argument("args", StringArgumentType.greedyString())
+                .then(ClientCommands.argument("args", Args.greedyString())
                         .executes(c -> run(name, StringArgumentType.getString(c, "args"), def)));
     }
 }

@@ -19,7 +19,10 @@ import uuid
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 APPDATA = os.environ.get("APPDATA", os.path.expanduser(r"~\AppData\Roaming"))
 MODRINTH = os.path.join(APPDATA, "ModrinthApp")
-META = os.path.join(MODRINTH, "meta")
+# The game's version. MANHATTAN_MC=26.4.1 runs the jars of `gradlew -Pmc=26.4.1 build` in that version, with the files
+# client_meta.py has put into tmp/ingame/meta; without it the files of the Modrinth App are used.
+MC = os.environ.get("MANHATTAN_MC", "26.3")
+META = os.path.join(MODRINTH, "meta") if MC == "26.3" else os.path.join(REPO, "tmp", "ingame", "meta")
 # The user's own "Manhatten Testing" profile (spelled this way) is never used by the harness any more: every game
 # runs in its own copy under tmp/ingame/wN (own mods, saves, config, logs), so the profile stays untouched while the
 # user plays in it. A run without MANHATTAN_PROFILE uses tmp/ingame/w1.
@@ -29,8 +32,9 @@ if os.path.normcase(os.path.abspath(PROFILE)) == os.path.normcase(os.path.abspat
     raise RuntimeError("the harness never runs in the user's 'Manhatten Testing' profile; use a copy (tmp/ingame/wN)")
 WORKER = True   # every game is a copy: the lighter settings apply to all of them
 AFK_MODS = os.path.join(MODRINTH, "profiles", "26.1.1 AFK", "mods")
-VERSION = "26.3-0.20.1"   # Modrinth's id for Minecraft 26.3 + Fabric Loader 0.20.1
-FABRIC_API_VERSION = "0.167.0+26.3"   # the one gradle.properties builds against
+VERSION = MC + "-0.20.1"   # Modrinth's id for Minecraft + Fabric Loader 0.20.1
+# the ones gradle.properties and gradle/minecraft.gradle build against
+FABRIC_API_VERSION = {"26.3": "0.167.0+26.3", "26.4.1": "0.170.1+26.4.1"}[MC]
 FABRIC_API = "fabric-api-%s.jar" % FABRIC_API_VERSION
 # bridge ports: 25700 + worker number (25701 for a single game). 25599..25603 belong to the other harness users.
 PORT_BASE = int(os.environ.get("MANHATTAN_PORT_BASE", "25700"))
@@ -42,7 +46,8 @@ WORLD = "manhattan-test"
 FORBIDDEN = ("survivalkit", "buildtools", "loadchest", "litematica-printer")
 
 # Litematica + malilib for the schematic tests: copied (read only) from the profile the user builds in, if it is there.
-LITEMATICA_SRC = os.path.join(MODRINTH, "profiles", "Bestes_projekt_1.26.3", "mods")
+LITEMATICA_SRC = (os.path.join(MODRINTH, "profiles", "Bestes_projekt_1.26.3", "mods") if MC == "26.3"
+                  else os.path.join(META, "mods", MC))
 LITEMATICA_JARS = ("litematica-fabric-", "malilib-fabric-")
 
 # Settings that make an unattended client behave (no pause when unfocused, no sound, no first-start screens).
@@ -107,14 +112,15 @@ def testing_pids_in(profile):
 
 def install():
     """Puts exactly the test stack into the profile's mods folder."""
-    ver = mod_version()
+    ver = mod_version() + ("" if MC == "26.3" else "+mc" + MC)
+    libs = os.path.join(REPO, "build", *([] if MC == "26.3" else ["mc" + MC]), "libs")
     mods = os.path.join(PROFILE, "mods")
     os.makedirs(mods, exist_ok=True)
     wanted = {
         FABRIC_API: _fabric_api_jar(),
         "liskov-%s.jar" % _liskov_version(): _liskov_jar(),   # Manhattan needs it (UI and file layout)
-        "manhattan-%s.jar" % ver: os.path.join(REPO, "build", "libs", "manhattan-%s.jar" % ver),
-        "manhattan-testbridge-%s.jar" % ver: os.path.join(REPO, "build", "libs", "manhattan-testbridge-%s.jar" % ver),
+        "manhattan-%s.jar" % ver: os.path.join(libs, "manhattan-%s.jar" % ver),
+        "manhattan-testbridge-%s.jar" % ver: os.path.join(libs, "manhattan-testbridge-%s.jar" % ver),
     }
     if os.path.isdir(LITEMATICA_SRC):
         for f in sorted(os.listdir(LITEMATICA_SRC)):
@@ -165,7 +171,9 @@ def _fabric_api_jar():
 
 
 def _liskov_version():
-    """liskov_version from gradle.properties (what Manhattan is built against)."""
+    """liskov_version from gradle.properties (what Manhattan is built against), or the one of gradle/minecraft.gradle."""
+    if MC != "26.3":
+        return "0.5.0+mc" + MC
     with open(os.path.join(REPO, "gradle.properties"), encoding="utf-8") as f:
         for line in f:
             if line.strip().startswith("liskov_version="):
@@ -235,7 +243,7 @@ def _lib_path(lib):
 
 
 def _java():
-    for cand in (os.path.join(META, "java_versions"),):
+    for cand in (os.path.join(MODRINTH, "meta", "java_versions"),):
         if os.path.isdir(cand):
             for d in sorted(os.listdir(cand), reverse=True):
                 if d.startswith("zulu25"):

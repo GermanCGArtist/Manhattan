@@ -16,6 +16,10 @@ tests/suite/run.py writes, so report.py works on them.
 Needs: fleet-server built (gradlew :fleet-server:assemble), the Engine built (cargo build --release -p
 manhattan-engine), and one Deming-provisioned 26.3 Fabric server under %LOCALAPPDATA%/deming/servers (its
 libraries and server jar are copied, so nothing is downloaded).
+
+SUITE_MC=26.4.1 in the environment runs any of these scripts on that version instead: with the jars of
+`gradlew -Pmc=26.4.1 :fleet-server:assemble` and a server template in tmp/suite/templates/26.4.1, a folder where the
+Fabric server launcher (server.jar) ran once, with that version's fabric-api in mods/.
 """
 import argparse, glob, hashlib, json, math, os, random, shutil, socket, subprocess, sys, threading, time
 
@@ -26,7 +30,10 @@ import server_cases  # noqa: E402
 import report  # noqa: E402
 
 DEMING = os.path.join(os.environ.get("LOCALAPPDATA", ""), "deming")
-LAUNCHER = os.path.join(DEMING, "cache", "loaders", "fabric", "fabric-server-mc.26.3-loader.0.20.1-launcher.1.1.2.jar")
+MC = os.environ.get("SUITE_MC", "26.3")
+TEMPLATE = os.path.join(REPO, "tmp", "suite", "templates", MC)
+LAUNCHER = (os.path.join(DEMING, "cache", "loaders", "fabric", "fabric-server-mc.26.3-loader.0.20.1-launcher.1.1.2.jar")
+            if MC == "26.3" else os.path.join(TEMPLATE, "server.jar"))
 JAVA_DEFAULT = os.path.join(os.path.dirname(REPO), "..", "tools", "jdk-25.0.5+8", "bin", "java.exe")
 
 PROPERTIES = """online-mode=false
@@ -64,7 +71,11 @@ def find_java(arg):
 
 
 def find_template():
-    """A Deming-provisioned 26.3 server whose libraries and server jar we can copy."""
+    """A Deming-provisioned 26.3 server whose libraries and server jar we can copy; for another SUITE_MC its template."""
+    if MC != "26.3":
+        if not os.path.isfile(os.path.join(TEMPLATE, "versions", MC, "server-%s.jar" % MC)):
+            sys.exit("no %s server in %s (see the head of server_run.py)" % (MC, TEMPLATE))
+        return TEMPLATE
     best = None
     for d in glob.glob(os.path.join(DEMING, "servers", "*")):
         if os.path.isfile(os.path.join(d, "versions", "26.3", "server-26.3.jar")) and os.path.isdir(os.path.join(d, "libraries")):
@@ -108,7 +119,7 @@ def engine_binary(path=None):
 
 
 # where the server jars come from (a long run keeps its own copy, so the next build can start beside it)
-LIBS = os.path.join(REPO, "fleet-server", "build", "libs")
+LIBS = os.path.join(REPO, "fleet-server", "build", *([] if MC == "26.3" else ["mc" + MC]), "libs")
 
 
 def link(src, dst):
@@ -172,7 +183,7 @@ def terrain_cache(batch):
     if batch.get("terrain"):
         return batch["terrain"]
     spots = sorted(e for s in batch["slots"] for c in s["cases"] for e in c["setup"] if e.startswith("suite:surface "))
-    key = hashlib.sha256(json.dumps([batch["seed"], spots, PROPERTIES]).encode()).hexdigest()[:16]
+    key = hashlib.sha256(json.dumps([batch["seed"], spots, PROPERTIES] + ([] if MC == "26.3" else [MC])).encode()).hexdigest()[:16]
     return os.path.join(REPO, "tmp", "suite", "terrain", key)
 
 

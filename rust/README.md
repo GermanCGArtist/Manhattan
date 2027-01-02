@@ -1,9 +1,9 @@
-# Manhattan native 26.3 development builds
+# Manhattan native development builds (Minecraft 26.3 and 26.4)
 
 The Rust workspace lives under `rust/` with three crates:
 
 - `manhattan-core` (`rust/core`): Shared geometry (`Work` boxes, exclusions, phase planning, `Assignment` checks), `Protection` phase locks, project schema & `ChunkGrid.split` sectioning, and the Fleet v5 wire contract (with `packet_chunk` gzip/Base64 framing & reassembly).
-- `manhattan-engine` (`rust/engine`): Loopback-only Minecraft protocol 777 client. Supports `join-probe`, `fleet-probe`, `lease-probe`, and autonomous `worker` mode (chunk/block-update decoding, 20 Hz movement + A* pathfinding, top-down block breaking, Fleet heartbeats/leases/reports). No Microsoft accounts or public servers are used.
+- `manhattan-engine` (`rust/engine`): Loopback-only Minecraft client for protocols 777 to 779. Supports `join-probe`, `fleet-probe`, `lease-probe`, and autonomous `worker` mode (chunk/block-update decoding, 20 Hz movement + A* pathfinding, top-down block breaking, Fleet heartbeats/leases/reports). No Microsoft accounts or public servers are used.
 - `manhattan-studio` (`rust/studio`): Offline excavation draft editor built with `eframe`/`egui` and `manhattan-core`. Exports local project JSON or Fleet v5 `submit_job` requests without submitting jobs.
 
 ## Build from the Manhattan checkout

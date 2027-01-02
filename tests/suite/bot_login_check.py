@@ -1,6 +1,6 @@
 """Checks Fleet bot login on real servers with online-mode=true (no Mojang account needed).
 
-  python tests/suite/bot_login_check.py
+  python tests/suite/bot_login_check.py                     (SUITE_MC=26.4.1 in the environment: on that version)
 
 Needs fleet-server built (gradlew :fleet-server:assemble) and what server_run.py needs. Servers and logs go to
 tmp/botlogin/<time>/. A person's login is asked of the player list through the test bridge (/botlogincheck).
@@ -13,6 +13,7 @@ sys.path.insert(0, HERE)
 import server_run as sr  # noqa: E402
 
 RESULTS = []
+PROTOCOL = {"26.3": 777, "26.4": 778, "26.4.1": 779}
 
 
 def check(what, ok, detail=""):
@@ -87,8 +88,9 @@ class Server:
         return json.load(open(os.path.join(self.dir, "config", "manhattan-fleet-bots-pairing.json")))["secret"]
 
     def probe(self, name, secret, mode="ok", *more):
-        jars = [j for j in glob.glob(os.path.join(sr.REPO, "fleet-server", "build", "libs", "manhattan-fleet-server-*.jar")) if "sources" not in j]
-        p = Proc([self.java, "-cp", max(jars, key=os.path.getmtime), os.path.join(HERE, "BotLoginProbe.java"), str(self.port), name, secret, mode, *more],
+        jars = [j for j in glob.glob(os.path.join(sr.LIBS, "manhattan-fleet-server-*.jar")) if "sources" not in j]
+        p = Proc([self.java, "-Dprotocol=%d" % PROTOCOL[sr.MC],
+                  "-cp", max(jars, key=os.path.getmtime), os.path.join(HERE, "BotLoginProbe.java"), str(self.port), name, secret, mode, *more],
                  self.dir, os.path.join(self.dir, "probes.log"), self.env)
         self.probes.append(p)
         return p
@@ -229,7 +231,7 @@ def check_offline(root):
 
 def run_parts(suffix, *parts):
     """Each part has its own server, so they run at the same time."""
-    root = os.path.join(sr.REPO, "tmp", "botlogin", time.strftime("%Y%m%d-%H%M%S") + suffix)
+    root = os.path.join(sr.REPO, "tmp", "botlogin", time.strftime("%Y%m%d-%H%M%S") + "-" + sr.MC + suffix)
     os.makedirs(root)
     print(root, flush=True)
     with ThreadPoolExecutor(len(parts)) as pool:

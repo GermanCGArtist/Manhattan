@@ -1,5 +1,6 @@
 package dev.manhattan;
 
+import dev.manhattan.mc.Mc;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import dev.liskov.ui.host.LiskovUiHost;
 import imgui.ImDrawList;
@@ -67,7 +68,7 @@ final class ItemIcons {
         if (!(mc.getTextureManager().getTexture(atlasId) instanceof TextureAtlas atlas)) return null;
         TextureAtlasSprite sp = atlas.getSprite(Identifier.withDefaultNamespace(path));
         if (sp == null || sp.contents().name().equals(MissingTextureAtlasSprite.getLocation())) return null;
-        GpuTextureView view = atlas.getTextureView();
+        GpuTextureView view = Mc.view(atlas);
         if (view == null) return null;
         long texId = LiskovUiHost.registerTexture(view);
         if (texId != 0L) registeredTextures.add(texId);

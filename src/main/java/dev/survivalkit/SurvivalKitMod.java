@@ -1,5 +1,6 @@
 package dev.survivalkit;
 
+import dev.manhattan.mc.Args;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
@@ -77,7 +78,7 @@ public class SurvivalKitMod implements ClientModInitializer {
                                     return 1;
                                 })))
                         .then(ClientCommands.literal("find")
-                                .then(ClientCommands.argument("item", StringArgumentType.greedyString()).executes(ctx -> {
+                                .then(ClientCommands.argument("item", Args.greedyString()).executes(ctx -> {
                                     findItem(StringArgumentType.getString(ctx, "item").trim().toLowerCase());
                                     return 1;
                                 })))
@@ -91,20 +92,20 @@ public class SurvivalKitMod implements ClientModInitializer {
                                     return 1;
                                 }))
                                 .then(ClientCommands.literal("remove")
-                                        .then(ClientCommands.argument("rule", StringArgumentType.greedyString()).executes(ctx -> {
+                                        .then(ClientCommands.argument("rule", Args.greedyString()).executes(ctx -> {
                                             String k = WorkItems.keyOf(StringArgumentType.getString(ctx, "rule"));
                                             Util.msg(cfg.want.remove(k) != null ? "Removed: " + k : "No such work item: " + k);
                                             Config.save();
                                             return 1;
                                         })))
-                                .then(ClientCommands.argument("rule", StringArgumentType.greedyString()).executes(ctx -> {
+                                .then(ClientCommands.argument("rule", Args.greedyString()).executes(ctx -> {
                                     String err = WorkItems.add(StringArgumentType.getString(ctx, "rule"));
                                     if (err != null) Util.msg(err);
                                     return err == null ? 1 : 0;
                                 })))
                         .then(toggle("bedplan", v -> cfg.bedPlan = v, "Leave for the bed in time before dusk"))
                         .then(ClientCommands.literal("bedlead")
-                                .then(ClientCommands.argument("seconds", IntegerArgumentType.integer(0, 600)).executes(ctx -> {
+                                .then(ClientCommands.argument("seconds", Args.integer(0, 600)).executes(ctx -> {
                                     cfg.bedLead = IntegerArgumentType.getInteger(ctx, "seconds");
                                     Config.save();
                                     Util.msg("Bed trip slack: " + cfg.bedLead + " s on top of the walking time.");
@@ -130,21 +131,21 @@ public class SurvivalKitMod implements ClientModInitializer {
                         .then(toggle("walkeat", v -> cfg.walkEat = v, "Eating while Midtown keeps walking"))
                         .then(toggle("topup", v -> cfg.topUp = v, "Top-up when passing the base"))
                         .then(ClientCommands.literal("baseradius")
-                                .then(ClientCommands.argument("blocks", IntegerArgumentType.integer(4, 96)).executes(ctx -> {
+                                .then(ClientCommands.argument("blocks", Args.integer(4, 96)).executes(ctx -> {
                                     cfg.baseRadius = IntegerArgumentType.getInteger(ctx, "blocks");
                                     Config.save();
                                     Util.msg("Base radius: " + cfg.baseRadius + " blocks around the chests and the bed.");
                                     return 1;
                                 })))
                         .then(ClientCommands.literal("eatbelow")
-                                .then(ClientCommands.argument("level", IntegerArgumentType.integer(1, 19)).executes(ctx -> {
+                                .then(ClientCommands.argument("level", Args.integer(1, 19)).executes(ctx -> {
                                     cfg.eatBelow = IntegerArgumentType.getInteger(ctx, "level");
                                     Config.save();
                                     Util.msg("Eating when the food bar is at " + cfg.eatBelow + "/20 or lower.");
                                     return 1;
                                 })))
                         .then(ClientCommands.literal("maxdeaths")
-                                .then(ClientCommands.argument("deaths", IntegerArgumentType.integer(0, 1000)).executes(ctx -> {
+                                .then(ClientCommands.argument("deaths", Args.integer(0, 1000)).executes(ctx -> {
                                     cfg.maxDeaths = IntegerArgumentType.getInteger(ctx, "deaths");
                                     Config.save();
                                     Util.msg(cfg.maxDeaths == 0
@@ -173,7 +174,7 @@ public class SurvivalKitMod implements ClientModInitializer {
                                     return 1;
                                 }))
                                 .then(ClientCommands.literal("remove")
-                                        .then(ClientCommands.argument("item", StringArgumentType.string()).executes(ctx -> {
+                                        .then(ClientCommands.argument("item", Args.string()).executes(ctx -> {
                                             String k = ruleKey(StringArgumentType.getString(ctx, "item"));
                                             if (cfg.want.remove(k) != null) {
                                                 Config.save();
@@ -183,8 +184,8 @@ public class SurvivalKitMod implements ClientModInitializer {
                                             }
                                             return 1;
                                         })))
-                                .then(ClientCommands.argument("item", StringArgumentType.string())
-                                        .then(ClientCommands.argument("count", IntegerArgumentType.integer(1, 2304)).executes(ctx -> {
+                                .then(ClientCommands.argument("item", Args.string())
+                                        .then(ClientCommands.argument("count", Args.integer(1, 2304)).executes(ctx -> {
                                             String k = ruleKey(StringArgumentType.getString(ctx, "item"));
                                             int n = IntegerArgumentType.getInteger(ctx, "count");
                                             cfg.want.put(k, n);
@@ -295,9 +296,9 @@ public class SurvivalKitMod implements ClientModInitializer {
                             Util.msg("Look at the " + label + " first (or use /survival " + name + " set <x> <y> <z>).");
                             return 0;
                         })
-                        .then(ClientCommands.argument("x", IntegerArgumentType.integer())
-                                .then(ClientCommands.argument("y", IntegerArgumentType.integer())
-                                        .then(ClientCommands.argument("z", IntegerArgumentType.integer())
+                        .then(ClientCommands.argument("x", Args.integer())
+                                .then(ClientCommands.argument("y", Args.integer())
+                                        .then(ClientCommands.argument("z", Args.integer())
                                                 .executes(ctx -> {
                                                     save(set, label, posOf(ctx));
                                                     return 1;

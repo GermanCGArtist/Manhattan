@@ -23,8 +23,8 @@ import java.util.Set;
  * the entities themselves, collisions and mob targets are the server's own, and every other player sees everything.
  */
 public final class BotView {
-    /** The Engine's own table (rust/engine/data/mc26_3_entities.tsv), copied into the jar by the build. */
-    private static final String TABLE = "/manhattan-fleet/mc26_3_entities.tsv";
+    /** The Engine's own table (rust/engine/data/mc<version>_entities.tsv), copied into the jar by the build. */
+    private static final String TABLE = "/manhattan-fleet/entities.tsv";
 
     /**
      * Harmless, but the Engine needs them (MOUNTS and is_fish in rust/engine/src/entities.rs, whose test compares the lists).

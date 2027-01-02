@@ -1,4 +1,4 @@
-//! Autonomous Fleet v5 & Suite worker over Minecraft 26.3 (protocol 777).
+//! Autonomous Fleet v5 & Suite worker over Minecraft 26.3 and 26.4.
 
 use crate::entities::{EntityTracker, TrackedEntity};
 use crate::inventory::{decode_login_entity_id, Inventory, SlotChoice, SlotOp};
@@ -13,12 +13,13 @@ use crate::protocol::{
     CB_MOVE_ENTITY_POS_ROT, CB_OPEN_SCREEN, CB_PING, CB_PLAYER_POSITION, CB_REMOVE_ENTITIES,
     CB_REMOVE_MOB_EFFECT, CB_RESPAWN, CB_SECTION_BLOCKS_UPDATE, CB_SET_ENTITY_DATA, CB_SET_HEALTH, CB_SET_PASSENGERS,
     CB_SET_HELD_SLOT, CB_SET_PLAYER_INVENTORY, CB_SET_TIME, CB_TAKE_ITEM_ENTITY, CB_TELEPORT_ENTITY,
-    CB_UPDATE_MOB_EFFECT, PROTOCOL, SB_ACCEPT_TELEPORTATION, SB_ATTACK, SB_CHUNK_BATCH_RECEIVED,
+    CB_UPDATE_MOB_EFFECT, SB_ACCEPT_TELEPORTATION, SB_ATTACK, SB_CHUNK_BATCH_RECEIVED,
     SB_CLIENT_COMMAND, SB_CLIENT_TICK_END, SB_CONTAINER_CLICK, SB_CONTAINER_CLOSE,
     SB_CUSTOM_PAYLOAD, SB_KEEP_ALIVE, SB_MOVE_PLAYER_POS, SB_MOVE_PLAYER_POS_ROT, SB_MOVE_PLAYER_ROT, SB_MOVE_PLAYER_STATUS_ONLY, SB_PLAYER_ACTION, SB_PLAYER_INPUT,
     SB_PLAYER_COMMAND, SB_PLAYER_LOADED, SB_PONG, SB_PUNCH, SB_SET_CARRIED_ITEM, SB_USE_ITEM, SB_USE_ITEM_ON,
 };
 use crate::registry;
+use crate::version::Version;
 use crate::wire::{
     encode_packet, num, read_bytes, read_f32, read_i16, read_i32, read_packet, read_u64, read_u8,
     string, text, var, Wire,
@@ -162,19 +163,18 @@ pub async fn connect_play(
     name: &str,
     port: u16,
     require_fleet: bool,
-) -> Result<(Wire, Option<usize>)> {
+) -> Result<(Wire, Option<usize>, Version)> {
+    let mut version = crate::version::of_server("127.0.0.1", port).await;
+    let mut tried = Vec::new();
     let mut attempts = 0;
     let (mut io, first) = loop {
         attempts += 1;
-        let mut io = Wire {
-            socket: TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).await?,
-            compression: None,
-        };
+        let mut io = Wire::new(TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).await?);
         io.socket.set_nodelay(true)?;
         io.send(
             0,
             &[
-                var(PROTOCOL),
+                var(version.protocol()),
                 string("127.0.0.1"),
                 port.to_be_bytes().to_vec(),
                 vec![2],
@@ -192,7 +192,10 @@ pub async fn connect_play(
         }
         .await;
         match first {
-            Ok(packet) => break (io, packet),
+            Ok(packet) => match crate::version::next("127.0.0.1", port, version, &packet, &mut tried).await {
+                Some(other) => version = other,
+                None => break (io, packet),
+            },
             Err(err)
                 if attempts < 12
                     && err.downcast_ref::<std::io::Error>().is_some_and(|e| {
@@ -213,6 +216,8 @@ pub async fn connect_play(
     };
 
     let mut first = Some(first);
+    // 26.4 names the compression first and says later, in another packet, when it begins
+    let mut threshold = None;
     loop {
         let packet = match first.take() {
             Some(packet) => packet,
@@ -225,9 +230,13 @@ pub async fn connect_play(
             1 => bail!("online authentication excluded from offline probe"),
             2 => {
                 io.send(3, &[]).await?;
+                if !version.is_26_3() && b.last().is_some_and(|options| options & 2 != 0) {
+                    io.compression = threshold;
+                }
                 break;
             }
-            3 => io.compression = Some(num(&mut b)?),
+            3 if version.is_26_3() => io.compression = Some(num(&mut b)?),
+            3 => threshold = Some(num(&mut b)?),
             4 => io.send(2, &[var(num(&mut b)?), vec![0]].concat()).await?,
             5 => io.send(4, &[b, &[0]].concat()).await?,
             id => bail!("unexpected login packet {id}"),
@@ -266,7 +275,7 @@ pub async fn connect_play(
             _ => {}
         }
     }
-    Ok((io, efficiency_id))
+    Ok((io, efficiency_id, version))
 }
 
 /// Chunk radius asked of the server (it sends at most its own view-distance)
@@ -887,7 +896,7 @@ struct Bout {
 }
 
 impl WorkerState {
-    fn new(name: String, efficiency_ench_id: Option<usize>) -> Self {
+    fn new(name: String, efficiency_ench_id: Option<usize>, version: Version) -> Self {
         let now = Instant::now();
         Self {
             ledger: crate::ledger::Ledger::new(&name),
@@ -897,10 +906,11 @@ impl WorkerState {
             name,
             entity_id: 0,
             pose: Pose::default(),
-            world: World::default(),
-            entities: EntityTracker::default(),
+            world: World { version, ..World::default() },
+            entities: EntityTracker::new(version),
             stepper: Stepper::default(),
             inv: Inventory {
+                version,
                 efficiency_ench_id,
                 ..Default::default()
             },
@@ -2286,7 +2296,7 @@ impl WorkerState {
 }
 
 pub async fn run_worker(name: &str, port: u16) -> Result<()> {
-    let (io, efficiency_ench_id) = connect_play(name, port, true).await?;
+    let (io, efficiency_ench_id, version) = connect_play(name, port, true).await?;
     let compression = io.compression;
     let (rx_half, tx_half) = io.socket.into_split();
     // (a fill sends each bot thousands of small packets a second: read one by one, two calls each, a bot on a busy machine
@@ -2308,7 +2318,7 @@ pub async fn run_worker(name: &str, port: u16) -> Result<()> {
         }
     });
 
-    let mut state = WorkerState::new(name.to_owned(), efficiency_ench_id);
+    let mut state = WorkerState::new(name.to_owned(), efficiency_ench_id, version);
     state.take_back_own_blocks();
     let mut tick = tokio::time::interval(Duration::from_millis(50));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);

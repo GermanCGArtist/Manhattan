@@ -220,7 +220,7 @@ public final class BodyController {
             return;
         }
         float yawDelta = Mth.wrapDegrees(targetYaw - player.getYRot());
-        player.setYRot(player.getYRot() + Mth.clamp(yawDelta, -maxYawStep, maxYawStep));
+        player.setYRot(player.getYRot() + Math.clamp(yawDelta, -maxYawStep, maxYawStep));
     }
 
     /** Smoothly interpolates player pitch toward {@code targetPitch}. */
@@ -229,7 +229,7 @@ public final class BodyController {
             return;
         }
         float pitchDelta = targetPitch - player.getXRot();
-        player.setXRot(Mth.clamp(player.getXRot() + Mth.clamp(pitchDelta, -maxPitchStep, maxPitchStep), -90.0f, 90.0f));
+        player.setXRot(Math.clamp(player.getXRot() + Math.clamp(pitchDelta, -maxPitchStep, maxPitchStep), -90.0f, 90.0f));
     }
 
     /** Smoothly aims the player toward the center of {@code block} using default rotation steps. */

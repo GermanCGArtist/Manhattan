@@ -442,7 +442,7 @@ public class TestBridge implements ClientModInitializer {
                     int mods = a.length > 3 ? Integer.parseInt(a[3]) : 0;
                     var m = net.minecraft.client.KeyboardHandler.class.getDeclaredMethod("keyPress", long.class, int.class, net.minecraft.client.input.KeyEvent.class);
                     m.setAccessible(true);
-                    m.invoke(mc.keyboardHandler, win, action, new net.minecraft.client.input.KeyEvent(key, 0, mods));
+                    m.invoke(mc.keyboardHandler, win, action, dev.manhattan.mc.Mc.keyPress(key, 0, mods));
                 }
                 case "char" -> {
                     int cp = Integer.parseInt(a[1]);

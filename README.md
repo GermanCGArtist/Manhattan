@@ -2,7 +2,7 @@
 
 > **Version 3.6.0.** Start with the [Jobs, Fleet, protection and JavaScript guide](docs/MANHATTAN3.md), the [architecture overview](docs/ARCHITECTURE.md) and the [known issues](docs/KNOWN_ISSUES.md).
 
-A script language and project automation suite for Minecraft 26.3 (Fabric client mod, mod id `manhattan`), built on [Liskov](https://github.com/GermanCGArtist/Liskov).
+A script language and project automation suite for Minecraft 26.3 and 26.4.1 (Fabric client mod, mod id `manhattan`), built on [Liskov](https://github.com/GermanCGArtist/Liskov).
 
 Everything the bot does is one script: variables, `if`/`while`/`for`, functions, `try`/`catch`, resumable `job`
 phases, and `on <condition> ... end` blocks that interrupt the main script to fight, eat, sleep or restock. Movement
@@ -59,10 +59,10 @@ water bottom-up, then mine two areas).
 
 ## Requirements
 
-- **Minecraft:** `26.3`
+- **Minecraft:** `26.3`, or `26.4.1` with the jars built by `gradlew -Pmc=26.4.1 build` (in `build/mc26.4.1/libs`)
 - **Fabric Loader:** `0.20.1+` and **Fabric API**
 - **Java:** `25`
-- **[Liskov](https://github.com/GermanCGArtist/Liskov):** `0.4.4+mc26.3` (shared ImGui UI host, Drives filesystem, Command Palette, and server sync)
+- **[Liskov](https://github.com/GermanCGArtist/Liskov):** `0.4.4+mc26.3`, for 26.4.1 `0.5.0+mc26.4.1` (shared ImGui UI host, Drives filesystem, Command Palette, and server sync)
 - **Optional:** Litematica (for schematics) and [Manhattan Fleet Server](https://github.com/GermanCGArtist/manhattan-fleet-server) (for multi-bot fleets). Baritone is not needed.
 
 ## Related Suite Mods

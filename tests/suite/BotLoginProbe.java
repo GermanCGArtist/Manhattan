@@ -4,6 +4,10 @@ import dev.manhattan.fleet.wire.FleetWire;
 import javax.crypto.Cipher;
 import javax.crypto.CipherInputStream;
 import javax.crypto.CipherOutputStream;
+import javax.crypto.KDF;
+import javax.crypto.KeyAgreement;
+import javax.crypto.Mac;
+import javax.crypto.spec.HKDFParameterSpec;
 import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 import java.io.*;
@@ -17,12 +21,15 @@ import java.util.zip.*;
 /**
  * A bare Minecraft client for bot_login_check.py: logs in as a Fleet bot in one of several honest or dishonest ways,
  * stays in the world and prints one line per event. Args: port name secret(base64) mode [hex answer].
+ * Speaks protocol 777 (26.3), or the one of -Dprotocol: the login is another one since 778 (26.4).
  * Modes: ok, noanswer (says it does not know the channel), silent (never answers), replay (sends the given answer).
  */
 public final class BotLoginProbe {
     private static InputStream in;
     private static OutputStream out;
     private static int compression = -1;
+    private static final int PROTOCOL = Integer.getInteger("protocol", 777);
+    private static final boolean MC_26_3 = PROTOCOL == 777;
 
     private static boolean answered;
 
@@ -42,7 +49,7 @@ public final class BotLoginProbe {
             s.setTcpNoDelay(true);
             in = new BufferedInputStream(s.getInputStream());
             out = s.getOutputStream();
-            send(0, cat(var(777), str("127.0.0.1"), new byte[]{0, 1}, var(2)));
+            send(0, cat(var(PROTOCOL), str("127.0.0.1"), new byte[]{0, 1}, var(2)));
             send(0, cat(str(name), new byte[16]));
             login(name, secret, mode, a.length > 4 ? HexFormat.of().parseHex(a[4]) : null);
             send(0, cat(str("en_us"), new byte[]{4}, var(0), new byte[]{1, 0x7f}, var(1), new byte[]{0, 1}, var(0)));
@@ -56,12 +63,44 @@ public final class BotLoginProbe {
 
     private static void login(String name, byte[] secret, String mode, byte[] replay) throws Exception {
         byte[] session = null;
+        Cipher[] ciphers = null;
+        int threshold = -1;
         while (true) {
             DataInputStream p = recv();
             answered = true;
             switch (readVar(p)) {
                 case 0 -> { say("REFUSED " + readStr(p)); System.exit(0); }
                 case 1 -> {
+                    if (!MC_26_3) {
+                        long salt = p.readLong();
+                        String id = readStr(p);
+                        byte[] key = readBytes(p);
+                        boolean mojang = p.readBoolean();
+                        say("ENCRYPT mojang=" + mojang);
+                        KeyPair mine = KeyPairGenerator.getInstance("X25519").generateKeyPair();
+                        byte[] own = mine.getPublic().getEncoded();
+                        KeyAgreement agree = KeyAgreement.getInstance("X25519");
+                        agree.init(mine.getPrivate());
+                        agree.doPhase(KeyFactory.getInstance("X25519").generatePublic(new X509EncodedKeySpec(key)), true);
+                        byte[] shared = agree.generateSecret();
+                        byte[] salts = java.nio.ByteBuffer.allocate(32).putLong(salt).putLong(3195254534265565831L)
+                                .putLong(8302438179253405948L).putLong(6794457759077931664L).array();
+                        String names = "a=" + id + ";b=" + name, stream = names + ";protocol=" + PROTOCOL;
+                        Mac sign = Mac.getInstance("HmacSHA256");
+                        sign.init(new SecretKeySpec(derive(shared, salts, "verify;" + names, 32), "HmacSHA256"));
+                        byte[] plus = {'+'};
+                        session = sign.doFinal(cat(java.nio.ByteBuffer.allocate(4).putInt(PROTOCOL).array(), plus,
+                                java.nio.ByteBuffer.allocate(8).putLong(salt).array(), plus, new byte[]{(byte) (mojang ? 1 : 2)}, plus,
+                                id.getBytes(StandardCharsets.UTF_8), plus, key, plus, name.getBytes(StandardCharsets.UTF_8), plus, own));
+                        Random ivs = new Random(Arrays.hashCode(session));
+                        byte[] inIv = new byte[16], outIv = new byte[16];
+                        ivs.nextBytes(inIv);
+                        ivs.nextBytes(outIv);
+                        ciphers = new Cipher[]{cfb(Cipher.DECRYPT_MODE, derive(shared, salts, "a_to_b;" + stream, 16), inIv),
+                                cfb(Cipher.ENCRYPT_MODE, derive(shared, salts, "b_to_a;" + stream, 16), outIv)};
+                        send(1, cat(var(own.length), own, session));
+                        break;
+                    }
                     String id = readStr(p);
                     byte[] key = readBytes(p), challenge = readBytes(p);
                     boolean mojang = p.readBoolean();
@@ -77,11 +116,28 @@ public final class BotLoginProbe {
                     rsa.init(Cipher.ENCRYPT_MODE, KeyFactory.getInstance("RSA").generatePublic(new X509EncodedKeySpec(key)));
                     byte[] k = rsa.doFinal(aes), c = rsa.doFinal(challenge);
                     send(1, cat(var(k.length), k, var(c.length), c));
-                    in = new CipherInputStream(in, cfb(Cipher.DECRYPT_MODE, aes));
-                    out = new CipherOutputStream(out, cfb(Cipher.ENCRYPT_MODE, aes));
+                    in = new CipherInputStream(in, cfb(Cipher.DECRYPT_MODE, aes, aes));
+                    out = new CipherOutputStream(out, cfb(Cipher.ENCRYPT_MODE, aes, aes));
                 }
-                case 2 -> { send(3); return; }
-                case 3 -> compression = readVar(p);
+                case 2 -> {
+                    send(3);
+                    byte[] rest = p.readAllBytes();
+                    if (!MC_26_3 && (rest[rest.length - 1] & 2) != 0) compression = threshold;
+                    return;
+                }
+                case 3 -> {
+                    threshold = readVar(p);
+                    if (MC_26_3) compression = threshold;
+                }
+                case 6 -> {
+                    int options = p.readUnsignedByte();
+                    send(5);
+                    if ((options & 1) != 0) {
+                        in = new CipherInputStream(in, ciphers[0]);
+                        out = new CipherOutputStream(out, ciphers[1]);
+                    }
+                    if ((options & 2) != 0) compression = threshold;
+                }
                 case 4 -> {
                     int tx = readVar(p);
                     String channel = readStr(p);
@@ -120,7 +176,9 @@ public final class BotLoginProbe {
         boolean hello = false;
         while (true) {
             DataInputStream p = recv();
-            switch (readVar(p)) {
+            int id = readVar(p);
+            // 26.4 put a packet in as number 2
+            switch (!MC_26_3 && id > 2 ? id - 1 : id) {
                 case 11 -> send(11, new byte[]{0x41, 0, 0, 0});
                 case 24 -> {
                     if (!readStr(p).equals("manhattan_fleet:msg")) break;
@@ -132,9 +190,9 @@ public final class BotLoginProbe {
                 case 62 -> send(45, p.readAllBytes());
                 case 73 -> {
                     // id, position, (velocity: not confirmed), angles; the join teleport is absolute
-                    int id = readVar(p);
+                    int teleport = readVar(p);
                     byte[] t = p.readAllBytes();
-                    send(0, cat(var(id), Arrays.copyOfRange(t, 0, 24), Arrays.copyOfRange(t, 48, 56)));
+                    send(0, cat(var(teleport), Arrays.copyOfRange(t, 0, 24), Arrays.copyOfRange(t, 48, 56)));
                     if (!hello) {
                         hello = true;
                         send(44);
@@ -149,9 +207,14 @@ public final class BotLoginProbe {
         }
     }
 
-    private static Cipher cfb(int mode, byte[] key) throws GeneralSecurityException {
+    private static byte[] derive(byte[] shared, byte[] salt, String info, int length) throws GeneralSecurityException {
+        return KDF.getInstance("HKDF-SHA256").deriveData(HKDFParameterSpec.ofExtract().addIKM(shared).addSalt(salt)
+                .thenExpand(info.getBytes(StandardCharsets.UTF_8), length));
+    }
+
+    private static Cipher cfb(int mode, byte[] key, byte[] iv) throws GeneralSecurityException {
         Cipher c = Cipher.getInstance("AES/CFB8/NoPadding");
-        c.init(mode, new SecretKeySpec(key, "AES"), new IvParameterSpec(key));
+        c.init(mode, new SecretKeySpec(key, "AES"), new IvParameterSpec(iv));
         return c;
     }
 

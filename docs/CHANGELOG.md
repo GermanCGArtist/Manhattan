@@ -2,6 +2,16 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## Unreleased – Minecraft 26.4
+
+- New: everything runs on Minecraft 26.4.1 as well; 26.3 stays. Client and Fleet server mod have a jar for each
+  (`gradlew -Pmc=26.4.1 build`, into `build/mc26.4.1/libs` and `fleet-server/build/mc26.4.1/libs`; without `-Pmc` for 26.3).
+- New: one Rust Engine for both. It asks a server for its version before the first login; the bots of one process can be on
+  servers of different versions.
+- Fleet bot login works with the new encryption of 26.4. The proof is bound to what the client signs there; the pairing file
+  stays the same.
+- The suite's scripts run on a 26.4.1 server with `SUITE_MC=26.4.1` (see `tests/suite/server_run.py`).
+
 ## 3.6.0 – schematics built block for block, and water filled by diving (2027-01-01)
 
 ### Filling water (`FILL_WATER`, Rust Engine)

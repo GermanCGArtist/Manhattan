@@ -1,5 +1,6 @@
 package dev.loadchest;
 
+import dev.manhattan.mc.Args;
 import dev.midtown.api.EngineSelector;
 import dev.midtown.api.EngineStatus;
 import dev.midtown.api.GoalSpec;
@@ -170,9 +171,9 @@ public class LoadChestMod implements ClientModInitializer {
                         // ---- chest selection
                         .then(ClientCommands.literal("set")
                                 .executes(ctx -> setLookedAt())
-                                .then(ClientCommands.argument("x", IntegerArgumentType.integer())
-                                .then(ClientCommands.argument("y", IntegerArgumentType.integer())
-                                .then(ClientCommands.argument("z", IntegerArgumentType.integer())
+                                .then(ClientCommands.argument("x", Args.integer())
+                                .then(ClientCommands.argument("y", Args.integer())
+                                .then(ClientCommands.argument("z", Args.integer())
                                         .executes(ctx -> {
                                             BlockPos p = posOf(ctx);
                                             cfg.chest = new int[]{p.getX(), p.getY(), p.getZ()};
@@ -188,15 +189,15 @@ public class LoadChestMod implements ClientModInitializer {
                         }))
                         .then(ClientCommands.literal("nearest")
                                 .executes(ctx -> start("", findNearestChest(Minecraft.getInstance()), false))
-                                .then(ClientCommands.argument("filter", StringArgumentType.word())
+                                .then(ClientCommands.argument("filter", Args.word())
                                         .executes(ctx -> start(StringArgumentType.getString(ctx, "filter"),
                                                 findNearestChest(Minecraft.getInstance()), false))))
                         .then(ClientCommands.literal("at")
-                                .then(ClientCommands.argument("x", IntegerArgumentType.integer())
-                                .then(ClientCommands.argument("y", IntegerArgumentType.integer())
-                                .then(ClientCommands.argument("z", IntegerArgumentType.integer())
+                                .then(ClientCommands.argument("x", Args.integer())
+                                .then(ClientCommands.argument("y", Args.integer())
+                                .then(ClientCommands.argument("z", Args.integer())
                                         .executes(ctx -> start("", posOf(ctx), false))
-                                        .then(ClientCommands.argument("filter", StringArgumentType.word())
+                                        .then(ClientCommands.argument("filter", Args.word())
                                                 .executes(ctx -> start(StringArgumentType.getString(ctx, "filter"),
                                                         posOf(ctx), false)))))))
 
@@ -207,7 +208,7 @@ public class LoadChestMod implements ClientModInitializer {
                         }))
                         .then(ClientCommands.literal("mined")
                                 .executes(ctx -> start("", null, true))
-                                .then(ClientCommands.argument("filter", StringArgumentType.word())
+                                .then(ClientCommands.argument("filter", Args.word())
                                         .executes(ctx -> start(StringArgumentType.getString(ctx, "filter"), null, true))))
 
                         // ---- hotbar toggle
@@ -254,7 +255,7 @@ public class LoadChestMod implements ClientModInitializer {
                                     msg("Near-base off: only a full inventory triggers a trip.");
                                     return 1;
                                 }))
-                                .then(ClientCommands.argument("radius", IntegerArgumentType.integer(4, 96)).executes(ctx -> {
+                                .then(ClientCommands.argument("radius", Args.integer(4, 96)).executes(ctx -> {
                                     cfg.baseRadius = IntegerArgumentType.getInteger(ctx, "radius");
                                     saveConfig();
                                     msg("Base radius: " + cfg.baseRadius + " blocks.");
@@ -282,14 +283,14 @@ public class LoadChestMod implements ClientModInitializer {
                                     return 1;
                                 }))
                                 .then(ClientCommands.literal("batch")
-                                        .then(ClientCommands.argument("count", IntegerArgumentType.integer(1, 2000)).executes(ctx -> {
+                                        .then(ClientCommands.argument("count", Args.integer(1, 2000)).executes(ctx -> {
                                             cfg.pickupBatch = IntegerArgumentType.getInteger(ctx, "count");
                                             saveConfig();
                                             msg("Pickup starts once " + cfg.pickupBatch + " drops are lying around (or the time limit below runs out).");
                                             return 1;
                                         })))
                                 .then(ClientCommands.literal("wait")
-                                        .then(ClientCommands.argument("seconds", IntegerArgumentType.integer(5, 240)).executes(ctx -> {
+                                        .then(ClientCommands.argument("seconds", Args.integer(5, 240)).executes(ctx -> {
                                             cfg.pickupWait = IntegerArgumentType.getInteger(ctx, "seconds");
                                             saveConfig();
                                             msg("Pickup starts at the latest when a drop has been lying " + cfg.pickupWait
@@ -297,7 +298,7 @@ public class LoadChestMod implements ClientModInitializer {
                                             return 1;
                                         })))
                                 .then(ClientCommands.literal("radius")
-                                        .then(ClientCommands.argument("blocks", IntegerArgumentType.integer(4, 64)).executes(ctx -> {
+                                        .then(ClientCommands.argument("blocks", Args.integer(4, 64)).executes(ctx -> {
                                             cfg.pickupRadius = IntegerArgumentType.getInteger(ctx, "blocks");
                                             saveConfig();
                                             msg("Drops are looked for within " + cfg.pickupRadius + " blocks of you.");
@@ -320,7 +321,7 @@ public class LoadChestMod implements ClientModInitializer {
                                     return 1;
                                 }))
                                 .then(ClientCommands.literal("remove")
-                                        .then(ClientCommands.argument("item", StringArgumentType.string())
+                                        .then(ClientCommands.argument("item", Args.string())
                                                 .executes(ctx -> {
                                                     String k = ruleKey(StringArgumentType.getString(ctx, "item"));
                                                     if (cfg.keep.remove(k) != null) {
@@ -329,8 +330,8 @@ public class LoadChestMod implements ClientModInitializer {
                                                     } else msg("No such rule: " + k);
                                                     return 1;
                                                 })))
-                                .then(ClientCommands.argument("item", StringArgumentType.string())
-                                        .then(ClientCommands.argument("count", IntegerArgumentType.integer(-1))
+                                .then(ClientCommands.argument("item", Args.string())
+                                        .then(ClientCommands.argument("count", Args.integer(-1))
                                                 .executes(ctx -> {
                                                     String k = ruleKey(StringArgumentType.getString(ctx, "item"));
                                                     int n = IntegerArgumentType.getInteger(ctx, "count");
@@ -346,7 +347,7 @@ public class LoadChestMod implements ClientModInitializer {
                         }))
 
                         // ---- /loadchest <filter>
-                        .then(ClientCommands.argument("filter", StringArgumentType.word())
+                        .then(ClientCommands.argument("filter", Args.word())
                                 .executes(ctx -> start(StringArgumentType.getString(ctx, "filter"), null, false)))));
 
         ClientTickEvents.END_CLIENT_TICK.register(this::tick);
@@ -1148,7 +1149,7 @@ public class LoadChestMod implements ClientModInitializer {
                 }
                 float yaw = (float) (Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
                 float err = Mth.wrapDegrees(yaw - p.getYRot());
-                p.setYRot(p.getYRot() + Mth.clamp(err, -45f, 45f));
+                p.setYRot(p.getYRot() + Math.clamp(err, -45f, 45f));
                 boolean aligned = Math.abs(err) < 35.0 || horizDist >= 1.5;
                 mc.options.keyUp.setDown(aligned);
                 walkingDirect = true;

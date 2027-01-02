@@ -2,7 +2,7 @@
 
 ## What you need
 
-- Minecraft **26.3** with **Fabric Loader** 0.20.1 or newer and **Fabric API**
+- Minecraft **26.3** or **26.4.1** (each has its own jar: `+mc26.4.1` is in the name of the second) with **Fabric Loader** 0.20.1 or newer and **Fabric API**
 - Java 25
 - optional: **Litematica**, to build schematics
 

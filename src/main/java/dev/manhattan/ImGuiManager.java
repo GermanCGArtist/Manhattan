@@ -1,5 +1,6 @@
 package dev.manhattan;
 
+import dev.manhattan.mc.Mc;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.platform.Window;
 import dev.liskov.ui.host.InputMap;
@@ -95,7 +96,7 @@ public final class ImGuiManager {
                 if (isFocused()) return true;
                 if (action == InputMap.GLFW_PRESS) {
                     int sdlMods = toSdlMods(mods);
-                    if (QueueMod.open != null && QueueMod.open.matches(new KeyEvent(scancode, 0, sdlMods))) return true;
+                    if (QueueMod.open != null && QueueMod.open.matches(Mc.keyPress(scancode, 0, sdlMods))) return true;
                     return scancode == InputConstants.KEY_ESCAPE;
                 }
                 return false;
@@ -120,7 +121,7 @@ public final class ImGuiManager {
                         setGameFocused(false);
                         return;
                     }
-                    KeyEvent ev = new KeyEvent(scancode, 0, sdlMods);
+                    KeyEvent ev = Mc.keyPress(scancode, 0, sdlMods);
                     if (!screenOpen && !textActive && QueueMod.open != null && QueueMod.open.matches(ev)) {
                         closeShell();
                         return;

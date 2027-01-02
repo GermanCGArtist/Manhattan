@@ -1,6 +1,7 @@
-//! Protocol 777 chunk decoding and local voxel world cache.
+//! Chunk decoding (26.3 and 26.4) and local voxel world cache.
 
 use crate::protocol::Direction;
+use crate::version::Version;
 use crate::registry::{self, BlockInfo};
 use crate::wire::{
     num, read_bytes, read_i16, read_i32, read_u64, read_u8, read_varlong_u64, unpack_block_pos,
@@ -76,6 +77,8 @@ impl ChunkColumn {
 
 #[derive(Default, Debug)]
 pub struct World {
+    /// whose ids the server sends; all kept here are those of 26.4
+    pub version: Version,
     pub chunks: crate::fasthash::FxHashMap<(i32, i32), ChunkColumn>,
     /// where this bot died (x, z), newest last: the path search steers round them (a 2-bot trench run lost
     /// one bot 14 times in the same 130 blocks of shore, walking the same route after every respawn)
@@ -402,7 +405,7 @@ impl World {
     }
 
     pub fn apply_chunk_packet(&mut self, data: &[u8]) -> Result<(i32, i32)> {
-        let (cx, cz, col) = decode_chunk_packet(data)?;
+        let (cx, cz, col) = decode_chunk_packet(data, self.version)?;
         self.chunks.insert((cx, cz), col);
         Ok((cx, cz))
     }
@@ -410,7 +413,7 @@ impl World {
     pub fn apply_block_update(&mut self, mut data: &[u8]) -> Result<((i32, i32, i32), u32)> {
         ensure!(data.len() >= 8, "short BlockUpdate");
         let raw_pos = i64::from_be_bytes(read_bytes(&mut data, 8)?.try_into()?);
-        let state = num(&mut data)? as u32;
+        let state = self.version.state(num(&mut data)? as u32);
         let (x, y, z) = unpack_block_pos(raw_pos);
         watch_log("block", x, y, z, state);
         self.set_block(x, y, z, state);
@@ -428,7 +431,7 @@ impl World {
         let mut cells = Vec::with_capacity(count.min(4096));
         for _ in 0..count {
             let entry = read_varlong_u64(&mut data)?;
-            let state = (entry >> 12) as u32;
+            let state = self.version.state((entry >> 12) as u32);
             let local = (entry & 0xFFF) as u16;
             let lx = i32::from((local >> 8) & 15);
             let lz = i32::from((local >> 4) & 15);
@@ -448,17 +451,17 @@ impl World {
     }
 }
 
-fn decode_block_palette_container(b: &mut &[u8]) -> Result<SectionStorage> {
+fn decode_block_palette_container(b: &mut &[u8], version: Version) -> Result<SectionStorage> {
     let bits = read_u8(b)?;
     if bits == 0 {
-        let val = num(b)? as u32;
+        let val = version.state(num(b)? as u32);
         return Ok(SectionStorage::Uniform(val));
     }
     let palette = if bits <= 8 {
         let pal_len = num(b)?;
         let mut pal = Vec::with_capacity(pal_len);
         for _ in 0..pal_len {
-            pal.push(num(b)? as u32);
+            pal.push(version.state(num(b)? as u32));
         }
         Some(pal)
     } else {
@@ -486,7 +489,7 @@ fn decode_block_palette_container(b: &mut &[u8]) -> Result<SectionStorage> {
             let raw = ((word >> (slot * eff_bits)) & mask) as usize;
             out[idx] = match &palette {
                 Some(pal) => *pal.get(raw).unwrap_or(&0),
-                None => raw as u32,
+                None => version.state(raw as u32),
             };
             idx += 1;
         }
@@ -494,13 +497,13 @@ fn decode_block_palette_container(b: &mut &[u8]) -> Result<SectionStorage> {
     Ok(SectionStorage::Blocks(out))
 }
 
-fn skip_biome_palette_container(b: &mut &[u8]) -> Result<()> {
+fn skip_biome_palette_container(b: &mut &[u8], version: Version) -> Result<()> {
     let bits = read_u8(b)?;
     if bits == 0 {
         let _val = num(b)?;
         return Ok(());
     }
-    if bits <= 3 {
+    if bits <= version.biome_list_bits() {
         let pal_len = num(b)?;
         for _ in 0..pal_len {
             let _ = num(b)?;
@@ -509,12 +512,12 @@ fn skip_biome_palette_container(b: &mut &[u8]) -> Result<()> {
     let eff_bits = usize::from(bits);
     let vpl = 64 / eff_bits;
     ensure!(vpl > 0, "invalid biome palette bits {bits}");
-    let longs = 64usize.div_ceil(vpl);
+    let longs = version.biomes().div_ceil(vpl);
     let _ = read_bytes(b, longs * 8)?;
     Ok(())
 }
 
-pub fn decode_chunk_packet(mut data: &[u8]) -> Result<(i32, i32, ChunkColumn)> {
+pub fn decode_chunk_packet(mut data: &[u8], version: Version) -> Result<(i32, i32, ChunkColumn)> {
     let cx = read_i32(&mut data)?;
     let cz = read_i32(&mut data)?;
 
@@ -533,8 +536,8 @@ pub fn decode_chunk_packet(mut data: &[u8]) -> Result<(i32, i32, ChunkColumn)> {
     while !sec_buf.is_empty() {
         let _non_empty_blocks = read_i16(&mut sec_buf)?;
         let _fluid_count = read_i16(&mut sec_buf)?;
-        let storage = decode_block_palette_container(&mut sec_buf)?;
-        skip_biome_palette_container(&mut sec_buf)?;
+        let storage = decode_block_palette_container(&mut sec_buf, version)?;
+        skip_biome_palette_container(&mut sec_buf, version)?;
         sections.push(storage);
     }
     let min_y = if sections.len() == 24 { -64 } else { 0 };
@@ -671,6 +674,50 @@ mod tests {
             world.find_place_support(20, -58, -10),
             Some(((20, -59, -10), Direction::Up))
         );
+    }
+
+    /// A section with its blocks in a list, and its biomes in a list, in no list (one each) and all the same.
+    #[test]
+    fn a_chunk_reads_in_both_versions() {
+        let stairs = registry::state_id("warped_stairs", [("half", "top")]).unwrap();
+        for version in Version::KNOWN {
+            let sent = (0..40_000).find(|s| version.state(*s) == stairs).unwrap();
+            assert_eq!(version.is_26_3(), sent != stairs);
+            // as many bits as it takes: 26.3 lists up to 8 biomes, 26.4 up to 256
+            let biomes = version.biomes();
+            for bits in [0u8, 1, version.biome_list_bits(), version.biome_list_bits() + 1] {
+                let mut sec = [1i16.to_be_bytes(), 0i16.to_be_bytes()].concat();
+                sec.push(4);
+                sec.extend([var(2), var(0), var(sent as usize)].concat());
+                for li in 0..256 {
+                    sec.extend(u64::from(li == 0).to_be_bytes());
+                }
+                sec.push(bits);
+                match bits {
+                    0 => sec.extend(var(3)),
+                    _ => {
+                        if bits <= version.biome_list_bits() {
+                            sec.extend([var(2), var(3), var(4)].concat());
+                        }
+                        sec.extend(vec![0; biomes.div_ceil(64 / usize::from(bits)) * 8]);
+                    }
+                }
+                // a second section: it is read right only if the first one's biomes were passed over whole
+                let whole = [sec.clone(), sec].concat();
+                let mut pkt = [0i32.to_be_bytes(), 0i32.to_be_bytes()].concat();
+                pkt.extend([var(0), var(whole.len()), whole, var(0)].concat());
+                let mut world = World { version, ..World::default() };
+                world.apply_chunk_packet(&pkt).unwrap();
+                for y in [0, 16] {
+                    assert_eq!(world.get_block(0, y, 0), Some(stairs), "{bits} bits, y {y}");
+                    assert_eq!(world.get_block(1, y, 0), Some(0));
+                }
+            }
+            let mut update = pack_block_pos(1, 0, 0).to_be_bytes().to_vec();
+            let mut world = World { version, ..World::default() };
+            update.extend(var(sent as usize));
+            assert_eq!(world.apply_block_update(&update).unwrap().1, stairs);
+        }
     }
 }
 

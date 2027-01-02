@@ -1,5 +1,6 @@
 package dev.buildtools;
 
+import dev.manhattan.mc.Mc;
 import dev.midtown.api.EngineSelector;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -64,7 +65,7 @@ final class Util {
     /** A pure water block (not a waterlogged stair etc.), source or flowing. */
     static boolean isWater(BlockState s) {
         return s.getBlock() instanceof LiquidBlock
-                && (s.getFluidState().getType() == Fluids.WATER || s.getFluidState().getType() == Fluids.FLOWING_WATER);
+                && Mc.sameFluid(s.getFluidState().getType(), Fluids.WATER);
     }
 
     static boolean isSourceWater(BlockState s) {

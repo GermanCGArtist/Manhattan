@@ -1,5 +1,6 @@
 package dev.buildtools;
 
+import dev.manhattan.mc.Args;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import net.fabricmc.api.ClientModInitializer;
@@ -95,7 +96,7 @@ public class BuildToolsMod implements ClientModInitializer {
                                     Util.msg("Terminator mode stopped.");
                                     return 1;
                                 }))
-                                .then(ClientCommands.argument("item", StringArgumentType.word()).executes(ctx -> {
+                                .then(ClientCommands.argument("item", Args.word()).executes(ctx -> {
                                     String w = StringArgumentType.getString(ctx, "item").toLowerCase();
                                     var id = net.minecraft.resources.Identifier.tryParse(w.contains(":") ? w : "minecraft:" + w);
                                     if (id == null || !net.minecraft.core.registries.BuiltInRegistries.ITEM.containsKey(id)) {
@@ -143,7 +144,7 @@ public class BuildToolsMod implements ClientModInitializer {
                                             return 1;
                                         })))
                                 .then(ClientCommands.literal("batch")
-                                        .then(ClientCommands.argument("count", IntegerArgumentType.integer(3, 500)).executes(ctx -> {
+                                        .then(ClientCommands.argument("count", Args.integer(3, 500)).executes(ctx -> {
                                             cfg.scaffoldBatch = IntegerArgumentType.getInteger(ctx, "count");
                                             Config.save();
                                             Util.msg("Auto-collect starts at " + cfg.scaffoldBatch + " scaffolding blocks near you.");
@@ -172,19 +173,19 @@ public class BuildToolsMod implements ClientModInitializer {
                                     return 1;
                                 }))
                                 .then(ClientCommands.literal("mining")
-                                        .then(ClientCommands.argument("name", StringArgumentType.word())
+                                        .then(ClientCommands.argument("name", Args.word())
                                                 .then(ClientCommands.literal("allow").executes(ctx -> zoneFlag(ctx, "mining", true)))
                                                 .then(ClientCommands.literal("deny").executes(ctx -> zoneFlag(ctx, "mining", false)))))
                                 .then(ClientCommands.literal("bridging")
-                                        .then(ClientCommands.argument("name", StringArgumentType.word())
+                                        .then(ClientCommands.argument("name", Args.word())
                                                 .then(ClientCommands.literal("allow").executes(ctx -> zoneFlag(ctx, "bridging", true)))
                                                 .then(ClientCommands.literal("deny").executes(ctx -> zoneFlag(ctx, "bridging", false)))))
                                 .then(ClientCommands.literal("reach")
-                                        .then(ClientCommands.argument("name", StringArgumentType.word())
+                                        .then(ClientCommands.argument("name", Args.word())
                                                 .then(ClientCommands.literal("on").executes(ctx -> zoneFlag(ctx, "reach", true)))
                                                 .then(ClientCommands.literal("off").executes(ctx -> zoneFlag(ctx, "reach", false)))))
                                 .then(ClientCommands.literal("reachradius")
-                                        .then(ClientCommands.argument("blocks", IntegerArgumentType.integer(1, 12)).executes(ctx -> {
+                                        .then(ClientCommands.argument("blocks", Args.integer(1, 12)).executes(ctx -> {
                                             cfg.reachBlocks = IntegerArgumentType.getInteger(ctx, "blocks");
                                             Config.save();
                                             Util.msg("\"Able to reach\" now means within " + cfg.reachBlocks + " blocks of a safe area.");
@@ -223,36 +224,36 @@ public class BuildToolsMod implements ClientModInitializer {
                                 }))
                                 .then(ClientCommands.literal("add")
                                         .executes(ctx -> Zones.addSelection(null))
-                                        .then(ClientCommands.argument("name", StringArgumentType.word())
+                                        .then(ClientCommands.argument("name", Args.word())
                                                 .executes(ctx -> Zones.addSelection(StringArgumentType.getString(ctx, "name")))))
                                 .then(ClientCommands.literal("pos1").executes(ctx -> Zones.setCorner(1)))
                                 .then(ClientCommands.literal("pos2").executes(ctx -> Zones.setCorner(2)))
                                 .then(ClientCommands.literal("save")
                                         .executes(ctx -> Zones.saveCorners(null))
-                                        .then(ClientCommands.argument("name", StringArgumentType.word())
+                                        .then(ClientCommands.argument("name", Args.word())
                                                 .executes(ctx -> Zones.saveCorners(StringArgumentType.getString(ctx, "name")))))
                                 .then(ClientCommands.literal("box")
-                                        .then(ClientCommands.argument("x1", IntegerArgumentType.integer())
-                                        .then(ClientCommands.argument("y1", IntegerArgumentType.integer())
-                                        .then(ClientCommands.argument("z1", IntegerArgumentType.integer())
-                                        .then(ClientCommands.argument("x2", IntegerArgumentType.integer())
-                                        .then(ClientCommands.argument("y2", IntegerArgumentType.integer())
-                                        .then(ClientCommands.argument("z2", IntegerArgumentType.integer())
+                                        .then(ClientCommands.argument("x1", Args.integer())
+                                        .then(ClientCommands.argument("y1", Args.integer())
+                                        .then(ClientCommands.argument("z1", Args.integer())
+                                        .then(ClientCommands.argument("x2", Args.integer())
+                                        .then(ClientCommands.argument("y2", Args.integer())
+                                        .then(ClientCommands.argument("z2", Args.integer())
                                                 .executes(ctx -> box(ctx, null))
-                                                .then(ClientCommands.argument("name", StringArgumentType.word())
+                                                .then(ClientCommands.argument("name", Args.word())
                                                         .executes(ctx -> box(ctx, StringArgumentType.getString(ctx, "name")))))))))))
                                 .then(ClientCommands.literal("here")
-                                        .then(ClientCommands.argument("radius", IntegerArgumentType.integer(1, 64))
+                                        .then(ClientCommands.argument("radius", Args.integer(1, 64))
                                                 .executes(ctx -> Zones.addAroundPlayer(IntegerArgumentType.getInteger(ctx, "radius"), null))
-                                                .then(ClientCommands.argument("name", StringArgumentType.word())
+                                                .then(ClientCommands.argument("name", Args.word())
                                                         .executes(ctx -> Zones.addAroundPlayer(IntegerArgumentType.getInteger(ctx, "radius"),
                                                                 StringArgumentType.getString(ctx, "name"))))))
                                 .then(ClientCommands.literal("sites")
                                         .executes(ctx -> Zones.addSites(3))
-                                        .then(ClientCommands.argument("radius", IntegerArgumentType.integer(1, 32))
+                                        .then(ClientCommands.argument("radius", Args.integer(1, 32))
                                                 .executes(ctx -> Zones.addSites(IntegerArgumentType.getInteger(ctx, "radius")))))
                                 .then(ClientCommands.literal("remove")
-                                        .then(ClientCommands.argument("name", StringArgumentType.word())
+                                        .then(ClientCommands.argument("name", Args.word())
                                                 .executes(ctx -> Zones.remove(StringArgumentType.getString(ctx, "name")))))
                                 .then(ClientCommands.literal("clear").executes(ctx -> {
                                     cfg.zones.clear();

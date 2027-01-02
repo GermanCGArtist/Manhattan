@@ -5,8 +5,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.inventory.AbstractContainerMenu;
-import net.minecraft.world.inventory.ContainerInput;
-import net.minecraft.world.inventory.Slot;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -23,10 +21,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class ContainerScreenGuardMixin<T extends AbstractContainerMenu> {
     @Shadow @Final protected T menu;
 
-    // the int-button overload: the MouseButtonEvent one (26.3) hands on to it
-    @Inject(method = "slotClicked(Lnet/minecraft/world/inventory/Slot;IILnet/minecraft/world/inventory/ContainerInput;)V",
+    // 26.3: the int-button overload (the MouseButtonEvent one hands on to it); 26.4: the only one, with the slot's widget
+    @Inject(method = {"slotClicked(Lnet/minecraft/world/inventory/Slot;IILnet/minecraft/world/inventory/ContainerInput;)V",
+            "slotClicked(Lnet/minecraft/client/gui/components/inventory/SlotWidget;IILnet/minecraft/world/inventory/ContainerInput;)V"},
             at = @At("HEAD"), cancellable = true)
-    private void manhattan$waitForBot(Slot slot, int slotId, int button, ContainerInput input, CallbackInfo ci) {
+    private void manhattan$waitForBot(CallbackInfo ci) {
         if (HeadlessContainers.blocksUserClick(menu)) ci.cancel();
     }
 

@@ -1,5 +1,6 @@
 package dev.manhattan.fleet.bench;
 
+import dev.manhattan.fleet.mc.Mc;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -73,7 +74,7 @@ public final class JobCheckBridge implements ModInitializer {
 
     private static boolean holds(MinecraftServer server, String cmd) {
         try {
-            return server.getCommands().getDispatcher().execute(cmd, server.createCommandSourceStack().withSuppressedOutput()) > 0;
+            return Mc.execute(server, cmd) > 0;
         } catch (Exception e) {
             return false;
         }

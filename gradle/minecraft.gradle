@@ -1,0 +1,18 @@
+// Which Minecraft a build is for: 26.3, or `-Pmc=26.4.1`. Applied by the mod and the Fleet server.
+// A build for another version than 26.3 has its own folder (build/mc<version>) and its version in the jar's name.
+// What differs between the versions in code is in src/mc26.3/java and src/mc26.4/java, the same classes in both.
+def versions = [
+    '26.3'  : [minecraft: project.minecraft_version, fabric_api: project.fabric_api_version,
+               liskov: findProperty('liskov_version'), range: '~26.3', line: '26.3'],
+    '26.4.1': [minecraft: '26.4.1', fabric_api: '0.170.1+26.4.1',
+               liskov: '0.5.0+mc26.4.1', range: '~26.4', line: '26.4'],
+]
+def name = providers.gradleProperty('mc').getOrElse('26.3')   // (findProperty would find ext.mc of the root project)
+def chosen = versions[name]
+if (chosen == null) throw new GradleException("-Pmc=${name}: not one of ${versions.keySet()}")
+
+ext.mc = chosen
+if (name != '26.3') {
+    layout.buildDirectory = layout.projectDirectory.dir("build/mc${name}")
+    version = "${version}+mc${name}"
+}

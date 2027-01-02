@@ -1,5 +1,6 @@
 package dev.manhattan;
 
+import dev.manhattan.mc.Args;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import dev.manhattan.project.GameProjectRuntime;
@@ -127,7 +128,7 @@ public class QueueMod implements ClientModInitializer {
                             return 1;
                         }))
                         .then(ClientCommands.literal("add")
-                                .then(ClientCommands.argument("line", StringArgumentType.greedyString()).executes(ctx -> {
+                                .then(ClientCommands.argument("line", Args.greedyString()).executes(ctx -> {
                                     String c = StringArgumentType.getString(ctx, "line");
                                     if (c.isBlank()) return 0;
                                     cfg.script.add(c);
@@ -147,7 +148,7 @@ public class QueueMod implements ClientModInitializer {
                                             Util.msg("Capture sheets go to " + Capture.dir() + ". /queue capture dir <folder> changes it, /queue capture dir default puts it back.");
                                             return 1;
                                         })
-                                        .then(ClientCommands.argument("folder", StringArgumentType.greedyString()).executes(ctx -> {
+                                        .then(ClientCommands.argument("folder", Args.greedyString()).executes(ctx -> {
                                             String d = StringArgumentType.getString(ctx, "folder").trim();
                                             if (d.startsWith("\"") && d.endsWith("\"") && d.length() > 1) d = d.substring(1, d.length() - 1);
                                             Capture.save();
@@ -178,13 +179,13 @@ public class QueueMod implements ClientModInitializer {
                         }))
                         .then(ClientCommands.literal("reset")
                                 .executes(ctx -> ledgerChange(null, false))
-                                .then(ClientCommands.argument("job", StringArgumentType.greedyString())
+                                .then(ClientCommands.argument("job", Args.greedyString())
                                         .executes(ctx -> ledgerChange(StringArgumentType.getString(ctx, "job"), false))))
                         .then(ClientCommands.literal("retry")
-                                .then(ClientCommands.argument("job", StringArgumentType.greedyString())
+                                .then(ClientCommands.argument("job", Args.greedyString())
                                         .executes(ctx -> ledgerChange(StringArgumentType.getString(ctx, "job"), true))))
                         .then(ClientCommands.literal("remove")
-                                .then(ClientCommands.argument("number", IntegerArgumentType.integer(1)).executes(ctx -> {
+                                .then(ClientCommands.argument("number", Args.integer(1)).executes(ctx -> {
                                     int n = IntegerArgumentType.getInteger(ctx, "number");
                                     if (n > cfg.script.size()) { Util.msg("There is no line " + n + "."); return 0; }
                                     Util.msg("Removed: " + cfg.script.remove(n - 1));
@@ -206,14 +207,14 @@ public class QueueMod implements ClientModInitializer {
                                     return 1;
                                 }))
                                 .then(ClientCommands.literal("radius")
-                                        .then(ClientCommands.argument("chunks", IntegerArgumentType.integer(0, 8)).executes(ctx -> {
+                                        .then(ClientCommands.argument("chunks", Args.integer(0, 8)).executes(ctx -> {
                                             cfg.baseLoadRadius = IntegerArgumentType.getInteger(ctx, "chunks");
                                             Config.save();
                                             Util.msg("Base chunk loading pads every bed, chest and base area by " + cfg.baseLoadRadius + " chunk(s).");
                                             return 1;
                                         })))
                                 .then(ClientCommands.literal("max")
-                                        .then(ClientCommands.argument("chunks", IntegerArgumentType.integer(1, 1024)).executes(ctx -> {
+                                        .then(ClientCommands.argument("chunks", Args.integer(1, 1024)).executes(ctx -> {
                                             cfg.baseLoadMaxChunks = IntegerArgumentType.getInteger(ctx, "chunks");
                                             Config.save();
                                             Util.msg("Base chunk loading keeps at most " + cfg.baseLoadMaxChunks + " chunks loaded.");
@@ -247,14 +248,14 @@ public class QueueMod implements ClientModInitializer {
                                     return 1;
                                 }))
                                 .then(ClientCommands.literal("hide")
-                                        .then(ClientCommands.argument("name", StringArgumentType.greedyString()).executes(ctx -> {
+                                        .then(ClientCommands.argument("name", Args.greedyString()).executes(ctx -> {
                                             String name = StringArgumentType.getString(ctx, "name");
                                             int n = WorldOverlay.setVisibleByName(name, false);
                                             Util.msg("Hidden " + n + " overlay element(s) matching '" + name + "'.");
                                             return 1;
                                         })))
                                 .then(ClientCommands.literal("show")
-                                        .then(ClientCommands.argument("name", StringArgumentType.greedyString()).executes(ctx -> {
+                                        .then(ClientCommands.argument("name", Args.greedyString()).executes(ctx -> {
                                             String name = StringArgumentType.getString(ctx, "name");
                                             int n = WorldOverlay.setVisibleByName(name, true);
                                             Util.msg("Shown " + n + " overlay element(s) matching '" + name + "'.");
@@ -300,7 +301,7 @@ public class QueueMod implements ClientModInitializer {
                                 .executes(ctx -> chestList())
                                 .then(ClientCommands.literal("list").executes(ctx -> chestList()))
                                 .then(ClientCommands.literal("set")
-                                        .then(ClientCommands.argument("name", StringArgumentType.word()).executes(ctx -> {
+                                        .then(ClientCommands.argument("name", Args.word()).executes(ctx -> {
                                             Places.Target t = Places.target();
                                             if (t == null) { Util.msg("Look at a chest (or any block) first."); return 0; }
                                             String err = Places.saveChest(StringArgumentType.getString(ctx, "name"), t.pos());
@@ -308,17 +309,17 @@ public class QueueMod implements ClientModInitializer {
                                             return err == null ? 1 : 0;
                                         })))
                                 .then(ClientCommands.literal("add")
-                                        .then(ClientCommands.argument("name", StringArgumentType.word())
-                                        .then(ClientCommands.argument("x", IntegerArgumentType.integer())
-                                        .then(ClientCommands.argument("y", IntegerArgumentType.integer())
-                                        .then(ClientCommands.argument("z", IntegerArgumentType.integer()).executes(ctx -> {
+                                        .then(ClientCommands.argument("name", Args.word())
+                                        .then(ClientCommands.argument("x", Args.integer())
+                                        .then(ClientCommands.argument("y", Args.integer())
+                                        .then(ClientCommands.argument("z", Args.integer()).executes(ctx -> {
                                             String err = Places.saveChest(StringArgumentType.getString(ctx, "name"), new Values.Pos(
                                                     IntegerArgumentType.getInteger(ctx, "x"), IntegerArgumentType.getInteger(ctx, "y"), IntegerArgumentType.getInteger(ctx, "z")));
                                             Util.msg(err != null ? err : "Saved chest '" + StringArgumentType.getString(ctx, "name").toLowerCase() + "'.");
                                             return err == null ? 1 : 0;
                                         }))))))
                                 .then(ClientCommands.literal("remove")
-                                        .then(ClientCommands.argument("name", StringArgumentType.word()).executes(ctx -> {
+                                        .then(ClientCommands.argument("name", Args.word()).executes(ctx -> {
                                             String n = StringArgumentType.getString(ctx, "name").toLowerCase();
                                             Util.msg(cfg.chests.remove(n) != null ? "Removed chest '" + n + "'." : "There is no chest '" + n + "'.");
                                             Config.save();
@@ -328,29 +329,29 @@ public class QueueMod implements ClientModInitializer {
                                 .executes(ctx -> areaList())
                                 .then(ClientCommands.literal("list").executes(ctx -> areaList()))
                                 .then(ClientCommands.literal("save")
-                                        .then(ClientCommands.argument("name", StringArgumentType.word()).executes(ctx -> {
+                                        .then(ClientCommands.argument("name", Args.word()).executes(ctx -> {
                                             String err = Areas.save(StringArgumentType.getString(ctx, "name"));
                                             if (err != null) Util.msg(err);
                                             return err == null ? 1 : 0;
                                         })))
                                 .then(ClientCommands.literal("load")
-                                        .then(ClientCommands.argument("name", StringArgumentType.word()).executes(ctx -> {
+                                        .then(ClientCommands.argument("name", Args.word()).executes(ctx -> {
                                             String err = Areas.load(StringArgumentType.getString(ctx, "name"));
                                             if (err != null) Util.msg(err);
                                             return err == null ? 1 : 0;
                                         })))
                                 .then(ClientCommands.literal("move")
-                                        .then(ClientCommands.argument("name", StringArgumentType.word())
-                                                .then(ClientCommands.argument("dx", IntegerArgumentType.integer())
-                                                        .then(ClientCommands.argument("dy", IntegerArgumentType.integer())
-                                                                .then(ClientCommands.argument("dz", IntegerArgumentType.integer()).executes(ctx -> {
+                                        .then(ClientCommands.argument("name", Args.word())
+                                                .then(ClientCommands.argument("dx", Args.integer())
+                                                        .then(ClientCommands.argument("dy", Args.integer())
+                                                                .then(ClientCommands.argument("dz", Args.integer()).executes(ctx -> {
                                                                     String err = Areas.move(StringArgumentType.getString(ctx, "name"), IntegerArgumentType.getInteger(ctx, "dx"),
                                                                             IntegerArgumentType.getInteger(ctx, "dy"), IntegerArgumentType.getInteger(ctx, "dz"));
                                                                     if (err != null) Util.msg(err);
                                                                     return err == null ? 1 : 0;
                                                                 }))))))
                                 .then(ClientCommands.literal("delete")
-                                        .then(ClientCommands.argument("name", StringArgumentType.word()).executes(ctx -> {
+                                        .then(ClientCommands.argument("name", Args.word()).executes(ctx -> {
                                             String n = StringArgumentType.getString(ctx, "name");
                                             Util.msg(Areas.delete(n) ? "Deleted area '" + n + "'." : "There is no saved area '" + n + "'.");
                                             return 1;
@@ -365,9 +366,9 @@ public class QueueMod implements ClientModInitializer {
                                                     + (Areas.any() ? " (" + Areas.describe(Areas.read()) + ")" : "") + ".");
                                             return 1;
                                         })
-                                        .then(ClientCommands.argument("x", IntegerArgumentType.integer())
-                                                .then(ClientCommands.argument("y", IntegerArgumentType.integer())
-                                                        .then(ClientCommands.argument("z", IntegerArgumentType.integer()).executes(ctx -> {
+                                        .then(ClientCommands.argument("x", Args.integer())
+                                                .then(ClientCommands.argument("y", Args.integer())
+                                                        .then(ClientCommands.argument("z", Args.integer()).executes(ctx -> {
                                                             var pos = new net.minecraft.core.BlockPos(
                                                                     IntegerArgumentType.getInteger(ctx, "x"),
                                                                     IntegerArgumentType.getInteger(ctx, "y"),
@@ -387,9 +388,9 @@ public class QueueMod implements ClientModInitializer {
                                                     + (Areas.any() ? " (" + Areas.describe(Areas.read()) + ")" : "") + ".");
                                             return 1;
                                         })
-                                        .then(ClientCommands.argument("x", IntegerArgumentType.integer())
-                                                .then(ClientCommands.argument("y", IntegerArgumentType.integer())
-                                                        .then(ClientCommands.argument("z", IntegerArgumentType.integer()).executes(ctx -> {
+                                        .then(ClientCommands.argument("x", Args.integer())
+                                                .then(ClientCommands.argument("y", Args.integer())
+                                                        .then(ClientCommands.argument("z", Args.integer()).executes(ctx -> {
                                                             var pos = new net.minecraft.core.BlockPos(
                                                                     IntegerArgumentType.getInteger(ctx, "x"),
                                                                     IntegerArgumentType.getInteger(ctx, "y"),
@@ -400,12 +401,12 @@ public class QueueMod implements ClientModInitializer {
                                                             return 1;
                                                         })))))
                                 .then(ClientCommands.literal("set")
-                                        .then(ClientCommands.argument("x1", IntegerArgumentType.integer())
-                                                .then(ClientCommands.argument("y1", IntegerArgumentType.integer())
-                                                        .then(ClientCommands.argument("z1", IntegerArgumentType.integer())
-                                                                .then(ClientCommands.argument("x2", IntegerArgumentType.integer())
-                                                                        .then(ClientCommands.argument("y2", IntegerArgumentType.integer())
-                                                                                .then(ClientCommands.argument("z2", IntegerArgumentType.integer()).executes(ctx -> {
+                                        .then(ClientCommands.argument("x1", Args.integer())
+                                                .then(ClientCommands.argument("y1", Args.integer())
+                                                        .then(ClientCommands.argument("z1", Args.integer())
+                                                                .then(ClientCommands.argument("x2", Args.integer())
+                                                                        .then(ClientCommands.argument("y2", Args.integer())
+                                                                                .then(ClientCommands.argument("z2", Args.integer()).executes(ctx -> {
                                                                                     var a = new net.minecraft.core.BlockPos(
                                                                                             IntegerArgumentType.getInteger(ctx, "x1"),
                                                                                             IntegerArgumentType.getInteger(ctx, "y1"),
@@ -424,9 +425,9 @@ public class QueueMod implements ClientModInitializer {
                                     return 1;
                                 })))
                         .then(ClientCommands.literal("move")   // the whole setup: every saved area, saved chest and Litematica placement
-                                .then(ClientCommands.argument("dx", IntegerArgumentType.integer())
-                                        .then(ClientCommands.argument("dy", IntegerArgumentType.integer())
-                                                .then(ClientCommands.argument("dz", IntegerArgumentType.integer()).executes(ctx -> {
+                                .then(ClientCommands.argument("dx", Args.integer())
+                                        .then(ClientCommands.argument("dy", Args.integer())
+                                                .then(ClientCommands.argument("dz", Args.integer()).executes(ctx -> {
                                                     int dx = IntegerArgumentType.getInteger(ctx, "dx"), dy = IntegerArgumentType.getInteger(ctx, "dy"), dz = IntegerArgumentType.getInteger(ctx, "dz");
                                                     if (!cfg.areas.isEmpty()) Areas.move("all", dx, dy, dz);
                                                     int chests = Places.moveChests(dx, dy, dz);
@@ -449,7 +450,7 @@ public class QueueMod implements ClientModInitializer {
                                     Util.msg("Stall check off: a stuck task stays stuck until you /queue skip it.");
                                     return 1;
                                 }))
-                                .then(ClientCommands.argument("minutes", IntegerArgumentType.integer(1, 600)).executes(ctx -> {
+                                .then(ClientCommands.argument("minutes", Args.integer(1, 600)).executes(ctx -> {
                                     cfg.stallMinutes = IntegerArgumentType.getInteger(ctx, "minutes");
                                     Config.save();
                                     Util.msg("A Midtown task with no progress for " + cfg.stallMinutes + " min is now skipped.");
@@ -727,7 +728,7 @@ public class QueueMod implements ClientModInitializer {
                     return 1;
                 }))
                 .then(ClientCommands.literal("select")
-                        .then(ClientCommands.argument("id", StringArgumentType.word()).executes(ctx -> {
+                        .then(ClientCommands.argument("id", Args.word()).executes(ctx -> {
                             String id = StringArgumentType.getString(ctx, "id");
                             GameProjectRuntime rt = GameProjectRuntime.instance();
                             rt.selectProject(id);
@@ -736,14 +737,14 @@ public class QueueMod implements ClientModInitializer {
                             return 1;
                         })))
                 .then(ClientCommands.literal("create")
-                        .then(ClientCommands.argument("id", StringArgumentType.word())
+                        .then(ClientCommands.argument("id", Args.word())
                                 .executes(ctx -> {
                                     String id = StringArgumentType.getString(ctx, "id");
                                     Project p = GameProjectRuntime.instance().createProject(id, id);
                                     Util.msg("Created project '" + p.name + "' (" + p.id + ").");
                                     return 1;
                                 })
-                                .then(ClientCommands.argument("name", StringArgumentType.greedyString()).executes(ctx -> {
+                                .then(ClientCommands.argument("name", Args.greedyString()).executes(ctx -> {
                                     String id = StringArgumentType.getString(ctx, "id");
                                     String name = StringArgumentType.getString(ctx, "name");
                                     Project p = GameProjectRuntime.instance().createProject(id, name);
@@ -751,7 +752,7 @@ public class QueueMod implements ClientModInitializer {
                                     return 1;
                                 }))))
                 .then(ClientCommands.literal("delete")
-                        .then(ClientCommands.argument("id", StringArgumentType.word()).executes(ctx -> {
+                        .then(ClientCommands.argument("id", Args.word()).executes(ctx -> {
                             String id = StringArgumentType.getString(ctx, "id");
                             boolean ok = GameProjectRuntime.instance().deleteProject(id);
                             Util.msg(ok ? "Deleted project '" + id + "'." : "Could not delete project '" + id + "'.");
@@ -767,15 +768,15 @@ public class QueueMod implements ClientModInitializer {
                         .executes(ctx -> projectQueueList())
                         .then(ClientCommands.literal("list").executes(ctx -> projectQueueList()))
                         .then(ClientCommands.literal("add")
-                                .then(ClientCommands.argument("kind", StringArgumentType.word())
+                                .then(ClientCommands.argument("kind", Args.word())
                                         .executes(ctx -> projectQueueAdd(StringArgumentType.getString(ctx, "kind"), null))
-                                        .then(ClientCommands.argument("target", StringArgumentType.greedyString())
+                                        .then(ClientCommands.argument("target", Args.greedyString())
                                                 .executes(ctx -> projectQueueAdd(
                                                         StringArgumentType.getString(ctx, "kind"),
                                                         StringArgumentType.getString(ctx, "target"))))))
                         .then(ClientCommands.literal("move")
-                                .then(ClientCommands.argument("from", IntegerArgumentType.integer(1))
-                                        .then(ClientCommands.argument("to", IntegerArgumentType.integer(1)).executes(ctx -> {
+                                .then(ClientCommands.argument("from", Args.integer(1))
+                                        .then(ClientCommands.argument("to", Args.integer(1)).executes(ctx -> {
                                             int from = IntegerArgumentType.getInteger(ctx, "from") - 1;
                                             int to = IntegerArgumentType.getInteger(ctx, "to") - 1;
                                             GameProjectRuntime.instance().moveTask(from, to);
@@ -783,7 +784,7 @@ public class QueueMod implements ClientModInitializer {
                                             return 1;
                                         }))))
                         .then(ClientCommands.literal("remove")
-                                .then(ClientCommands.argument("taskId", StringArgumentType.word()).executes(ctx -> {
+                                .then(ClientCommands.argument("taskId", Args.word()).executes(ctx -> {
                                     String id = StringArgumentType.getString(ctx, "taskId");
                                     GameProjectRuntime.instance().removeTask(id);
                                     Util.msg("Removed task '" + id + "'.");
@@ -795,7 +796,7 @@ public class QueueMod implements ClientModInitializer {
                                     Util.msg("Project queue ledger reset.");
                                     return 1;
                                 })
-                                .then(ClientCommands.argument("taskId", StringArgumentType.word()).executes(ctx -> {
+                                .then(ClientCommands.argument("taskId", Args.word()).executes(ctx -> {
                                     String id = StringArgumentType.getString(ctx, "taskId");
                                     GameProjectRuntime.instance().resetQueue(id);
                                     Util.msg("Reset task '" + id + "'.");
@@ -807,7 +808,7 @@ public class QueueMod implements ClientModInitializer {
                                     Util.msg("Retried all deferred/failed project tasks.");
                                     return 1;
                                 })
-                                .then(ClientCommands.argument("taskId", StringArgumentType.word()).executes(ctx -> {
+                                .then(ClientCommands.argument("taskId", Args.word()).executes(ctx -> {
                                     String id = StringArgumentType.getString(ctx, "taskId");
                                     GameProjectRuntime.instance().retryTask(id);
                                     Util.msg("Retried task '" + id + "'.");
@@ -818,7 +819,7 @@ public class QueueMod implements ClientModInitializer {
                                     GameProjectRuntime.instance().skipCurrent();
                                     return 1;
                                 })
-                                .then(ClientCommands.argument("taskId", StringArgumentType.word()).executes(ctx -> {
+                                .then(ClientCommands.argument("taskId", Args.word()).executes(ctx -> {
                                     String id = StringArgumentType.getString(ctx, "taskId");
                                     GameProjectRuntime.instance().skipTask(id);
                                     Util.msg("Skipped task '" + id + "'.");
@@ -840,7 +841,7 @@ public class QueueMod implements ClientModInitializer {
                         .executes(ctx -> projectLayersList())
                         .then(ClientCommands.literal("list").executes(ctx -> projectLayersList()))
                         .then(ClientCommands.literal("add")
-                                .then(ClientCommands.argument("id", StringArgumentType.word())
+                                .then(ClientCommands.argument("id", Args.word())
                                         .executes(ctx -> {
                                             String id = StringArgumentType.getString(ctx, "id");
                                             boolean ok = GameProjectRuntime.instance().addProjectLayer(id);
@@ -848,7 +849,7 @@ public class QueueMod implements ClientModInitializer {
                                                     : "Could not add project '" + id + "' (missing or already queued).");
                                             return ok ? 1 : 0;
                                         })
-                                        .then(ClientCommands.argument("position", IntegerArgumentType.integer(1)).executes(ctx -> {
+                                        .then(ClientCommands.argument("position", Args.integer(1)).executes(ctx -> {
                                             String id = StringArgumentType.getString(ctx, "id");
                                             int pos = IntegerArgumentType.getInteger(ctx, "position") - 1;
                                             boolean ok = GameProjectRuntime.instance().insertProjectLayer(pos, id);
@@ -857,7 +858,7 @@ public class QueueMod implements ClientModInitializer {
                                             return ok ? 1 : 0;
                                         }))))
                         .then(ClientCommands.literal("remove")
-                                .then(ClientCommands.argument("id", StringArgumentType.word()).executes(ctx -> {
+                                .then(ClientCommands.argument("id", Args.word()).executes(ctx -> {
                                     String id = StringArgumentType.getString(ctx, "id");
                                     boolean ok = GameProjectRuntime.instance().removeProjectLayer(id);
                                     Util.msg(ok ? "Removed project '" + id + "' from priority layers."
@@ -865,8 +866,8 @@ public class QueueMod implements ClientModInitializer {
                                     return ok ? 1 : 0;
                                 })))
                         .then(ClientCommands.literal("move")
-                                .then(ClientCommands.argument("from", IntegerArgumentType.integer(1))
-                                        .then(ClientCommands.argument("to", IntegerArgumentType.integer(1)).executes(ctx -> {
+                                .then(ClientCommands.argument("from", Args.integer(1))
+                                        .then(ClientCommands.argument("to", Args.integer(1)).executes(ctx -> {
                                             int from = IntegerArgumentType.getInteger(ctx, "from") - 1;
                                             int to = IntegerArgumentType.getInteger(ctx, "to") - 1;
                                             boolean ok = GameProjectRuntime.instance().moveProjectLayer(from, to);
@@ -875,7 +876,7 @@ public class QueueMod implements ClientModInitializer {
                                             return ok ? 1 : 0;
                                         }))))
                         .then(ClientCommands.literal("top")
-                                .then(ClientCommands.argument("id", StringArgumentType.word()).executes(ctx -> {
+                                .then(ClientCommands.argument("id", Args.word()).executes(ctx -> {
                                     String id = StringArgumentType.getString(ctx, "id");
                                     boolean ok = GameProjectRuntime.instance().moveProjectLayerToTop(id);
                                     Util.msg(ok ? "Promoted project '" + id + "' to Layer 1."
@@ -883,14 +884,14 @@ public class QueueMod implements ClientModInitializer {
                                     return ok ? 1 : 0;
                                 })))
                         .then(ClientCommands.literal("enable")
-                                .then(ClientCommands.argument("id", StringArgumentType.word()).executes(ctx -> {
+                                .then(ClientCommands.argument("id", Args.word()).executes(ctx -> {
                                     String id = StringArgumentType.getString(ctx, "id");
                                     boolean ok = GameProjectRuntime.instance().setProjectLayerEnabled(id, true);
                                     Util.msg(ok ? "Enabled layer '" + id + "'." : "Project '" + id + "' is not in priority layers.");
                                     return ok ? 1 : 0;
                                 })))
                         .then(ClientCommands.literal("disable")
-                                .then(ClientCommands.argument("id", StringArgumentType.word()).executes(ctx -> {
+                                .then(ClientCommands.argument("id", Args.word()).executes(ctx -> {
                                     String id = StringArgumentType.getString(ctx, "id");
                                     boolean ok = GameProjectRuntime.instance().setProjectLayerEnabled(id, false);
                                     Util.msg(ok ? "Disabled layer '" + id + "'." : "Project '" + id + "' is not in priority layers.");
@@ -920,9 +921,9 @@ public class QueueMod implements ClientModInitializer {
                     }
                     return setProjectPlace(place, new int[]{t.pos().x(), t.pos().y(), t.pos().z()});
                 })
-                .then(ClientCommands.argument("x", IntegerArgumentType.integer())
-                        .then(ClientCommands.argument("y", IntegerArgumentType.integer())
-                                .then(ClientCommands.argument("z", IntegerArgumentType.integer()).executes(ctx ->
+                .then(ClientCommands.argument("x", Args.integer())
+                        .then(ClientCommands.argument("y", Args.integer())
+                                .then(ClientCommands.argument("z", Args.integer()).executes(ctx ->
                                         setProjectPlace(place, new int[]{
                                                 IntegerArgumentType.getInteger(ctx, "x"),
                                                 IntegerArgumentType.getInteger(ctx, "y"),

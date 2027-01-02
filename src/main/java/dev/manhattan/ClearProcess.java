@@ -1,4 +1,5 @@
 package dev.manhattan;
+import dev.manhattan.mc.Mc;
 import dev.manhattan.WorkBoundary;
 import dev.manhattan.jobs.Work.Action;
 
@@ -1374,15 +1375,14 @@ public final class ClearProcess {
             BlockPos c = queue.poll();
             var cs = level.getFluidState(c);
             if (cs.isSource()) { out.add(c); continue; }
-            boolean falling = cs.hasProperty(net.minecraft.world.level.material.FlowingFluid.FALLING)
-                    && cs.getValue(net.minecraft.world.level.material.FlowingFluid.FALLING);
+            boolean falling = Mc.isFalling(cs);
             for (Direction d : Direction.values()) {
                 if (d == Direction.DOWN || (falling && d != Direction.UP)) continue;   // a falling cell is fed from above
                 BlockPos n = c.relative(d);
                 if (seen.contains(n)) continue;
                 if (!level.hasChunkAt(n)) { complete = false; continue; }
                 var ns = level.getFluidState(n);
-                if (ns.isEmpty() || !ns.getType().isSame(type)) continue;
+                if (ns.isEmpty() || !Mc.sameFluid(ns.getType(), type)) continue;
                 if (d != Direction.UP && !ns.isSource() && ns.getAmount() <= cs.getAmount()) continue;   // downstream or level
                 if (seen.size() >= UPSTREAM_MAX || Math.abs(n.getX() - f.getX()) > 16 || Math.abs(n.getZ() - f.getZ()) > 16
                         || n.getY() - f.getY() > 48) { complete = false; continue; }
@@ -1417,9 +1417,9 @@ public final class ClearProcess {
             if (faceDistanceSq(eye, b) > range * range) return null;
             BlockHitResult edge = clipAt(p, level, eye, to, b);
             if (edge != null && eye.distanceTo(edge.getLocation()) <= range) return edge;
-            Vec3 near = new Vec3(Mth.clamp(eye.x, b.getX() + .01, b.getX() + .99),
-                    Mth.clamp(eye.y, b.getY() + .01, b.getY() + .99),
-                    Mth.clamp(eye.z, b.getZ() + .01, b.getZ() + .99));
+            Vec3 near = new Vec3(Math.clamp(eye.x, b.getX() + .01, b.getX() + .99),
+                    Math.clamp(eye.y, b.getY() + .01, b.getY() + .99),
+                    Math.clamp(eye.z, b.getZ() + .01, b.getZ() + .99));
             return eye.distanceTo(near) <= range ? clipAt(p, level, eye, near, b) : null;
         }
         BlockHitResult hit = clipAt(p, level, eye, to, b);

@@ -1,6 +1,6 @@
 # How Manhattan is built
 
-Minecraft 26.3, Fabric (Mojang names, unobfuscated), Java 25, Midtown navigation & movement engine (`dev.midtown`). Client-only, with client mixins (`manhattan.mixins.json`) for Dear ImGui rendering and input routing.
+Minecraft 26.3 and 26.4.1, Fabric (Mojang names, unobfuscated), Java 25, Midtown navigation & movement engine (`dev.midtown`). Client-only, with client mixins (`manhattan.mixins.json`) for Dear ImGui rendering and input routing.
 
 ## Packages
 - `dev.manhattan` – the language, the editor, runner, and native movement integration. Entry point `QueueMod`.

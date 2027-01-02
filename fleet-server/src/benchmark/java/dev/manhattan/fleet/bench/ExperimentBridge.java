@@ -1,5 +1,6 @@
 package dev.manhattan.fleet.bench;
 
+import dev.manhattan.fleet.mc.Mc;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
@@ -162,7 +163,7 @@ public final class ExperimentBridge implements ModInitializer {
         boolean mayFail = cmd.startsWith("?");
         String text = mayFail ? cmd.substring(1) : cmd;
         try {
-            server.getCommands().getDispatcher().execute(text, server.createCommandSourceStack().withSuppressedOutput());
+            Mc.execute(server, text);
         } catch (Exception e) {
             String why = String.valueOf(e.getMessage());
             // it is as the case wants it
@@ -173,7 +174,7 @@ public final class ExperimentBridge implements ModInitializer {
 
     private static boolean holds(MinecraftServer server, String cmd) {
         try {
-            return server.getCommands().getDispatcher().execute(cmd, server.createCommandSourceStack().withSuppressedOutput()) > 0;
+            return Mc.execute(server, cmd) > 0;
         } catch (Exception e) {
             return false;
         }

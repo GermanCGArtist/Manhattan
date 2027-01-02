@@ -1,5 +1,6 @@
 package dev.manhattan.fleet.bench;
 
+import dev.manhattan.fleet.mc.Args;
 import com.mojang.authlib.GameProfile;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
@@ -86,10 +87,10 @@ public final class BotDistanceBridge implements ModInitializer {
     }
 
     private static com.mojang.brigadier.builder.RequiredArgumentBuilder<net.minecraft.commands.CommandSourceStack, Integer> num(String n) {
-        return Commands.argument(n, IntegerArgumentType.integer());
+        return Commands.argument(n, Args.integer());
     }
 
     private static com.mojang.brigadier.builder.RequiredArgumentBuilder<net.minecraft.commands.CommandSourceStack, String> name(String... n) {
-        return Commands.argument(n.length == 0 ? "name" : n[0], StringArgumentType.word());
+        return Commands.argument(n.length == 0 ? "name" : n[0], Args.word());
     }
 }

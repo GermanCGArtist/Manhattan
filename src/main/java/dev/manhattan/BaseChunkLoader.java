@@ -1,5 +1,6 @@
 package dev.manhattan;
 
+import dev.manhattan.mc.Mc;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.reflect.TypeToken;
@@ -309,8 +310,7 @@ final class BaseChunkLoader {
     /** The server sends a player only the commands it may use. */
     private static boolean canForceload(Minecraft mc) {
         try {
-            var root = mc.getConnection().getCommands().getRoot();
-            return root.getChild("forceload") != null && root.getChild("execute") != null;
+            return Mc.mayUse(mc.getConnection(), "forceload") && Mc.mayUse(mc.getConnection(), "execute");
         } catch (Throwable t) {
             return false;
         }

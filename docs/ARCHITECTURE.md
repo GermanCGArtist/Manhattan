@@ -12,14 +12,16 @@ the Java client: the script language, the workspace UI, `clear_area` and `fill_w
 | **Common** | `common/` | Java | 4 files, 0.5k lines | Code shared by client and server: `Work` geometry, `Protection` locks, the Fleet wire contract (`FleetWire`) |
 | **Fleet server** | `fleet-server/` | Java | 49 files, 9.3k lines | Server-side Fabric mod that hands chunks of a job to many bots as leases |
 | **JavaScript worker** | `client/javascript/` | Java + GraalJS | 2 files | Runs trusted job scripts in a separate process (128 MiB heap, 200,000 statements, 12 s) |
-| **Rust engine** | `rust/engine` | Rust | 22k lines | A headless Minecraft client (protocol 777) that works Fleet jobs without a game window; see [RUST.md](RUST.md) |
+| **Rust engine** | `rust/engine` | Rust | 22k lines | A headless Minecraft client (26.3 and 26.4: protocols 777 to 779) that works Fleet jobs without a game window; see [RUST.md](RUST.md) |
 | **Rust core** | `rust/core` | Rust | 1.3k lines | Rust copy of the shared geometry, project schema and Fleet v5 wire contract |
 | **Studio** | `rust/studio` | Rust (egui) | 0.2k lines | Offline editor for excavation drafts; exports project JSON or a Fleet `submit_job` request |
 | **MCP bridge** | `mcp/` | Node.js | `server.mjs` | Local MCP server that lets an AI assistant read projects, ledgers, telemetry and incident bundles |
 | **Tests and harnesses** | `src/test`, `src/ingame`, `tests/` | Java, Python | | See [TESTING.md](TESTING.md) and [TEST_SUITE.md](TEST_SUITE.md) |
 
-Versions pinned in the build: Minecraft 26.3, Fabric Loader 0.20.1, Fabric API 0.167.0+26.3, Liskov 0.4.4+mc26.3,
-Java 25. The Rust engine speaks Minecraft protocol 777. Client and server speak Fleet protocol 5 (`FleetWire`); a peer
+Versions pinned in the build: Minecraft 26.3, Fabric Loader 0.20.1, Fabric API 0.167.0+26.3, Liskov 0.4.4+mc26.3; with
+`-Pmc=26.4.1` Minecraft 26.4.1, Fabric API 0.170.1+26.4.1, Liskov 0.5.0+mc26.4.1 (`gradle/minecraft.gradle`). What differs
+between them in Java is in `src/mc26.3` and `src/mc26.4`, in the server mod likewise.
+Java 25. The Rust engine speaks Minecraft protocols 777 to 779. Client and server speak Fleet protocol 5 (`FleetWire`); a peer
 on another protocol gets a message naming both versions.
 
 ## How the pieces connect
@@ -40,7 +42,7 @@ flowchart LR
     Engine["Rust engine<br/>worker mode, many bots per process"]
   end
   Client <-- "Fleet v5 JSON<br/>manhattan_fleet:msg" --> Fleet
-  Engine <-- "Fleet v5 JSON<br/>+ Minecraft protocol 777" --> Fleet
+  Engine <-- "Fleet v5 JSON<br/>+ Minecraft protocol" --> Fleet
   Studio["Rust Studio<br/>(offline editor)"] -. "project JSON /<br/>submit_job" .-> Fleet
   MCP["MCP bridge<br/>(Node)"] -. "reads files:<br/>projects, ledger, telemetry" .-> Client
 ```

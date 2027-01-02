@@ -16,6 +16,8 @@ final class BotLoginTest {
     /** Also in the launcher's crypto.rs: both sides have to agree on it. */
     static final String VECTOR = "ab28aace1ec0a72640b1259b875535c525528f44e449bdef4f92def043be07f7";
 
+    static final String VECTOR_26_4 = "f951a5f6fa654330c86cee96dfcdd3c4b1fb25d7c63832e4a0b5f42d1db2e0b9";
+
     private BotLoginTest() {}
 
     static int runAll() throws Exception {
@@ -41,6 +43,8 @@ final class BotLoginTest {
         check(!BotProof.verify(secret, "+bot001", nonce, seq(65, 20), p), "relayed to another session");
         check(!BotProof.verify(seq(1, 32), "+bot001", nonce, hash, p), "wrong secret");
         check(!BotProof.verify(secret, "+bot001", nonce, hash, Arrays.copyOf(p, 31)), "short answer");
+        byte[] p264 = BotProof.compute(secret, "+bot001", nonce, seq(64, 32));
+        check(HexFormat.of().formatHex(p264).equals(VECTOR_26_4), "26.4 test vector, was " + HexFormat.of().formatHex(p264));
     }
 
     private static void rosterLifecycle() throws Exception {

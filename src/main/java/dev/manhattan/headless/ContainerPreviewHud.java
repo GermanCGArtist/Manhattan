@@ -1,6 +1,6 @@
 package dev.manhattan.headless;
 
-import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import dev.manhattan.mc.Mc;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -36,7 +36,7 @@ public final class ContainerPreviewHud {
     }
 
     public static void register() {
-        HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("baritonequeue", "container_preview"), ContainerPreviewHud::extract);
+        Mc.hud(Identifier.fromNamespaceAndPath("baritonequeue", "container_preview"), ContainerPreviewHud::extract);
     }
 
     /** Called every client tick: keeps the last menu for a moment after it closed. */

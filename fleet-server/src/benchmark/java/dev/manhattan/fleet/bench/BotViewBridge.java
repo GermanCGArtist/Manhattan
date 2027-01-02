@@ -1,5 +1,6 @@
 package dev.manhattan.fleet.bench;
 
+import dev.manhattan.fleet.mc.Args;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
@@ -66,17 +67,17 @@ public final class BotViewBridge implements ModInitializer {
                 LOG.info("DROPCHECK {}", drops(ctx.getSource().getServer()));
                 return 1;
             }));
-            dispatcher.register(Commands.literal("dupers").then(Commands.argument("kind", StringArgumentType.word())
-                    .then(Commands.argument("from", IntegerArgumentType.integer())
-                            .then(Commands.argument("rounds", IntegerArgumentType.integer(1)).executes(ctx -> {
+            dispatcher.register(Commands.literal("dupers").then(Commands.argument("kind", Args.word())
+                    .then(Commands.argument("from", Args.integer())
+                            .then(Commands.argument("rounds", Args.integer(1)).executes(ctx -> {
                                 int from = IntegerArgumentType.getInteger(ctx, "from");
                                 List<Integer> s = new ArrayList<>();
                                 for (int i = 0; i < IntegerArgumentType.getInteger(ctx, "rounds") * SIDE * SIDE; i++) s.add(from + i);
                                 start(StringArgumentType.getString(ctx, "kind"), s);
                                 return 1;
                             })))
-                    .then(Commands.literal("again").then(Commands.argument("rounds", IntegerArgumentType.integer(1))
-                            .then(Commands.argument("seeds", StringArgumentType.greedyString()).executes(ctx -> {
+                    .then(Commands.literal("again").then(Commands.argument("rounds", Args.integer(1))
+                            .then(Commands.argument("seeds", Args.greedyString()).executes(ctx -> {
                                 String[] given = StringArgumentType.getString(ctx, "seeds").split(",");
                                 List<Integer> s = new ArrayList<>();
                                 for (int i = 0; i < IntegerArgumentType.getInteger(ctx, "rounds") * SIDE * SIDE; i++) {

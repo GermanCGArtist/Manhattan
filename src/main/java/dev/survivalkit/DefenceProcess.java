@@ -266,7 +266,7 @@ final class DefenceProcess extends Feature {
 
         Vec3 eye = p.getEyePosition();
         AABB bb = target.getBoundingBox();
-        Vec3 close = new Vec3(Mth.clamp(eye.x, bb.minX, bb.maxX), Mth.clamp(eye.y, bb.minY, bb.maxY), Mth.clamp(eye.z, bb.minZ, bb.maxZ));
+        Vec3 close = new Vec3(Math.clamp(eye.x, bb.minX, bb.maxX), Math.clamp(eye.y, bb.minY, bb.maxY), Math.clamp(eye.z, bb.minZ, bb.maxZ));
         double dist = eye.distanceTo(close);
 
         stepMidtown(mc, p, aimPoint(p, target), eye, dist);
@@ -277,7 +277,7 @@ final class DefenceProcess extends Feature {
         Vec3 center = bb.getCenter();
         double minY = bb.minY + 0.2;
         double maxY = bb.maxY - 0.1;
-        double aimY = minY <= maxY ? Mth.clamp(p.getEyeY(), minY, maxY) : center.y;
+        double aimY = minY <= maxY ? Math.clamp(p.getEyeY(), minY, maxY) : center.y;
         return new Vec3(center.x, aimY, center.z);
     }
 
@@ -417,8 +417,8 @@ final class DefenceProcess extends Feature {
         float maxPitch = dist <= 2.5 ? 90f : 45f;
         float dYaw = Mth.wrapDegrees(yaw - p.getYRot());
         float dPitch = pitch - p.getXRot();
-        p.setYRot(p.getYRot() + Mth.clamp(dYaw, -maxYaw, maxYaw));
-        p.setXRot(Mth.clamp(p.getXRot() + Mth.clamp(dPitch, -maxPitch, maxPitch), -90f, 90f));
+        p.setYRot(p.getYRot() + Math.clamp(dYaw, -maxYaw, maxYaw));
+        p.setXRot(Math.clamp(p.getXRot() + Math.clamp(dPitch, -maxPitch, maxPitch), -90f, 90f));
     }
 
     private void aimAndAttack(Minecraft mc, LocalPlayer p, Vec3 aim, Vec3 eye, double dist, boolean los) {
@@ -429,8 +429,8 @@ final class DefenceProcess extends Feature {
         float maxPitch = dist <= 2.5 ? 90f : 45f;
         float dYaw = Mth.wrapDegrees(yaw - p.getYRot());
         float dPitch = pitch - p.getXRot();
-        p.setYRot(p.getYRot() + Mth.clamp(dYaw, -maxYaw, maxYaw));
-        p.setXRot(Mth.clamp(p.getXRot() + Mth.clamp(dPitch, -maxPitch, maxPitch), -90f, 90f));
+        p.setYRot(p.getYRot() + Math.clamp(dYaw, -maxYaw, maxYaw));
+        p.setXRot(Math.clamp(p.getXRot() + Math.clamp(dPitch, -maxPitch, maxPitch), -90f, 90f));
 
         float remYaw = Mth.wrapDegrees(yaw - p.getYRot());
         float remPitch = pitch - p.getXRot();
