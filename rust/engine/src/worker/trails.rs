@@ -130,11 +130,11 @@ mod tests {
         assert!(way.iter().any(|p| p.0 == 200), "{way:?}");
         // a ledge it dropped down on the way out is not climbed back
         let mut t = Trails::default();
-        t.step((0, 70, 0), (40, 64, 0), false);
-        assert!(t.way((40, 64, 0), (0, 70, 0)).is_none());
-        t.step((40, 64, 0), (0, 70, 0), true);
-        assert!(t.way((40, 64, 0), (0, 70, 0)).is_some());
-        t.forget((40, 64, 0), (0, 70, 0));
-        assert!(t.way((40, 64, 0), (0, 70, 0)).is_none());
+        t.step((0, 70, 0), (200, 64, 0), false);
+        assert!(t.way((200, 64, 0), (0, 70, 0)).is_none());
+        t.step((200, 64, 0), (0, 70, 0), true);
+        assert!(t.way((200, 64, 0), (0, 70, 0)).is_some());
+        t.forget((200, 64, 0), (0, 70, 0));
+        assert!(t.way((200, 64, 0), (0, 70, 0)).is_none());
     }
 }
