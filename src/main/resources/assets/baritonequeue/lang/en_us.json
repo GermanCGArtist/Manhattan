@@ -2,6 +2,11 @@
   "key.baritonequeue.open": "Open the script editor",
   "key.baritonequeue.capture": "Open the capture menu",
   "key.baritonequeue.presets": "Open the Job Presets menu",
+  "key.baritonequeue.roads_finder": "Roads: hold and click to find the way",
+  "key.baritonequeue.roads_seed_last": "Roads: the way suggested before",
+  "key.baritonequeue.roads_seed_next": "Roads: suggest another way",
+  "key.baritonequeue.roads_undo": "Roads: undo",
+  "key.baritonequeue.roads_redo": "Roads: redo",
   "key.baritonequeue.imgui": "Toggle ImGui runner window",
   "key.baritonequeue.fullscreen": "Toggle fullscreen game view",
   "key.category.baritonequeue.main": "Manhattan"

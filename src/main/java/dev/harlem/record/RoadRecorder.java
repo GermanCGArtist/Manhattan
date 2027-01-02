@@ -14,7 +14,7 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 
 /**
- * Builds a carriageway by walking it: feed the feet position every tick, drop access points where they are, stop,
+ * Builds a line by walking, riding or flying along it: feed the place on the road every tick, drop access points where they are, stop,
  * and the walked line is simplified (Douglas–Peucker in the XZ plane, every change of height kept) into vertices.
  * Pure Java; the editor feeds it.
  */
@@ -32,6 +32,12 @@ public final class RoadRecorder {
     }
 
     public void start() {
+        start(JUMP);
+    }
+
+    /** {@code jump}: a longer step is a teleport (see {@link #feed}); riding and flying take longer steps than walking. */
+    public void start(double jump) {
+        this.jump = jump;
         samples.clear();
         marks.clear();
         paused = false;
@@ -56,10 +62,11 @@ public final class RoadRecorder {
         return List.copyOf(samples);
     }
 
-    /** A step longer than this (blocks) is a teleport or a ride: the recording pauses until you are back. */
+    /** A step longer than this (blocks) is a teleport when walking: the recording pauses until you are back. */
     public static final double JUMP = 6;
 
     private boolean paused;
+    private double jump = JUMP;
 
     /** True while the recording waits for the player to come back to its last point after a jump. */
     public boolean paused() {
@@ -67,7 +74,7 @@ public final class RoadRecorder {
     }
 
     /**
-     * One feet position; repeated positions are ignored. After a jump of more than {@link #JUMP} blocks (a teleport,
+     * One feet position; repeated positions are ignored. After a jump (longer than the recording was started with: a teleport,
      * flying back to the start) nothing is recorded until the player is back within 2 blocks of the last point, so
      * a jump never becomes a straight piece of road.
      */
@@ -77,9 +84,9 @@ public final class RoadRecorder {
             P last = samples.get(samples.size() - 1);
             if (last.equals(p)) return;
             if (paused) {
-                if (p.dist(last) > 2) return;
+                if (p.dist(last) > Math.max(2, jump / 4)) return;
                 paused = false;
-            } else if (p.dist(last) > JUMP) {
+            } else if (p.dist(last) > jump) {
                 paused = true;
                 return;
             }
@@ -126,6 +133,24 @@ public final class RoadRecorder {
         samples.clear();
         marks.clear();
         return true;
+    }
+
+    /** What was recorded: the line, and the places of its access points on it. */
+    public record Line(List<P> points, List<Mark> marks) {}
+
+    public record Mark(P at, AccessKind kind) {}
+
+    /** Ends the recording and returns its line; null when fewer than two places were recorded. */
+    public Line take(double tolerance) {
+        active = false;
+        if (samples.size() < 2) return null;
+        List<P> pts = new ArrayList<>();
+        for (int i : simplifyIndices(samples, new TreeSet<>(marks.keySet()), tolerance)) pts.add(samples.get(i));
+        List<Mark> out = new ArrayList<>();
+        for (var e : marks.entrySet()) out.add(new Mark(samples.get(e.getKey()), e.getValue()));
+        samples.clear();
+        marks.clear();
+        return new Line(pts, out);
     }
 
     // ------------------------------------------------------------------ simplification

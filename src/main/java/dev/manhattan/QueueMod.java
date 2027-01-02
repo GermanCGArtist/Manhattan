@@ -95,6 +95,7 @@ public class QueueMod implements ClientModInitializer {
         open = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.baritonequeue.open", com.mojang.blaze3d.platform.InputConstants.KEY_J, category));
         capture = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.baritonequeue.capture", com.mojang.blaze3d.platform.InputConstants.KEY_K, category));
         presetsKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.baritonequeue.presets", com.mojang.blaze3d.platform.InputConstants.KEY_G, category));
+        RoadPen.register(category);
 
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> SchemCmd.register(dispatcher));
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> registerProjectCommands(dispatcher));
@@ -108,6 +109,17 @@ public class QueueMod implements ClientModInitializer {
                             Minecraft.getInstance().execute(() -> Util.msg(RoadsEditor.get().stopRecording()));
                             return 1;
                         }))
+                        .then(ClientCommands.literal("pen").executes(ctx -> {
+                            Minecraft.getInstance().execute(() -> {
+                                if (RoadPen.get().on()) RoadPen.get().stop();
+                                else RoadPen.get().start(RoadPen.Tool.DRAW, null);
+                            });
+                            return 1;
+                        }))
+                        .then(ClientCommands.literal("ride").then(ClientCommands.literal("stop").executes(ctx -> {
+                            Minecraft.getInstance().execute(() -> Util.msg(RoadTestRide.get().stop()));
+                            return 1;
+                        })))
                         .then(ClientCommands.literal("mark")
                                 .then(ClientCommands.literal("on").executes(ctx -> markRoad(dev.harlem.model.RoadDb.AccessKind.ON)))
                                 .then(ClientCommands.literal("off").executes(ctx -> markRoad(dev.harlem.model.RoadDb.AccessKind.OFF)))
@@ -495,6 +507,9 @@ public class QueueMod implements ClientModInitializer {
                         }))));
 
         ClientTickEvents.END_CLIENT_TICK.register(this::tick);
+        ClientTickEvents.START_CLIENT_TICK.register(mc -> RoadPen.get().early(mc));
+        net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents.CLIENT_STOPPING.register(mc -> RoadDrafts.close());
+        RoadPenHud.register();
         net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents.ALLOW_GAME.register(
                 (message, overlay) -> overlay || BaseChunkLoader.onGameMessage(message));
         dev.manhattan.headless.ContainerPreviewHud.register();

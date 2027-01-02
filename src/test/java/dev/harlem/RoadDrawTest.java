@@ -46,6 +46,11 @@ public final class RoadDrawTest {
         testFinderFar();
         testCheck();
         testSeenBlocks();
+        testFirstPoint();
+        testChangedWhilePublishing();
+        testPublishKeepsState();
+        testStraighten();
+        testRecordedLine();
         System.out.println("RoadDrawTest summary: " + passes + " passed, " + fails + " failed.");
         if (fails > 0) System.exit(1);
     }
@@ -99,6 +104,86 @@ public final class RoadDrawTest {
 
     private static Place at(RoadDraft d, Road r, String line, P p) {
         return RoadDraft.nearest(d.view().road(r.id), line, p, 100);
+    }
+
+    // ------------------------------------------------------------------ the pen's steps
+
+    private static void testFirstPoint() {
+        for (RoadClass c : RoadClass.values()) {
+            RoadDraft d = draft(new RoadDb());
+            Road[] r = new Road[1];
+            d.group(() -> {
+                r[0] = d.addRoad(c, RoadDb.OVERWORLD);
+                d.extend(r[0].id, RoadDraft.mainLine(r[0]), List.of(new P(0, 64, 0)), false, 3, 3);
+            });
+            String line = RoadDraft.mainLine(r[0]);
+            String again = d.extend(r[0].id, line, List.of(new P(100, 64, 0)), false, 3, 3);
+            check("pen: first and second point, " + c, again == null && d.view().road(r[0].id).length() >= 100);
+            d.undo();
+            d.undo();
+            check("pen: road and first point are one step, " + c, d.isEmpty());
+        }
+    }
+
+    private static void testChangedWhilePublishing() {
+        RoadDraft d = draft(new RoadDb());
+        Road a = d.addRoad(RoadClass.STRASSE, RoadDb.OVERWORLD);
+        d.extend(a.id, RoadDraft.mainLine(a), List.of(new P(0, 64, 0), new P(50, 64, 0)), false, 3, 3);
+        Road b = d.addRoad(RoadClass.STRASSE, RoadDb.OVERWORLD);
+        d.extend(b.id, RoadDraft.mainLine(b), List.of(new P(0, 64, 90), new P(50, 64, 90)), false, 3, 3);
+        JsonObject body = d.publishBody(null, false);
+        d.extend(a.id, RoadDraft.mainLine(a), List.of(new P(90, 64, 0)), false, 3, 3);
+        d.published(body);
+        check("publish: what was drawn meanwhile stays a draft", d.changed(a.id) && !d.changed(b.id) && d.view().road(a.id).length() == 90);
+        long base = d.publishBody(null, false).getAsJsonObject("base").get(a.id).getAsLong();
+        check("publish: and begins from the published road", base == body.getAsJsonObject("set").getAsJsonArray("roads").get(0).getAsJsonObject().get("updatedMs").getAsLong());
+    }
+
+    private static void testPublishKeepsState() {
+        RoadDb pub = new RoadDb();
+        Road r = RoadDb.newRoad("S1", RoadClass.STRASSE);
+        r.carriageways.get(0).vertices.addAll(List.of(new P(0, 64, 0), new P(50, 64, 0), new P(100, 64, 0)));
+        r.carriageways.get(0).normalize();
+        pub.upsert(r);
+        RoadDraft d = draft(pub);
+        d.movePoint(r.id, RoadDraft.mainLine(r), 2, new P(100, 64, 20));
+        pub.road(r.id).status = RoadDb.Status.CLOSED;
+        pub.road(r.id).carriageways.get(0).segments.get(0).damage = "hole";
+        pub.road(r.id).carriageways.get(0).segments.get(1).damage = "other hole";
+        Road sent = RoadDb.roadFromJson(d.publishBody(null, false).getAsJsonObject("set").getAsJsonArray("roads").get(0).getAsJsonObject());
+        check("publish: closed meanwhile stays closed", sent.status == RoadDb.Status.CLOSED);
+        check("publish: damage stays on an unchanged piece only", sent.carriageways.get(0).segments.get(0).damage.equals("hole")
+                && !"other hole".equals(sent.carriageways.get(0).segments.get(1).damage));
+    }
+
+    private static void testStraighten() {
+        RoadDraft d = draft(new RoadDb());
+        Road r = d.addRoad(RoadClass.STRASSE, RoadDb.OVERWORLD);
+        String line = RoadDraft.mainLine(r);
+        List<P> pts = new ArrayList<>();
+        for (int i = 0; i <= 10; i++) pts.add(new P(i * 20, 64, i % 2));
+        d.extend(r.id, line, pts, false, 3, 3);
+        d.addAccess(at(d, r, line, new P(100, 64, 1)), AccessKind.BOTH);
+        check("straighten: works", d.straighten(r.id, line, 2.5) == null);
+        Road now = d.view().road(r.id);
+        check("straighten: fewer points, the entry stays", now.carriageways.get(0).vertices.size() < 11
+                && now.carriageways.get(0).vertices.get(now.access.get(0).vertex).x() == 100);
+    }
+
+    private static void testRecordedLine() {
+        var rec = new dev.harlem.record.RoadRecorder();
+        rec.start(24);
+        for (int x = 0; x <= 600; x += 12) {   // a fast glide
+            rec.feed(new P(x, 64, 0));
+            if (x == 300) rec.mark(AccessKind.ON);
+        }
+        check("record: gliding is no teleport", !rec.paused() && rec.sampleCount() == 51);
+        rec.feed(new P(3000, 64, 0));
+        check("record: a teleport pauses", rec.paused());
+        var line = rec.take(1.2);
+        check("record: ends and the access point", line.points().size() == 3 && line.marks().get(0).at().x() == 300 && !rec.active());
+        rec.start(24);
+        check("record: too short gives nothing", rec.take(1.2) == null);
     }
 
     // ------------------------------------------------------------------ drafts

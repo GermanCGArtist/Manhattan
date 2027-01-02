@@ -87,6 +87,8 @@ public final class RoadDraft {
     private RoadDb view;
     private RoadDb viewOf;
     private long viewVersion = -1;
+    /** The draft as it was when {@link #publishBody} was last asked. */
+    private State sent;
 
     public RoadDraft(Supplier<RoadDb> published) {
         this.published = published;
@@ -556,6 +558,37 @@ public final class RoadDraft {
         });
     }
 
+    /**
+     * Puts points that are a block or two off to the side back on the line, and drops those that then say nothing.
+     * Points something refers to stay.
+     */
+    public String straighten(String roadId, String line, double tolerance) {
+        RoadDb v = view();
+        Road r = v.road(roadId);
+        if (r == null) return "That road is gone.";
+        Set<Integer> keep = new java.util.HashSet<>();
+        for (AccessPoint a : r.access) if (a.carriageway.equals(line)) keep.add(a.vertex);
+        List<Ref> refs = new ArrayList<>();
+        for (Junction j : v.junctions) refs.addAll(j.members);
+        for (Link l : v.links) {
+            refs.add(l.from);
+            refs.add(l.to);
+        }
+        for (Destination d : v.destinations) refs.addAll(d.ends);
+        for (Ref x : refs) if (x.carriageway().equals(line)) keep.add(x.vertex());
+        return reshape(roadId, line, (pts, segs) -> {
+            Carriageway c = new Carriageway();
+            c.vertices = new ArrayList<>(pts);
+            c.segments = new ArrayList<>(segs);
+            int[] map = RoadDb.straighten(c, tolerance, keep);
+            pts.clear();
+            pts.addAll(c.vertices);
+            segs.clear();
+            segs.addAll(c.segments);
+            return map;
+        });
+    }
+
     /** True when {@code p} is as good as one end of piece {@code i}. */
     private static boolean near(List<P> v, int i, P p) {
         return p.dist(v.get(i)) < 1 || p.dist(v.get(i + 1)) < 1;
@@ -817,11 +850,13 @@ public final class RoadDraft {
 
     /** The {@code publish} body for these roads (null: all), with everything that belongs only to them. */
     public JsonObject publishBody(Set<String> only, boolean force) {
+        sent = state.copy();
         JsonObject set = new JsonObject(), removed = new JsonObject(), base = new JsonObject();
         JsonArray roads = new JsonArray();
         for (Road r : state.roads.values()) if (only == null || only.contains(r.id)) {
             Road n = r.copy();
             n.updatedMs = System.currentTimeMillis();
+            keepState(published.get().road(n.id), n);
             roads.add(RoadDb.roadToJson(n));
         }
         set.add("roads", roads);
@@ -854,6 +889,26 @@ public final class RoadDraft {
         return o;
     }
 
+    /** What happened to the road while it was redrawn stays: closed, or a piece reported as blocked or damaged. */
+    private static void keepState(Road old, Road now) {
+        if (old == null) return;
+        now.status = old.status;
+        for (Carriageway c : now.carriageways) {
+            Carriageway o = old.carriageway(c.id);
+            if (o == null) continue;
+            Map<List<P>, Segment> states = new HashMap<>();
+            for (int i = 0; i + 1 < o.vertices.size() && i < o.segments.size(); i++) states.put(List.of(o.vertices.get(i), o.vertices.get(i + 1)), o.segments.get(i));
+            for (int i = 0; i + 1 < c.vertices.size() && i < c.segments.size(); i++) {
+                Segment was = states.get(List.of(c.vertices.get(i), c.vertices.get(i + 1)));
+                if (was == null) continue;
+                Segment s = c.segments.get(i);
+                s.status = was.status;
+                s.damage = was.damage;
+                s.note = was.note;
+            }
+        }
+    }
+
     private static boolean waits(Set<String> waiting, Ref r) {
         for (String id : waiting) if (r.carriageway().startsWith(id + "/")) return true;
         return false;
@@ -865,30 +920,41 @@ public final class RoadDraft {
         return a;
     }
 
-    /** The publish of {@code body} went through: those parts are no longer a draft. Undo does not reach behind it. */
+    /**
+     * The publish of {@code body} went through: those parts are no longer a draft, except for what was changed again
+     * since it was sent. Undo does not reach behind it.
+     */
     public void published(JsonObject body) {
-        State n = state.copy();
+        State n = state.copy(), was = sent == null ? state : sent;
         JsonObject set = body.getAsJsonObject("set"), removed = body.getAsJsonObject("removed");
         for (var e : set.getAsJsonArray("roads")) {
-            n.roads.remove(id(e));
-            n.base.remove(id(e));
+            if (n.roads.get(id(e)) == was.roads.get(id(e)) && !n.noRoads.contains(id(e))) {
+                n.roads.remove(id(e));
+                n.base.remove(id(e));
+            } else {
+                n.base.put(id(e), e.getAsJsonObject().get("updatedMs").getAsLong());
+            }
         }
-        for (var e : set.getAsJsonArray("junctions")) n.junctions.remove(id(e));
-        for (var e : set.getAsJsonArray("links")) n.links.remove(id(e));
-        for (var e : set.getAsJsonArray("destinations")) n.destinations.remove(id(e));
+        drop(set.getAsJsonArray("junctions"), n.junctions, was.junctions);
+        drop(set.getAsJsonArray("links"), n.links, was.links);
+        drop(set.getAsJsonArray("destinations"), n.destinations, was.destinations);
         for (var e : removed.getAsJsonArray("roads")) {
             n.noRoads.remove(e.getAsString());
             n.base.remove(e.getAsString());
         }
         if (removed.has("junctions")) {
-            n.noJunctions.clear();
-            n.noLinks.clear();
-            n.noDestinations.clear();
+            n.noJunctions.removeAll(was.noJunctions);
+            n.noLinks.removeAll(was.noLinks);
+            n.noDestinations.removeAll(was.noDestinations);
         }
         state = n;
         undo.clear();
         redo.clear();
         version++;
+    }
+
+    private static <T> void drop(JsonArray sent, Map<String, T> now, Map<String, T> was) {
+        for (var e : sent) if (now.get(id(e)) == was.get(id(e))) now.remove(id(e));
     }
 
     private static String id(com.google.gson.JsonElement e) {

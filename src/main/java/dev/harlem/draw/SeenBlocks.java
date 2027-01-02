@@ -61,6 +61,9 @@ public final class SeenBlocks implements Surface {
     private final List<String> names = new ArrayList<>();
     private final Map<String, Integer> numbers = new HashMap<>();
     private boolean namesDirty;
+    /** Held while files are written; taken before the lock of this object, never after it. */
+    private final Object files = new Object();
+    private Long writing;
 
     /** {@code dir} null: memory only (tests). */
     public SeenBlocks(Path dir, long maxBytes) {
@@ -157,10 +160,12 @@ public final class SeenBlocks implements Surface {
         regions.put(key, r);
         if (dir != null && regions.size() > IN_MEMORY) {
             var it = regions.entrySet().iterator();
-            var oldest = it.next();
-            if (oldest.getKey() != key) {
-                if (oldest.getValue().dirty) write(oldest.getKey(), oldest.getValue());
+            // one that is not written yet stays until the next save
+            while (it.hasNext()) {
+                var oldest = it.next();
+                if (oldest.getKey() == key || oldest.getValue().dirty || oldest.getKey().equals(writing)) continue;
                 it.remove();
+                break;
             }
         }
         return r.chunks.isEmpty() && !make ? null : r;
@@ -187,37 +192,65 @@ public final class SeenBlocks implements Surface {
         }
     }
 
+    /** Writes one region as it is now. The slow part works on a copy, so {@link #column} never waits for the disk. */
     private void write(long key, Region r) {
-        try {
-            Files.createDirectories(dir);
-            if (namesDirty) {
-                Files.write(dir.resolve("blocks.txt"), names, StandardCharsets.UTF_8);
-                namesDirty = false;
-            }
-            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-            try (DataOutputStream out = new DataOutputStream(new DeflaterOutputStream(bytes))) {
-                out.writeInt(MAGIC);
-                out.writeInt(r.chunks.size());
-                for (var e : r.chunks.entrySet()) {
-                    out.writeShort(e.getKey());
-                    out.write(e.getValue().counts);
-                    out.writeInt(e.getValue().spots.length);
-                    for (int v : e.getValue().spots) out.writeInt(v);
-                }
-            }
-            Path tmp = dir.resolve("seen.tmp");
-            Files.write(tmp, bytes.toByteArray());
-            Files.move(tmp, file(key), StandardCopyOption.REPLACE_EXISTING);
+        Map<Integer, Chunk> chunks;
+        synchronized (this) {
+            chunks = new HashMap<>(r.chunks);   // a chunk is replaced, never changed
             r.dirty = false;
-        } catch (IOException ignored) {
-            // stays dirty: tried again on the next save
+            writing = key;
+        }
+        try {
+            synchronized (files) {
+                Files.createDirectories(dir);
+                List<String> all = null;
+                synchronized (this) {
+                    if (regions.get(key) != r) return;   // deleted in the meantime
+                    if (namesDirty) all = new ArrayList<>(names);
+                    namesDirty = false;
+                }
+                if (all != null) Files.write(dir.resolve("blocks.txt"), all, StandardCharsets.UTF_8);
+                ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+                try (DataOutputStream out = new DataOutputStream(new java.io.BufferedOutputStream(new DeflaterOutputStream(bytes)))) {
+                    out.writeInt(MAGIC);
+                    out.writeInt(chunks.size());
+                    for (var e : chunks.entrySet()) {
+                        out.writeShort(e.getKey());
+                        out.write(e.getValue().counts);
+                        out.writeInt(e.getValue().spots.length);
+                        for (int v : e.getValue().spots) out.writeInt(v);
+                    }
+                }
+                Path tmp = dir.resolve("seen.tmp");
+                Files.write(tmp, bytes.toByteArray());
+                Files.move(tmp, file(key), StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (IOException e) {
+            synchronized (this) {
+                r.dirty = true;   // tried again on the next save
+                namesDirty = true;
+            }
+        } finally {
+            synchronized (this) {
+                writing = null;
+            }
         }
     }
 
     /** Writes what is new, and drops the files not used for longest when it has become too much. */
-    public synchronized void save() {
+    public void save() {
         if (dir == null) return;
-        for (var e : regions.entrySet()) if (e.getValue().dirty) write(e.getKey(), e.getValue());
+        Map<Long, Region> dirty = new LinkedHashMap<>();
+        synchronized (this) {
+            for (var e : regions.entrySet()) if (e.getValue().dirty) dirty.put(e.getKey(), e.getValue());
+        }
+        for (var e : dirty.entrySet()) write(e.getKey(), e.getValue());
+        synchronized (files) {
+            shrink();
+        }
+    }
+
+    private void shrink() {
         try {
             List<Path> files = files();
             long total = 0;
@@ -241,7 +274,7 @@ public final class SeenBlocks implements Surface {
     }
 
     /** Bytes on disk. */
-    public synchronized long size() {
+    public long size() {
         long n = 0;
         try {
             for (Path f : files()) n += Files.size(f);
@@ -250,11 +283,19 @@ public final class SeenBlocks implements Surface {
         return n;
     }
 
-    public synchronized void clear() {
-        regions.clear();
-        names.clear();
-        numbers.clear();
-        namesDirty = false;
+    public void clear() {
+        synchronized (files) {
+            synchronized (this) {
+                regions.clear();
+                names.clear();
+                numbers.clear();
+                namesDirty = false;
+            }
+            deleteFiles();
+        }
+    }
+
+    private void deleteFiles() {
         try {
             for (Path f : files()) Files.delete(f);
             if (dir != null) Files.deleteIfExists(dir.resolve("blocks.txt"));
