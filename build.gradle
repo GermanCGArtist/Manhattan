@@ -147,9 +147,19 @@ tasks.register('harlemTest', JavaExec) {
 
 tasks.register('roadDrawTest', JavaExec) {
     group = 'verification'
-    description = 'Runs the Harlem road database, router and walk recorder offline unit tests.'
+    description = 'Runs the offline tests of drawing roads: drafts, the Autobahn builder, the finder and the check.'
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'dev.harlem.RoadDrawTest'
+}
+
+// The Engine plans its trips by itself; both must plan the same ones. To write the file anew: -Pwrite
+tasks.register('roadGoldenTest', JavaExec) {
+    group = 'verification'
+    description = 'Checks the trips that the client and the Engine must plan alike.'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.harlem.RoadGolden'
+    args 'rust/engine/testdata/roads.json'
+    if (project.hasProperty('write')) args '--write'
 }
 tasks.register('replayRecorderTest', JavaExec) {
     group = 'verification'
@@ -187,7 +197,7 @@ tasks.register('westsideTest', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'dev.westside.WestsidePlannerTest'
 }
-tasks.named('check') { dependsOn 'langTest', 'parseScripts', 'midtownTest', 'midtownBodyTest', 'midtownPeerTest', 'projectQueueTest', 'telemetryIncidentTest', 'chunkGridTest', 'tunnelPlanTest', 'chunkRunnerTest', 'fleetClientTest', 'worldOverlayTest', 'safetyGuardTest', 'replayRecorderTest', 'jobPresetTest', 'vitruviusImportTest', 'tradeSpecTest', 'craftRecipeTest', 'westsideTest', 'harlemTest', 'roadDrawTest' }
+tasks.named('check') { dependsOn 'langTest', 'parseScripts', 'midtownTest', 'midtownBodyTest', 'midtownPeerTest', 'projectQueueTest', 'telemetryIncidentTest', 'chunkGridTest', 'tunnelPlanTest', 'chunkRunnerTest', 'fleetClientTest', 'worldOverlayTest', 'safetyGuardTest', 'replayRecorderTest', 'jobPresetTest', 'vitruviusImportTest', 'tradeSpecTest', 'craftRecipeTest', 'westsideTest', 'harlemTest', 'roadDrawTest', 'roadGoldenTest' }
 tasks.named('test') { failOnNoDiscoveredTests = false }   // the tests above are plain programs, not JUnit
 
 java {
