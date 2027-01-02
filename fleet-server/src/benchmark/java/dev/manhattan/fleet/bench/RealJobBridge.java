@@ -565,20 +565,22 @@ public final class RealJobBridge implements ModInitializer {
 
     private void restockTick(MinecraftServer server) {
         if (!project.has("survival") || !project.getAsJsonObject("survival").has("want")) return;
+        // (never less than all bots take on one trip: 16 bots at once found a chest of 4 pickaxes, and went off to work with none)
         for (var e : project.getAsJsonObject("survival").getAsJsonObject("want").entrySet()) {
             String item = e.getKey();
+            int all = bots * Math.max(1, e.getValue().getAsInt());
             if (item.equals("food")) {
-                topUp(server, "supplyAreas", "bread", "minecraft:bread", 64, 256, 8,
+                topUp(server, "supplyAreas", "bread", "minecraft:bread", 64, Math.max(256, all), Math.max(8, all / 64 + 1),
                         st -> st.has(net.minecraft.core.component.DataComponents.FOOD));
                 continue;
             }
             // (any pickaxe, shovel or sword will do for a bot)
             String kind = item.substring(item.lastIndexOf('_') + 1);
             boolean digs = kind.equals("pickaxe") || kind.equals("shovel") || kind.equals("axe");
-            topUp(server, "supplyAreas", item, "minecraft:" + item + (digs ? "[enchantments={efficiency:2,unbreaking:2}]" : ""), 1, 4, 16,
+            topUp(server, "supplyAreas", item, "minecraft:" + item + (digs ? "[enchantments={efficiency:2,unbreaking:2}]" : ""), 1, Math.max(4, all), Math.max(16, all),
                     st -> digs || kind.equals("sword") ? id(st.getItem()).endsWith("_" + kind) : id(st.getItem()).endsWith(item));
         }
-        topUp(server, "scaffoldAreas", "dirt", "minecraft:dirt", 64, 1024, 32, st -> id(st.getItem()).endsWith("dirt"));
+        topUp(server, "scaffoldAreas", "dirt", "minecraft:dirt", 64, Math.max(1024, bots * 512), Math.max(32, bots * 8), st -> id(st.getItem()).endsWith("dirt"));
     }
 
     /** The enchantments of the tools handed out: manhattan-real-tools, e.g. efficiency:5,unbreaking:3. Fortune on pickaxes only. */
