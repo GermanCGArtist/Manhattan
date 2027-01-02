@@ -301,9 +301,14 @@ public final class RoadDb {
         /** Unlinked only: the points between this piece's ends, each in its own direction of travel. */
         public List<P> forward = new ArrayList<>();
         public List<P> back = new ArrayList<>();
+        /** Unlinked only: the pieces of each direction, one more than its points. */
+        public List<Segment> forwardSegs = new ArrayList<>();
+        public List<Segment> backSegs = new ArrayList<>();
 
         public CentrePiece copy() {
             CentrePiece p = new CentrePiece();
+            for (Segment s : forwardSegs) p.forwardSegs.add(s.copy());
+            for (Segment s : backSegs) p.backSegs.add(s.copy());
             p.cross = cross.copy();
             p.unlinked = unlinked;
             p.forward.addAll(forward);

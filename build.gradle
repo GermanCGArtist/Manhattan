@@ -144,6 +144,13 @@ tasks.register('harlemTest', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'dev.harlem.HarlemTest'
 }
+
+tasks.register('roadDrawTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs the Harlem road database, router and walk recorder offline unit tests.'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.harlem.RoadDrawTest'
+}
 tasks.register('replayRecorderTest', JavaExec) {
     group = 'verification'
     description = 'Runs FlashbackBridge, ReplayRecorderService, and FleetProtocol recording unit tests.'
@@ -180,7 +187,7 @@ tasks.register('westsideTest', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'dev.westside.WestsidePlannerTest'
 }
-tasks.named('check') { dependsOn 'langTest', 'parseScripts', 'midtownTest', 'midtownBodyTest', 'midtownPeerTest', 'projectQueueTest', 'telemetryIncidentTest', 'chunkGridTest', 'tunnelPlanTest', 'chunkRunnerTest', 'fleetClientTest', 'worldOverlayTest', 'safetyGuardTest', 'replayRecorderTest', 'jobPresetTest', 'vitruviusImportTest', 'tradeSpecTest', 'craftRecipeTest', 'westsideTest', 'harlemTest' }
+tasks.named('check') { dependsOn 'langTest', 'parseScripts', 'midtownTest', 'midtownBodyTest', 'midtownPeerTest', 'projectQueueTest', 'telemetryIncidentTest', 'chunkGridTest', 'tunnelPlanTest', 'chunkRunnerTest', 'fleetClientTest', 'worldOverlayTest', 'safetyGuardTest', 'replayRecorderTest', 'jobPresetTest', 'vitruviusImportTest', 'tradeSpecTest', 'craftRecipeTest', 'westsideTest', 'harlemTest', 'roadDrawTest' }
 tasks.named('test') { failOnNoDiscoveredTests = false }   // the tests above are plain programs, not JUnit
 
 java {
