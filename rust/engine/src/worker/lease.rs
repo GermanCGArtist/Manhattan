@@ -745,7 +745,7 @@ impl WorkerState {
         // (bots stood at the top of a steep slope, and at a trench others had crossed 100 blocks further on, until the section
         // was taken from them: down the slope after all, then the way the others went)
         self.take_ledges = stalled > 60;
-        if stalled > 200 && d > 32.0 && self.world.roof.is_none() && self.follow_walked(center, true) {
+        if stalled > 80 && d > 32.0 && self.world.roof.is_none() && self.follow_walked(center, true) {
             return Ok(());
         }
         if stalled > 80 && d > 48.0 && self.world.roof.is_none() && self.find_way_past(center) {

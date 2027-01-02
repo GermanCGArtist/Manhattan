@@ -249,14 +249,18 @@ impl WorkerState {
         let now = self.tick_num;
         let near = |p: &(i32, i32, i32), d: i32| (p.0 - me.0).abs() <= d && (p.2 - me.2).abs() <= d;
         let passed = self.home_way.0.iter().take(12).rposition(|p| near(p, 5) && (p.1 - me.1).abs() <= 2);
-        if let Some(i) = passed.filter(|&i| i > 0) {
+        // (the spot it walks to, until it is there)
+        let mut going = self.path_target.and_then(|t| self.home_way.0.iter().take(40).position(|p| *p == t));
+        let there = going.filter(|&i| near(&self.home_way.0[i], 5) && (self.home_way.0[i].1 - me.1).abs() <= 2);
+        if let Some(i) = passed.max(there).filter(|&i| i > 0) {
             self.home_way.0.drain(..i);
             self.home_way.2 = 0;
+            going = going.and_then(|g| g.checked_sub(i)).filter(|&g| g > 0);
         }
-        // (walked at for a minute and no spot of it passed: that step of it is no way any more. Counted by the ticks it
+        // (walked at for half a minute and no spot of it passed: that step of it is no way any more. Counted by the ticks it
         // walked, not by the clock: a bot in a fight took the shared way apart)
         self.home_way.2 = if self.fight.is_some() { 0 } else { self.home_way.2 + 1 };
-        if self.home_way.0.len() > 1 && self.home_way.2 > 1200 {
+        if self.home_way.0.len() > 1 && self.home_way.2 > 600 {
             let (a, b) = (self.home_way.0[0], self.home_way.0[1]);
             crate::ledger::emit(json!({"event":"home_way_lost","worker":self.name,"from":[a.0,a.1,a.2],"to":[b.0,b.1,b.2],"pos":self.pose.xyz}));
             super::trails::trails().forget(a, b);
@@ -276,8 +280,14 @@ impl WorkerState {
                     "end":way.last().map(|p| [p.0, p.1, p.2])}));
             self.home_way = (way, now + 100, 0);
         }
-        // the farthest spot of it within 20 blocks
-        let n = self.home_way.0.iter().take_while(|p| near(p, 20)).count();
+        // the farthest spot of it within 20 blocks, and that one to the end: the way to it led farther off than 20 from the
+        // spots before it, and bots turned round there, to and fro, until the way counted as lost. (Getting nowhere: from one
+        // spot to the next)
+        let wide = if self.home_way.2 > 200 { 8 } else { 20 };
+        let n = match going {
+            Some(i) if self.stepper.has_path() => i + 1,
+            _ => self.home_way.0.iter().take_while(|p| near(p, wide)).count(),
+        };
         let Some(&next) = self.home_way.0.get(n.saturating_sub(1)) else { return false };
         // (where the way itself goes down a ledge the bot does too)
         let down = self.home_way.0[..n.max(1)].windows(2).any(|w| w[0].1 - w[1].1 > 1);
