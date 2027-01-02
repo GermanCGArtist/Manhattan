@@ -4,13 +4,17 @@
 and bots use them for long trips: walk to an entry, ride the road, leave at an exit and walk to the goal. Midtown
 still makes every step. Harlem only decides which roads to take, and it never searches terrain itself.
 
+Normal clients and Rust Engine bots use the same roads and plan the same trips. Roads are made by hand only: you draw
+them in the world, and bots use them once you publish them.
+
 ## Road classes
 
 | class | getting on and off | default cost per block | on the road (defaults) |
 |---|---|---|---|
 | **Autobahn** (A) | only at ramps: ON ramps to get on, OFF ramps to get off, independent of each other. Two one-way carriageways, one per direction. | 0.55 | no breaking, no placing, no fighting |
 | **Bundesstrasse** (B) | at its access points (BOTH, or ON/OFF) and at-grade junctions with other roads | 0.70 | no breaking, no placing, no fighting |
-| **Strasse** (S) | anywhere: a bot joins at the point nearest to it and leaves at the point nearest to its goal, except along pieces marked *no getting on or off* | 0.85 | no breaking, no placing, fighting allowed |
+| **Strasse** (S) | anywhere: a bot joins at the point nearest to it and leaves at the point nearest to its goal, except along closed-off pieces (bridges, tunnels, ...) | 0.85 | no breaking, no placing, fighting allowed |
+| **Path** (P) | at its ends and where it meets another road | 0.90 | no breaking, no placing, fighting allowed |
 
 **Roads that touch connect by themselves.** Where a vertex of one road lies on another road (within 2 blocks
 sideways and 2 in height), bots may turn there, also partway along a long straight piece: a Strasse that starts on
@@ -35,18 +39,82 @@ script's own `defend()` still fights.
 
 **Walls stay.** While a bot walks to a road or away from it, it never breaks the road itself (its floor, walls or
 bridge, within 48 blocks of where it walks). A Strasse joined from straight below (a bridge overhead) or above (a
-tunnel underneath) is not a way on there. Mark walled pieces, bridges and tunnels of a Strasse as *no getting on or
-off* in the editor: bots then join it only elsewhere.
+tunnel underneath) is not a way on there. Paint bridges, tunnels and walled pieces as such: bots then join the
+road only elsewhere (see [below](#bridges-tunnels-walls-and-stairs)).
 
 **Status:** a road (or one piece of it) is `open`, `maintenance`, `closed` or `degraded`. Only open pieces are used.
 Set maintenance in the editor while you work on a road. `degraded` is set by bots that could not pass, and you
 clear it in the editor ("Reopen").
 
+## Bridges, tunnels, walls and stairs
+
+Each piece of a road has a kind: normal, **bridge**, **tunnel**, **walled** or **stairs**. On every kind but normal, bots
+cannot get on or off along the way, only at an entry or exit you placed there. You paint the kind with the pen, and
+*closed off* can be changed for a piece by itself. Pieces marked *no getting on or off* in older versions are now *walled*.
+
+**A bot never leaves such a piece over its side.** That also holds when the way is blocked, when it is low on health, when
+its job changes, and when it logs in or starts a trip there:
+
+1. It reports the blocked piece, so that no more bots are sent there.
+2. It goes back along the road to the last place to get off. This is the only time a bot goes against a one-way road.
+3. It plans again from there.
+4. If the way back is blocked too, it stays on the road, says so, and goes on as soon as a way is free. An Engine bot
+   gives its section back meanwhile, so another bot can take it.
+
+## Paths and destinations
+
+A path leads bots to one thing: a chest, a bed, a door or a marked area. Draw it with the class *Path*, then set the
+destination with pen tool 9. An area stands for everything inside it, for example all chests of a store room.
+
+- Every trip to or from the destination takes its path, however short. Trips of 5 blocks or less that only start or
+  end there walk straight.
+- Other trips never use the path.
+- Bots open a door on the path, go through and close it behind them. Several bots take turns. Iron doors are not
+  supported: bots cannot open them, and the check before publishing warns about them.
+- `roads.mode = "never"` turns paths off too.
+
+## Drawing roads
+
+`/roads pen` takes the pen up, as do the **+ A / + B / + S / + P** and **Pen** buttons in the editor. It works while you fly
+and reaches 256 blocks. While it is on, clicks and number keys belong to the pen, so you break and place nothing. The help at
+the top of the screen always says which tool is on and what a click does.
+
+| key | tool | the same key again |
+|---|---|---|
+| 1 | **Draw**: left click starts a road or goes on at a road's end, each click adds a point, right click ends | other class |
+| 2 | **Section**: click the start and the end of a stretch to set its kind | other kind |
+| 3 | **Entry / exit**: click on a road | entry, exit or both |
+| 4 | **Join roads**: click two roads; points in between make a one-way ramp | |
+| 5 | **Move a point** | |
+| 6 | **Add a point** on a line | draw a part of the line again |
+| 7 | **Erase** a point, entry, junction, ramp, door or destination | |
+| 8 | **Directions**: unlink a stretch of an Autobahn, so each side can be changed by itself | link it again (drops those changes) |
+| 9 | **Destination**: click a chest, bed or door | an area, or the end of a path |
+
+- **Straight or found.** Between two points the line is straight, however far apart they are: a level, straight 5 km
+  piece is two clicks. Hold the *find the way* key while you click, and the finder suggests a line along the road instead.
+  Not happy with it? *Suggest another way* shows a clearly different one, *the way suggested before* goes back. The
+  same number gives the same line as long as the blocks are the same.
+- **The finder knows only blocks you have seen** since you began drawing. Where it has seen nothing it stops and shows where.
+  Fly over the gap, or use a straight line there.
+- **Snap** puts a point in the middle of the road surface you click and measures width and headroom.
+- **Autobahn:** draw the middle once. Both directions come from it, with the lane width, gap and driving side set in
+  the editor. Entries and exits are set for each direction.
+- Keys: *find the way* left Alt, suggestions `[` and `]`, undo Backspace, redo `\`. Change them in Minecraft's controls.
+
+**Draft, check, publish.** What you draw is a draft that only you see. It survives flying, teleporting, a disconnect and
+a crash. **Check** lists gaps, pieces nobody can stand on, missing ways on or off, destinations no path reaches and so on.
+Places you have not seen are listed as *not checked*. **Publish** sends one road or all of them at once; if somebody else
+changed the road meanwhile, it asks first. **Test ride** walks your own player along the draft and marks where it had
+trouble. Closing a road, maintenance and reopening work at once, without a draft.
+
 ## The editor
 
 Open it with `/roads`, the **ROADS** button in the Fleet panel, or the command palette (Ctrl+P, "Roads").
 
-- **Left:** the roads, **+ A / + B / + S** to create one (named A1, A2, ... automatically), and the recorder.
+- **Top:** the draft: undo, redo, check, publish all, discard.
+- **Left:** the roads, **+ A / + B / + S / + P** to draw one (named A1, A2, ... automatically), and the recorder
+  (**o A / o B / o S / o P**).
 - **Middle:** the selected road.
   - Rename and delete. Status (open / maintenance / closed). The flags.
   - Its carriageways (an Autobahn has *Direction 1* and *Direction 2*).
@@ -75,14 +143,13 @@ maintenance, red closed or degraded, pink damaged, faded where a Strasse has no 
 green line. Turn the drawing off with `option("roads.showRoads", false)`. It still shows while the editor or
 recorder is in use.
 
-### Recording a road by walking
+### Recording a road
 
-1. Select the road and its direction, set the width, and press **RECORD BY WALKING**. The window closes.
-2. Walk the road in its direction of travel. At each ramp type `/roads mark on`, `/roads mark off` or
-   `/roads mark both`.
-   If you teleport or fly away (a step of more than 6 blocks), the recording pauses until you walk back to its
-   last point, so a jump never becomes a piece of road.
-3. `/roads stop` saves the recording. The walked line is simplified: corners and every change of height are
+1. Select the road and its direction and press **Record**, or make a new one with an **o** button. The window closes.
+2. Walk, ride or fly along the road in its direction of travel. From the air, the line is put on the road below you. At each
+   ramp type `/roads mark on`, `/roads mark off` or `/roads mark both`.
+   If you teleport, the recording pauses until you come back to its last point, so a jump never becomes a piece of road.
+3. `/roads stop` saves the recording in the draft. The walked line is simplified: corners and every change of height are
    kept, and the rest are straight pieces.
 4. For an Autobahn, record *Direction 2* the same way, walking the other carriageway.
 
@@ -91,6 +158,8 @@ recorder is in use.
 - In the quick tasks (key G, under roads): *Use roads* auto / always / never, and which classes may
   be used.
 - In scripts: `option("roads.mode", "never")` and so on (see [OPTIONS.md](OPTIONS.md#roads)).
+- In a project: *Use roads and paths* under Survival. Off, its bots never take a road. Engine bots follow this setting
+  only; they do not read the script options.
 - Roads are used only for travel. A bot working inside its job's walk boundary (`confine`) never takes a road.
   The trip into the work area may.
 
@@ -104,6 +173,10 @@ With manhattan-fleet-server 0.4.0 the server keeps the road database (`<world>/d
   same road, the newer change wins.
 - A bot that cannot pass a piece reports it. The piece becomes degraded for the whole fleet until someone reopens
   it.
+- After connecting, a client gets all roads once, and then only what changes. The Engine keeps one copy for all its bots.
+- Update the server and all clients together. Clients older than the server get the roads without paths and
+  destinations, and the server refuses their edits. The server and the client keep a copy of the old road file before they first save in
+  the new format.
 
 ## How a trip runs
 
@@ -115,7 +188,9 @@ With manhattan-fleet-server 0.4.0 the server keeps the road database (`<world>/d
 3. **Walk** to the entry. **Ride**: Midtown gets a goal about 24 blocks ahead on the road, the corridor (width,
    headroom) as the walk boundary, and the road's flags. **Walk** to the hand-over point, then the job's own goal.
 4. If a ride leg fails twice, or makes no progress for 30 s, the piece is reported. The rest of the trip is planned
-   again from where the bot stands, without that piece. After 3 such replans the bot walks straight.
+   again from where the bot stands, without that piece. After 3 such replans the bot walks straight. On a bridge,
+   tunnel, walled piece or stairs it goes back along the road first (see above).
+5. If a road ahead is closed or moved while bots ride it, they plan again.
 
 Events for the Monitor and incident bundles: `ROAD_ROUTE`, `ROAD_ENTER`, `ROAD_LEAVE`, `ROAD_BLOCKED`.
 
@@ -125,10 +200,17 @@ Events for the Monitor and incident bundles: `ROAD_ROUTE`, `ROAD_ENTER`, `ROAD_L
   per database revision. `dev.harlem.exec.HarlemTravel`: the trip runner, a `dev.midtown.api.TravelHook` that
   `MidtownEngine.goTo` asks; it drives the legs through `PathEngine.goToDirect`. `dev.harlem.Harlem`: the store
   and the fleet sync. `dev.harlem.record.RoadRecorder`: recording and simplification.
-- Wire (protocol v4): `road_edit` {op, data}, `road_report` (client to server), `road_sync` {revision, db} (server
-  to client, after welcome and after every change).
-- Tests: `gradlew harlemTest` (router rules per class, codec, recorder) here, and `RoadCoordinatorTest` in the
-  server's `fleetTest`.
+- `dev.harlem.draw`: drafts, Autobahn lanes, finder, seen blocks and the check, all without Minecraft.
+  `dev.manhattan.RoadPen`, `RoadDrafts` and `RoadTestRide` are the game side.
+- Engine: `rust/engine/src/harlem` (model, router, the copy shared by all bots) and `rust/engine/src/worker/ride.rs`.
+- Wire: `road_edit` {op, data}, `road_report`, `road_request` (client to server); `road_sync` {revision, db},
+  `road_delta` (only what changed) and `road_revision` (server to client). `roads: 2` in hello and welcome says that a side knows paths
+  and changes; the protocol version is unchanged.
+- **The client and the Engine must plan alike.** `rust/engine/testdata/roads.json` holds 960 trips over made-up networks that
+  both are checked against. After a wanted change to the router, run `gradlew roadGoldenTest -Pwrite`, then change the
+  Engine until its tests pass.
+- Tests: `harlemTest`, `roadDrawTest`, `roadGoldenTest`, `RoadCoordinatorTest` in the server's `fleetTest`, the in-game
+  `roads_*` tests and `tests/suite/roads_check.py` (see [TESTING.md](TESTING.md)).
 
 ## Phase 2: bots look after the roads
 
@@ -148,3 +230,5 @@ Events for the Monitor and incident bundles: `ROAD_ROUTE`, `ROAD_ENTER`, `ROAD_L
 - Rest stops (food chest and bed nodes for `restock()` and `sleep()`).
 - Lighting checks.
 - Roads in the Nether, with portal links.
+- Iron doors.
+- A test ride with other bots than your own player.

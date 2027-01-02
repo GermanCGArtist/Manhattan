@@ -63,7 +63,7 @@ switches are in `config/manhattan-fleet.json`; the first two are on by default, 
 | Switch | On |
 |---|---|
 | `botEntityFilter` | Engine bots are sent only items, hostile mobs and what those ride, fish and falling blocks: no players, other animals, arrows or minecarts. |
-| `botLeanSnapshots` | Engine bots get the job states when they change (and every 10 s), not the full snapshot, chests, stock, roads and hazards. |
+| `botLeanSnapshots` | Engine bots get the job states when they change (and every 10 s), not the full snapshot, chests, stock and hazards. Roads are sent once for each Engine, then only what changes. |
 | `botDropsToInventory` | What an Engine bot breaks goes straight into its inventory, and what does not fit falls to the ground. |
 
 After an edit run `/fleet reload`; a restart is not needed, and off is what the server did before. `/fleet perf` shows

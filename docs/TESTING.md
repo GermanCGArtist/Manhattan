@@ -12,6 +12,7 @@
 | In-game tests | about 85 scripted scenarios in a real client (the table further down documents the first 13) | yes, 1 game | minutes | `tests\ingame\run.bat`, see below |
 | Deming benchmarks | 29 specs: navigation, digging, water, schematics, survival, fleet, Rust engine | yes, up to 32 games | minutes to hours | `tests/deming/`, see [DEMING_BENCHMARKS.md](DEMING_BENCHMARKS.md) |
 | Generated suite | 3,384 cases from 32 families, run through Deming | yes, 20 to 32 games, 1.5 to 2.5 GB RAM each | about 8 hours | `tests/suite/`, see [TEST_SUITE.md](TEST_SUITE.md) and [VALIDATION.md](VALIDATION.md) |
+| Roads | Engine bots on a bridge, before a blocked bridge, shut in on one, and on a path through a door | yes, 4 servers, no client | 1 minute | `tests/suite/roads_check.py` |
 | Real jobs | The autobahn trench with 4 to 64 Rust engine bots on one server | yes, one server | 8 minutes to 2 hours | `tests/suite/real_run.py` |
 
 **What is well covered:** navigation over obstacles, clearing in many materials and shapes, water fill and drain,
@@ -113,6 +114,11 @@ there; the Litematica printer is never installed.
 
 | test | what it checks |
 |---|---|
+| `roads_draw` | a road is drawn with the pen, straight and with the finder, a stretch is made a bridge, a path leads through a door to a chest; the draft survives leaving the world; a bot uses what was published |
+| `roads_record` | a road is recorded while flying, and the line lies on the road below; the test ride marks a wall on it |
+| `roads_ride` | a bot takes a road, rides it and leaves it at the exit |
+| `roads_blocked` | a wall across the road is reported, and the bot still arrives |
+| `roads_bridge` | on a bridge shut ahead and behind, the bot waits; once the way back is free it goes back to the ramp and arrives. It never falls |
 | `schem_list` | `/schem list` finds the placement, `/schem materials` counts stone 25, cobblestone 23, stairs 4, slabs 4, redstone 1 |
 | `schem_add` | a 5x3x5 house (stairs facing four ways, two upside down, slabs, a log, a wall torch, redstone dust) is built; a wrong block already on a floor spot and a block inside schematic air are left alone |
 | `schem_fix` | the wrong floor block is replaced; schematic air is left alone |

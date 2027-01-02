@@ -185,6 +185,18 @@ Everything a script does can also be done by hand with chat commands. Any of the
 | `/loadchest batch <n>` / `wait <seconds>` / `radius <blocks>` | when and how far to pick up |
 | `/loadchest status` / `stop` / `debug on\|off` | |
 
+## /roads
+
+See [HARLEM.md](HARLEM.md).
+
+| command | what it does |
+|---|---|
+| `/roads` | opens the road editor |
+| `/roads pen` | takes the road pen up or puts it down |
+| `/roads stop` | ends a recording and saves it in the draft |
+| `/roads mark on\|off\|both` | sets an entry, an exit or both while recording |
+| `/roads ride stop` | ends a test ride |
+
 ## /fleet perf (Fleet server)
 
 `/fleet perf` shows what the bots cost the server: the number of Engine bots, the tick time over the last 100 ticks

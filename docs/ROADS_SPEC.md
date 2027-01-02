@@ -1,7 +1,17 @@
 # Spec: drawing roads, and roads for every bot
 
-Status: planned, nothing built. Written 2027-01-02 against `main` (d74b5f2, 3.6.0). Today's system is described in
-[HARLEM.md](HARLEM.md).
+Status: built on `feat/roads`. Written 2027-01-02 against `main` (d74b5f2, 3.6.0), so "today" below means 3.6.0.
+How it works now is described in [HARLEM.md](HARLEM.md).
+
+Built differently from this plan:
+
+- The wire version is not raised. Both sides say `roads: 2` in hello and welcome, and a side that does not is sent the old
+  format.
+- Closed-off pieces hold for every class, not only for a Strasse: a bot never leaves an Autobahn bridge over its side either.
+- An entry or exit placed in the middle of a path works like on a road.
+- A trip of 5 blocks or less with only one end at a destination takes no path.
+- The test ride walks your own player only. Sending several bots along a draft is not built.
+- Not done: the dry run of a real job on a world copy, and the sync test with 256 bots.
 
 ## Why
 

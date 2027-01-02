@@ -2,6 +2,29 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
+## Unreleased – roads drawn in the world, for every bot
+
+Tested in game on test worlds (normal client and up to 16 Engine bots). Not tried on a real server or a large network yet.
+Fleet server, clients and Engine changed: update them together.
+
+- New: **the road pen** (`/roads pen`). You draw roads in the world while flying: points, entries, ramps, destinations and
+  stretches of bridge or tunnel. Between two points the line is straight, or you hold Alt and the finder suggests a way along the
+  road, with other suggestions if you do not like the first.
+- New: an Autobahn is drawn once along its middle and gets both directions. Any stretch can be unlinked.
+- New: drawings are drafts that survive a disconnect or crash. Check, publish in one piece, undo and redo, and a test ride.
+- New: a road can be recorded while riding or flying over it.
+- New: pieces can be **bridge, tunnel, walled or stairs**. Bots never leave them over the side. If the way is blocked, they go back along
+  the road, and wait if that is blocked as well.
+- New: **paths** lead bots to a chest, bed, door or area, and are used for every trip there. Bots open doors on them and close
+  them again.
+- New: **Rust Engine bots use roads and paths**, and plan the same trips as the normal client.
+- New: project setting *Use roads and paths*.
+- **Changed:** pieces marked *no getting on or off* are now *walled*. The old road file is kept as a copy.
+- **Changed:** clients older than the fleet server get the roads without paths, and can no longer edit them.
+- Faster: a change of the roads sends only what changed, not all roads to everybody.
+- Fixed: a bot on a bridge took a goal off the road when its way was blocked or its health was low, and could jump down.
+- See [HARLEM.md](HARLEM.md); tests: `roads_*` in game and `tests/suite/roads_check.py`.
+
 ## 3.6.0 – schematics built block for block, and water filled by diving (2027-01-01)
 
 ### Filling water (`FILL_WATER`, Rust Engine)

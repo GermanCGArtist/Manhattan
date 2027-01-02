@@ -405,7 +405,7 @@ public class TestBridge implements ClientModInitializer {
                     var plan = t.plan();
                     return ok("\"active\":" + t.active() + ",\"trips\":" + t.tripsStarted() + ",\"entries\":" + t.roadEntries()
                             + ",\"blocked\":" + t.blockedPieces() + ",\"reports\":" + db.reports.size() + ",\"degraded\":" + degraded
-                            + ",\"leg\":" + t.legIndex() + ",\"plan\":" + q(plan == null ? "" : plan.summary()));
+                            + ",\"stuck\":" + t.stuck() + ",\"leg\":" + t.legIndex() + ",\"plan\":" + q(plan == null ? "" : plan.summary()));
                 });
             }
             case "script": return onGame(() -> ok("\"running\":" + QueueMod.runner.running() + ",\"status\":" + q(QueueMod.runner.status())));

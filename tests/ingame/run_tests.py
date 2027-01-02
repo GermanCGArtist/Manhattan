@@ -1485,6 +1485,66 @@ def test_roads_blocked(t):
     return "wall reported (%d degraded), arrived %.1f blocks from the goal" % (after["degraded"], dist)
 
 
+def test_roads_bridge(t):
+    """Harlem: on a bridge 12 blocks up, blocked ahead and then behind too, the bot stays on the deck; once the
+    way back is free it goes back to the ramp, takes the ground and arrives. It never falls and loses no health."""
+    reset_area(t)
+    deck = -48
+    t.cmd("/forceload add 96 88 424 112", "/fill 104 -61 88 420 -61 112 grass_block")
+    for y in range(-60, -40, 6):
+        t.cmd("/fill 104 %d 90 420 %d 111 air" % (y, min(y + 5, -41)))
+    t.cmd("/fill 116 %d 100 392 %d 102 stone" % (deck - 1, deck - 1))
+    for i in range(1, 12):
+        for x in (104 + i, 404 - i):
+            t.cmd("/fill %d -60 100 %d %d 102 stone" % (x, x, -61 + i))
+    wall = "/fill %d %d 100 %d %d 102 %s"
+    t.cmd(wall % (190, deck, 190, deck + 3, "obsidian"), "/tp @s %d %d %d 0 0" % HOME)
+    if t.block((190, deck, 101)) != "minecraft:obsidian" or t.block((300, deck - 1, 101)) != "minecraft:stone":
+        raise Fail("the bridge was not built")
+    xs = [104, 116, 180, 200, 300, 392, 404]
+    pts = [{"x": x, "y": -60 if x in (104, 404) else deck, "z": 101} for x in xs]
+    seg = [{"width": 3, "headroom": 3, "status": "OPEN", "type": k, "noAccess": True} for k in ["STAIRS"] + ["BRIDGE"] * 4 + ["STAIRS"]]
+    db = {"schema": 2, "revision": 1, "roads": [{
+        "id": "b1", "name": "B1", "roadClass": "BUNDESSTRASSE", "dimension": "minecraft:overworld", "status": "OPEN", "flags": {},
+        "access": [], "carriageways": [{"id": "b1/0", "vertices": pts, "segments": seg}]}]}
+    path = os.path.abspath(os.path.join("tmp", "ingame", "roads-bridge-%d.json" % os.getpid()))
+    with open(path, "w", encoding="utf-8") as out:
+        json.dump(db, out)
+    if not t.b("roads load " + path).get("ok"):
+        raise Fail("could not load the bridge")
+    t.start_log()
+    t.run("roads-ride.txt")
+    shut = None      # when the way back was shut
+    stuck = opened = back = False
+    far = 0
+    end = time.time() + 300
+    while time.time() < end and not any("TEST roads arrived" in l for l in t.lines()):
+        s = t.state()
+        x, y = s["x"], s["y"]
+        far = max(far, x if not back else 0)
+        if shut is None and x > 150:
+            t.cmd(wall % (130, deck, 130, deck + 3, "obsidian"))
+            shut = time.time()
+        if shut and not back and 117 < x < 391 and y < deck - 0.9:
+            raise Fail("left the bridge over its side at x %.1f, y %.1f" % (x, y))
+        stuck = stuck or t.b("roads state")["stuck"]
+        if stuck and not opened and time.time() - shut > 25:
+            if not 130 < x < 190:
+                raise Fail("not between the two walls: x %.1f" % x)
+            t.cmd(wall % (130, deck, 130, deck + 3, "air"))
+            opened = True
+        back = back or opened and x < 117
+        time.sleep(0.15)
+    s = t.state()
+    dist = ((s["x"] - 410.5) ** 2 + (s["z"] - 96.5) ** 2) ** 0.5
+    state = t.b("roads state")
+    if not (stuck and opened and back):
+        raise Fail("stuck %s, freed %s, back at the ramp %s; at %.0f %.0f %.0f, state %s" % (stuck, opened, back, s["x"], s["y"], s["z"], state))
+    if dist > 3 or s["health"] < 20:
+        raise Fail("%.1f blocks from the goal, health %.0f" % (dist, s["health"]))
+    return "waited between two walls, went back to the ramp, arrived unhurt (%d reported)" % state["degraded"]
+
+
 def test_roads_draw(t):
     """Roads are drawn with the pen in the world: a click never hits a block, points snap to the middle, the finder follows
     the surface, a bridge is painted, a path leads through a door to a chest, the draft survives leaving the world, and a
@@ -3455,7 +3515,7 @@ TESTS = [("phase_protection", test_phase_protection), ("smoke", test_smoke), ("w
          ("schem_list", test_schem_list), ("schem_add", test_schem_add), ("schem_fix", test_schem_fix), ("schem_fix_wrong", test_schem_fix_wrong), ("schem_exact", test_schem_exact),
          ("colossal_schem", test_colossal_schem)]
 
-MIDTOWN_TESTS = [("roads_ride", test_roads_ride), ("roads_blocked", test_roads_blocked), ("roads_draw", test_roads_draw), ("roads_record", test_roads_record), ("midtown_smoke", test_midtown_smoke), ("midtown_eat", test_midtown_eat), ("midtown_defend", test_midtown_defend)]
+MIDTOWN_TESTS = [("roads_ride", test_roads_ride), ("roads_blocked", test_roads_blocked), ("roads_bridge", test_roads_bridge), ("roads_draw", test_roads_draw), ("roads_record", test_roads_record), ("midtown_smoke", test_midtown_smoke), ("midtown_eat", test_midtown_eat), ("midtown_defend", test_midtown_defend)]
 
 TESTS += CANAL_TESTS
 TESTS += TUNNEL_TESTS
