@@ -2,7 +2,7 @@
 
 Newest first. "Tested" means seen working in game on the 26.1.1 AFK profile.
 
-## Unreleased – roads drawn in the world, for every bot
+## 3.7.0-beta.1 – roads drawn in the world, for every bot (pre-release, 2027-01-02)
 
 Tested in game on test worlds (normal client and up to 16 Engine bots). Not tried on a real server or a large network yet.
 Fleet server, clients and Engine changed: update them together.
