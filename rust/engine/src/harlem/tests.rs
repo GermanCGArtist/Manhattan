@@ -28,9 +28,15 @@ fn plans_what_the_client_plans() {
     let cases: Value = serde_json::from_str(include_str!("../../testdata/roads.json")).unwrap();
     let mut db = RoadDb::default();
     let (mut trips, mut wrong) = (0, Vec::new());
+    let mut rides: Vec<Arc<Ride>> = Vec::new();
     for (n, c) in cases.as_array().unwrap().iter().enumerate() {
         db = if c["db"].is_object() { RoadDb::from_json(&c["db"]).unwrap() } else { db.merged(&c["delta"]).unwrap() };
         let router = Router::new(Arc::new(db.clone()));
+        if let Some(want) = c["open"].as_str() {
+            let open: String = rides.iter().map(|r| if router.still_open(r, 0) { '1' } else { '0' }).collect();
+            assert_eq!(open, want, "network {n}: the rides of before that can go on");
+        }
+        rides.clear();
         for t in c["trips"].as_array().unwrap() {
             let no = t["no"].as_str().unwrap();
             let s = Settings {
@@ -46,6 +52,7 @@ fn plans_what_the_client_plans() {
             };
             let (from, to) = (at(&t["from"]), at(&t["to"]));
             let plan = router.route(from, to, &s);
+            rides.extend(plan.legs.iter().filter_map(|l| if let Leg::Ride(r) = l { Some(r.clone()) } else { None }));
             let legs: String = plan.legs.iter().map(|l| match l {
                 Leg::Walk(p) => format!("W {}; ", p.text()),
                 Leg::Ride(r) => text(r) + "; ",

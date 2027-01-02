@@ -316,6 +316,8 @@ public final class Project {
         public boolean pickupEnabled = true;
 
         public boolean batchBaseTrips = true;
+        /** Off: the bots of this project never take a road or path ({@code roads.mode = "never"}). */
+        public boolean useHarlemRoads = true;
         public boolean preDuskGate = true;
         public int preDuskMarginTicks = 1200;
 

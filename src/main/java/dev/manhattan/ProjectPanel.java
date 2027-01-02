@@ -423,6 +423,8 @@ final class ProjectPanel {
         ImGui.sameLine(190f * s);
         if (checkbox("Show tree zones", "showTreeZones", surv.showTreeZones, b)) surv.showTreeZones = b.get();
 
+        if (checkbox("Use roads and paths", "useHarlemRoads", surv.useHarlemRoads, b)) surv.useHarlemRoads = b.get();
+
         if (checkbox("Log off when the bed is missing", "logoffNoBed", surv.logoffOnMissingBed, b)) surv.logoffOnMissingBed = b.get();
         ImGui.setNextItemWidth(90f * s);
         numIntBuf.set(surv.bedLeadSeconds);

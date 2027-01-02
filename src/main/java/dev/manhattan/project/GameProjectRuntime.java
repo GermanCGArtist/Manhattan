@@ -1655,7 +1655,7 @@ public final class GameProjectRuntime implements PriorityScheduler.Env {
                 "survival.sleep", "survival.bedLead", "survival.weather", "survival.logoffOnMissingBed",
                 "survival.restock", "survival.respawn", "survival.resume", "survival.reconnect", "survival.maxDeaths",
                 "buildtools.escape", "buildtools.scaffoldAuto", "buildtools.treeZoneDiameter", "buildtools.showTreeZones",
-                "loadchest.chest", "loadchest.auto", "loadchest.pickup"
+                "loadchest.chest", "loadchest.auto", "loadchest.pickup", "roads.mode"
         };
         for (String key : optKeys) {
             snap.prevOptions.put(key, QueueMod.projectGetOption(key));
@@ -1719,6 +1719,8 @@ public final class GameProjectRuntime implements PriorityScheduler.Env {
         QueueMod.projectSetOption("buildtools.showTreeZones", p.survival.showTreeZones);
         QueueMod.projectSetOption("loadchest.auto", false);
         QueueMod.projectSetOption("loadchest.pickup", p.survival.pickupEnabled);
+
+        if (!p.survival.useHarlemRoads) QueueMod.projectSetOption("roads.mode", "never");   // on: as the client is set
 
         // Sync survival thresholds & recovery options
         QueueMod.projectSetOption("survival.eatBelow", (double) p.survival.eatFoodBelow);

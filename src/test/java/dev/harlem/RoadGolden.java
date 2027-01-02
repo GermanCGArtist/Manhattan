@@ -49,11 +49,22 @@ public final class RoadGolden {
             Files.writeString(file, sb, StandardCharsets.UTF_8);
         }
         RoadDb db = null;
-        int trips = 0, roads = 0, escapes = 0, wrong = 0;
+        JsonArray last = null;
+        int trips = 0, roads = 0, escapes = 0, rides = 0, wrong = 0;
         for (JsonElement e : JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8)).getAsJsonArray()) {
             JsonObject c = e.getAsJsonObject();
+            RoadDb before = db;
             db = next(db, c);
             HarlemRouter router = new HarlemRouter(db);
+            if (c.has("open")) {
+                String open = stillOpen(new HarlemRouter(before), last, router);
+                rides += open.length();
+                if (!open.equals(c.get("open").getAsString())) {
+                    wrong++;
+                    System.out.println("FAIL: rides still open " + c.get("open").getAsString() + "\n  now " + open);
+                }
+            }
+            last = c.getAsJsonArray("trips");
             for (JsonElement q : c.getAsJsonArray("trips")) {
                 JsonObject want = q.getAsJsonObject(), got = answer(router, want);
                 trips++;
@@ -65,8 +76,16 @@ public final class RoadGolden {
                 }
             }
         }
-        System.out.println("RoadGolden summary: " + (trips - wrong) + " passed, " + wrong + " failed (" + roads + " by road, " + escapes + " off a bridge).");
-        if (wrong > 0 || roads < 100 || escapes < 20) System.exit(1);
+        System.out.println("RoadGolden summary: " + (trips - wrong) + " passed, " + wrong + " failed (" + roads + " by road, " + escapes + " off a bridge, " + rides + " rides across a change).");
+        if (wrong > 0 || roads < 100 || escapes < 20 || rides < 50) System.exit(1);
+    }
+
+    /** For every ride of those trips, whether it can go on after the change: 1 or 0. */
+    private static String stillOpen(HarlemRouter before, JsonArray trips, HarlemRouter now) {
+        StringBuilder sb = new StringBuilder();
+        for (JsonElement t : trips) for (RoutePlan.Leg l : plan(before, t.getAsJsonObject()).legs())
+            if (l instanceof Ride r) sb.append(now.stillOpen(r, 0) ? '1' : '0');
+        return sb.toString();
     }
 
     private static RoadDb next(RoadDb before, JsonObject c) {
@@ -86,13 +105,9 @@ public final class RoadGolden {
 
     /** The trip with its answer: {from, to, mode, no (classes), dim} and {plan, cost, off}. */
     private static JsonObject answer(HarlemRouter router, JsonObject trip) {
-        HarlemRouter.Settings s = new HarlemRouter.Settings();
-        s.mode = HarlemRouter.Mode.parse(trip.get("mode").getAsString());
-        s.autobahn = !trip.get("no").getAsString().contains("A");
-        s.strasse = !trip.get("no").getAsString().contains("S");
-        s.dimension = trip.get("dim").getAsString();
+        HarlemRouter.Settings s = settings(trip);
         P from = at(trip, "from"), to = at(trip, "to");
-        RoutePlan plan = router.route(from, to, s);
+        RoutePlan plan = plan(router, trip);
         JsonObject out = trip.deepCopy();
         StringBuilder sb = new StringBuilder();
         for (RoutePlan.Leg l : plan.legs()) {
@@ -112,6 +127,19 @@ public final class RoadGolden {
         }
         out.addProperty("off", off.toString());
         return out;
+    }
+
+    private static HarlemRouter.Settings settings(JsonObject trip) {
+        HarlemRouter.Settings s = new HarlemRouter.Settings();
+        s.mode = HarlemRouter.Mode.parse(trip.get("mode").getAsString());
+        s.autobahn = !trip.get("no").getAsString().contains("A");
+        s.strasse = !trip.get("no").getAsString().contains("S");
+        s.dimension = trip.get("dim").getAsString();
+        return s;
+    }
+
+    private static RoutePlan plan(HarlemRouter router, JsonObject trip) {
+        return router.route(at(trip, "from"), at(trip, "to"), settings(trip));
     }
 
     private static String text(Ride r) {
@@ -189,7 +217,9 @@ public final class RoadGolden {
         delta.add("segments", segments);
         JsonObject second = new JsonObject();
         second.add("delta", delta);
-        trips(rnd, next(now, second), second);
+        RoadDb then = next(now, second);
+        second.addProperty("open", stillOpen(new HarlemRouter(now), first.getAsJsonArray("trips"), new HarlemRouter(then)));
+        trips(rnd, then, second);
         out.add(second);
     }
 
