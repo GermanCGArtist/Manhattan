@@ -1,12 +1,16 @@
 //! One copy of the roads for all bots of this process. The server tells every bot the number of the newest revision, and
 //! one of them asks for what changed: 512 bots on a network of 100 km would fetch megabytes each after every change.
 
-use super::model::{RoadDb, Status};
+use super::model::{RoadDb, Status, P};
 use super::router::Router;
 use anyhow::Result;
 use serde_json::Value;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
+
+/// Time for a click on a door to get to the server and back, before another bot clicks it.
+const DOOR_TURNS: Duration = Duration::from_millis(1500);
 
 /// A question without an answer for so long is asked again, by any bot (the one that asked may be gone).
 const ASK_AGAIN: Duration = Duration::from_secs(10);
@@ -14,6 +18,8 @@ const ASK_AGAIN: Duration = Duration::from_secs(10);
 pub struct Shared {
     router: RwLock<Arc<Router>>,
     state: Mutex<State>,
+    /// When a bot of this process last clicked a door.
+    doors: Mutex<HashMap<(P, bool), Instant>>,
 }
 
 struct State {
@@ -31,7 +37,7 @@ pub fn shared() -> &'static Shared {
 
 impl Shared {
     fn new() -> Shared {
-        Shared { router: RwLock::default(), state: Mutex::new(State { have: -1, newest: -1, asked: None }) }
+        Shared { router: RwLock::default(), state: Mutex::new(State { have: -1, newest: -1, asked: None }), doors: Mutex::default() }
     }
 
     pub fn router(&self) -> Arc<Router> {
@@ -59,6 +65,18 @@ impl Shared {
         }
         s.asked = Some(Instant::now());
         Some(s.have)
+    }
+
+    /// Whether this bot may click the door now. Four bots before one all clicked it in the same tick, twice open and twice
+    /// shut, for good. (To close it is another turn than to open it: it clicks only what it sees open.)
+    pub fn door_turn(&self, d: P, opens: bool) -> bool {
+        let mut doors = self.doors.lock().unwrap_or_else(|e| e.into_inner());
+        doors.retain(|_, t| t.elapsed() < DOOR_TURNS);
+        if doors.contains_key(&(d, opens)) {
+            return false;
+        }
+        doors.insert((d, opens), Instant::now());
+        true
     }
 
     /// The whole database (`road_sync`).
@@ -134,6 +152,7 @@ mod tests {
         s.change(&json!({"from": 8, "revision": 9, "set": {}, "removed": {"roads": ["a"]}})).unwrap();
         assert_eq!(s.router().db().roads.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["b"]);
         assert_eq!(s.to_ask(), None);
+        assert!(s.door_turn(P::new(1, 2, 3), true) && !s.door_turn(P::new(1, 2, 3), true) && s.door_turn(P::new(1, 2, 3), false));
         assert!(s.blocked("b/0", 0) && !s.blocked("b/0", 0) && !s.blocked("x/0", 0));
     }
 }

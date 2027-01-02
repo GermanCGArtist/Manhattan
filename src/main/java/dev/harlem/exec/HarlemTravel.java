@@ -619,7 +619,7 @@ public final class HarlemTravel implements TravelHook {
                 net.minecraft.core.Direction.getApproximateNearest(player.getEyePosition().subtract(net.minecraft.world.phys.Vec3.atCenterOf(at))), at, false);
         Minecraft.getInstance().gameMode.useItemOn(player, net.minecraft.world.InteractionHand.MAIN_HAND, hit);
         player.swing(net.minecraft.world.InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT, false);
-        doorWait = 12;
+        doorWait = 12 + java.util.concurrent.ThreadLocalRandom.current().nextInt(8);   // two bots in step would open and shut it for good
     }
 
     /** A door or gate a hand can open (iron doors need a button). */
@@ -629,10 +629,18 @@ public final class HarlemTravel implements TravelHook {
                 || block instanceof net.minecraft.world.level.block.DoorBlock door && door.type().canOpenByHand();
     }
 
-    /** Somebody else is in the doorway or right at it: the last one through closes the door. */
+    /**
+     * Somebody else is in the doorway or about to come through it after this bot: that one closes the door. Who stands on
+     * this bot's side does not count: two that went through side by side each left it to the other.
+     */
     private static boolean someoneAt(net.minecraft.client.multiplayer.ClientLevel level, LocalPlayer me, BlockPos at) {
+        var door = net.minecraft.world.phys.Vec3.atBottomCenterOf(at);
+        var mine = me.position().subtract(door);
         for (var other : level.players()) {
-            if (other != me && other.distanceToSqr(net.minecraft.world.phys.Vec3.atBottomCenterOf(at)) < 2.5 * 2.5) return true;
+            if (other == me) continue;
+            var theirs = other.position().subtract(door);
+            double far = theirs.length();
+            if (far < 1 || far < 2.5 && theirs.x * mine.x + theirs.z * mine.z < 0) return true;
         }
         return false;
     }

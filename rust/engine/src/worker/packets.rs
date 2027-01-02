@@ -109,7 +109,10 @@ impl WorkerState {
                     .send_fleet(&phase_ack_msg(self.locks.revision))
                     .await?;
             }
-            "road_revision" => shared().announced(body["revision"].as_i64().unwrap_or(-1)),
+            "road_revision" => {
+                shared().announced(body["revision"].as_i64().unwrap_or(-1));
+                self.ask_for_roads(tx_wire).await?;
+            }
             "road_delta" => shared().change(body)?,
             "road_sync" => shared().all(body)?,
             "fleet_snapshot" => {

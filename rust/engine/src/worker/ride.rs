@@ -255,7 +255,7 @@ impl WorkerState {
 
     /// One bot of this process asks for the roads that are new.
     pub(super) async fn ask_for_roads(&mut self, tx: &mut WireWriter) -> Result<()> {
-        if self.tick_num % 20 == 0 {
+        if self.tick_num % 20 == 0 || self.tick_num < 100 {
             if let Some(have) = shared().to_ask() {
                 tx.send_fleet(&manhattan_core::fleet::road_request_msg(have)).await?;
             }
@@ -431,7 +431,8 @@ impl WorkerState {
         }
         let left = r.left(ride, me);
         let end = ride.points[ride.points.len() - 1];
-        if me.dist(end) <= if r.escaping.is_some() { 1.0 } else { 2.0 } {
+        // (not in the doorway, where the door stays open behind it)
+        if me.dist(end) <= if r.escaping.is_some() || self.stepper.exact { 1.0 } else { 2.0 } {
             if r.escaping.take().is_some() {
                 r.tried = [false; 2];
                 self.plan_again(me);
@@ -673,10 +674,11 @@ impl WorkerState {
     }
 
     async fn click_door(&mut self, tx: &mut WireWriter, d: P, opens: bool) -> Result<()> {
-        if self.tick_num < self.door_wait {
+        if self.tick_num < self.door_wait || !shared().door_turn(d, opens) {
             return Ok(());
         }
-        self.door_wait = self.tick_num + 12;
+        // (not in step with the bots of other Engines: two clicks at once open it and shut it)
+        self.door_wait = self.tick_num + 12 + u64::from(uuid::Uuid::new_v4().as_bytes()[0] % 8);
         let [x, y, z] = self.pose.xyz;
         let (yaw, pitch) = look_at(x, y + 1.62, z, f64::from(d.x) + 0.5, f64::from(d.y) + 0.5, f64::from(d.z) + 0.5);
         self.pose.angles = [yaw, pitch];
@@ -737,10 +739,15 @@ impl WorkerState {
         Ok(())
     }
 
+    /// Somebody else is in the doorway or about to come through it after this bot: that one closes the door. Who stands on
+    /// this bot's side does not count: two that went through side by side each left it to the other.
     fn someone_at(&self, d: P) -> bool {
-        let at = [f64::from(d.x) + 0.5, f64::from(d.y), f64::from(d.z) + 0.5];
-        self.entities.by_id.values().any(|e| {
-            e.name == "player" && e.id != self.entity_id && (0..3).map(|i| (e.xyz[i] - at[i]).powi(2)).sum::<f64>() < 2.5 * 2.5
+        let off = |p: [f64; 3]| [p[0] - f64::from(d.x) - 0.5, p[1] - f64::from(d.y), p[2] - f64::from(d.z) - 0.5];
+        let me = off(self.pose.xyz);
+        self.entities.by_id.values().filter(|e| e.name == "player" && e.id != self.entity_id).any(|e| {
+            let o = off(e.xyz);
+            let far = o.iter().map(|v| v * v).sum::<f64>().sqrt();
+            far < 1.0 || far < 2.5 && o[0] * me[0] + o[2] * me[2] < 0.0
         })
     }
 }
