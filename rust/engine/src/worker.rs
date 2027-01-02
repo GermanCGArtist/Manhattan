@@ -767,6 +767,8 @@ struct WorkerState {
     /// a finished section below does not stay in the cut (the trench ended DONE with dirt columns standing)
     /// climbing or digging its way out until this tick (`climb_wait`)
     climb_until: u64,
+    /// A long way round to a far place is walked until then, and the next one is looked for after.
+    long_way: (u64, u64),
     /// the beds tried tonight and the one it is on its way to
     sleep_beds: (Vec<[i32; 3]>, Option<[i32; 3]>),
     /// What the job under way needs from the base's chests, beside the tools and keep blocks.
@@ -1005,6 +1007,7 @@ impl WorkerState {
             loose_pillar: None,
             bridge_step: None,
             climb_until: 0,
+            long_way: (0, 0),
             sleep_beds: (Vec::new(), None),
             left_tunnel: None,
             mine_way: Vec::new(),

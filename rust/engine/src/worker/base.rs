@@ -195,6 +195,12 @@ impl WorkerState {
             .hypot(f64::from(at.2) + 0.5 - self.pose.xyz[2]);
         let stalled = self.stall_ticks((at.0, at.1 + 12288, at.2), d);
         self.expire_fallback_path();
+        if self.tick_num < self.long_way.0 && self.stepper.has_path() && self.path_target == Some(at) {
+            return Ok(());
+        }
+        if stalled > 150 && self.find_long_way(at, d) {
+            return Ok(());
+        }
         if stalled > 0 && stalled % 200 == 0 {
             let p = self.pose.block_pos();
             // from the feet's floor up, each layer: its own cell, then +x, +z, -x, -z
@@ -240,6 +246,27 @@ impl WorkerState {
             self.chase = None;
         }
         Ok(())
+    }
+
+    /// A far place out of sight and no closer: one wide search, by the map alone, for the way that ends nearest it. (Where
+    /// it may neither dig nor build, the short search led up to the same edge of a drop again and again, 850 blocks from
+    /// the chests.)
+    fn find_long_way(&mut self, at: (i32, i32, i32), d: f64) -> bool {
+        if self.tick_num < self.long_way.1 || self.world.chunks.contains_key(&(at.0 >> 4, at.2 >> 4)) {
+            return false;
+        }
+        self.long_way.1 = self.tick_num + 600;
+        let start = nearest_standable(&self.world, self.pose.block_pos());
+        let far = |x: i32, _: i32, z: i32| ((x - at.0).abs() + (z - at.2).abs()) * 10;
+        let way = movement::find_path(&self.world, start, |_, _, _| false, far, super::DETOUR_NODES)
+            .filter(|p| p.last().is_some_and(|c| f64::from(c.0 - at.0).hypot(f64::from(c.2 - at.2)) < d - 16.0));
+        crate::ledger::emit(json!({"event":"long_way","worker":self.name,"from":start,"to":[at.0,at.1,at.2],"steps":way.as_ref().map(Vec::len),
+                "end":way.as_ref().and_then(|p| p.last().copied()).map(|c| [c.0, c.1, c.2])}));
+        let Some(p) = way else { return false };
+        self.long_way.0 = self.tick_num + p.len() as u64 * 8 + 100;
+        self.stepper.set_path(p);
+        self.path_target = Some(at);
+        true
     }
 
     /// Where to walk to for a place: one out of sight and high up is aimed at no higher than the next 16th level over the
