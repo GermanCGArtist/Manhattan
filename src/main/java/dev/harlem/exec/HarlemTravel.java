@@ -427,7 +427,9 @@ public final class HarlemTravel implements TravelHook {
             ticksSinceProgress = 0;
             return;
         }
-        if (me.dist(end) <= 2.5 || (st == EngineStatus.DONE && target != null && target.equals(end))) {
+        // off a closed-off piece right up to its end: closedAt() lets go within 2 blocks of it, and a bot that stops short is
+        // held again and sent the other way
+        if (me.dist(end) <= (escaping ? 1.5 : 2.5) || (!escaping && st == EngineStatus.DONE && target != null && target.equals(end))) {
             timePiece(r, progress);
             if (escaping) {
                 escaping = false;
