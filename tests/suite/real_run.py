@@ -46,6 +46,7 @@ manhattan-real-raid=%(raid)d
 manhattan-real-kit=%(kit)s
 manhattan-real-keep-inventory=%(keep)s
 manhattan-real-restock=%(restock)s
+manhattan-real-beds=%(beds)s
 entity-broadcast-range-percentage=%(entity_range)d
 """
 
@@ -56,7 +57,7 @@ def esc(path):
 
 def run_job(run_dir, world, project, bots, start, minutes, engine=None, java=None, retries=3, drops=True,
             raid=0, kit="full", entity_range=100, view=8, sim=6, server_ram_mb=8192, difficulty="normal",
-            keep_inventory=True, extra_mods=(), status=None, clean=True, restock=False,
+            keep_inventory=True, extra_mods=(), status=None, clean=True, restock=False, beds=False,
             keys=None, players=None, libs=None):
     """One real-job run in run_dir (created fresh): a copy of world, a server with the bridge, an Engine with
     bots workers. extra_mods: jar paths copied into the server's mods. status(dict) is called every loop with
@@ -92,7 +93,8 @@ def run_job(run_dir, world, project, bots, start, minutes, engine=None, java=Non
         "port": port, "view": view, "sim": sim, "project": esc(os.path.abspath(project)), "bots": bots,
         "start": start, "timeout": minutes * 60, "retries": retries, "drops": "true" if drops else "false",
         "entity_range": entity_range, "raid": raid, "kit": kit, "difficulty": difficulty,
-        "keep": "true" if keep_inventory else "false", "restock": "true" if restock else "false"}
+        "keep": "true" if keep_inventory else "false", "restock": "true" if restock else "false",
+        "beds": "true" if beds else "false"}
         + ("manhattan-real-keys=%s\n" % esc(os.path.abspath(keys)) if keys else ""))
     tmp = os.path.join(REPO, "tmp", "jt")
     os.makedirs(tmp, exist_ok=True)
@@ -158,6 +160,8 @@ def run_job(run_dir, world, project, bots, start, minutes, engine=None, java=Non
                "git": subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=REPO, capture_output=True,
                                      text=True).stdout.strip()}
     added = re.findall(r"REAL_RESTOCK job=\d+ added=\{(.*)\}", text)
+    if beds:
+        summary["beds_placed"] = len(re.findall(r"REAL_BED at .* placed", text))
     if restock:
         summary["restocked"] = added[-1] if added else ""
     if result:

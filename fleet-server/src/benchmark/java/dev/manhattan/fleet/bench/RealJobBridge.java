@@ -60,6 +60,8 @@ public final class RealJobBridge implements ModInitializer {
     private Path projectPath;
     private int bots;
     private double[] start;
+    private List<BlockPos> startSpots;
+    private int placed;
     private long timeoutMs;
     private int retriesLeft;
     private String projectJson;
@@ -273,6 +275,7 @@ public final class RealJobBridge implements ModInitializer {
             }
         }
         LOG.info("[Real] {} boxes in {} enabled simulated tasks", checks.size(), running.size());
+        placeBeds(server);
         auditChests(server, "start");
     }
 
@@ -368,12 +371,64 @@ public final class RealJobBridge implements ModInitializer {
         return !t.has("enabled") || t.get("enabled").getAsBoolean();
     }
 
+    /** The floor around a start under a roof, nearest first; empty with open sky over it. (spreadplayers takes the highest
+     * block of a column: it put 16 bots on top of the tower they were to start in.) */
+    private List<BlockPos> startSpots(ServerLevel level) {
+        if (startSpots != null) return startSpots;
+        startSpots = new ArrayList<>();
+        BlockPos from = BlockPos.containing(start[0], start[1], start[2]);
+        if (level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, from.getX(), from.getZ()) <= from.getY() + 1) return startSpots;
+        Set<BlockPos> seen = new HashSet<>(Set.of(from));
+        java.util.ArrayDeque<BlockPos> open = new java.util.ArrayDeque<>(seen);
+        while (!open.isEmpty() && startSpots.size() < bots) {
+            BlockPos q = open.poll();
+            if (!passable(level, q) || !passable(level, q.above()) || passable(level, q.below())) continue;
+            startSpots.add(q);
+            for (BlockPos n : List.of(q.east(), q.south(), q.west(), q.north())) if (seen.add(n)) open.add(n);
+        }
+        LOG.info("[Real] the start is under a roof: {} spots on its floor", startSpots.size());
+        return startSpots;
+    }
+
+    private static boolean passable(ServerLevel level, BlockPos q) {
+        return level.getBlockState(q).getCollisionShape(level, q).isEmpty();
+    }
+
+    /** manhattan-real-beds=true: a bed at each of the project's bed spots that has none (the base as the project describes it). */
+    private void placeBeds(MinecraftServer server) {
+        if (!Boolean.parseBoolean(readProperty("manhattan-real-beds", "false").trim())) return;
+        JsonObject places = project.getAsJsonObject("places");
+        if (!places.has("bedPool")) return;
+        ServerLevel level = server.overworld();
+        for (JsonElement e : places.getAsJsonArray("bedPool")) {
+            JsonArray a = e.getAsJsonArray();
+            BlockPos q = new BlockPos(a.get(0).getAsInt(), a.get(1).getAsInt(), a.get(2).getAsInt());
+            if (id(level.getBlockState(q).getBlock().asItem()).endsWith("_bed")) continue;
+            net.minecraft.core.Direction to = null;
+            for (net.minecraft.core.Direction d : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+                if (to == null && level.getBlockState(q.relative(d)).isAir() && !passable(level, q.relative(d).below())) to = d;
+            }
+            if (to == null || !level.getBlockState(q).isAir()) {
+                LOG.info("[Real] REAL_BED at {} no room", q.toShortString());
+                continue;
+            }
+            BlockPos head = q.relative(to);
+            String how = "setblock %d %d %d minecraft:red_bed[facing=%s,part=%s] strict";
+            run(server, String.format(Locale.ROOT, how, q.getX(), q.getY(), q.getZ(), to.getName(), "foot"));
+            run(server, String.format(Locale.ROOT, how, head.getX(), head.getY(), head.getZ(), to.getName(), "head"));
+            LOG.info("[Real] REAL_BED at {} placed: {}", q.toShortString(), level.getBlockState(q));
+        }
+    }
+
     private void equip(MinecraftServer server, String name) {
         ServerPlayer p = server.getPlayerList().getPlayerByName(name);
         if (p == null) return;
         if (!walkFromSpawn) run(server, String.format(Locale.ROOT, "tp %s %.1f %.1f %.1f", name, start[0], start[1], start[2]));
         // many bots on one block die of entity cramming: spread them on the ground around the start
-        if (!walkFromSpawn && bots > 8) {
+        if (!walkFromSpawn && bots > 8 && startSpots(server.overworld()).size() > 1) {
+            BlockPos at = startSpots.get(placed++ % startSpots.size());
+            run(server, String.format(Locale.ROOT, "tp %s %d.5 %d %d.5", name, at.getX(), at.getY(), at.getZ()));
+        } else if (!walkFromSpawn && bots > 8) {
             run(server, String.format(Locale.ROOT, "spreadplayers %.1f %.1f 1 %d false %s", start[0], start[2],
                     Math.max(4, (int) Math.ceil(Math.sqrt(bots)) + 2), name));
         }

@@ -154,6 +154,7 @@ def main():
     ap.add_argument("--sim", type=int, default=6)
     ap.add_argument("--entity-range", type=int, default=100)
     ap.add_argument("--restock", action="store_true", help="add wanted items to the chests when they nearly run out (counted)")
+    ap.add_argument("--beds", action="store_true", help="place the beds the project names where the world has none")
     ap.add_argument("--as-server", metavar="WORLD", help="a backup of the server's world that holds the job in its Fleet save: the "
                     "project and the section names exactly as the server had them, and the bots as they stood there (place, things, bed)")
     ap.add_argument("--keys", help="JSON list of section names to submit instead of the bridge's own plan")
@@ -264,7 +265,7 @@ def main():
 
     real_run.run_job(run_dir, world, job, a.bots, a.start, a.minutes, engine=a.engine, java=a.java, drops=drops,
                      kit=a.kit, entity_range=a.entity_range, view=a.view, sim=a.sim, server_ram_mb=a.server_ram_mb,
-                     difficulty=difficulty, keep_inventory=keep_inventory, extra_mods=mods, status=status, clean=False, restock=a.restock,
+                     difficulty=difficulty, keep_inventory=keep_inventory, extra_mods=mods, status=status, clean=False, restock=a.restock, beds=a.beds,
                      keys=keys, players=a.as_server, libs=a.libs)
     status({"phase": "census after the run"})
     try:
