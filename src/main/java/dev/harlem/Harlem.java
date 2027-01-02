@@ -44,6 +44,10 @@ public final class Harlem {
     public static final String OP_UPSERT_LINK = "upsert_link";
     public static final String OP_DELETE_LINK = "delete_link";
     public static final String OP_CLEAR_REPORT = "clear_report";
+    public static final String OP_UPSERT_DESTINATION = "upsert_destination";
+    public static final String OP_DELETE_DESTINATION = "delete_destination";
+    public static final String OP_SET_STATUS = "set_status";
+    public static final String OP_PUBLISH = "publish";
 
     private static volatile RoadDb db = new RoadDb();
     private static volatile HarlemRouter router;
@@ -59,6 +63,11 @@ public final class Harlem {
     private static final List<JsonObject> pendingOps = new ArrayList<>();
     private static final List<Runnable> listeners = new CopyOnWriteArrayList<>();
     private static boolean serverKnown;
+    /** The revision the server's part of the database is at; -1 before the first sync. */
+    private static long serverRevision = -1;
+    /** What the server knows about roads ({@code FleetWire.ROADS}); 0 without a fleet server. */
+    private static int serverRoads;
+    private static Consumer<JsonObject> publishListener;
 
     private Harlem() {}
 
@@ -69,8 +78,14 @@ public final class Harlem {
         cacheFile = configDir.resolve("harlem-roads.json");
         try {
             if (Files.exists(cacheFile)) {
-                RoadDb loaded = RoadDb.fromJson(Files.readString(cacheFile, StandardCharsets.UTF_8));
-                JsonObject raw = RoadDb.parse(Files.readString(cacheFile, StandardCharsets.UTF_8));
+                String text = Files.readString(cacheFile, StandardCharsets.UTF_8);
+                JsonObject raw = RoadDb.parse(text);
+                if (!raw.has("schema") || raw.get("schema").getAsInt() < 2) {
+                    Path old = cacheFile.resolveSibling(cacheFile.getFileName() + ".schema1");
+                    if (!Files.exists(old)) Files.copy(cacheFile, old);
+                    raw.addProperty("schema", 1);
+                }
+                RoadDb loaded = RoadDb.fromJson(raw);
                 if (raw.has("unsynced") && raw.get("unsynced").isJsonArray()) {
                     for (JsonElement e : raw.getAsJsonArray("unsynced")) {
                         Road r = loaded.road(e.getAsString());
@@ -272,9 +287,11 @@ public final class Harlem {
 
     /** A bot could not pass a piece of road: degraded here at once, and reported to the server. */
     public static synchronized void report(RoadDb.Report rep) {
-        RoadDb next = db.copy();
+        RoadDb next = db.shallowCopy();
         Road r = next.road(rep.road);
         if (r != null) {
+            r = r.copy();
+            next.upsert(r);
             RoadDb.Carriageway c = r.carriageway(rep.carriageway);
             if (c != null && rep.segment >= 0 && rep.segment < c.segments.size()) {
                 if (RoadDb.KIND_DAMAGE.equals(rep.kind)) {
@@ -298,6 +315,114 @@ public final class Harlem {
         }
     }
 
+    /** Opens or closes a road ({@code carriageway} null) or one piece of it, at once and without a draft. */
+    public static synchronized void setStatus(String roadId, String carriageway, int segment, RoadDb.Status status) {
+        RoadDb next = db.shallowCopy();
+        Road r = next.road(roadId);
+        if (r == null) return;
+        r = r.copy();
+        next.upsert(r);
+        JsonObject body = new JsonObject();
+        body.addProperty("id", roadId);
+        body.addProperty("status", status.name());
+        if (carriageway == null) {
+            r.status = status;
+        } else {
+            RoadDb.Carriageway c = r.carriageway(carriageway);
+            if (c == null || segment < 0 || segment >= c.segments.size()) return;
+            RoadDb.Segment s = c.segments.get(segment);
+            s.status = status;
+            if (status == RoadDb.Status.OPEN) {
+                s.damage = "";
+                s.note = "";
+                next.reports.removeIf(rep -> carriageway.equals(rep.carriageway) && rep.segment == segment);
+            }
+            body.addProperty("carriageway", carriageway);
+            body.addProperty("segment", segment);
+        }
+        Uplink u = uplink;
+        boolean online = u != null && u.connected();
+        if (!online || serverRoads < 2) {
+            r.updatedMs = System.currentTimeMillis();   // the whole road goes up
+            r.unsynced = true;
+        }
+        db = next;
+        changed();
+        if (online && serverRoads >= 2) sendEdit(OP_SET_STATUS, body);
+        else if (online) sendEdit(OP_UPSERT_ROAD, RoadDb.roadToJson(r));
+    }
+
+    /**
+     * Takes a finished drawing over: {@code data} is a {@code publish} body (see the fleet server's RoadCoordinator).
+     * With a server the answer comes later, without one the change is made here and goes up on the next connect.
+     * {@code done} gets the {@code road_result}.
+     */
+    public static synchronized void publish(JsonObject data, Consumer<JsonObject> done) {
+        Uplink u = uplink;
+        if (u != null && u.connected()) {
+            if (serverRoads < 2) {
+                done.accept(result(false, "The fleet server is too old for drawn roads. Update manhattan-fleet-server."));
+                return;
+            }
+            publishListener = done;
+            sendEdit(OP_PUBLISH, data);
+            return;
+        }
+        JsonObject delta = new JsonObject();
+        delta.add("set", data.get("set"));
+        delta.add("removed", data.get("removed"));
+        long now = System.currentTimeMillis();
+        RoadDb next = merge(db, delta);
+        JsonObject set = data.getAsJsonObject("set"), removed = data.getAsJsonObject("removed");
+        if (set.has("roads")) {
+            for (JsonElement e : set.getAsJsonArray("roads")) {
+                Road r = next.road(e.getAsJsonObject().get("id").getAsString()).copy();
+                r.updatedMs = now;
+                r.unsynced = true;
+                next.upsert(r);
+                pendingDeletes.remove(r.id);
+            }
+        }
+        if (removed.has("roads")) for (JsonElement e : removed.getAsJsonArray("roads")) pendingDeletes.add(e.getAsString());
+        String[][] ops = {{"junctions", OP_UPSERT_JUNCTION, OP_DELETE_JUNCTION}, {"links", OP_UPSERT_LINK, OP_DELETE_LINK},
+                {"destinations", OP_UPSERT_DESTINATION, OP_DELETE_DESTINATION}};
+        for (String[] op : ops) {
+            if (set.has(op[0])) for (JsonElement e : set.getAsJsonArray(op[0])) pend(op[1], e.getAsJsonObject());
+            if (removed.has(op[0])) {
+                for (JsonElement e : removed.getAsJsonArray(op[0])) {
+                    JsonObject body = new JsonObject();
+                    body.addProperty("id", e.getAsString());
+                    pend(op[2], body);
+                }
+            }
+        }
+        db = next;
+        changed();
+        done.accept(result(true, "Saved here; the fleet gets it on the next connect."));
+    }
+
+    private static void pend(String op, JsonObject data) {
+        JsonObject o = new JsonObject();
+        o.addProperty("op", op);
+        o.add("data", data);
+        pendingOps.add(o);
+    }
+
+    private static JsonObject result(boolean ok, String message) {
+        JsonObject o = new JsonObject();
+        o.addProperty("ok", ok);
+        o.addProperty("message", message);
+        o.add("conflicts", new JsonArray());
+        return o;
+    }
+
+    /** The server's answer to {@link #publish}. */
+    public static synchronized void publishResult(JsonObject body) {
+        Consumer<JsonObject> l = publishListener;
+        publishListener = null;
+        if (l != null) l.accept(body);
+    }
+
     private static boolean sendEdit(String op, JsonObject payload) {
         Uplink u = uplink;
         if (u == null || !u.connected()) return false;
@@ -315,7 +440,9 @@ public final class Harlem {
     }
 
     /** Connected (welcome): send what was changed offline. The server answers with a road sync. */
-    public static synchronized void onConnected() {
+    public static synchronized void onConnected(int roads) {
+        serverRoads = roads;
+        serverRevision = -1;   // the whole database comes now
         Uplink u = uplink;
         if (u == null) return;
         for (String id : new ArrayList<>(pendingDeletes)) {
@@ -349,8 +476,100 @@ public final class Harlem {
         }
         for (String id : pendingDeletes) server.removeRoad(id);
         serverKnown = true;
+        serverRevision = body.has("revision") ? body.get("revision").getAsLong() : server.revision;
         db = server.normalize();
         changed();
+    }
+
+    /** One change from the server. A missed one: asks for what is missing. */
+    public static synchronized void applyDelta(JsonObject delta) {
+        if (serverRevision < 0) return;   // the whole database is on its way
+        long from = delta.get("from").getAsLong(), to = delta.get("revision").getAsLong();
+        if (to <= serverRevision) return;
+        if (from != serverRevision) {
+            JsonObject body = new JsonObject();
+            body.addProperty("have", serverRevision);
+            Uplink u = uplink;
+            if (u != null && u.connected()) u.send(dev.manhattan.fleet.wire.FleetWire.ROAD_REQUEST, body);
+            return;
+        }
+        db = merge(db, delta);
+        db.revision = to;
+        serverRevision = to;
+        changed();
+    }
+
+    /** {@code base} with a delta's parts put in; {@code base} itself stays as it is. */
+    static RoadDb merge(RoadDb base, JsonObject delta) {
+        RoadDb next = base.shallowCopy();
+        JsonObject set = part(delta, "set"), removed = part(delta, "removed");
+        for (String id : ids(removed, "roads")) next.roads.removeIf(r -> r.id.equals(id));
+        for (String id : ids(removed, "junctions")) next.junctions.removeIf(j -> id.equals(j.id));
+        for (String id : ids(removed, "links")) next.links.removeIf(l -> id.equals(l.id));
+        for (String id : ids(removed, "destinations")) next.destinations.removeIf(d -> id.equals(d.id));
+        for (String id : ids(removed, "reports")) next.reports.removeIf(r -> id.equals(r.id));
+        RoadDb in = new RoadDb();
+        for (JsonObject o : items(set, "roads")) {
+            Road r = RoadDb.roadFromJson(o);
+            Road mine = next.road(r.id);
+            if (mine != null && mine.unsynced && mine.updatedMs > r.updatedMs) continue;   // ours is newer and on its way
+            next.upsert(r);
+        }
+        for (JsonObject o : items(set, "junctions")) in.junctions.add(RoadDb.junctionFromJson(o));
+        for (JsonObject o : items(set, "links")) in.links.add(RoadDb.linkFromJson(o));
+        for (JsonObject o : items(set, "destinations")) in.destinations.add(RoadDb.destinationFromJson(o));
+        for (JsonObject o : items(set, "reports")) in.reports.add(RoadDb.reportFromJson(o));
+        in.normalizeParts();
+        for (RoadDb.Junction j : in.junctions) replace(next.junctions, j, x -> x.id);
+        for (RoadDb.Link l : in.links) replace(next.links, l, x -> x.id);
+        for (RoadDb.Destination d : in.destinations) replace(next.destinations, d, x -> x.id);
+        for (RoadDb.Report rep : in.reports) replace(next.reports, rep, x -> x.id);
+        if (delta.has("segments")) {
+            Set<String> copied = new java.util.HashSet<>();
+            for (JsonElement e : delta.getAsJsonArray("segments")) {
+                JsonObject o = e.getAsJsonObject();
+                Road r = next.road(o.get("road").getAsString());
+                if (r == null) continue;
+                if (copied.add(r.id)) {
+                    r = r.copy();
+                    next.upsert(r);
+                }
+                RoadDb.Carriageway c = r.carriageway(o.get("carriageway").getAsString());
+                int i = o.get("segment").getAsInt();
+                if (c == null || i < 0 || i >= c.segments.size()) continue;
+                RoadDb.Segment s = c.segments.get(i);
+                if (o.has("status")) s.status = RoadDb.Status.valueOf(o.get("status").getAsString());
+                if (o.has("damage")) s.damage = o.get("damage").getAsString();
+                if (o.has("note")) s.note = o.get("note").getAsString();
+            }
+        }
+        return next;
+    }
+
+    private static JsonObject part(JsonObject o, String name) {
+        return o.has(name) && o.get(name).isJsonObject() ? o.getAsJsonObject(name) : new JsonObject();
+    }
+
+    private static List<String> ids(JsonObject o, String name) {
+        List<String> out = new ArrayList<>();
+        if (o.has(name)) for (JsonElement e : o.getAsJsonArray(name)) out.add(e.getAsString());
+        return out;
+    }
+
+    private static List<JsonObject> items(JsonObject o, String name) {
+        List<JsonObject> out = new ArrayList<>();
+        if (o.has(name)) for (JsonElement e : o.getAsJsonArray(name)) out.add(e.getAsJsonObject());
+        return out;
+    }
+
+    private static <T> void replace(List<T> list, T item, java.util.function.Function<T, String> id) {
+        for (int i = 0; i < list.size(); i++) {
+            if (id.apply(item).equals(id.apply(list.get(i)))) {
+                list.set(i, item);
+                return;
+            }
+        }
+        list.add(item);
     }
 
     public static boolean serverKnown() {
@@ -392,6 +611,9 @@ public final class Harlem {
         pendingReports.clear();
         pendingOps.clear();
         serverKnown = false;
+        serverRevision = -1;
+        serverRoads = 0;
+        publishListener = null;
         version++;
     }
 }

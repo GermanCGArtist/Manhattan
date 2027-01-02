@@ -95,6 +95,14 @@ public final class FleetWire {
     public static final String ROAD_EDIT = "road_edit";
     /** A bot could not pass a road segment: the server marks it DEGRADED and keeps the report. */
     public static final String ROAD_REPORT = "road_report";
+    /**
+     * The optional {@code roads} of a {@link #HELLO} and {@link #WELCOME}: what this side knows about roads. Without the
+     * field: 1. It is no new protocol version, which would lock every older client out. A peer with 1 gets the whole
+     * database after every change, without paths (it would take one for a Strasse), and may not change roads.
+     */
+    public static final int ROADS = 2;
+    /** ROADS 2. Asks for what changed since revision {"have"}; answered by {@link #ROAD_DELTA}s or a {@link #ROAD_SYNC}. */
+    public static final String ROAD_REQUEST = "road_request";
 
     // ------------------------------------------------------------------ server -> client
     public static final String WELCOME = "welcome";
@@ -115,6 +123,15 @@ public final class FleetWire {
     public static final String RECORDING_ORDER = "recording_order";
     /** The whole road database {"revision", "db"}: after welcome and after every change. */
     public static final String ROAD_SYNC = "road_sync";
+    /**
+     * ROADS 2. One change: {"from", "revision", "set": {"roads": [...], ...}, "removed": {"roads": [ids], ...},
+     * "segments": [{"road", "carriageway", "segment", "status", "damage", "note"}]}. It fits only on revision "from".
+     */
+    public static final String ROAD_DELTA = "road_delta";
+    /** ROADS 2, for Engine bots: the current {"revision"}; one bot per process then asks for the change. */
+    public static final String ROAD_REVISION = "road_revision";
+    /** ROADS 2. The answer to a publish: {"id", "ok", "conflicts": [road names], "message"}. */
+    public static final String ROAD_RESULT = "road_result";
     /**
      * A job's failure record, the answer to job_control {"action": "failures"}: every chunk that failed or was handed
      * back, with the attempts (bot, time, outcome, category, reason, step, position, last messages).

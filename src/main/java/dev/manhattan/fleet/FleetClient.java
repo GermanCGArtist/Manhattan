@@ -1070,6 +1070,7 @@ public final class FleetClient {
             body.add("localBed", FleetProtocol.GSON.toJsonTree(localBed));
         }
         addRecordingFields(body);
+        body.addProperty("roads", FleetWire.ROADS);
         send(FleetWire.HELLO, body);
     }
 
@@ -1193,7 +1194,7 @@ public final class FleetClient {
                 if (body.has("westside") && body.get("westside").isJsonObject()) westsideWelcome(body.getAsJsonObject("westside"));
                 for (JsonObject h : pendingHazards) send(FleetWire.HAZARD_REPORT, h);
                 pendingHazards.clear();
-                dev.harlem.Harlem.onConnected();
+                dev.harlem.Harlem.onConnected(body.has("roads") ? body.get("roads").getAsInt() : 1);
                 registerMapLayer();
                 long now = System.currentTimeMillis();
                 outbox().rearm(serverKey, now);
@@ -1283,6 +1284,8 @@ public final class FleetClient {
 
             case FleetWire.HAZARD_SYNC -> importHazards(body.get("hazards"));
             case FleetWire.ROAD_SYNC -> dev.harlem.Harlem.applyServerSync(body);
+            case FleetWire.ROAD_DELTA -> dev.harlem.Harlem.applyDelta(body);
+            case FleetWire.ROAD_RESULT -> dev.harlem.Harlem.publishResult(body);
 
             case FleetWire.WORKER_COMMAND -> {
                 String action = body.has("action") ? body.get("action").getAsString() : "";

@@ -188,6 +188,15 @@ public final class RoadDb {
             }
         }
 
+        public Carriageway copy() {
+            Carriageway c = new Carriageway();
+            c.id = id;
+            c.oneWay = oneWay;
+            c.vertices.addAll(vertices);
+            for (Segment s : segments) c.segments.add(s.copy());
+            return c;
+        }
+
         public double length() {
             double l = 0;
             for (int i = 0; i + 1 < vertices.size(); i++) l += vertices.get(i).dist(vertices.get(i + 1));
@@ -203,6 +212,17 @@ public final class RoadDb {
         public AccessKind kind = AccessKind.BOTH;
         /** Where a bot leaves the road onto open ground; null = at the vertex itself. */
         public P pos;
+
+        public AccessPoint copy() {
+            AccessPoint a = new AccessPoint();
+            a.id = id;
+            a.name = name;
+            a.carriageway = carriageway;
+            a.vertex = vertex;
+            a.kind = kind;
+            a.pos = pos;
+            return a;
+        }
     }
 
     public static final class Road {
@@ -221,6 +241,24 @@ public final class RoadDb {
         public long updatedMs;
         /** Edited here and not yet acknowledged by the fleet server. */
         public transient boolean unsynced;
+
+        /** A deep copy. */
+        public Road copy() {
+            Road r = new Road();
+            r.id = id;
+            r.name = name;
+            r.roadClass = roadClass;
+            r.dimension = dimension;
+            r.status = status;
+            r.flags = flags.copy();
+            for (Carriageway c : carriageways) r.carriageways.add(c.copy());
+            for (AccessPoint a : access) r.access.add(a.copy());
+            r.doors.addAll(doors);
+            r.centre = centre == null ? null : centre.copy();
+            r.updatedMs = updatedMs;
+            r.unsynced = unsynced;
+            return r;
+        }
 
         public Carriageway carriageway(String cwId) {
             for (Carriageway c : carriageways) if (c.id.equals(cwId)) return c;
@@ -244,6 +282,16 @@ public final class RoadDb {
         public int gap = 1;
         /** Bots keep to the left instead of the right. */
         public boolean leftHand;
+
+        public Centre copy() {
+            Centre c = new Centre();
+            c.vertices.addAll(vertices);
+            for (CentrePiece p : pieces) c.pieces.add(p.copy());
+            c.laneWidth = laneWidth;
+            c.gap = gap;
+            c.leftHand = leftHand;
+            return c;
+        }
     }
 
     /** One piece of a middle line: its cross-section, or, unlinked, the points of each direction by themselves. */
@@ -253,6 +301,15 @@ public final class RoadDb {
         /** Unlinked only: the points between this piece's ends, each in its own direction of travel. */
         public List<P> forward = new ArrayList<>();
         public List<P> back = new ArrayList<>();
+
+        public CentrePiece copy() {
+            CentrePiece p = new CentrePiece();
+            p.cross = cross.copy();
+            p.unlinked = unlinked;
+            p.forward.addAll(forward);
+            p.back.addAll(back);
+            return p;
+        }
     }
 
     public enum DestinationKind {
@@ -604,12 +661,18 @@ public final class RoadDb {
                 a.vertex = Math.max(0, Math.min(Math.max(0, c.vertices.size() - 1), a.vertex));
             }
         }
-        for (Junction j : junctions) if (j.members == null) j.members = new ArrayList<>();
+        normalizeParts();
         // The same crossing joined twice: keep the first.
         Set<Set<Ref>> seen = new HashSet<>();
         junctions.removeIf(j -> !seen.add(new HashSet<>(j.members)));
         // A junction whose members drifted apart (a vertex moved or the road re-recorded) is not a crossing.
         junctions.removeIf(j -> !junctionSound(j));
+        return this;
+    }
+
+    /** What junctions, links, destinations and reports may lack. */
+    public void normalizeParts() {
+        for (Junction j : junctions) if (j.members == null) j.members = new ArrayList<>();
         for (Report rep : reports) if (rep.kind == null) rep.kind = KIND_BLOCKED;
         for (Link l : links) {
             if (l.path == null) l.path = new ArrayList<>();
@@ -622,7 +685,6 @@ public final class RoadDb {
             if (d.dimension == null || d.dimension.isBlank()) d.dimension = OVERWORLD;
         }
         destinations.removeIf(d -> d.id == null || d.pos == null);
-        return this;
     }
 
     // ------------------------------------------------------------------ JSON
@@ -673,6 +735,27 @@ public final class RoadDb {
 
     public static JsonObject toJsonObject(Object o) {
         return GSON.toJsonTree(o).getAsJsonObject();
+    }
+
+    /** A copy that shares its parts with this one: replace parts in it, never change them. */
+    public RoadDb shallowCopy() {
+        RoadDb c = new RoadDb();
+        c.revision = revision;
+        c.roads = new ArrayList<>(roads);
+        c.junctions = new ArrayList<>(junctions);
+        c.links = new ArrayList<>(links);
+        c.destinations = new ArrayList<>(destinations);
+        c.reports = new ArrayList<>(reports);
+        return c;
+    }
+
+    public static Destination destinationFromJson(JsonObject json) {
+        return GSON.fromJson(json, Destination.class);
+    }
+
+    public Destination destination(String id) {
+        for (Destination d : destinations) if (d.id.equals(id)) return d;
+        return null;
     }
 
     public RoadDb copy() {

@@ -76,6 +76,8 @@ public final class FleetServerMod implements ModInitializer {
 
     private final java.util.Set<String> acceptedPeers = new java.util.HashSet<>();
     private final EngineBots engineBots = new EngineBots();
+    /** Peers that know {@link FleetWire#ROADS} 2: they get changes, not the whole road database. */
+    private final java.util.Set<String> roadPeers = new java.util.HashSet<>();
     private final EngineSnapshot engineSnapshot = new EngineSnapshot();
     private final Map<String, long[]> intentRate = new HashMap<>();
     private final FleetWire.PacketReassembler packetReassembler = new FleetWire.PacketReassembler();
@@ -135,6 +137,7 @@ public final class FleetServerMod implements ModInitializer {
             });
             Path statePath = server.getWorldPath(LevelResource.ROOT).resolve("data").resolve("manhattan-fleet.json");
             acceptedPeers.clear();
+            roadPeers.clear();
             engineBots.clear();
             waiting.clear();
             lockFile = statePath.resolveSibling("manhattan-phase-locks.json");
@@ -171,6 +174,7 @@ public final class FleetServerMod implements ModInitializer {
             ServerPlayer player = handler.getPlayer();
             String uuid = player.getUUID().toString();
             acceptedPeers.remove(uuid);
+            roadPeers.remove(uuid);
             engineBots.forget(player.getUUID());
             BotTracking.forget(player.getUUID());
             if (waiting.remove(uuid) && waiting.isEmpty()) broadcastLocks(server);
@@ -335,6 +339,8 @@ public final class FleetServerMod implements ModInitializer {
                     return;
                 }
                 acceptedPeers.add(uuid);
+                if (getInt(body, "roads", 1) >= FleetWire.ROADS) roadPeers.add(uuid);
+                else roadPeers.remove(uuid);
                 if (engineBots.hello(player.getUUID(), getStr(body, "client", ""))) recheckBot(player);
                 manager.registerBot(uuid, name, mode, tags, localBed, dim,
                         player.getBlockX(), player.getBlockY(), player.getBlockZ(),
@@ -350,6 +356,7 @@ public final class FleetServerMod implements ModInitializer {
                 welcome.addProperty("release", FleetWire.RELEASE);
                 welcome.addProperty("policy", FleetWire.POLICY);
                 welcome.addProperty("editorAllowed", isEditorAllowed(player));
+                welcome.addProperty("roads", FleetWire.ROADS);
                 welcome.addProperty("clearErrors", true);   // worker_control "clear_errors" is relayed
                 welcome.addProperty("worldId", server.getWorldData().getLevelName());
                 boolean lean = lean(player);
@@ -365,7 +372,11 @@ public final class FleetServerMod implements ModInitializer {
                     welcome.add(WestsideWire.WELCOME_KEY, westsideCapabilities(player));
                 }
                 send(player, FleetWire.WELCOME, welcome);
-                if (version >= 4 && !lean) send(player, FleetWire.ROAD_SYNC, roads.syncBody());
+                if (engineBots.contains(player.getUUID())) {
+                    if (roadPeers.contains(uuid)) send(player, FleetWire.ROAD_REVISION, roads.revisionBody());
+                } else {
+                    sendRoads(player);
+                }
                 snapshotDirty = true;
             }
 
@@ -766,16 +777,31 @@ public final class FleetServerMod implements ModInitializer {
             case FleetWire.ROAD_EDIT -> {
                 if (!isEditorAllowed(player)) {
                     sendError(player, "Only operators may change the road database.");
-                    send(player, FleetWire.ROAD_SYNC, roads.syncBody());
+                    sendRoads(player);
+                } else if (!roadPeers.contains(uuid)) {
+                    // its copy has no paths, section types or destinations: saving a road would lose them
+                    sendError(player, "This Manhattan is too old to change roads on this server. Update Manhattan.");
+                    sendRoads(player);
+                } else if (RoadCoordinator.OP_PUBLISH.equals(getStr(body, "op", ""))) {
+                    JsonObject data = body.has("data") && body.get("data").isJsonObject() ? body.getAsJsonObject("data") : new JsonObject();
+                    JsonObject result = roads.publish(data);
+                    if (result.get("ok").getAsBoolean()) broadcastRoadChange(server);
+                    send(player, FleetWire.ROAD_RESULT, result);
                 } else if (roads.applyEdit(body)) {
-                    broadcastToConnected(server, FleetWire.ROAD_SYNC, roads.syncBody());
+                    broadcastRoadChange(server);
                 } else {
-                    send(player, FleetWire.ROAD_SYNC, roads.syncBody());
+                    sendRoads(player);
                 }
             }
 
             case FleetWire.ROAD_REPORT -> {
-                if (roads.applyReport(body, name)) broadcastToConnected(server, FleetWire.ROAD_SYNC, roads.syncBody());
+                if (roads.applyReport(body, name)) broadcastRoadChange(server);
+            }
+
+            case FleetWire.ROAD_REQUEST -> {
+                List<JsonObject> missed = roads.since(body.has("have") ? body.get("have").getAsLong() : -1);
+                if (missed == null) send(player, FleetWire.ROAD_SYNC, roads.syncBody());
+                else for (JsonObject d : missed) send(player, FleetWire.ROAD_DELTA, d);
             }
 
             case FleetWire.HAZARD_REPORT -> {
@@ -955,7 +981,29 @@ public final class FleetServerMod implements ModInitializer {
         return config.botLeanSnapshots && engineBots.contains(player.getUUID());
     }
 
-    /** Chests, stock, roads and hazards: records the Java clients share and the Engine ignores. */
+    /** The whole road database, as this peer understands it. */
+    private void sendRoads(ServerPlayer player) {
+        boolean knows = roadPeers.contains(player.getUUID().toString());
+        send(player, FleetWire.ROAD_SYNC, knows ? roads.syncBody() : roads.oldSyncBody());
+    }
+
+    /** The last change: to clients as it is, to Engine bots only its number, to old clients the whole database. */
+    private void broadcastRoadChange(MinecraftServer server) {
+        List<ServerPlayer> clients = new java.util.ArrayList<>(), engines = new java.util.ArrayList<>(), old = new java.util.ArrayList<>();
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            boolean knows = roadPeers.contains(p.getUUID().toString());
+            if (engineBots.contains(p.getUUID())) {
+                if (knows) engines.add(p);
+            } else {
+                (knows ? clients : old).add(p);
+            }
+        }
+        if (!clients.isEmpty()) sendAll(clients, FleetWire.ROAD_DELTA, roads.lastDelta());
+        if (!engines.isEmpty()) sendAll(engines, FleetWire.ROAD_REVISION, roads.revisionBody());
+        if (!old.isEmpty()) sendAll(old, FleetWire.ROAD_SYNC, roads.oldSyncBody());
+    }
+
+    /** Chests, stock and hazards: records the Java clients share and the Engine ignores. */
     private void broadcastToConnected(MinecraftServer server, String type, JsonElement body) {
         List<ServerPlayer> readers = new java.util.ArrayList<>();
         for (ServerPlayer p : server.getPlayerList().getPlayers()) if (!lean(p)) readers.add(p);
