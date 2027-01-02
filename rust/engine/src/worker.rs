@@ -52,6 +52,7 @@ mod packets;
 mod suite;
 mod survival;
 mod targets;
+mod trails;
 mod travel;
 mod tunnel;
 #[cfg(test)]
@@ -767,6 +768,10 @@ struct WorkerState {
     /// a finished section below does not stay in the cut (the trench ended DONE with dirt columns standing)
     /// climbing or digging its way out until this tick (`climb_wait`)
     climb_until: u64,
+    /// The last walked spot noted in the shared trails, and whether it fell 2 or more since.
+    walked: (Option<(i32, i32, i32)>, bool),
+    /// The walked way home being followed, when it is looked up again, and since when no spot of it was passed.
+    home_way: (Vec<(i32, i32, i32)>, u64, u64),
     /// the beds tried tonight and the one it is on its way to
     sleep_beds: (Vec<[i32; 3]>, Option<[i32; 3]>),
     /// What the job under way needs from the base's chests, beside the tools and keep blocks.
@@ -1005,6 +1010,8 @@ impl WorkerState {
             loose_pillar: None,
             bridge_step: None,
             climb_until: 0,
+            walked: (None, false),
+            home_way: (Vec::new(), 0, 0),
             sleep_beds: (Vec::new(), None),
             left_tunnel: None,
             mine_way: Vec::new(),
@@ -1402,7 +1409,10 @@ impl WorkerState {
         }
         let (on_ground, h_coll) = self.stepper.tick(&mut self.pose, &self.world);
         if on_ground || self.stepper.in_water {
-            self.ground_y = self.pose.block_pos().1;
+            let y = self.pose.block_pos().1;
+            self.walked.1 |= self.ground_y - y > 1;
+            self.ground_y = y;
+            self.note_walked();
         }
         self.send_movement(tx_wire, on_ground, h_coll).await?;
         tx_wire.send(SB_CLIENT_TICK_END, &[]).await?;

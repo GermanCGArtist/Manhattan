@@ -195,6 +195,9 @@ impl WorkerState {
             .hypot(f64::from(at.2) + 0.5 - self.pose.xyz[2]);
         let stalled = self.stall_ticks((at.0, at.1 + 12288, at.2), d);
         self.expire_fallback_path();
+        if !to_bed && self.follow_home(at) {
+            return Ok(());
+        }
         if stalled > 0 && stalled % 200 == 0 {
             let p = self.pose.block_pos();
             // from the feet's floor up, each layer: its own cell, then +x, +z, -x, -z

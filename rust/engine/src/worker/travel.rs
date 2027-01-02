@@ -158,6 +158,58 @@ impl WorkerState {
         false
     }
 
+    /// This spot into the shared trails (not with the head under water: the way there is no way to walk again).
+    pub(super) fn note_walked(&mut self) {
+        let p = self.pose.block_pos();
+        if self.world.is_water(p.0, p.1 + 1, p.2) {
+            self.walked = (None, false);
+            return;
+        }
+        match self.walked.0 {
+            Some(a) if (a.0 >> 2, a.1, a.2 >> 2) == (p.0 >> 2, p.1, p.2 >> 2) => return,
+            // (farther than that is a teleport or a death)
+            Some(a) if (a.0 - p.0).abs() <= 8 && (a.2 - p.2).abs() <= 8 && (a.1 - p.1).abs() <= 6 => {
+                super::trails::trails().step(a, p, !self.walked.1);
+            }
+            _ => {}
+        }
+        self.walked = (Some(p), false);
+    }
+
+    /// Along the way the bots walked here, to a place out of sight. False with none.
+    pub(super) fn follow_home(&mut self, at: (i32, i32, i32)) -> bool {
+        if self.world.chunks.contains_key(&(at.0 >> 4, at.2 >> 4)) {
+            return false;
+        }
+        let me = self.pose.block_pos();
+        let now = self.tick_num;
+        let near = |p: &(i32, i32, i32), d: i32| (p.0 - me.0).abs() <= d && (p.2 - me.2).abs() <= d;
+        let passed = self.home_way.0.iter().take(12).rposition(|p| near(p, 5) && (p.1 - me.1).abs() <= 2);
+        if let Some(i) = passed.filter(|&i| i > 0) {
+            self.home_way.0.drain(..i);
+            self.home_way.2 = now;
+        }
+        // (no spot of it passed for 15 s: that step of it is no way any more)
+        if self.home_way.0.len() > 1 && now > self.home_way.2 + 300 {
+            super::trails::trails().forget(self.home_way.0[0], self.home_way.0[1]);
+            self.home_way = (Vec::new(), now + 200, now);
+        }
+        if self.home_way.0.len() < 2 {
+            if now < self.home_way.1 {
+                return false;
+            }
+            self.home_way.1 = now + 100;
+            let Some(way) = super::trails::trails().way(me, at) else { return false };
+            crate::ledger::emit(json!({"event":"home_way","worker":self.name,"from":[me.0,me.1,me.2],"to":[at.0,at.1,at.2],"spots":way.len()}));
+            self.home_way = (way, now + 100, now);
+        }
+        // the farthest spot of it within 20 blocks
+        let n = self.home_way.0.iter().take_while(|p| near(p, 20)).count();
+        let Some(&next) = self.home_way.0.get(n.saturating_sub(1)) else { return false };
+        self.walk_toward(next);
+        true
+    }
+
     /// Walks within 3.7 blocks of `target`. Returns `true` if A* found a full path to reach range.
     pub(super) fn walk_toward(&mut self, target: (i32, i32, i32)) -> bool {
         let _t = crate::prof::WALK.time();
@@ -194,6 +246,7 @@ impl WorkerState {
         // down a cave under the way there (bots walked to y 30 and the skeletons)
         let floor = (!near).then(|| start.1.min(target.1) - CAVE_DEPTH);
         self.world.path_floor = floor;
+        self.world.no_ledges = !near;
         let path = movement::find_path(
             &self.world,
             start,
@@ -214,7 +267,7 @@ impl WorkerState {
                 dx * dx + dy * dy + dz * dz <= 3.7 * 3.7
             });
             if !p.is_empty() {
-                self.world.path_floor = None;
+                (self.world.path_floor, self.world.no_ledges) = (None, false);
                 self.stepper.set_path(p);
                 self.walk_short = (!full).then_some(target);
                 return full;
@@ -235,9 +288,10 @@ impl WorkerState {
             )
         };
         let mut way = search(&self.world);
-        self.world.path_floor = None;
-        // (no way at all above it: then by whatever way there is)
-        if way.is_none() && floor.is_some() {
+        let held = floor.is_some() || self.world.no_ledges;
+        (self.world.path_floor, self.world.no_ledges) = (None, false);
+        // (no way at all so: then by whatever way there is)
+        if way.is_none() && held {
             way = search(&self.world);
         }
         if let Some(p) = way {

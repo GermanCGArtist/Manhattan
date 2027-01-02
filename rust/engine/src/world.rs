@@ -96,6 +96,8 @@ pub struct World {
     pub bed_spots: Vec<[i32; 3]>,
     /// While a long walk is searched: no way goes under this height.
     pub path_floor: Option<i32>,
+    /// While a long walk is searched: no drop of 2 or more into protected land (it may not build its way back up).
+    pub no_ledges: bool,
     /// The areas of other jobs: no water is plugged there.
     pub foreign: Vec<Box3>,
     /// While a source outside the job is being plugged: nothing is dug but in these boxes.

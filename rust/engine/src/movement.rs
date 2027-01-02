@@ -252,6 +252,9 @@ where
                         }
                         break;
                     }
+                    if world.no_ledges && drop > 1 && world.is_protected(nx, ny, nz) {
+                        break;
+                    }
                     if drop <= deepest && is_standable(world, nx, ny, nz) {
                         push_neighbor(
                             cur,
