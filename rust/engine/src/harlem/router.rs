@@ -4,6 +4,7 @@
 //! One router serves every bot of the process. It never changes: a new revision of the roads gets a new one.
 
 use super::model::*;
+use manhattan_core::work::Box3;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -115,7 +116,7 @@ pub struct Ride {
 pub enum Leg {
     /// Over open ground.
     Walk(P),
-    Ride(Ride),
+    Ride(Arc<Ride>),
     /// The last leg: the trip's own goal.
     Goal,
 }
@@ -309,6 +310,8 @@ const DAMAGE_FACTOR: f64 = 1.5;
 /// A bot this close to a door, chest or bed has come from it.
 const DEST_REACH: f64 = 4.0;
 const PATH_TRIES: usize = 4;
+/// Nor does a shorter trip take a path.
+const PATH_STEPS: f64 = 5.0;
 const CELL: i32 = 64;
 const INF: f64 = f64::INFINITY;
 
@@ -724,7 +727,7 @@ impl Router {
         let mut ride: Option<(usize, Ride)> = None;
         let close = |legs: &mut Vec<Leg>, ride: &mut Option<(usize, Ride)>| {
             if let Some((_, r)) = ride.take() {
-                legs.push(Leg::Ride(r));
+                legs.push(Leg::Ride(Arc::new(r)));
             }
         };
         for (from, e) in path {
@@ -959,6 +962,71 @@ impl Router {
         out
     }
 
+    /// The corridors along the closed-off piece a bot stands on, up to 48 blocks each way: where it may walk.
+    pub fn corridors(&self, st: &Standing) -> Vec<Box3> {
+        let c = self.cw(st.cw);
+        let near = |i: usize| st.at.dist(lerp(c.vertices[i], c.vertices[i + 1], project(st.at, c.vertices[i], c.vertices[i + 1]))) <= 48.0;
+        let (mut from, mut to) = (st.segment, st.segment);
+        while from > 0 && near(from - 1) {
+            from -= 1;
+        }
+        while to + 1 < c.segments.len() && near(to + 1) {
+            to += 1;
+        }
+        (from..=to).map(|i| corridor(c.vertices[i], c.vertices[i + 1], c.segments[i].width, c.segments[i].headroom, c.segments[i].no_access)).collect()
+    }
+
+    /// Boxes around the road pieces near `a` or `b`, with their walls and floor: nothing is dug there on the way to a road.
+    pub fn road_boxes(&self, a: P, b: P, dimension: &str) -> Vec<Box3> {
+        const NEAR: i32 = 48;
+        let mut out = Vec::new();
+        let mut seen = HashSet::new();
+        for p in [a, b] {
+            for cx in (p.x - NEAR).div_euclid(CELL)..=(p.x + NEAR).div_euclid(CELL) {
+                for cz in (p.z - NEAR).div_euclid(CELL)..=(p.z + NEAR).div_euclid(CELL) {
+                    for &(c, i) in self.grid.get(&(cx, cz)).into_iter().flatten() {
+                        if !seen.insert((c, i)) || self.road(self.cws[c].road).dimension != dimension {
+                            continue;
+                        }
+                        let (v, seg) = (&self.cw(c).vertices, &self.cw(c).segments[i]);
+                        let n = ((v[i].dist(v[i + 1]) / 16.0).ceil() as i32).max(1);
+                        for k in 0..n {
+                            let (s, e) = (lerp(v[i], v[i + 1], k as f64 / n as f64), lerp(v[i], v[i + 1], (k + 1) as f64 / n as f64));
+                            if [a, b].iter().any(|p| p.dist(lerp(s, e, project(*p, s, e))) <= NEAR as f64) {
+                                let half = ((seg.width + 1) / 2).max(1) + 1;
+                                out.push(Box3 {
+                                    x: s.x.min(e.x) - half,
+                                    y: s.y.min(e.y) - 1,
+                                    z: s.z.min(e.z) - half,
+                                    east: s.x.max(e.x) + half,
+                                    top: s.y.max(e.y) + seg.headroom.max(2),
+                                    south: s.z.max(e.z) + half,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Whether the pieces of a ride from `from` on are still there and open.
+    pub fn still_open(&self, ride: &Ride, from: usize) -> bool {
+        ride.pieces.iter().enumerate().skip(from).all(|(i, p)| {
+            if p.segment < 0 {
+                return p.carriageway == "touch"
+                    || self.db.junctions.iter().any(|j| j.id == p.carriageway)
+                    || self.db.links.iter().any(|l| l.id == p.carriageway && l.status.routable());
+            }
+            let Some(&c) = self.cw_by_id.get(&p.carriageway) else { return false };
+            let (v, s) = (&self.cw(c).vertices, p.segment as usize);
+            s + 1 < v.len()
+                && self.piece_open(c, s)
+                && ride.points[i..i + 2].iter().all(|q| q.dist(lerp(v[s], v[s + 1], project(*q, v[s], v[s + 1]))) <= 1.5)
+        })
+    }
+
     // ------------------------------------------------------------------ paths
 
     /// True when a path leads to a destination at `p`: then a trip of any length asks the router.
@@ -1047,7 +1115,8 @@ impl Router {
     fn path_route(&self, start: P, goal: P, s: &Settings) -> Option<Plan> {
         let to = self.destination_at(goal, &s.dimension, 1.5);
         let from = self.destination_at(start, &s.dimension, DEST_REACH);
-        if to == from {
+        // (a few steps to the chest next to it: not out by the path and back)
+        if to == from || (to.is_none() || from.is_none()) && start.dist(goal) <= PATH_STEPS {
             return None;
         }
         let dests = &self.db.destinations;
@@ -1103,7 +1172,7 @@ impl Router {
                         let at = self.nodes[v].pos;
                         let mut way = Vec::new();
                         if at != st.at {
-                            way.push(Leg::Ride(Ride {
+                            way.push(Leg::Ride(Arc::new(Ride {
                                 road: road.id.clone(),
                                 name: road.name.clone(),
                                 points: vec![st.at, at],
@@ -1116,7 +1185,7 @@ impl Router {
                                     exit_here: false,
                                     closed_off: seg.no_access,
                                 }],
-                            }));
+                            })));
                         }
                         way.extend(legs);
                         way.push(Leg::Goal);
@@ -1194,6 +1263,19 @@ impl Router {
             }
         }
         out
+    }
+}
+
+/// The walk boundary around one piece: half the width to each side, a block of slack in height.
+pub fn corridor(a: P, b: P, width: i32, headroom: i32, closed_off: bool) -> Box3 {
+    let half = if closed_off { width / 2 } else { (width + 1) / 2 }.max(1);
+    Box3 {
+        x: a.x.min(b.x) - half,
+        y: a.y.min(b.y) - 1,
+        z: a.z.min(b.z) - half,
+        east: a.x.max(b.x) + half,
+        top: a.y.max(b.y) + (headroom - 1).max(1),
+        south: a.z.max(b.z) + half,
     }
 }
 

@@ -318,6 +318,18 @@ impl WelcomeBody {
     }
 }
 
+/// What this side knows about roads (Java's `FleetWire.ROADS`): paths, section types, and changes one by one.
+pub const ROADS: i32 = 2;
+
+pub fn road_request_msg(have: i64) -> Value {
+    json!({ "v": PROTOCOL_VERSION, "type": "road_request", "body": { "have": have } })
+}
+
+/// A piece of road a bot could not pass ("blocked"), or found damaged ("damage").
+pub fn road_report_msg(report: Value) -> Value {
+    json!({ "v": PROTOCOL_VERSION, "type": "road_report", "body": report })
+}
+
 pub fn hello_msg(mode: &str, tags: &[&str]) -> Value {
     json!({
         "v": PROTOCOL_VERSION,
@@ -331,6 +343,7 @@ pub fn hello_msg(mode: &str, tags: &[&str]) -> Value {
             "policy": POLICY,
             "tunnels": knows_tunnels(),
             "stripMines": knows_tunnels(),
+            "roads": ROADS,
         }
     })
 }

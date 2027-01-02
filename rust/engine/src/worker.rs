@@ -48,6 +48,7 @@ mod jobs;
 mod lease;
 mod mine;
 mod packets;
+mod ride;
 mod suite;
 mod survival;
 mod targets;
@@ -772,6 +773,17 @@ struct WorkerState {
     mine_way: Vec<(i32, i32, i32)>,
     /// It dug in a strip mine and has not emptied its pockets since.
     mine_haul: bool,
+    /// On the way over roads (see `ride`), and the goal that is not planned again for a while.
+    ride: Option<ride::RoadTrip>,
+    road_rest: Option<(crate::harlem::model::P, u64)>,
+    /// On a bridge, in a tunnel or between walls: it stays on the road.
+    on_bridge: bool,
+    /// Walking by a road trip's or by `survive`'s will, not the job's: that looks for no road.
+    driving: bool,
+    surviving: bool,
+    /// Doors on a road it has opened or gone through, to be closed behind it, and when the next click may come.
+    doors_open: Vec<crate::harlem::model::P>,
+    door_wait: u64,
     /// Since when it is on its way to the next cell of it.
     mine_leg: ((i32, i32, i32), u64),
     /// When it last walked on it.
@@ -996,6 +1008,13 @@ impl WorkerState {
             left_tunnel: None,
             mine_way: Vec::new(),
             mine_haul: false,
+            ride: None,
+            road_rest: None,
+            on_bridge: false,
+            driving: false,
+            surviving: false,
+            doors_open: Vec::new(),
+            door_wait: 0,
             mine_leg: ((0, 0, 0), 0),
             mine_leg_at: 0,
             stranded: None,
@@ -1235,7 +1254,12 @@ impl WorkerState {
 
         self.ask_if_quiet(tx_wire).await?;
         self.check_gone_ahead();
-        if self.active_suite.is_some() {
+        self.ask_for_roads(tx_wire).await?;
+        self.watch_bridge();
+        self.mind_doors(tx_wire).await?;
+        if self.ride.is_some() && self.travel_by_road(tx_wire).await? {
+            // the job waits until it is off the road
+        } else if self.active_suite.is_some() {
             for _ in 0..acts_a_tick() {
                 if self.far_ahead() {
                     break;
@@ -1248,7 +1272,7 @@ impl WorkerState {
             }
         } else {
             // (only with a job about: after a walk that ended in water it swam off before the server had looked where it was)
-            if self.server_has_active_jobs && self.active_lease.is_none() && self.trip.is_none() {
+            if self.server_has_active_jobs && self.active_lease.is_none() && self.trip.is_none() && !self.on_bridge {
                 self.leave_water();
             }
             let mut to_bed = false;
@@ -1328,7 +1352,7 @@ impl WorkerState {
                 if !self.survive(tx_wire).await? {
                     if self.trip.is_some() {
                         self.step_trip(tx_wire).await?;
-                    } else if !self.break_out(tx_wire).await? && !self.step_off_island(tx_wire).await? {
+                    } else if !self.on_bridge && !self.break_out(tx_wire).await? && !self.step_off_island(tx_wire).await? {
                         self.make_room();
                     }
                 }

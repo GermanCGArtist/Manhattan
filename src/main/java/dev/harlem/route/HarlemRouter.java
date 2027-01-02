@@ -738,6 +738,24 @@ public final class HarlemRouter {
         return on.isEmpty() ? null : on.get(0);
     }
 
+    /** Whether the pieces of a ride from {@code from} on are still there and open (the roads may change on the way). */
+    public boolean stillOpen(RoutePlan.Ride ride, int from) {
+        for (int i = from; i < ride.pieces().size(); i++) {
+            Piece p = ride.pieces().get(i);
+            if (p.segment() < 0) {
+                Link l = link(p.carriageway());
+                if (l != null ? !l.status.routable() : !p.carriageway().equals("touch") && db.junctions.stream().noneMatch(j -> j.id.equals(p.carriageway()))) return false;
+                continue;
+            }
+            Road r = roadByCw.get(p.carriageway());
+            Carriageway c = r == null ? null : r.carriageway(p.carriageway());
+            if (c == null || !r.status.routable() || p.segment() >= c.segments.size() || !c.segments.get(p.segment()).status.routable()) return false;
+            P a = c.vertices.get(p.segment()), b = c.vertices.get(p.segment() + 1);
+            for (P q : ride.points().subList(i, i + 2)) if (q.dist(lerp(a, b, project(q, a, b))) > 1.5) return false;
+        }
+        return true;
+    }
+
     /** True when {@code goal} lies on the road beside a bot at {@code from} (a few steps, no leaving the road). */
     public boolean besideOnRoad(Standing from, P goal) {
         if (from.at.dist(goal) > 24) return false;
@@ -788,6 +806,8 @@ public final class HarlemRouter {
     static final double DEST_REACH = 4;
 
     private static final int PATH_TRIES = 4;
+    /** Nor does a shorter trip take a path. */
+    private static final double PATH_STEPS = 5;
 
     /** A way over paths alone, between a place outside and a destination. */
     private record PathRide(int outer, double cost, List<Leg> legs) {}
@@ -886,6 +906,7 @@ public final class HarlemRouter {
     private RoutePlan pathRoute(P start, P goal, Settings s) {
         RoadDb.Destination to = destinationAt(goal, s.dimension, 1.5), from = destinationAt(start, s.dimension, DEST_REACH);
         if (to == null && from == null || to == from) return null;
+        if ((to == null || from == null) && start.dist(goal) <= PATH_STEPS) return null;   // to the chest next to it: not out by the path and back
         double directCost = start.dist(goal) * s.offroadFactor;
 
         // Each way out: where it ends outside, what it costs, its legs. Without a destination the start itself.

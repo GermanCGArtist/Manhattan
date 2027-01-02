@@ -146,6 +146,9 @@ where
         if g > nodes.get(&cur).map_or(i32::MAX, |n| n.0) {
             continue;
         }
+        if cur != start && world.corridor.as_ref().is_some_and(|c| !c.iter().any(|b| b.covers(cur.0, cur.1, cur.2))) {
+            continue;
+        }
         if goal_fn(cur.0, cur.1, cur.2) && (world.roof.is_none() || !world.off_tunnel(cur.0, cur.1, cur.2)) {
             return Some(reconstruct(&nodes, cur, start));
         }
@@ -406,6 +409,9 @@ pub struct Stepper {
     pub stride: f64,
     /// Ticks to walk normally after the server set the player back.
     pub careful: u32,
+    /// By a door: walks normally, each step to the very middle of its cell. An open door leaves a hundredth of a block
+    /// on that side of the player.
+    pub exact: bool,
     /// Why the last stride was none (for the log).
     pub short: Option<([f64; 3], &'static str)>,
 }
@@ -586,6 +592,7 @@ impl Stepper {
         } else if self.stride > 0.0
             // (in water too: at swimming speed a bot ran short of air halfway down its own 30 high waterfall and
             // turned back up, over and over)
+            && !self.exact
             && (self.in_water || self.vy == 0.0)
             && !self.waypoints.is_empty()
             && !in_lava(world, pose.xyz[0], pose.xyz[1], pose.xyz[2])
@@ -789,7 +796,7 @@ impl Stepper {
             let tz = f64::from(wz) + 0.5;
             let dist = ((tx - pose.xyz[0]).powi(2) + (tz - pose.xyz[2]).powi(2)).sqrt();
             let y_ok = (pose.xyz[1] - f64::from(wy)).abs() <= if self.in_water { 0.45 } else { 0.15 };
-            if dist <= 0.22 && y_ok && (self.on_ground || self.in_water) {
+            if dist <= if self.exact { 0.005 } else { 0.22 } && y_ok && (self.on_ground || self.in_water) {
                 if self.on_ground {
                     pose.xyz[1] = f64::from(wy);
                 }

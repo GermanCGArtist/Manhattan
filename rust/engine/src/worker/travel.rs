@@ -161,6 +161,9 @@ impl WorkerState {
         if self.stepper.has_path() && self.path_target == Some(target) {
             return true;
         }
+        if self.take_road(target) {
+            return true;
+        }
         if self.under_hole(target) {
             return false;
         }
@@ -1220,7 +1223,7 @@ impl WorkerState {
     /// Path to the goal cell, or with `any_y` to its column at any height.
     pub(super) fn walk_to(&mut self, goal: (i32, i32, i32), any_y: bool) -> bool {
         let _t = crate::prof::EXACT.time();
-        if self.stepper.has_path() && self.path_target == Some(goal) {
+        if self.stepper.has_path() && self.path_target == Some(goal) || self.take_road(goal) {
             return true;
         }
         if self.path_target == Some(goal) && self.tick_num < self.repath_cooldown_until {

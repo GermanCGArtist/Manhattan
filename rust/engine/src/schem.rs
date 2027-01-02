@@ -542,8 +542,13 @@ pub fn is_chest(name: &str) -> bool {
     name.ends_with("chest") && name != "ender_chest"
 }
 
+/// Whether a door, trapdoor or gate stands open.
+pub fn is_open(state: u32) -> bool {
+    value(state, "open") == Some("true")
+}
+
 /// Doors, trapdoors and gates a hand opens.
-fn clicks_open(name: &str) -> bool {
+pub fn clicks_open(name: &str) -> bool {
     (name.ends_with("door") || name.ends_with("fence_gate")) && !name.starts_with("iron_")
 }
 

@@ -245,6 +245,13 @@ impl WorkerState {
     /// Drown guard, eating and defence, for lease work and for a bot waiting for work. Returns true when
     /// it used the tick.
     pub(super) async fn survive(&mut self, tx_wire: &mut WireWriter) -> Result<bool> {
+        self.surviving = true;
+        let busy = self.survive_now(tx_wire).await;
+        self.surviving = false;
+        busy
+    }
+
+    async fn survive_now(&mut self, tx_wire: &mut WireWriter) -> Result<bool> {
         // drowning: 6 bots drowned in the 64-bot trench where it crosses water (only suite steps had this)
         if self.drown_guard(tx_wire).await? || (self.active_suite.is_none() && self.buried_guard(tx_wire).await?) {
             self.act = Some("escape");
@@ -287,7 +294,9 @@ impl WorkerState {
         // (swimming too: hit by a trident, six bots one after another stopped in the water to eat, in its range, and the next
         // one killed them. S1 End Portal)
         let on_way = self.far_to_go();
-        if self.health < 8.0 && self.active_suite.is_none() && !passing {
+        // (on a road that is not fought on it runs on)
+        let runs_on = self.ride.as_ref().is_some_and(|r| r.may_fight() == Some(false));
+        if self.health < 8.0 && !runs_on && self.active_suite.is_none() && !passing {
             let threat = self
                 .hurt_by
                 .filter(|(_, t)| self.tick_num < t + 100)
@@ -341,6 +350,10 @@ impl WorkerState {
         {
             self.act = Some("eat");
             return Ok(true);
+        }
+        if runs_on {
+            self.fight = None;
+            return Ok(false);
         }
         // (a suite bot that had arrived ran at a drowned in the second before the server measured where it stands)
         if self.active_suite.is_none() && self.active_lease.is_none() && self.tick_num < self.suite_rest_until {

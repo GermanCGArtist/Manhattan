@@ -58,6 +58,8 @@ public final class HarlemTravel implements TravelHook {
     private GoalSpec goal;
     private P goalPos;
     private RoutePlan plan;
+    /** The roads as they were when last looked at. */
+    private HarlemRouter plannedWith;
     private int legIndex;
     private int replans;
     private boolean leavingEarly;
@@ -162,6 +164,7 @@ public final class HarlemTravel implements TravelHook {
         LOGGER.info("[Harlem] {} → {}: {}", from.text(), to.text(), p.summary());
         RuntimeBus.emitAt(RuntimeEvent.Type.ROAD_ROUTE, RuntimeEvent.Category.WALK, "Harlem", p.summary(), to.x(), to.y(), to.z());
         active = true;
+        plannedWith = Harlem.router();
         tripsStarted++;
         goal = newGoal;
         goalPos = to;
@@ -397,6 +400,17 @@ public final class HarlemTravel implements TravelHook {
             applyFlags(engine, r.pieces().get(progress).flags());
         }
 
+        HarlemRouter now = Harlem.router();
+        if (now != plannedWith) {
+            // a road closed or moved on the way
+            plannedWith = now;
+            if (!escaping && !now.stillOpen(r, progress)) {
+                LOGGER.info("[Harlem] the road ahead has changed: planning again");
+                leaveRoad(engine);
+                planAgain(engine, me);
+                return;
+            }
+        }
         Piece piece = r.pieces().get(progress);
         RuntimeBus.setFightingSuppressed(!piece.flags().allowFighting);   // renewed every tick, runs out by itself
         RuntimeBus.setOnRoad(true);                                         // eating always runs on a road

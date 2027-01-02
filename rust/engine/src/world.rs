@@ -102,6 +102,12 @@ pub struct World {
     /// went up the hillside, or out by a shaft of fallen sand, and dug the top layer from there; another went down into
     /// a cave under the floor and stood there for minutes.
     pub roof: Option<crate::fasthash::FxHashMap<(i32, i32), (i32, i32)>>,
+    /// On a road: the path search stays in these boxes. On a bridge there is nothing beside them to walk on.
+    pub corridor: Option<Vec<Box3>>,
+    /// Roads near a way on or off one: nothing of them is dug.
+    pub roads: Vec<Box3>,
+    /// Both halves of the doors on the road the bot has come to: open they are no wall (every other door is one).
+    pub road_doors: Vec<(i32, i32, i32)>,
     /// Blocks this bot placed to get about: pillars, steps, bridges.
     pub own_placed: std::collections::HashSet<(i32, i32, i32)>,
     /// Cells of the schematic that were as planned and changed, and machine blocks that came to stand where none belongs:
@@ -151,7 +157,11 @@ impl World {
 
     #[inline]
     pub fn info(&self, x: i32, y: i32, z: i32) -> Option<&'static BlockInfo> {
-        self.get_block(x, y, z).map(registry::block_info)
+        let state = self.get_block(x, y, z)?;
+        if !self.road_doors.is_empty() && self.road_doors.contains(&(x, y, z)) && crate::schem::is_open(state) {
+            return Some(registry::block_info(0));
+        }
+        Some(registry::block_info(state))
     }
 
     pub fn get_block(&self, x: i32, y: i32, z: i32) -> Option<u32> {
@@ -248,6 +258,7 @@ impl World {
     /// `is_kept`, but for the blocks of the schematic that stand as planned.
     pub fn is_kept_beside_build(&self, x: i32, y: i32, z: i32) -> bool {
         self.is_protected(x, y, z)
+            || self.roads.iter().any(|b| b.covers(x, y, z))
             || self.plug_only.as_ref().is_some_and(|w| !w.iter().any(|b| b.covers(x, y, z)))
             || self.dig_only.as_ref().is_some_and(|d| {
                 // (torches light the tunnel: they stay)

@@ -1,6 +1,7 @@
 //! What the server says: play packets, the Fleet's messages and the locks.
 
 use super::*;
+use crate::harlem::shared::shared;
 
 /// The overworld's place in the server's list of clocks (the End's is the next).
 const OVERWORLD_CLOCK: i64 = 0;
@@ -108,6 +109,9 @@ impl WorkerState {
                     .send_fleet(&phase_ack_msg(self.locks.revision))
                     .await?;
             }
+            "road_revision" => shared().announced(body["revision"].as_i64().unwrap_or(-1)),
+            "road_delta" => shared().change(body)?,
+            "road_sync" => shared().all(body)?,
             "fleet_snapshot" => {
                 self.update_snapshot_active(body);
             }
