@@ -43,6 +43,11 @@ pub(super) fn chased_long(chase: &mut (u64, u64), now: u64) -> bool {
     now > chase.0 + 600
 }
 
+/// Near enough to each other for one walked way to lead to both.
+fn same_place(a: (i32, i32, i32), b: (i32, i32, i32)) -> bool {
+    (a.0 - b.0).abs() <= 48 && (a.2 - b.2).abs() <= 48
+}
+
 /// How far under both its ends a long walk may go.
 const CAVE_DEPTH: i32 = 16;
 
@@ -174,8 +179,19 @@ impl WorkerState {
 
     /// Along the way the bots walked here, to a place out of sight. False with none.
     pub(super) fn follow_home(&mut self, at: (i32, i32, i32)) -> bool {
-        if self.world.chunks.contains_key(&(at.0 >> 4, at.2 >> 4)) {
-            return false;
+        !self.world.chunks.contains_key(&(at.0 >> 4, at.2 >> 4)) && self.follow_walked(at, false)
+    }
+
+    /// On a walked way to this place.
+    pub(super) fn on_walked_way(&self, at: (i32, i32, i32)) -> bool {
+        self.home_way.0.len() > 1 && same_place(self.home_goal, at)
+    }
+
+    /// Along ground the bots walked, to `at` or (`to_work`) at least half the way there.
+    pub(super) fn follow_walked(&mut self, at: (i32, i32, i32), to_work: bool) -> bool {
+        if !same_place(self.home_goal, at) {
+            self.home_goal = at;
+            self.home_way = (Vec::new(), 0, 0);
         }
         let me = self.pose.block_pos();
         let now = self.tick_num;
@@ -199,15 +215,20 @@ impl WorkerState {
                 return false;
             }
             self.home_way.1 = now + 100;
-            let Some(way) = super::trails::trails().way(me, at) else { return false };
-            crate::ledger::emit(json!({"event":"home_way","worker":self.name,"from":[me.0,me.1,me.2],"to":[at.0,at.1,at.2],"spots":way.len(),
+            let way = if to_work { super::trails::trails().way_to_work(me, at) } else { super::trails::trails().way(me, at) };
+            let Some(way) = way else { return false };
+            crate::ledger::emit(json!({"event":"home_way","worker":self.name,"to_work":to_work,"from":[me.0,me.1,me.2],"to":[at.0,at.1,at.2],"spots":way.len(),
                     "end":way.last().map(|p| [p.0, p.1, p.2])}));
             self.home_way = (way, now + 100, 0);
         }
         // the farthest spot of it within 20 blocks
         let n = self.home_way.0.iter().take_while(|p| near(p, 20)).count();
         let Some(&next) = self.home_way.0.get(n.saturating_sub(1)) else { return false };
+        // (where the way itself goes down a ledge the bot does too)
+        let down = self.home_way.0[..n.max(1)].windows(2).any(|w| w[0].1 - w[1].1 > 1);
+        let held = std::mem::replace(&mut self.take_ledges, down || self.home_way.2 > 300);
         self.walk_toward(next);
+        self.take_ledges = held;
         true
     }
 
@@ -248,7 +269,7 @@ impl WorkerState {
         let floor = (!near).then(|| start.1.min(target.1) - CAVE_DEPTH);
         self.world.path_floor = floor;
         // (a walked way home is followed in short steps: no drop on those either, or it ends in a shaft beside the way)
-        self.world.no_ledges = !near || self.home_way.0.len() > 1;
+        self.world.no_ledges = (!near || self.on_walked_way(self.home_goal)) && !self.take_ledges;
         let path = movement::find_path(
             &self.world,
             start,

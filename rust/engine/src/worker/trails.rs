@@ -60,10 +60,20 @@ impl Trails {
     /// gets there: half a way led to a hilltop with nowhere on. With none from right here, from a walked spot a short walk
     /// off.
     pub(super) fn way(&self, start: Pos, goal: Pos) -> Option<Vec<Pos>> {
-        self.way_from(start, goal, NEAR, 2).or_else(|| self.way_from(start, goal, OFF, 8))
+        self.way_within(start, goal, HOME)
     }
 
-    fn way_from(&self, start: Pos, goal: Pos, wide: i32, high: i32) -> Option<Vec<Pos>> {
+    /// The same to a section nobody has been to yet: one that ends at half the distance will do.
+    pub(super) fn way_to_work(&self, start: Pos, goal: Pos) -> Option<Vec<Pos>> {
+        let half = f64::from(start.0 - goal.0).hypot(f64::from(start.2 - goal.2)) / 2.0;
+        self.way_within(start, goal, HOME).or_else(|| self.way_within(start, goal, half.max(HOME)))
+    }
+
+    fn way_within(&self, start: Pos, goal: Pos, ends: f64) -> Option<Vec<Pos>> {
+        self.way_from(start, goal, NEAR, 2, ends).or_else(|| self.way_from(start, goal, OFF, 8, ends))
+    }
+
+    fn way_from(&self, start: Pos, goal: Pos, wide: i32, high: i32, ends: f64) -> Option<Vec<Pos>> {
         let off = |p: Pos| f64::from(p.0 - goal.0).hypot(f64::from(p.2 - goal.2));
         let mut from: HashMap<u32, u32> = HashMap::new();
         let mut open = BinaryHeap::new();
@@ -94,7 +104,7 @@ impl Trails {
                 }
             }
         }
-        let (_, mut i) = best.filter(|b| b.0 <= HOME && b.0 + 32.0 < off(start))?;
+        let (_, mut i) = best.filter(|b| b.0 <= ends && b.0 + 32.0 < off(start))?;
         let mut way = vec![self.at[i as usize]];
         while from[&i] != i {
             i = from[&i];
@@ -134,6 +144,11 @@ mod tests {
         assert!(t.way((200, 64, 0), (0, 70, 0)).is_none());
         t.step((200, 64, 0), (0, 70, 0), true);
         assert!(t.way((200, 64, 0), (0, 70, 0)).is_some());
+        // to a section 90 past its end: no way home, but one to work
+        assert!(t.way((200, 64, 0), (-90, 70, 0)).is_none());
+        assert!(t.way_to_work((200, 64, 0), (-90, 70, 0)).is_some());
+        // not one that ends hardly nearer
+        assert!(t.way_to_work((200, 64, 0), (-400, 70, 0)).is_none());
         t.forget((200, 64, 0), (0, 70, 0));
         assert!(t.way((200, 64, 0), (0, 70, 0)).is_none());
     }

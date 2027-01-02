@@ -195,6 +195,7 @@ impl WorkerState {
             .hypot(f64::from(at.2) + 0.5 - self.pose.xyz[2]);
         let stalled = self.stall_ticks((at.0, at.1 + 12288, at.2), d);
         self.expire_fallback_path();
+        self.take_ledges = stalled > 300;
         if !to_bed && self.follow_home(at) {
             return Ok(());
         }

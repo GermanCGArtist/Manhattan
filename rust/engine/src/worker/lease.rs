@@ -645,6 +645,14 @@ impl WorkerState {
 
     /// One tick of the way to a far section; hands it back after 3 minutes without getting closer.
     pub(super) async fn step_travel(&mut self, tx_wire: &mut WireWriter, center: (i32, i32, i32)) -> Result<()> {
+        // (on a way the bots walked before: to its end, also where it leads away from the section at first)
+        if self.on_walked_way(center) && self.active_lease.as_ref().is_some_and(|l| l.travelling) && self.follow_walked(center, true) {
+            let now = self.tick_num;
+            let l = self.active_lease.as_mut().unwrap();
+            l.progress_tick = now;
+            l.travel_best.1 = now;
+            return Ok(());
+        }
         // (in the pit the job digs, the next section is across its floor or down its wall, not out of it and in again)
         let clear = self.active_lease.as_ref().is_some_and(|l| l.kind == "CLEAR_AREA");
         if self.step_on_work_way(tx_wire).await? {
@@ -726,6 +734,12 @@ impl WorkerState {
             if far && self.dry.leaving() {
                 self.from_above = Some(mid);
             }
+            return Ok(());
+        }
+        // (bots stood at the top of a steep slope, and at a trench others had crossed 100 blocks further on, until the section
+        // was taken from them: down the slope after all, then the way the others went)
+        self.take_ledges = stalled > 60;
+        if stalled > 200 && d > 32.0 && self.world.roof.is_none() && self.follow_walked(center, true) {
             return Ok(());
         }
         let reached = if stalled > self.climb_wait() && !self.keeps_its_way(center, stalled) {
