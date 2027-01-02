@@ -158,13 +158,9 @@ impl WorkerState {
         false
     }
 
-    /// This spot into the shared trails (not with the head under water: the way there is no way to walk again).
+    /// This spot into the shared trails (swum ones too: without them the way broke at every dive).
     pub(super) fn note_walked(&mut self) {
         let p = self.pose.block_pos();
-        if self.world.is_water(p.0, p.1 + 1, p.2) {
-            self.walked = (None, false);
-            return;
-        }
         match self.walked.0 {
             Some(a) if (a.0 >> 2, a.1, a.2 >> 2) == (p.0 >> 2, p.1, p.2 >> 2) => return,
             // (farther than that is a teleport or a death)

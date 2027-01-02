@@ -9,6 +9,10 @@ type Pos = (i32, i32, i32);
 
 /// A start this far from a walked spot, sideways, is on it.
 const NEAR: i32 = 8;
+/// A walked spot this far off is still walked to, to get onto a way that leads there.
+const OFF: i32 = 40;
+/// A way that ends this near the place gets there.
+const HOME: f64 = 48.0;
 
 #[derive(Default)]
 pub(super) struct Trails {
@@ -52,16 +56,21 @@ impl Trails {
         }
     }
 
-    /// The walked way from near `start` to the walked spot nearest `goal` (by the map alone), when that one is at least
-    /// 32 nearer to it than the start.
+    /// The walked way from near `start` to `goal` (by the map alone), at least 32 nearer to it at its end. Only one that
+    /// gets there: half a way led to a hilltop with nowhere on. With none from right here, from a walked spot a short walk
+    /// off.
     pub(super) fn way(&self, start: Pos, goal: Pos) -> Option<Vec<Pos>> {
+        self.way_from(start, goal, NEAR, 2).or_else(|| self.way_from(start, goal, OFF, 8))
+    }
+
+    fn way_from(&self, start: Pos, goal: Pos, wide: i32, high: i32) -> Option<Vec<Pos>> {
         let off = |p: Pos| f64::from(p.0 - goal.0).hypot(f64::from(p.2 - goal.2));
         let mut from: HashMap<u32, u32> = HashMap::new();
         let mut open = BinaryHeap::new();
         let mut seen = HashSet::new();
         for (i, p) in self.at.iter().enumerate() {
             let d = (p.0 - start.0).abs().max((p.2 - start.2).abs());
-            if d <= NEAR && (p.1 - start.1).abs() <= 2 {
+            if d <= wide && (p.1 - start.1).abs() <= high {
                 open.push(Reverse((d, i as u32, i as u32)));
             }
         }
@@ -85,7 +94,7 @@ impl Trails {
                 }
             }
         }
-        let (_, mut i) = best.filter(|b| b.0 + 32.0 < off(start))?;
+        let (_, mut i) = best.filter(|b| b.0 <= HOME && b.0 + 32.0 < off(start))?;
         let mut way = vec![self.at[i as usize]];
         while from[&i] != i {
             i = from[&i];
