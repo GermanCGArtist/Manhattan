@@ -770,7 +770,7 @@ struct WorkerState {
     climb_until: u64,
     /// The last walked spot noted in the shared trails, and whether it fell 2 or more since.
     walked: (Option<(i32, i32, i32)>, bool),
-    /// The walked way home being followed, when it is looked up again, and since when no spot of it was passed.
+    /// The walked way home being followed, when it is looked up again, and how long it was walked at with no spot passed.
     home_way: (Vec<(i32, i32, i32)>, u64, u64),
     /// the beds tried tonight and the one it is on its way to
     sleep_beds: (Vec<[i32; 3]>, Option<[i32; 3]>),

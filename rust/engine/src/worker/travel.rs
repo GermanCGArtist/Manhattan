@@ -187,12 +187,16 @@ impl WorkerState {
         let passed = self.home_way.0.iter().take(12).rposition(|p| near(p, 5) && (p.1 - me.1).abs() <= 2);
         if let Some(i) = passed.filter(|&i| i > 0) {
             self.home_way.0.drain(..i);
-            self.home_way.2 = now;
+            self.home_way.2 = 0;
         }
-        // (no spot of it passed for 15 s: that step of it is no way any more)
-        if self.home_way.0.len() > 1 && now > self.home_way.2 + 300 {
-            super::trails::trails().forget(self.home_way.0[0], self.home_way.0[1]);
-            self.home_way = (Vec::new(), now + 200, now);
+        // (walked at for 30 s and no spot of it passed: that step of it is no way any more. Counted by the ticks it
+        // walked, not by the clock: a bot in a fight took the shared way apart)
+        self.home_way.2 += 1;
+        if self.home_way.0.len() > 1 && self.home_way.2 > 600 {
+            let (a, b) = (self.home_way.0[0], self.home_way.0[1]);
+            crate::ledger::emit(json!({"event":"home_way_lost","worker":self.name,"from":[a.0,a.1,a.2],"to":[b.0,b.1,b.2],"pos":self.pose.xyz}));
+            super::trails::trails().forget(a, b);
+            self.home_way = (Vec::new(), now + 200, 0);
         }
         if self.home_way.0.len() < 2 {
             if now < self.home_way.1 {
@@ -200,8 +204,9 @@ impl WorkerState {
             }
             self.home_way.1 = now + 100;
             let Some(way) = super::trails::trails().way(me, at) else { return false };
-            crate::ledger::emit(json!({"event":"home_way","worker":self.name,"from":[me.0,me.1,me.2],"to":[at.0,at.1,at.2],"spots":way.len()}));
-            self.home_way = (way, now + 100, now);
+            crate::ledger::emit(json!({"event":"home_way","worker":self.name,"from":[me.0,me.1,me.2],"to":[at.0,at.1,at.2],"spots":way.len(),
+                    "end":way.last().map(|p| [p.0, p.1, p.2])}));
+            self.home_way = (way, now + 100, 0);
         }
         // the farthest spot of it within 20 blocks
         let n = self.home_way.0.iter().take_while(|p| near(p, 20)).count();

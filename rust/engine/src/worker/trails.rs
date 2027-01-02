@@ -8,7 +8,7 @@ use std::sync::{Mutex, OnceLock};
 type Pos = (i32, i32, i32);
 
 /// A start this far from a walked spot, sideways, is on it.
-const NEAR: i32 = 6;
+const NEAR: i32 = 8;
 
 #[derive(Default)]
 pub(super) struct Trails {
@@ -61,7 +61,7 @@ impl Trails {
         let mut seen = HashSet::new();
         for (i, p) in self.at.iter().enumerate() {
             let d = (p.0 - start.0).abs().max((p.2 - start.2).abs());
-            if d <= NEAR && (p.1 - start.1).abs() <= 1 {
+            if d <= NEAR && (p.1 - start.1).abs() <= 2 {
                 open.push(Reverse((d, i as u32, i as u32)));
             }
         }
