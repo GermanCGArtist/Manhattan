@@ -56,11 +56,18 @@ class Check:
             bad = sorted(n for n in self.ores if n not in schem_plan.FLAGS)
             if bad or not self.ores:
                 self.invalid = "no block '%s'" % bad[0] if bad else "MINE needs block names (mineBlocks)"
+        # the boxes by the 16x16 columns they touch (a drawn canal has 20,000 of them)
+        self.near = collections.defaultdict(list)
+        for i, b in enumerate(self.boxes if not self.plan else ()):
+            for x in range(b[0] >> 4, (b[3] >> 4) + 1):
+                for z in range(b[2] >> 4, (b[5] >> 4) + 1):
+                    self.near[x, z].append((i, b))
 
     def covers(self, c):
         if self.plan:
             return c in self.plan.cells
-        return any(b[0] <= c[0] <= b[3] and b[1] <= c[1] <= b[4] and b[2] <= c[2] <= b[5] for b in self.boxes)
+        return any(b[0] <= c[0] <= b[3] and b[1] <= c[1] <= b[4] and b[2] <= c[2] <= b[5]
+                   for _, b in self.near.get((c[0] >> 4, c[2] >> 4), ()))
 
     def cells(self):
         if self.plan:
@@ -68,7 +75,9 @@ class Check:
                 yield c
             return
         for i, b in enumerate(self.boxes):
-            earlier = [o for o in self.boxes[:i] if all(o[a] <= b[a + 3] and b[a] <= o[a + 3] for a in range(3))]
+            near = {j: o for x in range(b[0] >> 4, (b[3] >> 4) + 1) for z in range(b[2] >> 4, (b[5] >> 4) + 1)
+                    for j, o in self.near[x, z] if j < i}
+            earlier = [o for o in near.values() if all(o[a] <= b[a + 3] and b[a] <= o[a + 3] for a in range(3))]
             for x in range(b[0], b[3] + 1):
                 for z in range(b[2], b[5] + 1):
                     for y in range(b[1], b[4] + 1):
