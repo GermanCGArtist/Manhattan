@@ -716,6 +716,9 @@ impl WorkerState {
                 format!("could not reach the chunk: stuck {d:.0} blocks away")).await?;
             return Ok(());
         }
+        if self.on_way_past() {
+            return Ok(());
+        }
         if self.way_in(tx_wire, center).await? {
             return Ok(());
         }
@@ -726,7 +729,10 @@ impl WorkerState {
             }
             self.from_above = None;
         }
-        let stalled = self.stall_ticks((mid.0, mid.1 + 8192, mid.2), d);
+        // (a far place has the height the bot is at: with that in it each step up or down began the count anew, and bots went
+        // to and fro on a slope until the section was taken from them)
+        let aimed = self.active_lease.as_ref().is_some_and(|l| l.aim.is_some());
+        let stalled = self.stall_ticks((mid.0, if aimed { 0 } else { mid.1 } + 8192, mid.2), d);
         self.expire_fallback_path();
         // (from under rock only: one on the shore built itself a way through the water, 22 blocks outside the area. flow-06)
         let own_way = clear || far && digs_to_section(clear, down, d) && stalled > 60 && self.under_cover();
@@ -740,6 +746,9 @@ impl WorkerState {
         // was taken from them: down the slope after all, then the way the others went)
         self.take_ledges = stalled > 60;
         if stalled > 200 && d > 32.0 && self.world.roof.is_none() && self.follow_walked(center, true) {
+            return Ok(());
+        }
+        if stalled > 80 && d > 48.0 && self.world.roof.is_none() && self.find_way_past(center) {
             return Ok(());
         }
         let reached = if stalled > self.climb_wait() && !self.keeps_its_way(center, stalled) {
@@ -781,7 +790,7 @@ impl WorkerState {
                     }
                 }
             }
-            crate::ledger::emit(json!({"event":"lease_travel","worker":self.name,"target":[center.0,center.1,center.2],
+            crate::ledger::emit(json!({"event":"lease_travel","worker":self.name,"stalled":stalled,"target":[center.0,center.1,center.2],
                     "pos":[self.pose.xyz[0].round(),self.pose.xyz[1].round(),self.pose.xyz[2].round()],
                     "reached":reached,"stride":self.stepper.stride,"careful":self.stepper.careful,"short":self.stepper.short,"vy":self.stepper.vy,"teleports":self.teleports,"food":self.food,"lead":self.lead.blocks(),
                     "fight":self.fight.map(|f| f.0),"has_path":self.stepper.has_path(),"pending_break":self.pending_break.is_some(),
@@ -1235,7 +1244,11 @@ impl WorkerState {
         l.near = !far_off;
         l.aim = if far_off { l.aim.or(Some((center.0, center.2))) } else { None };
         let center = match l.aim {
-            Some((x, z)) => (x, over_ground(&self.world, self.pose.block_pos(), (x, center.1, z)), z),
+            // (the same way to its end: aimed a block higher or lower at every step, it was worked out anew each time)
+            Some((x, z)) => match self.path_target {
+                Some(t) if (t.0, t.2) == (x, z) && self.stepper.has_path() => t,
+                _ => (x, over_ground(&self.world, self.pose.block_pos(), (x, center.1, z)), z),
+            },
             None => center,
         };
 

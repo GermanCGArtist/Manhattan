@@ -902,3 +902,43 @@ fn a_pillar_beside_a_protected_trunk_goes_up_in_the_nearest_free_column() {
     w.kept_boxes = vec![Box3::new(-10, 60, -10, 10, 75, 10).unwrap()];
     assert!(super::travel::way_to_free_column(&w, (-1, 64, 0), [0, 78, 0]).is_none());
 }
+
+#[test]
+fn a_whole_way_leads_through_a_trench_across_the_map() {
+    let mut w = World::default();
+    for cx in -4..4 {
+        for cz in -2..8 {
+            w.chunks.insert((cx, cz), crate::world::ChunkColumn { min_y: 0, sections: vec![crate::world::SectionStorage::Uniform(0); 8] });
+        }
+    }
+    let stone = crate::registry::find_block_by_name("stone").unwrap().start_id;
+    for x in -60..60 {
+        for z in -20..100 {
+            // a trench 12 wide and 20 deep, with steps down and up again only at x 40
+            let wall = (z - 10).min(21 - z).min(20);
+            let floor = if !(10..22).contains(&z) {
+                63
+            } else if x >= 40 {
+                63 - wall
+            } else {
+                43
+            };
+            w.set_block(x, floor, z, stone);
+        }
+    }
+    let start = (-10, 64, 9);
+    let way = super::travel::way_past(&w, start, (-10, 64, 200)).unwrap();
+    let end = *way.last().unwrap();
+    assert!(end.2 >= 41 && end.1 == 64, "{end:?}");
+    assert!(way.iter().any(|c| c.0 >= 40), "round by the steps");
+    // no steps: no way, and none that ends down in it
+    for x in 40..60 {
+        for z in 10..22 {
+            for y in 44..64 {
+                w.set_block(x, y, z, 0);
+            }
+            w.set_block(x, 43, z, stone);
+        }
+    }
+    assert!(super::travel::way_past(&w, start, (-10, 64, 200)).is_none());
+}

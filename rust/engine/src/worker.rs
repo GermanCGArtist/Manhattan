@@ -776,6 +776,9 @@ struct WorkerState {
     home_goal: (i32, i32, i32),
     /// No closer on a long walk: drops of 2 and 3 into protected land are taken after all.
     take_ledges: bool,
+    /// the far place a whole way past something leads to and until when it is walked, and when to look for one again
+    way_past: Option<((i32, i32, i32), u64)>,
+    way_past_after: u64,
     /// the beds tried tonight and the one it is on its way to
     sleep_beds: (Vec<[i32; 3]>, Option<[i32; 3]>),
     /// What the job under way needs from the base's chests, beside the tools and keep blocks.
@@ -1018,6 +1021,8 @@ impl WorkerState {
             home_way: (Vec::new(), 0, 0),
             home_goal: (0, 0, 0),
             take_ledges: false,
+            way_past: None,
+            way_past_after: 0,
             sleep_beds: (Vec::new(), None),
             left_tunnel: None,
             mine_way: Vec::new(),

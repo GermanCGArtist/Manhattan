@@ -62,6 +62,15 @@ pub(super) fn way_to_free_column(world: &World, from: (i32, i32, i32), target: [
         .filter(|w| w.last().is_some_and(|c| good(c.0, c.1, c.2)))
 }
 
+/// The way to dry ground at least 32 nearer to `to`, by the map alone, and not under rock there.
+pub(super) fn way_past(world: &World, start: (i32, i32, i32), to: (i32, i32, i32)) -> Option<Vec<(i32, i32, i32)>> {
+    let off = |x: i32, z: i32| f64::from(x - to.0).hypot(f64::from(z - to.2));
+    let want = off(start.0, start.2) - 32.0;
+    let past = |x: i32, y: i32, z: i32| off(x, z) <= want && y + 24 > start.1 && !world.is_water(x, y, z) && (y + 2..y + 40).all(|u| !world.is_solid(x, u, z));
+    movement::find_path(world, start, past, |x, _, z| (off(x, z) - want).max(0.0) as i32 * 10, DETOUR_NODES)
+        .filter(|w| w.last().is_some_and(|c| past(c.0, c.1, c.2)))
+}
+
 /// Near enough to each other for one walked way to lead to both.
 fn same_place(a: (i32, i32, i32), b: (i32, i32, i32)) -> bool {
     (a.0 - b.0).abs() <= 48 && (a.2 - b.2).abs() <= 48
@@ -206,6 +215,30 @@ impl WorkerState {
         self.home_way.0.len() > 1 && same_place(self.home_goal, at)
     }
 
+    /// On a whole way past what stands between the bot and its far section.
+    pub(super) fn on_way_past(&self) -> bool {
+        self.way_past.is_some_and(|(at, until)| self.path_target == Some(at) && self.tick_num < until) && self.stepper.has_path()
+    }
+
+    /// No way on, and none walked before: one wide search for a whole way to ground 32 nearer, through a trench or round a
+    /// slope. (At an old trench across the map, 20 deep, the short search ended at its edge, and there the bots stood.)
+    pub(super) fn find_way_past(&mut self, at: (i32, i32, i32)) -> bool {
+        let now = self.tick_num;
+        if now < self.way_past_after {
+            return false;
+        }
+        self.way_past_after = now + 300;
+        let start = nearest_standable(&self.world, self.pose.block_pos());
+        let way = way_past(&self.world, start, at);
+        crate::ledger::emit(json!({"event":"way_past","worker":self.name,"from":[start.0,start.1,start.2],"to":[at.0,at.1,at.2],"steps":way.as_ref().map(Vec::len),
+                "end":way.as_ref().and_then(|w| w.last()).map(|c| [c.0, c.1, c.2])}));
+        let Some(way) = way else { return false };
+        self.way_past = Some((at, now + 200 + 20 * way.len() as u64));
+        self.stepper.set_path(way);
+        self.path_target = Some(at);
+        true
+    }
+
     /// Along ground the bots walked, to `at` or (`to_work`) at least half the way there.
     pub(super) fn follow_walked(&mut self, at: (i32, i32, i32), to_work: bool) -> bool {
         if !same_place(self.home_goal, at) {
@@ -235,7 +268,10 @@ impl WorkerState {
             }
             self.home_way.1 = now + 100;
             let way = if to_work { super::trails::trails().way_to_work(me, at) } else { super::trails::trails().way(me, at) };
-            let Some(way) = way else { return false };
+            let Some(way) = way else {
+                crate::ledger::emit(json!({"event":"no_walked_way","worker":self.name,"to_work":to_work,"from":[me.0,me.1,me.2],"to":[at.0,at.1,at.2]}));
+                return false;
+            };
             crate::ledger::emit(json!({"event":"home_way","worker":self.name,"to_work":to_work,"from":[me.0,me.1,me.2],"to":[at.0,at.1,at.2],"spots":way.len(),
                     "end":way.last().map(|p| [p.0, p.1, p.2])}));
             self.home_way = (way, now + 100, 0);
