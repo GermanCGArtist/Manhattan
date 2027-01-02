@@ -246,7 +246,8 @@ impl WorkerState {
         // down a cave under the way there (bots walked to y 30 and the skeletons)
         let floor = (!near).then(|| start.1.min(target.1) - CAVE_DEPTH);
         self.world.path_floor = floor;
-        self.world.no_ledges = !near;
+        // (a walked way home is followed in short steps: no drop on those either, or it ends in a shaft beside the way)
+        self.world.no_ledges = !near || self.home_way.0.len() > 1;
         let path = movement::find_path(
             &self.world,
             start,
