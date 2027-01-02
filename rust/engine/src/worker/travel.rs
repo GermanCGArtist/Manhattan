@@ -185,10 +185,10 @@ impl WorkerState {
             self.home_way.0.drain(..i);
             self.home_way.2 = 0;
         }
-        // (walked at for 30 s and no spot of it passed: that step of it is no way any more. Counted by the ticks it
+        // (walked at for a minute and no spot of it passed: that step of it is no way any more. Counted by the ticks it
         // walked, not by the clock: a bot in a fight took the shared way apart)
-        self.home_way.2 += 1;
-        if self.home_way.0.len() > 1 && self.home_way.2 > 600 {
+        self.home_way.2 = if self.fight.is_some() { 0 } else { self.home_way.2 + 1 };
+        if self.home_way.0.len() > 1 && self.home_way.2 > 1200 {
             let (a, b) = (self.home_way.0[0], self.home_way.0[1]);
             crate::ledger::emit(json!({"event":"home_way_lost","worker":self.name,"from":[a.0,a.1,a.2],"to":[b.0,b.1,b.2],"pos":self.pose.xyz}));
             super::trails::trails().forget(a, b);

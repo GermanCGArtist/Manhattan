@@ -259,7 +259,11 @@ impl WorkerState {
                     self.world.built = None;
                 }
                 self.world.let_out = false;
-                self.job_need.clear();
+                // (not while a trip is on its way for them: the dirt ordered on a hand-back was forgotten with the next
+                // section, and the bot walked 900 blocks for two stacks)
+                if self.trip.is_none() {
+                    self.job_need.clear();
+                }
                 self.last_load = self.first_load();
                 self.set_kept_boxes();
                 self.pending_break = None;
