@@ -377,13 +377,16 @@ public final class RealJobBridge implements ModInitializer {
         if (startSpots != null) return startSpots;
         startSpots = new ArrayList<>();
         BlockPos from = BlockPos.containing(start[0], start[1], start[2]);
+        level.getChunk(from); // (of a chunk not loaded the height is the world's floor)
         if (level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, from.getX(), from.getZ()) <= from.getY() + 1) return startSpots;
         Set<BlockPos> seen = new HashSet<>(Set.of(from));
         java.util.ArrayDeque<BlockPos> open = new java.util.ArrayDeque<>(seen);
         while (!open.isEmpty() && startSpots.size() < bots) {
             BlockPos q = open.poll();
-            if (!passable(level, q) || !passable(level, q.above()) || passable(level, q.below())) continue;
-            startSpots.add(q);
+            boolean stands = passable(level, q) && passable(level, q.above()) && !passable(level, q.below());
+            // (the start can be the bed itself: on past what stands right beside it)
+            if (!stands && q.distManhattan(from) > 2) continue;
+            if (stands) startSpots.add(q);
             for (BlockPos n : List.of(q.east(), q.south(), q.west(), q.north())) if (seen.add(n)) open.add(n);
         }
         LOG.info("[Real] the start is under a roof: {} spots on its floor", startSpots.size());
