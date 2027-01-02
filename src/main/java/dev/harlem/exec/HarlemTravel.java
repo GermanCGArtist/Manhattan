@@ -4,6 +4,7 @@ import dev.harlem.Harlem;
 import dev.harlem.model.RoadDb;
 import dev.harlem.model.RoadDb.Flags;
 import dev.harlem.model.RoadDb.P;
+import dev.harlem.route.HarlemRouter;
 import dev.harlem.route.RoutePlan;
 import dev.harlem.route.RoutePlan.Leg;
 import dev.harlem.route.RoutePlan.Piece;
@@ -32,6 +33,10 @@ import java.util.List;
  * <p>When a piece of road cannot be passed (the leg fails twice, or no progress for a while) the piece is reported
  * as degraded, and the rest of the trip is planned again from where the bot stands; the router no longer uses that
  * piece. After {@link #MAX_REPLANS} the bot walks straight to the goal.
+ *
+ * <p>Except on a closed-off piece (a bridge, a tunnel): from there a bot never gets a goal off the road. Without a
+ * road on, it goes back along the road to the last place where it may leave it ({@link HarlemRouter#escapes}), the
+ * only case in which it walks against a one-way road, and plans again there. With that way shut too it waits and says so.
  */
 public final class HarlemTravel implements TravelHook {
     private static final Logger LOGGER = LoggerFactory.getLogger("Harlem");
@@ -40,6 +45,7 @@ public final class HarlemTravel implements TravelHook {
     static final int MAX_REPLANS = 3;
     static final int NO_PROGRESS_TICKS = 600;
     static final int REISSUE_MIN_TICKS = 20;
+    static final int STUCK_RETRY_TICKS = 600;
 
     private static final HarlemTravel INSTANCE = new HarlemTravel();
 
@@ -55,6 +61,16 @@ public final class HarlemTravel implements TravelHook {
     private int legIndex;
     private int replans;
     private boolean leavingEarly;
+
+    // off a closed-off piece
+    private boolean escaping;
+    /** Rides against the order of the carriageway's vertices (tells "back" from "on"). */
+    private boolean rodeBackwards;
+    private final java.util.Set<Boolean> escapesTried = new java.util.HashSet<>();
+    private boolean escapeForward;
+    private boolean stuck;
+    private int stuckTicks;
+    private long stuckRevision;
 
     // what the job had before (given back when the trip ends or between rides)
     private boolean savedBreak, savedPlace;
@@ -101,6 +117,11 @@ public final class HarlemTravel implements TravelHook {
         return active ? plan : null;
     }
 
+    /** True while the bot waits on a bridge or in a tunnel with both ways shut. */
+    public boolean stuck() {
+        return active && stuck;
+    }
+
     public int legIndex() {
         return legIndex;
     }
@@ -130,7 +151,9 @@ public final class HarlemTravel implements TravelHook {
         if (Harlem.db().roads.isEmpty()) return false;
         String dim = mc.level.dimension().identifier().toString();
         RoutePlan p = Harlem.router().route(from, to, Harlem.config().settings(dim));
-        if (!p.useRoad()) {
+        HarlemRouter.Standing shut = Harlem.router().closedAt(from, dim);
+        if (shut != null && Harlem.router().besideOnRoad(shut, to)) return false;   // a few steps along the bridge itself
+        if (!p.useRoad() && shut == null) {
             if (from.dist(to) >= Harlem.config().minTripLength) {
                 LOGGER.info("[Harlem] {} → {}: {}", from.text(), to.text(), p.summary());
             }
@@ -146,11 +169,16 @@ public final class HarlemTravel implements TravelHook {
         legIndex = 0;
         replans = 0;
         leavingEarly = false;
+        escaping = false;
+        stuck = false;
+        rodeBackwards = false;
+        escapesTried.clear();
         damageSeen.clear();
         savedBreak = engine.allowBreak();
         savedPlace = engine.allowPlace();
         savedConfine = confine;
-        startLeg(engine);
+        if (p.useRoad()) startLeg(engine);
+        else handOver(engine);   // on a bridge without a road on: off it first
         return true;
     }
 
@@ -213,12 +241,67 @@ public final class HarlemTravel implements TravelHook {
 
     /** The last leg: give the job its settings back and walk to its goal as Midtown always did. */
     private void handOver(PathEngine engine) {
+        if (holdToRoad(engine)) return;
         GoalSpec g = goal;
         finish(engine, true);
         engine.goToDirect(g);
     }
 
+    /**
+     * On a closed-off piece with a goal off the road: takes the bot along the road to where it may leave. False when
+     * it may walk freely from here.
+     */
+    private boolean holdToRoad(PathEngine engine) {
+        LocalPlayer player = Minecraft.getInstance().player;
+        if (player == null) return false;
+        P me = p(player.blockPosition());
+        HarlemRouter router = Harlem.router();
+        HarlemRouter.Standing st = router.closedAt(me, dimension());
+        if (st == null || router.besideOnRoad(st, goalPos)) return false;
+        List<HarlemRouter.Escape> ways = new ArrayList<>(router.escapes(st, me));   // back, then on
+        if (rodeBackwards) java.util.Collections.reverse(ways);
+        for (HarlemRouter.Escape way : ways) {
+            boolean forward = forward(way.ride());
+            if (escapesTried.contains(forward)) continue;
+            escapeForward = forward;
+            escaping = true;
+            LOGGER.warn("[Harlem] on a closed-off piece of {} at {}: along the road to {}{}", st.road().name, me.text(),
+                    way.ride().points().get(way.ride().points().size() - 1).text(), way.withTraffic() ? "" : ", against its direction");
+            plan = new RoutePlan(true, List.of(way.ride()), plan.roadCost(), plan.directCost(), "off " + st.road().name + " at the next place to leave it");
+            legIndex = 0;
+            startLeg(engine);
+            return true;
+        }
+        escaping = false;
+        stuck = true;
+        stuckTicks = 0;
+        stuckRevision = Harlem.db().revision;
+        LOGGER.warn("[Harlem] stuck on {} at {}: both ways along the road are blocked", st.road().name, me.text());
+        RuntimeBus.emitAt(RuntimeEvent.Type.ROAD_BLOCKED, RuntimeEvent.Category.STUCK, "Harlem",
+                "stuck on " + st.road().name + ": both ways are blocked", me.x(), me.y(), me.z());
+        issue(engine, me, 1);   // stays where it is
+        return true;
+    }
+
+    /** True when the ride follows its carriageway's vertices upwards. */
+    private static boolean forward(Ride r) {
+        RoadDb.Carriageway c = Harlem.db().carriageway(r.pieces().get(0).carriageway());
+        int seg = r.pieces().get(0).segment();
+        if (c == null || seg < 0 || seg + 1 >= c.vertices.size()) return true;
+        P a = c.vertices.get(seg), b = c.vertices.get(seg + 1), x = r.points().get(0), y = r.points().get(1);
+        double along = (double) (b.x() - a.x()) * (y.x() - x.x()) + (double) (b.y() - a.y()) * (y.y() - x.y()) + (double) (b.z() - a.z()) * (y.z() - x.z());
+        return along >= 0;
+    }
+
+    private static String dimension() {
+        Minecraft mc = Minecraft.getInstance();
+        return mc.level == null ? RoadDb.OVERWORLD : mc.level.dimension().identifier().toString();
+    }
+
     private void finish(PathEngine engine, boolean arrived) {
+        stuck = false;
+        escaping = false;
+        dev.midtown.plan.WorldSnapshot.forgetRoadDoors();
         leaveRoad(engine);
         engine.setNoBreakArea(NO_BREAK, null);
         dev.harlem.HarlemTimings.save();
@@ -265,6 +348,14 @@ public final class HarlemTravel implements TravelHook {
         LocalPlayer player = Minecraft.getInstance().player;
         if (player == null) return;
         ticksSinceIssue++;
+        if (stuck) {
+            // again when the road was changed, and every half minute (a mob in the way moves on)
+            if (++stuckTicks < STUCK_RETRY_TICKS && Harlem.db().revision == stuckRevision) return;
+            stuck = false;
+            escapesTried.clear();
+            planAgain(engine, p(player.blockPosition()));
+            return;
+        }
         Leg leg = plan.legs().get(Math.min(legIndex, plan.legs().size() - 1));
         EngineStatus st = engine.rawStatus();
         P me = p(player.blockPosition());
@@ -315,11 +406,20 @@ public final class HarlemTravel implements TravelHook {
             return;
         }
 
+        if (!escaping && piece.segment() >= 0) rodeBackwards = !forwardAt(r, progress);
         P end = r.points().get(r.points().size() - 1);
         double remaining = remaining(r, me);
+        if (doors(r, player, me, remaining)) {
+            ticksSinceProgress = 0;
+            return;
+        }
         if (me.dist(end) <= 2.5 || (st == EngineStatus.DONE && target != null && target.equals(end))) {
             timePiece(r, progress);
-            if (leavingEarly) {
+            if (escaping) {
+                escaping = false;
+                escapesTried.clear();
+                planAgain(engine, me);
+            } else if (leavingEarly) {
                 legIndex = plan.legs().size() - 1;   // straight to the goal
                 startLeg(engine);
             } else {
@@ -357,7 +457,7 @@ public final class HarlemTravel implements TravelHook {
         // Walk forward along the polyline from the bot's projection on the current piece.
         P a = r.points().get(progress), b = r.points().get(progress + 1);
         double t = projT(me, a, b);
-        double budget = LOOKAHEAD;
+        double budget = Math.min(LOOKAHEAD, toClosedDoor(r, me));
         int idx = progress;
         double segLeft = (1 - t) * a.dist(b);
         P next;
@@ -412,11 +512,12 @@ public final class HarlemTravel implements TravelHook {
 
     private void blocked(PathEngine engine, Ride r, P me, String why) {
         Piece piece = r.pieces().get(progress);
+        if (escaping) escapesTried.add(escapeForward);
         blockedPieces++;
         LOGGER.warn("[Harlem] {} blocked near {}: {}", r.roadName(), me.text(), why);
         RuntimeBus.emitAt(RuntimeEvent.Type.ROAD_BLOCKED, RuntimeEvent.Category.STUCK, "Harlem",
                 r.roadName() + " blocked: " + why, me.x(), me.y(), me.z());
-        if (piece.segment() >= 0) {
+        if (piece.segment() >= 0 && !alreadyBlocked(piece)) {
             RoadDb.Report rep = new RoadDb.Report();
             rep.id = RoadDb.newId("rep");
             rep.road = r.roadId();
@@ -439,9 +540,18 @@ public final class HarlemTravel implements TravelHook {
             handOver(engine);
             return;
         }
-        Minecraft mc = Minecraft.getInstance();
-        String dim = mc.level == null ? RoadDb.OVERWORLD : mc.level.dimension().identifier().toString();
-        RoutePlan p = Harlem.router().route(me, goalPos, Harlem.config().settings(dim));
+        planAgain(engine, me);
+    }
+
+    /** True when the piece is known to be impassable: no second report for it. */
+    private static boolean alreadyBlocked(Piece piece) {
+        RoadDb.Carriageway c = Harlem.db().carriageway(piece.carriageway());
+        return c != null && piece.segment() < c.segments.size() && c.segments.get(piece.segment()).status == RoadDb.Status.DEGRADED;
+    }
+
+    /** Plans the rest of the trip from {@code me}. */
+    private void planAgain(PathEngine engine, P me) {
+        RoutePlan p = Harlem.router().route(me, goalPos, Harlem.config().settings(dimension()));
         if (!p.useRoad()) {
             handOver(engine);
             return;
@@ -451,6 +561,84 @@ public final class HarlemTravel implements TravelHook {
         plan = p;
         legIndex = 0;
         startLeg(engine);
+    }
+
+    private static boolean forwardAt(Ride r, int i) {
+        return forward(new Ride(r.roadId(), r.roadName(), r.points().subList(i, i + 2), r.pieces().subList(i, i + 1)));
+    }
+
+    // ------------------------------------------------------------------ doors
+
+    /** A door this far behind is closed. */
+    private static final double DOOR_PASSED = 1.3;
+    private static final double DOOR_REACH = 3.5;
+    private int doorWait;
+
+    /** The doors of the road being ridden. */
+    private static List<P> doorsOf(Ride r) {
+        RoadDb.Road road = Harlem.db().road(r.roadId());
+        return road == null ? List.of() : road.doors;
+    }
+
+    /** Opens a door just ahead and closes the one just passed. True while it waits for a door to open. */
+    private boolean doors(Ride r, LocalPlayer player, P me, double remaining) {
+        if (doorWait > 0) doorWait--;
+        var level = Minecraft.getInstance().level;
+        if (level == null) return false;
+        for (P d : doorsOf(r)) {
+            BlockPos at = new BlockPos(d.x(), d.y(), d.z());
+            if (player.getEyePosition().distanceTo(net.minecraft.world.phys.Vec3.atCenterOf(at)) > DOOR_REACH + 1 || !opensByHand(level, at)) continue;
+            boolean open = level.getBlockState(at).getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.OPEN);
+            double ahead = remaining - remaining(r, d);   // how far the door lies ahead (negative: behind)
+            if (open) dev.midtown.plan.WorldSnapshot.openRoadDoor(at);
+            if (!open && ahead > -0.5 && me.dist(d) <= DOOR_REACH) {
+                if (doorWait == 0) click(player, at);
+                return true;
+            }
+            if (open && ahead < -DOOR_PASSED && doorWait == 0 && !someoneAt(level, player, at)) click(player, at);
+        }
+        return false;
+    }
+
+    private void click(LocalPlayer player, BlockPos at) {
+        var hit = new net.minecraft.world.phys.BlockHitResult(net.minecraft.world.phys.Vec3.atCenterOf(at),
+                net.minecraft.core.Direction.getApproximateNearest(player.getEyePosition().subtract(net.minecraft.world.phys.Vec3.atCenterOf(at))), at, false);
+        Minecraft.getInstance().gameMode.useItemOn(player, net.minecraft.world.InteractionHand.MAIN_HAND, hit);
+        player.swing(net.minecraft.world.InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT, false);
+        doorWait = 12;
+    }
+
+    /** A door or gate a hand can open (iron doors need a button). */
+    public static boolean opensByHand(net.minecraft.world.level.BlockGetter level, BlockPos at) {
+        var block = level.getBlockState(at).getBlock();
+        return block instanceof net.minecraft.world.level.block.FenceGateBlock
+                || block instanceof net.minecraft.world.level.block.DoorBlock door && door.type().canOpenByHand();
+    }
+
+    /** Somebody else is in the doorway or right at it: the last one through closes the door. */
+    private static boolean someoneAt(net.minecraft.client.multiplayer.ClientLevel level, LocalPlayer me, BlockPos at) {
+        for (var other : level.players()) {
+            if (other != me && other.distanceToSqr(net.minecraft.world.phys.Vec3.atBottomCenterOf(at)) < 2.5 * 2.5) return true;
+        }
+        return false;
+    }
+
+    /** Blocks along the ride to the cell before the next closed door, or a very long way. */
+    private double toClosedDoor(Ride r, P me) {
+        var level = Minecraft.getInstance().level;
+        double best = Double.MAX_VALUE, here = remaining(r, me);
+        if (level == null) return best;
+        for (P d : doorsOf(r)) {
+            BlockPos at = new BlockPos(d.x(), d.y(), d.z());
+            if (me.dist(d) > LOOKAHEAD * 2 || !level.isLoaded(at) || !opensByHand(level, at)) continue;
+            if (level.getBlockState(at).getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.OPEN)) {
+                dev.midtown.plan.WorldSnapshot.openRoadDoor(at);
+                continue;
+            }
+            double ahead = here - remaining(r, d);
+            if (ahead > 0) best = Math.min(best, Math.max(0, ahead - 1));
+        }
+        return best;
     }
 
     // ------------------------------------------------------------------ v2: times and damage
@@ -555,7 +743,7 @@ public final class HarlemTravel implements TravelHook {
 
     /** The walk boundary around one piece: its bounding box, half the width to each side, a block of slack in y. */
     static Area corridor(P a, P b, Piece piece) {
-        int half = Math.max(1, (piece.width() + 1) / 2);
+        int half = Math.max(1, piece.closedOff() ? piece.width() / 2 : (piece.width() + 1) / 2);
         return Area.of(Math.min(a.x(), b.x()) - half, Math.min(a.y(), b.y()) - 1, Math.min(a.z(), b.z()) - half,
                 Math.max(a.x(), b.x()) + half, Math.max(a.y(), b.y()) + Math.max(1, piece.headroom() - 1), Math.max(a.z(), b.z()) + half);
     }

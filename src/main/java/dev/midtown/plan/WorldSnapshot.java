@@ -204,7 +204,24 @@ public final class WorldSnapshot implements BlockView {
         PalettedContainer<BlockState> container = sections[secIdx];
         if (container == null) return BlockKind.AIR;
         BlockState state = container.get(x & 15, y & 15, z & 15);
+        if (!ROAD_DOORS.isEmpty() && state.getBlock() instanceof net.minecraft.world.level.block.DoorBlock
+                && state.getValue(BlockStateProperties.OPEN) && ROAD_DOORS.contains(BlockPos.asLong(x, y, z))) return BlockKind.AIR;
         return classify(state);
+    }
+
+    /**
+     * Doors on the road being ridden. An open one is a way through there (the road leads straight through it); any
+     * other open door stays a wall, because its panel shuts one side of the cell.
+     */
+    private static final java.util.Set<Long> ROAD_DOORS = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    public static void openRoadDoor(BlockPos lower) {
+        ROAD_DOORS.add(lower.asLong());
+        ROAD_DOORS.add(lower.above().asLong());
+    }
+
+    public static void forgetRoadDoors() {
+        ROAD_DOORS.clear();
     }
 
     @Override

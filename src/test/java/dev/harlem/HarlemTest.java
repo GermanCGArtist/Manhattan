@@ -46,6 +46,14 @@ public final class HarlemTest {
         testAlwaysNeedsARide();
         testRecorderSimplifies();
         testRecorderBuildsAccessPoints();
+        testSchemaOne();
+        testBridgeStartRides();
+        testBridgeEscape();
+        testLowHealthExitNotOnBridge();
+        testPathOnlyForItsDestination();
+        testPathFromArea();
+        testPathAfterRoad();
+        testLargeNetwork();
         System.out.println("HarlemTest summary: " + passes + " passed, " + fails + " failed.");
         if (fails > 0) System.exit(1);
     }
@@ -324,6 +332,158 @@ public final class HarlemTest {
         RoutePlan under = new HarlemRouter(br).route(new P(0, 64, 1500), new P(30, 72, 2900), auto());
         RoutePlan.Ride ur = firstRide(under);
         check("bridge: not joined from straight below", ur == null || Math.abs(ur.points().get(0).z() - 1500) > 3);
+    }
+
+    /** A Strasse along z with a bridge at z 1000..2000, 20 blocks over the ground. */
+    private static RoadDb bridge(RoadClass cls) {
+        RoadDb db = new RoadDb();
+        Road s1 = RoadDb.newRoad(cls.prefix + "1", cls);
+        Carriageway c = s1.carriageways.get(0);
+        c.vertices.addAll(List.of(new P(0, 84, 0), new P(0, 84, 1000), new P(0, 84, 2000), new P(0, 84, 3000)));
+        c.normalize();
+        c.segments.get(1).paint(RoadDb.SectionType.BRIDGE);
+        db.roads.add(s1);
+        return db.normalize();
+    }
+
+    private static void testSchemaOne() {
+        RoadDb db = RoadDb.fromJson("{\"schema\":1,\"roads\":[{\"id\":\"r-x\",\"name\":\"S9\",\"roadClass\":\"STRASSE\",\"carriageways\":[{\"id\":\"r-x/0\","
+                + "\"vertices\":[{\"x\":0,\"y\":64,\"z\":0},{\"x\":9,\"y\":64,\"z\":0},{\"x\":20,\"y\":64,\"z\":0}],\"segments\":[{\"width\":3,\"noAccess\":true},{\"width\":3}]}]}]}");
+        Carriageway c = db.roads.get(0).carriageways.get(0);
+        check("schema 1: closed off becomes walled", c.segments.get(0).type == RoadDb.SectionType.WALLED && c.segments.get(0).noAccess);
+        check("schema 1: the rest is normal", c.segments.get(1).type == RoadDb.SectionType.NORMAL && !c.segments.get(1).noAccess);
+        check("schema 1: now schema 2", db.schema == 2 && db.destinations.isEmpty() && db.roads.get(0).doors.isEmpty());
+        c.segments.get(0).paint(RoadDb.SectionType.BRIDGE);
+        RoadDb back = RoadDb.fromJson(db.toJson());
+        check("schema 2: the type survives", back.roads.get(0).carriageways.get(0).segments.get(0).type == RoadDb.SectionType.BRIDGE);
+    }
+
+    private static void testBridgeStartRides() {
+        HarlemRouter r = new HarlemRouter(bridge(RoadClass.STRASSE));
+        check("bridge: standing on it", r.closedAt(new P(1, 84, 1500), RoadDb.OVERWORLD) != null);
+        check("bridge: not on the open road", r.closedAt(new P(1, 84, 500), RoadDb.OVERWORLD) == null);
+        check("bridge: not where it begins", r.closedAt(new P(0, 84, 1001), RoadDb.OVERWORLD) == null);
+        check("bridge: not on the ground below", r.closedAt(new P(0, 64, 1500), RoadDb.OVERWORLD) == null);
+        // A goal 40 blocks away on the ground: no short-cut over the side.
+        for (HarlemRouter.Mode m : new HarlemRouter.Mode[]{HarlemRouter.Mode.AUTO, HarlemRouter.Mode.ALWAYS}) {
+            HarlemRouter.Settings s = auto();
+            s.mode = m;
+            s.strasse = false;
+            RoutePlan p = r.route(new P(0, 84, 1500), new P(40, 64, 1500), s);
+            RoutePlan.Ride ride = firstRide(p);
+            P off = ride == null ? null : ride.points().get(ride.points().size() - 1);
+            check("bridge: rides off it first (" + m + ")", ride != null && p.legs().get(0) == ride && (off.z() <= 1000 || off.z() >= 2000));
+        }
+        // Onto a goal on the bridge: over the road, not up the side.
+        RoutePlan on = r.route(new P(30, 64, 500), new P(0, 84, 1500), auto());
+        RoutePlan.Ride ride = firstRide(on);
+        check("bridge: a goal on it is reached over the road", ride != null && ride.points().get(ride.points().size() - 1).z() == 1500);
+    }
+
+    private static void testBridgeEscape() {
+        for (RoadClass cls : new RoadClass[]{RoadClass.STRASSE, RoadClass.AUTOBAHN}) {
+            RoadDb db = bridge(cls);
+            Carriageway c = db.roads.get(0).carriageways.get(0);
+            c.segments.get(1).status = Status.DEGRADED;
+            HarlemRouter r = new HarlemRouter(db);
+            P me = new P(0, 84, 1500);
+            RoutePlan p = r.route(me, new P(0, 84, 2900), auto());
+            check("escape: no road on over a broken bridge " + cls, !p.useRoad());
+            List<HarlemRouter.Escape> ways = r.escapes(r.closedAt(me, RoadDb.OVERWORLD), me);
+            check("escape: back and on " + cls, ways.size() == 2);
+            RoutePlan.Ride back = ways.get(0).ride();
+            check("escape: back to where the bridge begins " + cls, back.points().get(back.points().size() - 1).equals(new P(0, 84, 1000)));
+            check("escape: against the traffic only on a one-way road " + cls, ways.get(0).withTraffic() == (cls == RoadClass.STRASSE) && ways.get(1).withTraffic());
+            check("escape: may leave there " + cls, r.closedAt(new P(0, 84, 1000), RoadDb.OVERWORLD) == null);
+        }
+    }
+
+    private static void testLowHealthExitNotOnBridge() {
+        RoadDb db = bridge(RoadClass.STRASSE);
+        RoadDb.insertVertex(db.roads.get(0), db.roads.get(0).carriageways.get(0), 2, new P(0, 84, 1500));
+        RoutePlan.Ride ride = firstRide(new HarlemRouter(db).route(new P(0, 84, -5), new P(0, 84, 3005), auto()));
+        boolean ok = ride != null && ride.pieces().size() == 4;
+        check("low health: no leaving in the middle of a bridge", ok && ride.pieces().get(0).exitHere() && !ride.pieces().get(1).exitHere()
+                && ride.pieces().get(2).exitHere() && ride.pieces().get(1).closedOff());
+    }
+
+    /** S1 along x; path P1 goes from it round a wall to a chest at (500, 64, 40). */
+    private static RoadDb withPath() {
+        RoadDb db = new RoadDb();
+        Road s1 = RoadDb.newRoad("S1", RoadClass.STRASSE), p1 = RoadDb.newRoad("P1", RoadClass.PATH);
+        Carriageway c = s1.carriageways.get(0), cp = p1.carriageways.get(0);
+        c.vertices.addAll(List.of(new P(0, 64, 0), new P(1000, 64, 0)));
+        cp.vertices.addAll(List.of(new P(500, 64, 1), new P(520, 64, 20), new P(502, 64, 40)));
+        c.normalize();
+        cp.normalize();
+        db.roads.add(s1);
+        db.roads.add(p1);
+        RoadDb.Destination d = new RoadDb.Destination();
+        d.id = "d-1";
+        d.pos = new P(500, 64, 40);
+        d.ends.add(new Ref(cp.id, 2));
+        db.destinations.add(d);
+        return db.normalize();
+    }
+
+    private static void testPathOnlyForItsDestination() {
+        HarlemRouter r = new HarlemRouter(withPath());
+        RoutePlan p = r.route(new P(480, 64, 5), new P(500, 64, 40), auto());
+        RoutePlan.Ride ride = firstRide(p);
+        check("path: a short trip to its chest takes it", ride != null && ride.roadName().equals("P1") && ride.points().size() == 3);
+        check("path: another goal beside it does not", !r.route(new P(480, 64, 5), new P(506, 64, 40), auto()).useRoad());
+        HarlemRouter.Settings never = auto();
+        never.mode = HarlemRouter.Mode.NEVER;
+        check("path: off with the roads", !r.route(new P(480, 64, 5), new P(500, 64, 40), never).useRoad());
+        RoutePlan back = r.route(new P(501, 64, 40), new P(480, 64, 5), auto());
+        RoutePlan.Ride br = firstRide(back);
+        check("path: and back out over it", br != null && br.points().get(0).equals(new P(502, 64, 40)) && br.points().get(br.points().size() - 1).equals(new P(500, 64, 1)));
+        RoutePlan mid = r.route(new P(520, 64, 20), new P(500, 64, 40), auto());
+        check("path: joined where the bot stands on it", firstRide(mid) != null && firstRide(mid).points().get(0).equals(new P(520, 64, 20)));
+    }
+
+    private static void testPathFromArea() {
+        RoadDb db = withPath();
+        RoadDb.Destination d = db.destinations.get(0);
+        d.kind = RoadDb.DestinationKind.AREA;
+        d.pos = new P(480, 60, 38);
+        d.corner = new P(504, 70, 60);
+        HarlemRouter r = new HarlemRouter(db);
+        check("area: every chest in it uses the path", firstRide(r.route(new P(480, 64, 5), new P(490, 64, 55), auto())) != null);
+        check("area: inside it the bot walks as always", !r.route(new P(481, 64, 40), new P(490, 64, 55), auto()).useRoad());
+        check("area: leaving takes the path", firstRide(r.route(new P(490, 64, 55), new P(480, 64, 5), auto())) != null);
+    }
+
+    private static void testPathAfterRoad() {
+        HarlemRouter r = new HarlemRouter(withPath());
+        RoutePlan p = r.route(new P(-20, 64, 0), new P(500, 64, 40), auto());
+        List<String> roads = new ArrayList<>();
+        for (RoutePlan.Leg l : p.legs()) if (l instanceof RoutePlan.Ride ride) roads.add(ride.roadName());
+        check("path: S1, then its path", roads.equals(List.of("S1", "P1")));
+        check("path: ends with the goal", p.legs().get(p.legs().size() - 1) instanceof RoutePlan.Goal);
+        check("path: a trip past it stays on the road", r.route(new P(-20, 64, 0), new P(1020, 64, 0), auto()).legs().stream()
+                .noneMatch(l -> l instanceof RoutePlan.Ride x && x.roadName().equals("P1")));
+    }
+
+    /** About 100 km of road in 20000 pieces: building the router and a trip must stay quick. */
+    private static void testLargeNetwork() {
+        RoadDb db = new RoadDb();
+        for (int i = 0; i < 20; i++) {
+            Road b = RoadDb.newRoad("B" + (i + 1), RoadClass.BUNDESSTRASSE);
+            Carriageway c = b.carriageways.get(0);
+            for (int k = 0; k <= 1000; k++) c.vertices.add(i < 10 ? new P(k * 5, 64, i * 500 + k % 2) : new P((i - 10) * 500 + k % 2, 64, k * 5));
+            c.normalize();
+            db.roads.add(b);
+        }
+        db.normalize();
+        long t0 = System.nanoTime();
+        HarlemRouter r = new HarlemRouter(db);
+        long t1 = System.nanoTime();
+        RoutePlan p = r.route(new P(0, 64, -10), new P(4500, 64, 5010), auto());
+        long t2 = System.nanoTime();
+        System.out.printf("  100 km network: router %d ms, trip %d ms, %d nodes%n", (t1 - t0) / 1_000_000, (t2 - t1) / 1_000_000, r.nodeCount());
+        check("large: a trip across is found", p.useRoad());
+        check("large: quick enough", t1 - t0 < 3_000_000_000L && t2 - t1 < 1_000_000_000L);
     }
 
     private static void testJunctionsFollowVertices() {

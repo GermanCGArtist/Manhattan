@@ -659,6 +659,7 @@ public final class RoadsEditor {
             case AUTOBAHN -> 0x3B8BFF;
             case BUNDESSTRASSE -> 0xFFD23B;
             case STRASSE -> 0xE8E8E8;
+            case PATH -> 0xC08BFF;
         };
     }
 

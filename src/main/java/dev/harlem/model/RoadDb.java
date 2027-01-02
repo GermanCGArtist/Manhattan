@@ -22,7 +22,8 @@ import java.util.UUID;
  * because a bot may join or leave it anywhere.
  */
 public final class RoadDb {
-    public static final int SCHEMA = 1;
+    /** 2: paths, section types, destinations, doors, and the middle line of a linked Autobahn. */
+    public static final int SCHEMA = 2;
     public static final String OVERWORLD = "minecraft:overworld";
 
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
@@ -33,6 +34,8 @@ public final class RoadDb {
     public List<Road> roads = new ArrayList<>();
     public List<Junction> junctions = new ArrayList<>();
     public List<Link> links = new ArrayList<>();
+    /** What paths lead to: doors, chests, beds and areas. */
+    public List<Destination> destinations = new ArrayList<>();
     /** Damage reports from bots (a blocked segment), cleared in the editor. */
     public List<Report> reports = new ArrayList<>();
 
@@ -41,7 +44,9 @@ public final class RoadDb {
     public enum RoadClass {
         AUTOBAHN("A", 0.55, "Autobahn"),
         BUNDESSTRASSE("B", 0.70, "Bundesstrasse"),
-        STRASSE("S", 0.85, "Strasse");
+        STRASSE("S", 0.85, "Strasse"),
+        /** A narrow way to a {@link Destination}; only trips to or from it use it. */
+        PATH("P", 0.90, "Path");
 
         public final String prefix;
         /** Cost per block on this road compared with walking open ground (1.0 = the same). */
@@ -57,8 +62,22 @@ public final class RoadDb {
         /** Default flags of a new road of this class (the road decides on the road). */
         public Flags defaultFlags() {
             Flags f = new Flags();
-            f.allowFighting = this == STRASSE;
+            f.allowFighting = this == STRASSE || this == PATH;
             return f;
+        }
+
+        /** Autobahn and Bundesstrasse are only joined at points; a Strasse also along the way where it is open. */
+        public boolean joinsAlong() {
+            return this == STRASSE;
+        }
+    }
+
+    /** What a stretch of road is. The type sets {@link Segment#noAccess}; a stretch may then override it. */
+    public enum SectionType {
+        NORMAL, BRIDGE, TUNNEL, WALLED, STAIRS;
+
+        public boolean noAccessByDefault() {
+            return this != NORMAL;
         }
     }
 
@@ -122,13 +141,24 @@ public final class RoadDb {
         public int headroom = 3;
         public Status status = Status.OPEN;
         public String note = "";
-        /** Strasse only: no getting on or off along this piece (walled, a bridge, a tunnel). */
+        public SectionType type = SectionType.NORMAL;
+        /**
+         * No getting on or off along this piece (walled, a bridge, a tunnel). A bot standing on such a piece never
+         * gets a goal off the road, whatever the road's class.
+         */
         public boolean noAccess;
         /** Damage a bot saw here (a hole in the floor, ...): still usable, but dearer. Empty = none. */
         public String damage = "";
 
+        /** Paints the piece: its type and the rule that comes with it. */
+        public void paint(SectionType t) {
+            type = t;
+            noAccess = t.noAccessByDefault();
+        }
+
         public Segment copy() {
             Segment s = new Segment();
+            s.type = type;
             s.width = width;
             s.headroom = headroom;
             s.status = status;
@@ -184,6 +214,10 @@ public final class RoadDb {
         public Flags flags = new Flags();
         public List<Carriageway> carriageways = new ArrayList<>();
         public List<AccessPoint> access = new ArrayList<>();
+        /** Doors on the way (the lower half's block): opened, walked through and closed again. */
+        public List<P> doors = new ArrayList<>();
+        /** The drawn middle line of a linked Autobahn; its carriageways are made from it. Null = drawn one by one. */
+        public Centre centre;
         public long updatedMs;
         /** Edited here and not yet acknowledged by the fleet server. */
         public transient boolean unsynced;
@@ -197,6 +231,54 @@ public final class RoadDb {
             double l = 0;
             for (Carriageway c : carriageways) l = Math.max(l, c.length());
             return l;
+        }
+    }
+
+    /** The middle line of an Autobahn whose two directions are drawn as one (see {@link AutobahnBuilder}). */
+    public static final class Centre {
+        public List<P> vertices = new ArrayList<>();
+        /** pieces.get(i) lies between vertices i and i + 1. */
+        public List<CentrePiece> pieces = new ArrayList<>();
+        public int laneWidth = 3;
+        /** Blocks between the two lanes. */
+        public int gap = 1;
+        /** Bots keep to the left instead of the right. */
+        public boolean leftHand;
+    }
+
+    /** One piece of a middle line: its cross-section, or, unlinked, the points of each direction by themselves. */
+    public static final class CentrePiece {
+        public Segment cross = new Segment();
+        public boolean unlinked;
+        /** Unlinked only: the points between this piece's ends, each in its own direction of travel. */
+        public List<P> forward = new ArrayList<>();
+        public List<P> back = new ArrayList<>();
+    }
+
+    public enum DestinationKind {
+        DOOR, CHEST, BED, AREA
+    }
+
+    /** A place paths lead to: one block, or (an area) a box. */
+    public static final class Destination {
+        public String id;
+        public String name = "";
+        public DestinationKind kind = DestinationKind.CHEST;
+        public String dimension = OVERWORLD;
+        /** The block, or one corner of the area. */
+        public P pos;
+        /** An area's other corner; null for a block. */
+        public P corner;
+        /** The path ends that lead here. */
+        public List<Ref> ends = new ArrayList<>();
+
+        /** True when {@code p} is this place: in the area, or within {@code reach} blocks of the block. */
+        public boolean covers(P p, double reach) {
+            if (pos == null || p == null) return false;
+            if (corner == null) return pos.dist(p) <= reach;
+            return p.x >= Math.min(pos.x, corner.x) && p.x <= Math.max(pos.x, corner.x)
+                    && p.y >= Math.min(pos.y, corner.y) && p.y <= Math.max(pos.y, corner.y)
+                    && p.z >= Math.min(pos.z, corner.z) && p.z <= Math.max(pos.z, corner.z);
         }
     }
 
@@ -310,6 +392,11 @@ public final class RoadDb {
         boolean[] corner = new boolean[n];
         corner[0] = corner[n - 1] = true;
         for (int k : keep) if (k >= 0 && k < n) corner[k] = true;
+        // Where a bridge or tunnel begins and ends stays exactly where it was painted.
+        for (int i = 1; i < n - 1 && i < c.segments.size(); i++) {
+            Segment a = c.segments.get(i - 1), b = c.segments.get(i);
+            if (a.type != b.type || a.noAccess != b.noAccess) corner[i] = true;
+        }
         java.util.ArrayDeque<int[]> stack = new java.util.ArrayDeque<>();
         int prev = 0;
         for (int i = 1; i < n; i++) if (corner[i]) {
@@ -478,6 +565,7 @@ public final class RoadDb {
         junctions.removeIf(j -> j.members.size() < 2);
         links.removeIf(l -> cws.contains(l.from.carriageway()) || cws.contains(l.to.carriageway()));
         reports.removeIf(rep -> id.equals(rep.road));
+        for (Destination d : destinations) d.ends.removeIf(e -> e.carriageway().startsWith(id + "/"));
         return true;
     }
 
@@ -487,6 +575,9 @@ public final class RoadDb {
         if (junctions == null) junctions = new ArrayList<>();
         if (links == null) links = new ArrayList<>();
         if (reports == null) reports = new ArrayList<>();
+        if (destinations == null) destinations = new ArrayList<>();
+        boolean old = schema < 2;   // before section types: a closed-off piece does not say what it is
+        schema = SCHEMA;
         for (Road r : roads) {
             if (r.flags == null) r.flags = r.roadClass == null ? new Flags() : r.roadClass.defaultFlags();
             if (r.roadClass == null) r.roadClass = RoadClass.STRASSE;
@@ -494,12 +585,14 @@ public final class RoadDb {
             if (r.dimension == null || r.dimension.isBlank()) r.dimension = OVERWORLD;
             if (r.carriageways == null) r.carriageways = new ArrayList<>();
             if (r.access == null) r.access = new ArrayList<>();
+            if (r.doors == null) r.doors = new ArrayList<>();
             for (Carriageway c : r.carriageways) {
                 if (c.vertices == null) c.vertices = new ArrayList<>();
                 if (c.segments == null) c.segments = new ArrayList<>();
                 for (Segment s : c.segments) {
                     if (s.status == null) s.status = Status.OPEN;
                     if (s.damage == null) s.damage = "";
+                    if (s.type == null || old && s.noAccess) s.type = s.noAccess ? SectionType.WALLED : SectionType.NORMAL;
                     if (s.note == null) s.note = "";
                 }
                 c.normalize();
@@ -523,6 +616,12 @@ public final class RoadDb {
             if (l.status == null) l.status = Status.OPEN;
         }
         links.removeIf(l -> l.from == null || l.to == null);
+        for (Destination d : destinations) {
+            if (d.ends == null) d.ends = new ArrayList<>();
+            if (d.kind == null) d.kind = DestinationKind.CHEST;
+            if (d.dimension == null || d.dimension.isBlank()) d.dimension = OVERWORLD;
+        }
+        destinations.removeIf(d -> d.id == null || d.pos == null);
         return this;
     }
 

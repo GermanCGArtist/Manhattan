@@ -50,8 +50,9 @@ public record RoutePlan(boolean useRoad, List<Leg> legs, double roadCost, double
      * @param flags       what the bot may do here (the road decides)
      * @param exitHere    true when the bot may leave the road at the end of this piece (an exit, or anywhere on a
      *                    Straße)
+     * @param closedOff   a bridge, tunnel or walled piece: the bot stays within the road's own width
      */
-    public record Piece(String carriageway, int segment, int width, int headroom, Flags flags, boolean exitHere) {}
+    public record Piece(String carriageway, int segment, int width, int headroom, Flags flags, boolean exitHere, boolean closedOff) {}
 
     /** A short text of the route, e.g. "walk 42 → A1 1234 blocks → walk 18". */
     public String summary() {
