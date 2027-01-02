@@ -43,6 +43,25 @@ pub(super) fn chased_long(chase: &mut (u64, u64), now: u64) -> bool {
     now > chase.0 + 600
 }
 
+/// From here up to one under `top` a pillar may stand, with no protected cell in it.
+fn free_column(world: &World, c: (i32, i32, i32), top: i32) -> bool {
+    (c.1..top.max(c.1 + 1)).all(|y| !world.is_protected(c.0, y, c.2))
+}
+
+/// The way to the nearest place to stand, 1 to 4 blocks beside the target, where a pillar may go up to it.
+pub(super) fn way_to_free_column(world: &World, from: (i32, i32, i32), target: [i32; 3]) -> Option<Vec<(i32, i32, i32)>> {
+    let good = |x: i32, y: i32, z: i32| {
+        let (dx, dz) = (x - target[0], z - target[2]);
+        (x, z) != (target[0], target[2])
+            && dx * dx + dz * dz <= 12
+            && world.is_solid(x, y - 1, z)
+            && !world.touches_fluid(x, y, z)
+            && free_column(world, (x, y, z), target[1])
+    };
+    movement::find_path(world, from, good, |_, _, _| 0, 3000)
+        .filter(|w| w.last().is_some_and(|c| good(c.0, c.1, c.2)))
+}
+
 /// Near enough to each other for one walked way to lead to both.
 fn same_place(a: (i32, i32, i32), b: (i32, i32, i32)) -> bool {
     (a.0 - b.0).abs() <= 48 && (a.2 - b.2).abs() <= 48
@@ -1088,6 +1107,17 @@ impl WorkerState {
                     && (w.is_solid(x, y - 1, z) || !w.is_protected(x, y - 1, z))
             })
             .min_by_key(|c| (c.0 - target[0]).abs() + (c.2 - target[2]).abs());
+        // with protected cells over that one too, or none beside it: the nearest spot near the target with a free column. (A
+        // tree with its trunk in protected land and its crown in the job: the bot looked at the four cells round the trunk
+        // only, and the top logs failed the section, with free ground two blocks on)
+        if side.is_none_or(|c| !free_column(w, c, target[1])) {
+            if let Some(way) = way_to_free_column(w, nearest_standable(w, here), target) {
+                let end = way.last().copied();
+                self.stepper.set_path(way);
+                self.path_target = None;
+                return Ok(format!("off_protected way {end:?}"));
+            }
+        }
         let Some(c) = side else { return Ok("off_protected none".into()) };
         if self.world.is_solid(c.0, c.1 - 1, c.2) {
             self.stepper.set_path(vec![c]);

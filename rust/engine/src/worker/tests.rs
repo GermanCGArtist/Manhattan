@@ -880,3 +880,25 @@ fn out_from_under_a_floor_through_the_water() {
     world.set_block(21, -58, 15, 0);
     assert!(!super::breakout::holds_nothing_back(&world, (20, -58, 15)));
 }
+
+#[test]
+fn a_pillar_beside_a_protected_trunk_goes_up_in_the_nearest_free_column() {
+    let mut w = World::default();
+    for (cx, cz) in [(-1, -1), (-1, 0), (0, -1), (0, 0)] {
+        w.chunks.insert((cx, cz), crate::world::ChunkColumn { min_y: 0, sections: vec![crate::world::SectionStorage::Uniform(0); 8] });
+    }
+    let stone = crate::registry::find_block_by_name("stone").unwrap().start_id;
+    for x in -10..10 {
+        for z in -10..10 {
+            w.set_block(x, 63, z, stone);
+        }
+    }
+    // protected from the trunk at 0, 0 to one block round it, and overhead as far as x 1; free from x 2 on
+    w.kept_boxes = vec![Box3::new(-10, 60, -10, 1, 75, 10).unwrap()];
+    let way = super::travel::way_to_free_column(&w, (-1, 64, 0), [0, 78, 0]).unwrap();
+    let end = *way.last().unwrap();
+    assert!(end.0 >= 2 && end.0 <= 3, "{end:?}");
+    // all round it protected: none
+    w.kept_boxes = vec![Box3::new(-10, 60, -10, 10, 75, 10).unwrap()];
+    assert!(super::travel::way_to_free_column(&w, (-1, 64, 0), [0, 78, 0]).is_none());
+}
