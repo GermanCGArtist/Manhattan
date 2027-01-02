@@ -338,8 +338,10 @@ final class RoadPen {
         CrossSection.Measured m = CrossSection.measure(RoadDrafts.seen(), aim.feet);
         if (m == null) return aim;
         // an Autobahn with a strip between its directions is clicked on that strip: one lane's middle is not the road's
-        boolean middle = snap && m.width() > 0 && (c != RoadClass.AUTOBAHN || m.width() >= 7);
-        return new Aim(aim.block, middle ? m.middle() : aim.feet, m.width(), m.headroom());
+        // and a path in a room goes where it is clicked, not to the middle of the room
+        boolean middle = snap && m.width() > 0 && (c != RoadClass.AUTOBAHN || m.width() >= 7) && (c != RoadClass.PATH || m.width() <= 5);
+        int width = c == RoadClass.PATH ? Math.min(3, m.width()) : m.width();
+        return new Aim(aim.block, middle ? m.middle() : aim.feet, width, m.headroom());
     }
 
     /** The line under the crosshair, or null after saying so. */
@@ -979,7 +981,7 @@ final class RoadPen {
             if (s.running) return "Looking for a way ...   right click: stop";
             Finder.Result r = s.result;
             if (r != null && r.outcome() == Finder.Outcome.FOUND) {
-                return "Suggestion " + (s.seed + 1) + ", " + Math.round(length(r.line())) + " blocks   left click: take   " + keyName("last") + " " + keyName("next") + ": another   right click: no";
+                return "Suggestion " + (s.seed + 1) + ", " + Math.round(length(r.line())) + " blocks   left click: take   " + keyName("last") + " / " + keyName("next") + ": another   right click: no";
             }
             return keyName("last") + ": the one before   right click: back";
         }
@@ -1002,7 +1004,7 @@ final class RoadPen {
     }
 
     String keysLine() {
-        return "1-9 tools   " + keyName("undo") + " undo   " + keyName("redo") + " redo   right click with nothing started: put the pen down";
+        return "1-9 tools   " + keyName("undo") + " undo   " + keyName("redo") + " redo   right click: put the pen down";
     }
 
     static String lower(Enum<?> e) {

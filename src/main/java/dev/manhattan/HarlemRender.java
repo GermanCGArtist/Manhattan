@@ -195,7 +195,7 @@ final class HarlemRender {
         List<P> way = pen.suggestion();
         if (way != null && !way.isEmpty()) {
             for (int i = 0; i + 1 < way.size(); i++) {
-                if (nearPiece(me, way.get(i), way.get(i + 1))) drawLine(me, centre(way.get(i)).add(0, 0.3, 0), centre(way.get(i + 1)).add(0, 0.3, 0), SUGGEST, 4f);
+                if (nearPiece(me, way.get(i), way.get(i + 1))) drawLine(me, centre(way.get(i)).add(0, 0.6, 0), centre(way.get(i + 1)).add(0, 0.6, 0), SUGGEST, 5f);
             }
         } else if (last != null && aim != null) {
             drawLine(me, centre(last).add(0, 0.3, 0), centre(aim.feet()).add(0, 0.3, 0), 0xAAFFFFFF, 2f);

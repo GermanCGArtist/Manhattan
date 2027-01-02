@@ -406,7 +406,7 @@ public final class RoadsEditor {
             if (Ui.button("Keep##road_keep_" + id, Ui.NORMAL)) draft().discardRoad(id);
         }
         ImGui.separator();
-        UiTheme.textColored(UiTheme.DIM, "Recording");
+        UiTheme.textColored(UiTheme.DIM, recorder.active() ? "Recording" : "Record a new road");
         if (recorder.active()) {
             UiTheme.textColored(UiTheme.WARN, recordingLine());
             for (AccessKind k : AccessKind.values()) {
@@ -422,7 +422,7 @@ public final class RoadsEditor {
             }
         } else {
             for (RoadClass c : RoadClass.values()) {
-                if (Ui.button("Rec " + c.prefix + "##rec_new_" + c.prefix, Ui.NORMAL)) {
+                if (Ui.button("o " + c.prefix + "##rec_new_" + c.prefix, Ui.NORMAL)) {
                     Util.msg(startRecording(null, c));
                     ImGuiManager.closeShell();
                 }

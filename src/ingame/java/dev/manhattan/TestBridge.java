@@ -160,6 +160,89 @@ public class TestBridge implements ClientModInitializer {
         return fields.isEmpty() ? "{\"ok\":true}" : "{\"ok\":true," + fields + "}";
     }
 
+    /** The road pen, driven through the game's own key mappings. */
+    private static String roadsPen(Minecraft mc, String[] a) {
+        if (mc.player == null) return err("not in a world");
+        switch (a[0]) {
+            case "clear" -> {
+                dev.harlem.Harlem.resetForTest(new dev.harlem.model.RoadDb());
+                RoadPen.get().stop();
+                RoadDrafts.draft().discard();
+                return ok("");
+            }
+            case "look" -> {   // at the middle of a block's top, or of the block with a 4th argument
+                double x = Integer.parseInt(a[1]) + 0.5, y = Integer.parseInt(a[2]) + (a.length > 4 ? 0.5 : 0.99), z = Integer.parseInt(a[3]) + 0.5;
+                mc.player.lookAt(net.minecraft.commands.arguments.EntityAnchorArgument.Anchor.EYES, new net.minecraft.world.phys.Vec3(x, y, z));
+                return ok("");
+            }
+            case "fly" -> {
+                mc.player.getAbilities().flying = true;
+                mc.player.onUpdateAbilities();
+                return ok("");
+            }
+            case "press" -> {
+                boolean alt = a.length > 2 && a[2].equals("alt");
+                net.minecraft.client.KeyMapping finder = key(mc, "key.baritonequeue.roads_finder");
+                finder.setDown(alt);
+                net.minecraft.client.KeyMapping k = switch (a[1]) {
+                    case "left" -> mc.options.keyAttack;
+                    case "right" -> mc.options.keyUse;
+                    case "undo", "redo", "seed_next", "seed_last" -> key(mc, "key.baritonequeue.roads_" + a[1]);
+                    default -> mc.options.keyHotbarSlots[Integer.parseInt(a[1]) - 1];
+                };
+                net.minecraft.client.KeyMapping.click(com.mojang.blaze3d.platform.InputConstants.getKey(k.saveString()));
+                k.setDown(a[1].equals("left") || a[1].equals("right"));
+                return ok("");
+            }
+            case "draft" -> {
+                RoadPen pen = RoadPen.get();
+                var v = RoadDrafts.draft().view();
+                StringBuilder roads = new StringBuilder();
+                for (var r : v.roads) {
+                    StringBuilder types = new StringBuilder();
+                    for (var c : r.carriageways) for (var sg : c.segments) types.append(types.isEmpty() ? "" : " ").append(sg.type).append(':').append(sg.width);
+                    roads.append(roads.isEmpty() ? "" : ",").append("{\"name\":").append(q(r.name)).append(",\"length\":").append(Math.round(r.length()))
+                            .append(",\"points\":").append(q(r.carriageways.get(0).vertices.stream().map(dev.harlem.model.RoadDb.P::text).toList().toString()))
+                            .append(",\"types\":").append(q(types.toString())).append(",\"access\":").append(r.access.size()).append(",\"doors\":").append(r.doors.size()).append('}');
+                }
+                StringBuilder dests = new StringBuilder();
+                for (var d : v.destinations) dests.append(dests.isEmpty() ? "" : ",").append(q(d.name + " ends " + d.ends.size()));
+                return ok("\"on\":" + pen.on() + ",\"title\":" + q(pen.title()) + ",\"help\":" + q(pen.help()) + ",\"message\":" + q(pen.message())
+                        + ",\"empty\":" + RoadDrafts.draft().isEmpty() + ",\"roads\":[" + roads + "],\"junctions\":" + v.junctions.size()
+                        + ",\"links\":" + v.links.size() + ",\"destinations\":[" + dests + "]");
+            }
+            case "record" -> {
+                return ok("\"message\":" + q(RoadsEditor.get().startRecording(null, dev.harlem.model.RoadDb.RoadClass.valueOf(a[1]))));
+            }
+            case "ride" -> {
+                if (a.length > 1) {
+                    var r = RoadDrafts.draft().view().roadByName(a[1]);
+                    return ok("\"message\":" + q(RoadTestRide.get().start(r, dev.harlem.draw.RoadDraft.mainLine(r), false)));
+                }
+                StringBuilder t = new StringBuilder();
+                for (var x : RoadTestRide.get().trouble()) t.append(t.isEmpty() ? "" : ",").append(q(x.at().text() + " " + x.text()));
+                return ok("\"running\":" + RoadTestRide.get().active() + ",\"trouble\":[" + t + "]");
+            }
+            case "publish" -> {
+                var body = RoadDrafts.draft().publishBody(null, false);
+                String[] answer = {""};
+                dev.harlem.Harlem.publish(body, o -> {
+                    answer[0] = o.toString();
+                    if (o.get("ok").getAsBoolean()) RoadDrafts.draft().published(body);
+                });
+                return ok("\"answer\":" + q(answer[0]));
+            }
+            default -> {
+                return err("unknown: roads " + a[0]);
+            }
+        }
+    }
+
+    private static net.minecraft.client.KeyMapping key(Minecraft mc, String name) {
+        for (var k : mc.options.keyMappings) if (k.getName().equals(name)) return k;
+        throw new IllegalArgumentException("no key " + name);
+    }
+
     private static String err(String why) {
         return "{\"ok\":false,\"error\":" + q(why) + "}";
     }
@@ -304,7 +387,8 @@ public class TestBridge implements ClientModInitializer {
                     return e == null ? ok("") : err(e);
                 });
             }
-            case "roads": {   // roads load <file.json> | roads state
+            case "roads": {   // roads load <file.json> | roads state | the pen: roads look x y z | press <key> [alt] | draft | publish
+                if (a.length >= 1 && !a[0].equals("load") && !a[0].equals("state")) return onGame(() -> roadsPen(mc, a));
                 if (a.length >= 2 && a[0].equals("load")) {
                     String json = Files.readString(Path.of(rest.substring(5).strip()), StandardCharsets.UTF_8);
                     return onGame(() -> {

@@ -1485,6 +1485,173 @@ def test_roads_blocked(t):
     return "wall reported (%d degraded), arrived %.1f blocks from the goal" % (after["degraded"], dist)
 
 
+def test_roads_draw(t):
+    """Roads are drawn with the pen in the world: a click never hits a block, points snap to the middle, the finder follows
+    the surface, a bridge is painted, a path leads through a door to a chest, the draft survives leaving the world, and a
+    bot then uses what was published (opens the door and closes it again)."""
+    reset_area(t, "creative")
+    t.cmd("/forceload add 96 88 224 180",
+          "/fill 104 -61 99 200 -61 103 stone", "/fill 196 -61 99 200 -61 160 stone",      # a road with a corner
+          "/fill 104 -60 90 210 -57 165 air", "/fill 108 -61 104 108 -61 120 stone_bricks",  # a path to a small house
+          "/fill 104 -61 112 114 -57 122 oak_planks hollow", "/setblock 108 -60 112 oak_door[facing=south,half=lower]",
+          "/setblock 108 -59 112 oak_door[facing=south,half=upper]", "/fill 105 -61 113 113 -61 121 stone_bricks",
+          "/setblock 112 -60 120 chest", "/tp @s 110 -52 96 0 0")
+    b = t.b
+    b("roads clear")
+    b("roads fly")
+
+    def draft():
+        return b("roads draft")
+
+    def press(key, alt=False):
+        before = draft()
+        b("roads press %s%s" % (key, " alt" if alt else ""))
+        time.sleep(0.3)
+        return before
+
+    def click(x, z, y=-61, alt=False, block=False):
+        b("roads look %d %d %d%s" % (x, y, z, " block" if block else ""))
+        time.sleep(0.15)
+        press("left", alt)
+        d = draft()
+        log("   click %d %d: %s" % (x, z, d["message"]))
+        return d
+
+    def road(d, name):
+        r = next((r for r in d["roads"] if r["name"] == name), None)
+        if r is None:
+            raise Fail("no road %s in the draft: %s" % (name, d))
+        return r
+
+    b.cmd("/roads pen")
+    time.sleep(1.5)   # the chunks around are looked at
+    d = click(110, 102)
+    if not d["on"] or "110 -60 101" not in road(d, "S1")["points"]:
+        raise Fail("the first point did not snap to the middle: %s" % d)
+    if t.block((110, -61, 102)) != "minecraft:stone":
+        raise Fail("the click broke a block")
+    d = click(150, 100)
+    r = road(d, "S1")
+    if r["length"] != 40 or "NORMAL:5" not in r["types"]:
+        raise Fail("second point: %s" % r)
+    t.cmd("/tp @s 185 -45 115 0 0")
+    b("roads fly")
+    time.sleep(3)
+    click(198, 155, alt=True)
+    b.wait(lambda: "Suggestion" in draft()["help"], 30, what="the finder (%s)" % draft())
+    b("vshot roads-finder.png")
+    d = click(198, 155)
+    r = road(d, "S1")
+    if not 125 < r["length"] < 150:
+        raise Fail("the finder did not follow the road: %s" % r)
+    press("undo")
+    if road(draft(), "S1")["length"] != 40:
+        raise Fail("undo: %s" % draft())
+    press("redo")
+    press("right")
+    press("2")
+    click(170, 101)
+    d = click(185, 101)
+    if "BRIDGE:5" not in road(d, "S1")["types"]:
+        raise Fail("the bridge was not painted: %s" % d)
+    press("3")
+    d = click(198, 130)
+    if road(d, "S1")["access"] != 1:
+        raise Fail("no access point: %s" % d)
+    b("vshot roads-sections.png")
+    # a path through the door
+    t.cmd("/tp @s 100 -50 106 0 0")
+    b("roads fly")
+    time.sleep(1.5)
+    press("1")
+    press("1")
+    if "Path" not in draft()["title"]:
+        raise Fail("the class did not change: %s" % draft()["title"])
+    click(108, 101)
+    click(108, 110)
+    t.cmd("/tp @s 109 -58 116 0 0")   # inside the house
+    b("roads fly")
+    time.sleep(0.5)
+    click(108, 114)
+    d = click(111, 120)
+    press("right")
+    d = draft()
+    if d["junctions"] != 1:
+        raise Fail("the path did not join the road: %s" % d)
+    press("9")
+    d = click(112, 120, y=-60)
+    if not d["destinations"] or not d["destinations"][0].endswith("ends 1"):
+        raise Fail("the chest is no destination of the path: %s" % d)
+    d = click(108, 112, y=-60, block=True)
+    if road(d, "P1")["doors"] != 1:
+        raise Fail("the door was not taken: %s" % d)
+    b("vshot roads-path.png")
+    # the draft is still there after leaving the world
+    time.sleep(1.5)
+    want = [(r["name"], r["length"], r["types"], r["doors"]) for r in draft()["roads"]]
+    press("right")
+    world = getattr(t, "world", mc.WORLD)
+    b("leave")
+    time.sleep(3)
+    fresh_world(t, world)
+    b.wait(lambda: b("state").get("world") is not False, 30)
+    d = b.wait(lambda: (lambda x: x if x["roads"] else None)(draft()), 20, what="the draft after coming back")
+    if [(r["name"], r["length"], r["types"], r["doors"]) for r in d["roads"]] != want:
+        raise Fail("the draft changed while away: %s, was %s" % (d["roads"], want))
+    answer = b("roads publish")["answer"]
+    if '"ok":true' not in answer or not draft()["empty"]:
+        raise Fail("publishing: %s" % answer)
+    t.cmd("/gamemode survival", "/tp @s 150 -60 96 0 0")
+    t.start_log()
+    t.run("roads-door.txt")
+    line = t.wait_chat("TEST door arrived", 90)
+    back = t.wait_chat("TEST door back", 90)
+    if "true" not in line or "true" not in back:
+        raise Fail("the trip through the door: %s / %s" % (line, back))
+    if "open=true" in t.b("blockstate 108 -60 112")["state"]:
+        raise Fail("the door was left open")
+    if t.block((108, -60, 112)) != "minecraft:oak_door" or b("roads state")["trips"] < 2:
+        raise Fail("the path was not used: %s" % b("roads state"))
+    return "drawn, kept, published; a bot went through the door and back (%s)" % b("roads state")["trips"]
+
+
+def test_roads_record(t):
+    """A road is recorded while flying over it (the line is the road's, not the player's), a teleport pauses, and the test
+    ride along the draft marks the wall that stands on it and nothing else."""
+    reset_area(t, "creative")
+    b = t.b
+    t.cmd("/forceload add 96 88 224 180", "/fill 104 -60 95 200 -55 107 air", "/fill 104 -61 99 200 -61 103 stone", "/tp @s 106 -45 102 0 0")
+    b("roads clear")
+    b("roads fly")
+    b("roads record BUNDESSTRASSE")
+    time.sleep(3)
+    for x in range(106, 197, 10):
+        t.b.cmd("/tp @s %d -45 %d" % (x, 100 + x // 10 % 4))   # off the middle now and then
+        b("roads fly")
+        time.sleep(0.4)
+        if x == 146:
+            t.b.cmd("/roads mark both")
+    t.b.cmd("/tp @s 100 -45 180")
+    time.sleep(0.5)
+    t.start_log()
+    t.cmd("/roads stop")
+    d = b("roads draft")
+    r = d["roads"][0] if d["roads"] else None
+    if not r or r["name"] != "B1" or not 85 <= r["length"] <= 95 or "-60 101" not in r["points"] or r["access"] != 1:
+        raise Fail("recorded: %s" % d)
+    if any(p.split()[1:] != ["-60", "101"] for p in r["points"].strip("[]").split(", ")):
+        raise Fail("the recorded line is not in the middle of the road: %s" % r["points"])
+    t.cmd("/fill 150 -60 97 150 -57 105 obsidian", "/fill 150 -60 60 150 -40 96 obsidian", "/fill 150 -60 106 150 -40 140 obsidian",
+          "/gamemode survival", "/tp @s 106 -60 101 0 0")
+    b("roads ride B1")
+    b.wait(lambda: not b("roads ride")["running"], 240, what="the test ride (%s)" % b("roads ride"))
+    trouble = b("roads ride")["trouble"]
+    t.cmd("/fill 150 -60 60 150 -40 140 air")
+    if not trouble or any(int(x.split()[0]) < 146 for x in trouble):
+        raise Fail("the wall at x 150 was not found, or something else was: %s" % trouble)
+    return "recorded %d blocks from the air, test ride marked %s" % (r["length"], trouble[0])
+
+
 def test_midtown_smoke(t):
     """The script language runs on Midtown engine."""
     t.run("midtown-smoke.txt")
@@ -3288,7 +3455,7 @@ TESTS = [("phase_protection", test_phase_protection), ("smoke", test_smoke), ("w
          ("schem_list", test_schem_list), ("schem_add", test_schem_add), ("schem_fix", test_schem_fix), ("schem_fix_wrong", test_schem_fix_wrong), ("schem_exact", test_schem_exact),
          ("colossal_schem", test_colossal_schem)]
 
-MIDTOWN_TESTS = [("roads_ride", test_roads_ride), ("roads_blocked", test_roads_blocked), ("midtown_smoke", test_midtown_smoke), ("midtown_eat", test_midtown_eat), ("midtown_defend", test_midtown_defend)]
+MIDTOWN_TESTS = [("roads_ride", test_roads_ride), ("roads_blocked", test_roads_blocked), ("roads_draw", test_roads_draw), ("roads_record", test_roads_record), ("midtown_smoke", test_midtown_smoke), ("midtown_eat", test_midtown_eat), ("midtown_defend", test_midtown_defend)]
 
 TESTS += CANAL_TESTS
 TESTS += TUNNEL_TESTS

@@ -1,0 +1,7 @@
+// Harlem: to a chest behind a door, over a drawn road and a path (see test_roads_draw)
+option("roads.mode", "auto")
+option("roads.minTripLength", 16)
+let ok = goto(pos(111, -60, 120))
+print("TEST door arrived ok={ok}")
+let back = goto(pos(150, -60, 96))
+print("TEST door back ok={back}")

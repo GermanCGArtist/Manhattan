@@ -5,7 +5,9 @@ import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import net.minecraft.util.FormattedCharSequence;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -37,12 +39,18 @@ final class RoadPenHud {
         if (ride != null) lines.add(new Line(ride, 0xFF7BE08A));
         if (lines.isEmpty()) return;
         Font font = mc.font;
-        int w = 0;
-        for (Line l : lines) w = Math.max(w, font.width(l.text));
+        int room = g.guiWidth() - 24, w = 0;
+        List<FormattedCharSequence> rows = new ArrayList<>();
+        List<Integer> colors = new ArrayList<>();
+        for (Line l : lines) for (FormattedCharSequence row : font.split(Component.literal(l.text), room)) {
+            rows.add(row);
+            colors.add(l.color);
+            w = Math.max(w, font.width(row));
+        }
         int x = (g.guiWidth() - w) / 2, y = 6;
-        g.fill(x - 5, y - 4, x + w + 5, y + lines.size() * 11 + 2, 0xB0101418);
-        for (Line l : lines) {
-            g.text(font, l.text, x, y, l.color, true);
+        g.fill(x - 5, y - 4, x + w + 5, y + rows.size() * 11 + 2, 0xB0101418);
+        for (int i = 0; i < rows.size(); i++) {
+            g.text(font, rows.get(i), x, y, colors.get(i), true);
             y += 11;
         }
     }
