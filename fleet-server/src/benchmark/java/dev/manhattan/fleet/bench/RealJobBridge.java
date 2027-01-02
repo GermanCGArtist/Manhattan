@@ -988,11 +988,24 @@ public final class RealJobBridge implements ModInitializer {
     private void scan(MinecraftServer server, Cell cell) {
         ServerLevel level = server.overworld();
         BlockPos.MutableBlockPos q = new BlockPos.MutableBlockPos();
+        // the boxes by the columns they touch (each against all the others, a canal of 20,000 stopped the server for 11 s a minute)
+        Map<Long, List<Integer>> byColumn = new HashMap<>();
+        for (int i = 0; i < checks.size(); i++) {
+            int[] b = checks.get(i).box;
+            for (int cx = b[0] >> 4; cx <= b[3] >> 4; cx++) for (int cz = b[2] >> 4; cz <= b[5] >> 4; cz++) {
+                byColumn.computeIfAbsent(net.minecraft.world.level.ChunkPos.pack(cx, cz), k -> new ArrayList<>()).add(i);
+            }
+        }
         for (int i = 0; i < checks.size(); i++) {
             Check c = checks.get(i);
             int[] b = c.box;
+            TreeSet<Integer> after = new TreeSet<>();
+            for (int cx = b[0] >> 4; cx <= b[3] >> 4; cx++) for (int cz = b[2] >> 4; cz <= b[5] >> 4; cz++) {
+                for (int k : byColumn.getOrDefault(net.minecraft.world.level.ChunkPos.pack(cx, cz), List.of())) if (k > i) after.add(k);
+            }
             List<Check> later = new ArrayList<>();
-            for (Check o : checks.subList(i + 1, checks.size())) {
+            for (int k : after) {
+                Check o = checks.get(k);
                 if (o.box[0] <= b[3] && b[0] <= o.box[3] && o.box[1] <= b[4] && b[1] <= o.box[4] && o.box[2] <= b[5] && b[2] <= o.box[5]) later.add(o);
             }
             if (c.plan != null) {
