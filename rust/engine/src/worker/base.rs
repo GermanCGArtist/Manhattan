@@ -940,7 +940,7 @@ const FAR_BASE: f64 = 150.0;
 /// For water farther off than this they set off with `FIRST_LOAD`. (Most sections of the S1 Airport are 80 to 150 off.)
 const LOAD_FAR: f64 = 50.0;
 /// Blocks taken along to water that far off: more than a bot's share of the S1 jobs' seas, and room for drops.
-const FIRST_LOAD: u32 = 640;
+pub(super) const FIRST_LOAD: u32 = 640;
 
 /// Ticks until a bot looks again for what a trip of `took` ticks did not find. (The chests of the S1 End Portal are 5 minutes
 /// off: a bot without a pickaxe was hardly back at its section when it set off again, dug nothing, and held it for 44 minutes.)

@@ -1936,7 +1936,23 @@ impl WorkerState {
     /// Out of blocks a long way from the chests: the section is for a bot that has some, and this one goes for more. (One
     /// was 6 minutes on its way there and back, with 15 bots and their dirt waiting for its section: S1 End Portal.)
     pub(super) async fn hand_over(&mut self, tx: &mut WireWriter, what: &str, left: usize) -> Result<()> {
-        self.finish_job(tx, "DEFERRED", format!("supplies short: out of {what} far from the chests, {left} fluid cell(s) left")).await
+        let mut need = match what {
+            "blocks" => self.fill_need(super::base::FIRST_LOAD),
+            kind => vec![(kind.strip_prefix("minecraft:").unwrap_or(kind).to_owned(), super::base::FIRST_LOAD)],
+        };
+        // (not what a trip has just found no chest to have)
+        need.retain(|(k, _)| self.trip_unmet_until.get(k.as_str()).is_none_or(|t| *t <= self.tick_num));
+        self.finish_job(tx, "DEFERRED", format!("supplies short: out of {what} far from the chests, {left} fluid cell(s) left")).await?;
+        // (none started here, it took the next section with empty pockets and handed that back too, 1,700 times over, 850
+        // blocks from the chests: Diamond Under Flex)
+        let has_base = self.base.as_ref().is_some_and(|b| b.1.has_tools() || b.1.has_scaffold());
+        if has_base && !need.is_empty() && self.trip.is_none() {
+            let names: Vec<&str> = need.iter().map(|n| n.0.as_str()).collect();
+            let reason = format!("material {}", names.join(","));
+            self.job_need = need;
+            self.start_trip(reason);
+        }
+        Ok(())
     }
 
     pub(super) async fn finish_sea(&mut self, tx: &mut WireWriter, why: String) -> Result<()> {
