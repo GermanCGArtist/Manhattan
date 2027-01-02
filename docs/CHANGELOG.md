@@ -35,6 +35,8 @@ Found by dry runs of a script job with 8 bots.
   stays within 16 blocks under both its ends.
 - Fixed: filling water far from the chests, a bot out of blocks handed its section back but never went for more, and
   took and handed back sections for the rest of the job. It goes to the chests now.
+- Fixed: with return chests high in a tower far away, bots climbed hills toward that height and stood on them. A place
+  that is not loaded yet is not aimed at its own height.
 
 ### Bots that start where the last run left them (Rust Engine)
 Found by playing two real jobs from the server's own save: the bots began on leftover blocks over a pit, in a flooded hole under the

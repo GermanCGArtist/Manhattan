@@ -17,7 +17,9 @@ pub(super) fn over_ground(world: &World, me: (i32, i32, i32), to: (i32, i32, i32
         // (the Nether's roof is no ground)
         (world.block_name(c.0, y, c.2) != Some("bedrock")).then_some(y + 1)
     };
-    ground(to).unwrap_or(to.1).max(ground(me).unwrap_or(me.1)).max(me.1)
+    // (a far place not loaded: its own height says nothing about the way there. Return chests 131 up in a tower, 870 blocks
+    // off, and the bots climbed hills toward that height and stood on top)
+    ground(to).unwrap_or(me.1).max(ground(me).unwrap_or(me.1)).max(me.1)
 }
 
 /// Up on a pillar or a build, with a far place to go to and no land that way at this height: down first. (A bridge begun up

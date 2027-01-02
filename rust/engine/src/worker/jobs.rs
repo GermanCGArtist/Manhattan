@@ -7123,6 +7123,8 @@ mod tests {
         assert_eq!(super::super::over_ground(&w, (0, 64, 15), (-400, 32, 0)), 64);
         assert_eq!(super::super::over_ground(&w, (25, 30, 25), (-400, 32, 0)), 64);
         assert_eq!(super::super::over_ground(&w, (0, 20, 0), (25, 32, 25)), 64);
+        // a chest high in a tower not yet loaded: not aimed at its height
+        assert_eq!(super::super::over_ground(&w, (0, 64, 15), (-400, 131, 0)), 64);
         let long = [Box3::new(-120, 20, -14, 14, 139, 14).unwrap()];
         set(&mut w, Box3::new(-4, 64, 15, 4, 69, 15).unwrap(), stone);
         let far = way_out(&w, &long, &none, (0, 20, 14), true).unwrap();

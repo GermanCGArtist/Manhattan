@@ -178,7 +178,8 @@ impl WorkerState {
     /// and again. Not for longer than 20 s, and not when the way ends short of the target.
     pub(super) fn keeps_its_way(&mut self, at: (i32, i32, i32), stalled: u64) -> bool {
         let climbing = self.stepper.has_path() && self.path_target.is_none();
-        !climbing && stalled <= 400 && self.walk_toward(at)
+        let aim = self.far_aim(at);
+        !climbing && stalled <= 400 && self.walk_toward(aim)
     }
 
     /// Ticks without getting closer before it climbs or digs its way out: 5 s, then 1 s from step to step. Each carved
@@ -209,7 +210,8 @@ impl WorkerState {
         }
         // (a bed is not worth a hole in the base: near it the bot only walks, and it never digs through a build for one)
         if stalled <= self.climb_wait() || (to_bed && d <= 16.0) || self.keeps_its_way(at, stalled) {
-            self.walk_toward(at);
+            let aim = self.far_aim(at);
+            self.walk_toward(aim);
             return Ok(());
         }
         self.climb_until = self.tick_num + 60;
@@ -238,6 +240,15 @@ impl WorkerState {
             self.chase = None;
         }
         Ok(())
+    }
+
+    /// Where to walk to for a place: one out of sight and high up is aimed at no higher than the next 16th level over the
+    /// bot.
+    fn far_aim(&self, at: (i32, i32, i32)) -> (i32, i32, i32) {
+        if self.world.chunks.contains_key(&(at.0 >> 4, at.2 >> 4)) {
+            return at;
+        }
+        (at.0, at.1.min((self.pose.block_pos().1 | 15) + 1), at.2)
     }
 
     /// Near the bed, nowhere to walk and no closer for 10 s: up in a loft or down in a hole under the floor. The work goes on
